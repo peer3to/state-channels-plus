@@ -117,6 +117,8 @@ connected endpoint, fails over when that endpoint drops, and subscribes to event
 catching up after a reconnect. Answers are not cross-checked, so every listed endpoint, backups
 included, is trusted: any one of them can forge events on its subscription and thereby make the
 client skip honest events it treats as already passed. Cross-endpoint verification is out of scope.
+When no endpoint answers a required read, the runtime stops
+([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../runtime/chain-observation.md#req-chainobs-8-rd871g)); it does not guess and blames no peer.
 
 ## 6. Honest-peer assumption
 
@@ -193,10 +195,10 @@ participant count.
 | Threat                               | Defense                                                                                                                                                                                                                                             |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Invalid state transition             | Deterministic on-chain re-execution via `BlockInvalidStateTransition` fraud proof → author slashed.                                                                                                                                                 |
-| Equivocation / double-signing        | `BlockDoubleSign` fraud proof over two conflicting signed blocks → slash.                                                                                                                                                                           |
+| Equivocation / double-signing        | `BlockDoubleSign` fraud proof over two conflicting signed blocks, or `ConflictingHistories` fraud proof over two linked histories → slash of everyone who signed both. Evidence that all peers pruned can no longer be used.                        |
 | Forged history                       | `WrongGenesis`, `InvalidTimestamp`, `ForgedInboundMessageBlock` fraud proofs reject blocks chaining from bad genesis, violating timing rules, or citing non-persisted inbound blocks.                                                               |
 | Unavailability / griefing by silence | Deterministic author timeouts feed the dispute game; the channel progresses without the silent participant ([../protocol/disputes.md](../disputes/disputes.md)).                                                                                    |
-| Fraudulent disputes                  | Fraud-proof claims disprove disputes claiming a non-latest state, bad output, invalid state proof, broken balance invariant, or unjustified timeout.                                                                                                |
+| Fraudulent disputes                  | Fraud-proof claims disprove disputes claiming a state older than one the disputer signed, bad output, invalid state proof, wrong posted final state, broken balance invariant, or unjustified timeout. They count only before the kill-period end.  |
 | Spam / bogus proofs                  | Non-overwritable block-calldata commitments, the dispute-window kill period, and self-slashing of submitters of invalid proofs. Rate limiting at the P2P layer is NOT designed yet — see [security-assessment](../../audit/security-assessment.md). |
 | Value creation / theft               | Balance-algebra underflow rejection, settlement capped at deposits, `DisputeInvalidBalanceInvariant` on-chain.                                                                                                                                      |
 

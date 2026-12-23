@@ -14,9 +14,10 @@ Enum and failed time metadata
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P1` — formats known and unknown numeric enum members without changing strings
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P2` — logs objective time failure using captured time and previous timestamps
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P3` — omits previous timestamp fields for subjective time failures
-- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P4` — Dispute proof metadata translates chain enum values 0, 1, 19 and 20 into the exact dispute-family names, including the two new counters, without using the overlapping block-fraud names
+- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P4` — Dispute proof metadata translates chain enum values 0, 1, 19, 20 and 21 into the exact dispute-family names, without the block-fraud names of the same small numbers
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P5` — Block-fraud metadata translates chain enum values 0, 1 and 4 into BlockDoubleSign, BlockInvalidStateTransition and ForgedInboundMessageBlock
-- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P6` — Unknown dispute proof value 99 and unknown block-fraud proof value 5 format as UNKNOWN(99) and UNKNOWN(5) in their separate metadata lookups
+- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P6` — Unknown dispute proof value 99 and unknown block-fraud proof value 6 format as UNKNOWN(99) and UNKNOWN(6) in their separate metadata lookups
+- [ ] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P7` — Block-fraud metadata translates chain enum value 5 into ConflictingHistories
 
 ## UNIT-TEST-LOGGER-UTILS-33-A11YBZ
 

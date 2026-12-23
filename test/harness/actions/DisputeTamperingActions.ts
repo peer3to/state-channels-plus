@@ -37,8 +37,10 @@ import {
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import {
+    BaseContract,
     BytesLike,
     ContractTransactionReceipt,
+    ContractTransactionResponse,
     isError,
     Signer,
     ZeroAddress
@@ -273,7 +275,7 @@ export class DisputeTamperingActions<
         }
         const targetForkId = forkId || this.harness.activeForkId!;
 
-        const { dispute, disputeConfirmation, auditingData } =
+        const { dispute, disputeConfirmation, auditingData, fraudProofCalls } =
             await this.harness.dispute.fetchConstructedDispute(
                 authorPeerIndex,
                 targetForkId
@@ -328,14 +330,55 @@ export class DisputeTamperingActions<
             PostedDispute & { finalResolution?: FinalDisputeResolution }
         > => {
             const channelManager = peer.p2pInstance.stateChannelManagerContract;
+            const [uploadName, uploadArgs]: [string, unknown[]] =
+                dispute.postedAuditingData
+                    ? [
+                          "uploadDisputeWithCalldata",
+                          [disputeConfirmation, auditingData]
+                      ]
+                    : ["uploadDispute", [disputeConfirmation]];
+            // as in the peer's own bundle, the proofs of the slashes the
+            // dispute still lists land first: the chain refuses a listed
+            // address it has not slashed
+            const proofCalls = fraudProofCalls
+                .filter(({ slashes }) =>
+                    slashes.some((slashed) =>
+                        dispute.input.onChainSlashes.some((listed) =>
+                            addressesEqual(String(listed), slashed)
+                        )
+                    )
+                )
+                .map(({ encodedCall }) => encodedCall);
+            const hasProofs = proofCalls.length > 0;
+            const contract: BaseContract = channelManager;
+            const submit = contract.getFunction(
+                hasProofs ? "multicall" : uploadName
+            );
+            const args = hasProofs
+                ? [
+                      [
+                          ...proofCalls,
+                          contract.interface.encodeFunctionData(
+                              uploadName,
+                              uploadArgs
+                          )
+                      ]
+                  ]
+                : uploadArgs;
             let receipt;
             try {
-                const txResp = dispute.postedAuditingData
-                    ? await channelManager.uploadDisputeWithCalldata(
-                          disputeConfirmation,
-                          auditingData
-                      )
-                    : await channelManager.uploadDispute(disputeConfirmation);
+                // a proof can replay a transition: it needs its full budget free
+                const gas = hasProofs
+                    ? {
+                          gasLimit:
+                              (await submit.estimateGas(...args)) +
+                              (await channelManager.getStateTransitionReplayGas())
+                      }
+                    : {};
+                const txResp = (await submit(
+                    ...args,
+                    gas
+                )) as ContractTransactionResponse;
                 receipt = await txResp.wait();
             } catch (error) {
                 if (!options.final) throw error;
@@ -343,19 +386,10 @@ export class DisputeTamperingActions<
                 // on the state its block left names the refusal
                 let replayed = "not mined";
                 if (isError(error, "CALL_EXCEPTION") && error.receipt) {
-                    const blockTag = error.receipt.blockNumber;
                     try {
-                        if (dispute.postedAuditingData)
-                            await channelManager.uploadDisputeWithCalldata.staticCall(
-                                disputeConfirmation,
-                                auditingData,
-                                { blockTag }
-                            );
-                        else
-                            await channelManager.uploadDispute.staticCall(
-                                disputeConfirmation,
-                                { blockTag }
-                            );
+                        await submit.staticCall(...args, {
+                            blockTag: error.receipt.blockNumber
+                        });
                         replayed = "the replay passed";
                     } catch (replayError) {
                         replayed =
@@ -415,9 +449,9 @@ export class DisputeTamperingActions<
             genesisSnapshot: StateSnapshot;
         }) => DisputeFraudStruct,
         // default: the disputer submits against its own last initiated
-        // dispute, naming itself
+        // dispute, naming itself as the slash
         options: {
-            participant?: string;
+            slashes?: string[];
             submitter?: Signer;
             dispute?: DisputeStruct;
         } = {}
@@ -446,7 +480,7 @@ export class DisputeTamperingActions<
         const proofStruct = buildProof({ dispute, genesisSnapshot });
         const forged: DisputeFraudProofStruct = {
             proofType: toSolidityDisputeFraudProofType(proofType),
-            participant: options.participant ?? dispute.input.disputer,
+            slashes: options.slashes ?? [dispute.input.disputer],
             dispute,
             encodedProof: Codec.encode(proofStruct, proofType)
         };

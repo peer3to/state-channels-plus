@@ -32,6 +32,7 @@ import ADiamondStateMachine from "@/ADiamondStateMachine";
 import DisputeManager from "@/disputeManager";
 import { EventHandler } from "@/eventHandlers/EventHandler";
 import { createBusPublishingHooks, EventBus } from "@/events/EventBus";
+import { isRevert } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type HostNonceManager from "@/evm/signer/HostNonceManager";
 import P2pEventHooks from "@/P2pEventHooks";
 import P2PManager from "@/P2PManager";
@@ -41,9 +42,11 @@ import type {
     CustomRpcContext
 } from "@/rpc/network/registry";
 import StateChannelEventListener from "@/StateChannelEventListener";
+import { StateProofModule } from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
-
 import { Status, TimeConfig } from "@/types";
+import type { BlockRun } from "@/types/blockRun";
+
 import { isCommittedParticipantStatus } from "@/types/flags";
 import { Address, ChannelId, ForkId, Hash, Timestamp } from "@/types/types";
 import {
@@ -56,15 +59,20 @@ import {
 } from "@/utils";
 import type { MutexLockOptions, MutexUnlockOptions } from "@/utils";
 
-import { config } from "@/utils/config";
+import { config, resolveMaxBlockBytes } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
+import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
+import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
+import { reportFatal } from "@/utils/reportFatal";
 import { TimeoutManager } from "@/utils/TimeoutManager";
 import { StateChannelManagerInterface } from "@typechain-types";
 import { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ZeroHash } from "ethers";
 
 const NULL = ZeroHash;
+/** The whole of a percentage. */
+const PERCENT = 100;
 
 class StateManager<
     TCustomRpc extends MainRpcService = MainRpcService,
@@ -127,6 +135,8 @@ class StateManager<
     readonly membershipService: MembershipService;
     readonly channelJoinService: ChannelJoinService;
     readonly leaveChannelService: LeaveChannelService;
+    /** The owner of each fork's state proof, kept in its own proof store. */
+    readonly stateProof: StateProofModule;
     /** An abort's flush of every reachable realm's logs, which disposal waits for. */
     private _abortFlush?: Promise<void>;
     /** The abort flush's deadline; the disposal's last flush ends at it too. */
@@ -137,7 +147,13 @@ class StateManager<
         signerAddress: Address,
         stateChannelManagerContract: StateChannelManagerInterface,
         diamondStateMachine: ADiamondStateMachine,
+        /** a separate deployment the dry run of a sync's tail runs on */
+        private readonly dryRunStateMachine: ADiamondStateMachine,
         timeConfig: TimeConfig,
+        /** the chain's bound on a milestone's blocks (`getMaxMilestoneBlocks`) */
+        maxMilestoneBlocks: number,
+        /** the chain's cap on an encoded dispute (`getMaxEncodedDisputeBytes`) */
+        maxEncodedDisputeBytes: number,
         p2pEventHooks: P2pEventHooks,
         storage: Storage,
         logger: Logger,
@@ -168,6 +184,40 @@ class StateManager<
         this.mutex = new Mutex(
             this.logger.child({ component: "StateManager:Mutex" })
         );
+        this.stateProof = new StateProofModule(
+            storage,
+            {
+                snapshotPostProofBytes: config.SNAPSHOT_POST_PROOF_BYTES,
+                syncProofBytes:
+                    (config.SNAPSHOT_POST_PROOF_BYTES *
+                        (PERCENT + config.SYNC_PROOF_BYTES_TOLERANCE_PERCENT)) /
+                    PERCENT,
+                maxMilestoneBlocks,
+                maxBlockBytes: resolveMaxBlockBytes(
+                    config.MAX_BLOCK_BYTES,
+                    maxEncodedDisputeBytes
+                )
+            },
+            // the proof growth's side actions: normal processing never
+            // waits; their owners are constructed below
+            {
+                postSnapshot: (forkId) =>
+                    this.isActiveFork(forkId) &&
+                    isCommittedParticipantStatus(this.status)
+                        ? this.postGrowthSnapshot(forkId)
+                        : undefined,
+                forceExit: (forkId) =>
+                    this.leaveChannelService.forceExit(forkId),
+                finalityAdvanced: (forkId) => {
+                    P2pEventHooksUtils.notifyBlockFinalized({
+                        p2pEventHooks: this.p2pEventHooks,
+                        logger: this.logger
+                    });
+                    this.blockQueueManager.onFinalityAdvanced(forkId);
+                }
+            },
+            () => this.channelId
+        );
         this.timeoutManager = new TimeoutManager(logger);
 
         this.eventHandler = new EventHandler(
@@ -183,6 +233,7 @@ class StateManager<
             this.eventHandler,
             this.storage,
             this.timeConfig,
+            (forkId) => this.reductionManager.isDeletedReducedFork(forkId),
             logger
         );
         this.stateChannelEventListener = new StateChannelEventListener(
@@ -195,21 +246,15 @@ class StateManager<
             this.eventSyncService,
             this.logger,
             () => this.channelId,
-            this.stateChannelManagerContract
+            this.stateChannelManagerContract,
+            this.stateProof
         );
         this.disputeManager = new DisputeManager(
-            this.channelId,
-            signer,
-            signerAddress,
-            this.agreementManager,
-            this.stateChannelManagerContract,
-            this.p2pEventHooks,
-            this.storage,
-            this.diamondStateMachine,
-            this.eventSyncService,
-            logger,
-            this.self
+            this.self,
+            maxEncodedDisputeBytes,
+            logger
         );
+        this.membershipService = new MembershipService(this.self, this.logger);
         this.p2pManager = new P2PManager<TCustomRpc>(
             this.self,
             signer,
@@ -260,7 +305,6 @@ class StateManager<
             this.self,
             this.logger
         );
-        this.membershipService = new MembershipService(this.self, this.logger);
         this.channelJoinService = new ChannelJoinService(
             this.self,
             this.logger
@@ -271,31 +315,23 @@ class StateManager<
         );
         this.fraudProofService = new FraudProofService(
             this.storage,
-            this.logger
+            this.logger,
+            this.stateChannelManagerContract
         );
-        this.validationService = new ValidationService(
-            this.storage,
-            this.diamondStateMachine,
-            this.stateChannelManagerContract,
-            this.timeConfig,
-            this.eventSyncService,
-            this.self,
-            this.logger
-        );
+        this.validationService = new ValidationService(this.self, this.logger);
         this.disputeValidationService = new DisputeValidationService(this.self);
         this.blockValidationStrategy = new BlockValidationStrategy(
-            this.storage,
             this.p2pManager,
             this.disputeManager,
             this.blockQueueManager,
+            this.fraudProofService,
+            this.participantTimeoutService,
             this.logger
         );
         this.spectatingValidationStrategy = new SpectatingValidationStrategy(
             this.blockValidationStrategy,
-            this.storage,
             this.p2pManager,
-            this.blockQueueManager,
-            this.logger
+            this.blockQueueManager
         );
         this.calldataCommittedStrategy = new CalldataCommittedStrategy(
             this.participantTimeoutService,
@@ -333,8 +369,41 @@ class StateManager<
         });
     }
 
+    /**
+     * Reports the failure of this runtime's own background work as fatal,
+     * unless its disposal ended that work; returns it to throw.
+     */
+    public toFatal(error: unknown): unknown {
+        return this.isDisposed ? error : reportFatal(error);
+    }
+
+    /**
+     * A spectator that cannot follow the channel aborts; a committed
+     * participant keeps its own recovery.
+     */
+    public abortSpectator(reason: string): void {
+        if (
+            isCommittedParticipantStatus(this.status) ||
+            this._abortFlush !== undefined
+        )
+            return;
+        this.logger.warn("A spectator aborts", { reason });
+        this.abort();
+    }
+
     public isActiveFork(forkId: ForkId): boolean {
         return this.forkId === forkId;
+    }
+
+    /**
+     * Whether this node left the fork: it reduced past it (deleted at its
+     * cleanup boundary), or still holds it while another fork is active.
+     */
+    public isLeftFork(forkId: ForkId): boolean {
+        return (
+            this.reductionManager.isDeletedReducedFork(forkId) ||
+            (!this.isActiveFork(forkId) && this.stateProof.holdsFork(forkId))
+        );
     }
 
     public setP2pEventHooks(p2pEventHooks: P2pEventHooks) {
@@ -370,25 +439,15 @@ class StateManager<
             return this.status;
         }
 
-        try {
-            const [isOpen] =
-                await this.stateChannelManagerContract.isChannelOpen(
-                    this.channelId
-                );
-
-            if (!isOpen) {
-                this.setStatus(Status.NOT_OPENED);
-                return this.status;
-            }
-
-            // Only move to OPENED if we haven't already synced/applied state.
-            if (this.status === Status.NOT_OPENED) {
-                this.setStatus(Status.OPENED);
-            }
-        } catch {
-            // Best-effort: don't flip status on transient RPC errors.
+        const [isOpen] = await this.stateChannelManagerContract.isChannelOpen(
+            this.channelId
+        );
+        if (!isOpen) {
+            this.setStatus(Status.NOT_OPENED);
+            return this.status;
         }
-
+        // Only move to OPENED if we haven't already synced/applied state.
+        if (this.status === Status.NOT_OPENED) this.setStatus(Status.OPENED);
         return this.status;
     }
     public get channelId(): ChannelId {
@@ -405,10 +464,9 @@ class StateManager<
 
     public async setChannelId(channelId: ChannelId): Promise<void> {
         this.logger.verbose("Setting channel ID", { channelId });
-        this.membershipService.resetEligibility();
+        this.membershipService.resetChannel();
         this._channelId = channelId;
         this.logger.updateSharedContext({ channelId: String(channelId) });
-        this.disputeManager.setChannelId(channelId);
         this.eventSyncService.setChannelId(channelId);
         // a disposed runtime subscribes nothing
         if (this.isDisposed) return;
@@ -417,10 +475,9 @@ class StateManager<
 
     public async clearChannelId(): Promise<void> {
         this.logger.verbose("Clearing channel ID");
-        this.membershipService.resetEligibility();
+        this.membershipService.resetChannel();
         this._channelId = NULL;
         this.logger.updateSharedContext({ channelId: String(NULL) });
-        this.disputeManager.setChannelId(NULL);
         this.eventSyncService.setChannelId(NULL);
         await this.stateChannelEventListener.clearChannelId();
     }
@@ -437,9 +494,10 @@ class StateManager<
     public set forkId(forkId: ForkId) {
         const changed = this.latestForkId !== forkId;
         if (changed) {
-            // Queue recovery gates are tied to the active fork. Reduction
+            // Queue recovery gates are tied to the active fork, and the
+            // previous fork's queue ends here (its reduction). Reduction
             // operations and their kill-period observations remain fork-scoped.
-            this.blockQueueManager.onForkTransition();
+            this.blockQueueManager.onForkTransition(this.latestForkId);
         }
         this.latestForkId = forkId;
     }
@@ -453,6 +511,11 @@ class StateManager<
         });
     }
 
+    /**
+     * Runs `fn` under the validation mutex: block validation and every
+     * other operation that must not interleave with it. Not re-entrant: work
+     * already under it never calls this again.
+     */
     public async withMutex<T>(
         fn: () => T | Promise<T>,
         options?: MutexLockOptions,
@@ -479,6 +542,42 @@ class StateManager<
         return committed?.onChainTimestamp !== undefined
             ? this.calldataCommittedStrategy
             : this.blockValidationStrategy;
+    }
+
+    /** The state proof a run is on: a detached run's proof, else the canonical one. */
+    public getStateProof(run: BlockRun): StateProofModule {
+        return run.stateProof ?? this.stateProof;
+    }
+
+    /**
+     * The state machine the run is on: a detached run (a sync's dry run, a
+     * dispute replay) never touches the live one the app reads.
+     */
+    public getStateMachine(
+        run: Pick<BlockRun, "stateProof">
+    ): ADiamondStateMachine {
+        return run.stateProof
+            ? this.dryRunStateMachine
+            : this.diamondStateMachine;
+    }
+
+    /**
+     * The proof growth's post. Posting is idempotent: another peer's post of
+     * the same or a later snapshot can land first. A chain refusal is only
+     * logged: the post that won emits its snapshot event, whose handler
+     * checks it. Any other failure (an execution failure, a node or
+     * internal error) rejects.
+     */
+    private async postGrowthSnapshot(forkId: ForkId): Promise<void> {
+        try {
+            await this.snapshotUpdateService.postStateSnapshotWait(forkId);
+        } catch (error) {
+            if (!isRevert(error)) throw error;
+            this.logger.info("The chain refused the snapshot post", {
+                forkId,
+                refusal: tryDecodeCustomError(error)?.name
+            });
+        }
     }
 }
 export default StateManager;

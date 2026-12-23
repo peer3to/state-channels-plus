@@ -1,6 +1,8 @@
 // @spec-test-coverage-ignore: shared Foundry canonical-encoding mutations exercised by owning mapped test declarations
 pragma solidity ^0.8.8;
 
+import {Block} from "../../../contracts/V1/types/DataTypes.sol";
+
 library CanonicalMutations {
     // Insert a top-level offset gap: a 0x40 head word plus a zero word ahead of
     // the original body, the same shape the differential corpus uses.
@@ -81,12 +83,15 @@ library CanonicalMutations {
         }
     }
 
-    // start of the `messageBlocks` length word (fourth member's head offset)
+    // start of the `messageBlocks` length word (fifth member's head offset); a changed `Block` layout reverts here
     function _messageBlocksAt(bytes memory encodedBlock) private pure returns (uint256 lengthAt) {
         uint256 offset;
+        uint256 length;
         assembly ("memory-safe") {
-            offset := mload(add(encodedBlock, 0xa0))
+            offset := mload(add(encodedBlock, 0xc0))
+            length := mload(add(add(encodedBlock, 0x40), offset))
         }
+        require(length == abi.decode(encodedBlock, (Block)).messageBlocks.length, "not the messageBlocks length word");
         lengthAt = 0x20 + offset;
     }
 }

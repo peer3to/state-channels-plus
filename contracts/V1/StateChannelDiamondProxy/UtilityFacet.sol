@@ -172,14 +172,6 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
         return true;
     }
 
-    function concatAddressArraysNoDuplicates(address[] memory array1, address[] memory array2)
-        public
-        pure
-        returns (address[] memory)
-    {
-        return _concatAddressArraysNoDuplicates(array1, array2);
-    }
-
     function insertIntoAddressArrayNoDuplicates(address[] memory array, address newAddress)
         public
         pure
@@ -259,6 +251,14 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
 
     function getMaxChannelParticipants() public view returns (uint256) {
         return _getMaxChannelParticipants();
+    }
+
+    function getMaxEncodedDisputeBytes() public pure returns (uint256) {
+        return MAX_ENCODED_DISPUTE_BYTES;
+    }
+
+    function getMaxMilestoneBlocks() public pure returns (uint256) {
+        return MAX_MILESTONE_BLOCKS;
     }
 
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
@@ -341,8 +341,23 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
         return _isChannelOpen(channelId);
     }
 
+    /// The time of the block the call runs at: read in one `multicall` with a view, it dates that view's answer
+    function getBlockTimestamp() public view returns (uint256) {
+        return block.timestamp;
+    }
+
     function isForkDisputed(bytes32 channelId, bytes32 forkId) public view returns (bool) {
         return _isForkDisputed(channelId, forkId);
+    }
+
+    /// The channel's snapshot and whether the snapshot's own fork is disputed
+    function getStateSnapshotAndForkDispute(bytes32 channelId)
+        public
+        view
+        returns (StateSnapshot memory snapshot, bool isDisputed)
+    {
+        snapshot = stateSnapshots[channelId];
+        return (snapshot, _isForkDisputed(channelId, snapshot.forkId));
     }
 
     function getWindowCommitments(bytes32 channelId, bytes32 forkId)

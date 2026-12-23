@@ -269,7 +269,11 @@ async function main(options = {}) {
     // quote preload adds itself to NODE_OPTIONS, which local children inherit
     if (cli.parachain) {
         process.env.PARACHAIN = "1";
+        process.env.PEER3_NODE_LIGHT_CLIENT ??= "1";
         require("../test/utils/peer3FeeData");
+    } else {
+        delete process.env.PARACHAIN;
+        delete process.env.PEER3_NODE_LIGHT_CLIENT;
     }
     if (cli.help) {
         console.log(getHelpText());
@@ -569,6 +573,9 @@ async function main(options = {}) {
                             LOG_LEVEL: process.env.LOG_LEVEL || "verbose",
                             // --parachain: the slot nodes and tests run on the parachain dev node
                             PARACHAIN: cli.parachain ? "1" : undefined,
+                            PEER3_NODE_LIGHT_CLIENT: cli.parachain
+                                ? process.env.PEER3_NODE_LIGHT_CLIENT
+                                : undefined,
                             CRASH_LOG_UPLOAD_ENDPOINT: "",
                             // on the parachain the worker adds the fee quote preload by its absolute path
                             NODE_OPTIONS:

@@ -192,6 +192,7 @@ export function block(
         ),
         previousBlockHash: ethers.hexlify(ethers.randomBytes(32)),
         stateSnapshotHash: ethers.hexlify(ethers.randomBytes(32)),
+        inboundHeight: 0n,
         messageBlocks: [],
         ...rest
     };
@@ -223,6 +224,7 @@ export function blockStructWithTransactionHeader(
         },
         stateSnapshotHash: bs.stateSnapshotHash,
         previousBlockHash: bs.previousBlockHash,
+        inboundHeight: bs.inboundHeight,
         messageBlocks: [...bs.messageBlocks]
     };
 }
@@ -335,7 +337,7 @@ export function fraudProof(
     };
     const defaultFraudProof: FraudProofStruct = {
         proofType: toSolidityFraudProofType(FraudProofType.BlockDoubleSign),
-        participant: randomAddress(),
+        slashes: [randomAddress()],
         encodedProof: Codec.encode(proof, FraudProofType.BlockDoubleSign)
     };
 
@@ -352,7 +354,7 @@ export function forgedInboundFraudProof(
         proofType: toSolidityFraudProofType(
             FraudProofType.ForgedInboundMessageBlock
         ),
-        participant: author,
+        slashes: [author],
         encodedProof: Codec.encode(
             { invalidBlock, forgedInboundMessageBlock: inbound },
             FraudProofType.ForgedInboundMessageBlock
@@ -372,7 +374,7 @@ export function disputeFraudProof(
         proofType: toSolidityDisputeFraudProofType(
             DisputeFraudProofType.DisputeNotLatestState
         ),
-        participant: dispute.input.disputer,
+        slashes: [dispute.input.disputer],
         dispute,
         encodedProof: Codec.encode(
             proof,
@@ -492,6 +494,7 @@ export function reduceOutput(
             transaction: transaction(),
             previousBlockHash: zeroHex(),
             stateSnapshotHash: zeroHex(),
+            inboundHeight: 0n,
             messageBlocks: []
         },
         slashedParticipants: [],

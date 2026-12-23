@@ -50,4 +50,15 @@ export class DisputeFraudProofStorage {
     getDisputeFraudProofs(): DisputeFraudProofStruct[] {
         return [...this.disputeFraudProofs.values()];
     }
+
+    // ====================================
+    // DELETE
+    // ====================================
+
+    /** Drops the proof against `dispute`: a fresh audit decides its next one. */
+    deleteFraudProof(dispute: DisputeStruct): void {
+        this.disputeFraudProofs.delete(
+            hash(Codec.encode(dispute, Type.Dispute))
+        );
+    }
 }

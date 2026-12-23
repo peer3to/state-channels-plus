@@ -13,8 +13,8 @@ that empty proof via `dispute.getAuditingData`, corrupts
 longer equals the forkId (unlinked genesis), and applies the proof against the honest dispute
 through `applyDisputeFraudProofs`. The oracles read the on-chain slash set directly: the honest
 disputer must not appear in it, and the byzantine submitter must. Dispute resolution and reduction
-are out of scope — the test ends at the slash assertions. The other permutations of the same plan
-item (declared-vs-proven mismatch, mirror preflight) are separate scenarios and stay unassigned.
+are out of scope — the test ends at the slash assertions. The other permutations of the same rule
+(declared-vs-proven mismatch, mirror preflight) are separate scenarios and stay unassigned.
 
 ## Tests
 

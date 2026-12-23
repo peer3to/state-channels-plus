@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: private nodes behind cuttable proxies for the RPC node provider cases; declarations live in RpcNodes.test.ts
+import { exhaustedReadFailureOf } from "./ExhaustedReadFixture";
 import {
     mineBlocks,
     NEW_ACCOUNT_VALUE,
@@ -6,6 +7,7 @@ import {
     withIsolatedHardhatNode
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     isCannotAnswerNow
@@ -15,7 +17,6 @@ import HostNonceManager from "@/evm/signer/HostNonceManager";
 import { createRpcNodesProvider } from "@/index";
 import { readLogPages } from "@/stateManager/eventSync/EventSyncService";
 import { sleep } from "@/utils";
-import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import { config } from "@/utils/config";
 import { createLogger } from "@/utils/logging";
 import type { LogEntry, Logger } from "@/utils/logging/Logger";
@@ -1288,14 +1289,13 @@ export async function assertStopReconnectingRejectsWaitingRead(): Promise<void> 
         const funded = (await testAccount(node, 0)).address;
         await cutAndWaitForDrop(proxies[0], nodes[0]);
         await cutAndWaitForDrop(proxies[1], nodes[1]);
-        const read = provider.getBalance(funded).then(
-            () => undefined,
-            (failure: unknown) => failure
-        );
+        const read = exhaustedReadFailureOf(() => provider.getBalance(funded));
 
         provider.stopReconnecting();
 
-        expect(isError(await read, "NETWORK_ERROR")).to.equal(true);
+        expect(String((await read).cause)).to.include(
+            "no RPC node is connected and none reconnects"
+        );
     });
 }
 
@@ -1341,7 +1341,7 @@ export async function assertTransactionWaitResolvesAfterReconnect(): Promise<voi
                 to: Wallet.createRandom().address,
                 value: NEW_ACCOUNT_VALUE
             });
-            await minedReceiptOf(node, sent.hash);
+            const mined = await minedReceiptOf(node, sent.hash);
             // block events start on the sockets the cut below replaces
             const received: number[] = [];
             await provider.on("block", (blockNumber: number) =>
@@ -1352,8 +1352,10 @@ export async function assertTransactionWaitResolvesAfterReconnect(): Promise<voi
             proxies[0].restore();
             proxies[1].restore();
             await waitFor(() => nodes.every((rpcNode) => rpcNode.isConnected));
-            // two confirmations: only a later block's event can end this wait
-            const waited = sent.wait(2);
+            // one confirmation more than the chain has now (the seal can add an
+            // empty block): only a later block's event can end this wait
+            const head = await node.getBlockNumber();
+            const waited = sent.wait(head - mined.blockNumber + 2);
             await waitFor(
                 async () => (await provider.listenerCount("block")) > 1
             );
@@ -1589,15 +1591,11 @@ export async function assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses(): 
         for (const proxy of proxies)
             proxy.rejectRequests("eth_call", INTERNAL_ERROR);
 
-        const error = await provider.call({ to: funded, data: "0x" }).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.call({ to: funded, data: "0x" })
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(
-            isError((error as ChainReadFailedError).cause, "CALL_EXCEPTION")
-        ).to.equal(true);
+        expect(isError(error.cause, "CALL_EXCEPTION")).to.equal(true);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_call"))
         ).to.deep.equal([3, 3]);
@@ -1628,12 +1626,10 @@ export async function assertPrunedStateOfEveryNodeEndsAfterThreePasses(): Promis
         for (const proxy of proxies)
             proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
 
-        const error = await provider.getBalance(funded, 1).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, 1)
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([3, 3]);
@@ -1648,9 +1644,7 @@ export async function assertOutOfGasIsFinal(): Promise<void> {
             const funded = (await testAccount(node, 0)).address;
             proxies[0].rejectRequests("eth_call", OUT_OF_GAS_ERROR);
 
-            const error = await readChain(() =>
-                provider.call({ to: funded, data: "0x" })
-            ).then(
+            const error = await provider.call({ to: funded, data: "0x" }).then(
                 () => undefined,
                 (failure: unknown) => failure
             );
@@ -1870,14 +1864,12 @@ export async function assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterTh
         proxies[0].rejectRequests("eth_call", INTERNAL_ERROR);
         const startedAt = Date.now();
 
-        const error = await provider.call({ to: funded, data: "0x" }).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.call({ to: funded, data: "0x" })
         );
 
         // time is the oracle: no wait for the cut node to reconnect
         expect(Date.now() - startedAt).to.be.below(ABSENCE_WINDOW_MS);
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(proxies[0].forwardedCount("eth_call")).to.equal(3);
         expect(proxies[1].forwardedMethods).not.to.include("eth_call");
     });
@@ -1902,15 +1894,11 @@ export async function assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses():
         for (const proxy of proxies)
             proxy.answerRequests("eth_getBlockByNumber", null);
 
-        const error = await provider.getBlock("latest").then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBlock("latest")
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(
-            isError((error as ChainReadFailedError).cause, "UNKNOWN_ERROR")
-        ).to.equal(true);
+        expect(isError(error.cause, "UNKNOWN_ERROR")).to.equal(true);
         // three passes, then the failure is final
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
@@ -1939,16 +1927,12 @@ export async function assertInternalErrorIsTheCauseOverMissingLatestBlock(): Pro
         proxies[0].answerRequests("eth_getBlockByNumber", null);
         proxies[1].rejectRequests("eth_getBlockByNumber", INTERNAL_ERROR);
 
-        const error = await provider.getBlock("latest").then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBlock("latest")
         );
 
         // both faults end the read after three passes; the internal error is its cause
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(String((error as ChainReadFailedError).cause)).to.include(
-            "Internal error"
-        );
+        expect(String(error.cause)).to.include("Internal error");
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
         ).to.deep.equal([3, 3]);
@@ -2143,16 +2127,14 @@ export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
         await mineTransferBlock(node);
         const pinned = await mineTransferBlock(node);
         const startedAt = Date.now();
-        const read = provider.getBalance(funded, pinned).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const read = exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, pinned)
         );
         await sleep(1_000);
         await heads.show(pinned - 1);
 
         const error = await read;
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         // counted from the first wait: 2 s, not 3 s from the push
         expect(Date.now() - startedAt).to.be.below(2_600);
     });
@@ -2168,12 +2150,10 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
             proxies
         );
 
-        const error = await provider.getBalance(funded, block).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, block)
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([0, 0]);
@@ -2208,15 +2188,11 @@ export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> 
             proxies
         );
 
-        const error = await provider
-            .getLogs({ fromBlock: block, toBlock: block })
-            .then(
-                () => undefined,
-                (failure: unknown) => failure
-            );
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getLogs({ fromBlock: block, toBlock: block })
+        );
 
         // not an empty answer: no node was asked, and the read ended
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getLogs"))
         ).to.deep.equal([0, 0]);
@@ -2607,14 +2583,10 @@ export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Prom
             for (const proxy of proxies)
                 proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
 
-            const error = await provider
-                .getLogs({ fromBlock: 0, toBlock: 0 })
-                .then(
-                    () => undefined,
-                    (failure: unknown) => failure
-                );
+            const error = await exhaustedReadFailureOf(() =>
+                provider.getLogs({ fromBlock: 0, toBlock: 0 })
+            );
 
-            expect(error).to.be.instanceOf(ChainReadFailedError);
             expect(String(error)).to.include("holds no state for block 0");
             expect(String(error)).to.include("keep archive state");
             expect(

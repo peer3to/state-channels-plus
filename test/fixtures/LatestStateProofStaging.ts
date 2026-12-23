@@ -1,43 +1,36 @@
-// @spec-test-coverage-ignore: staging for constructDispute's reuse of a latest-state proof
+// @spec-test-coverage-ignore: staging for the dispute construction's single read of the maintained proof
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { ProofScope } from "@/stateProof/StateProofModule";
 
 /**
- * Peer `peerIndex` builds its state proof `blocksBehind` blocks below its
- * latest block (null: a build that failed) and constructs its dispute with
- * it. Returns how many proofs construction built itself and whether the
- * chain accepts the dispute.
+ * Peer `peerIndex` constructs its dispute from its maintained proof.
+ * Returns how many dispute-scope proofs (through the tip, trimmed for
+ * upload) construction read, how many proofs of another scope it read, and
+ * whether the chain accepts the dispute.
  */
-export async function constructDisputeWithLatestStateProof(
+export async function constructDisputeCountingProofBuilds(
     h: MathPeerTestHarness,
-    peerIndex: number,
-    blocksBehind: number | null
+    peerIndex: number
 ) {
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const forkId = sm.forkId;
-            const latestStateProof =
-                args.blocksBehind === null
-                    ? Promise.resolve(undefined)
-                    : sm.agreementManager.buildStateProof(
-                          forkId,
-                          sm.storage.blocks.getLatestBlockHeight(forkId) -
-                              args.blocksBehind
-                      );
-            await latestStateProof;
-            // record-only: count the builds construction makes itself
-            const agreementManager = sm.agreementManager;
-            const tryBuildStateProof = agreementManager.tryBuildStateProof;
+            // record-only: count the proofs construction reads
+            const stateProof = sm.stateProof;
+            const getProof = stateProof.getProof;
             let builds = 0;
-            agreementManager.tryBuildStateProof = (...buildArgs) => {
-                builds++;
-                return tryBuildStateProof.apply(agreementManager, buildArgs);
+            let otherBuilds = 0;
+            stateProof.getProof = (...callArgs) => {
+                if (callArgs[1] === args.dispute) builds++;
+                else otherBuilds++;
+                return getProof.apply(stateProof, callArgs);
             };
             try {
                 const { dispute, auditingData } =
-                    (await sm.disputeManager.constructDispute(forkId, {
-                        latestStateProof
-                    }))!;
+                    (await sm.disputeManager["disputeBuilder"].constructDispute(
+                        forkId
+                    ))!;
                 const chain = sm.stateChannelManagerContract;
                 const walk = await chain.verifyMilestones.staticCall({
                     channelId: dispute.input.channelId,
@@ -49,16 +42,13 @@ export async function constructDisputeWithLatestStateProof(
                 });
                 const verified =
                     walk.valid &&
-                    (await chain.isCorrectLatestState.staticCall(
-                        dispute,
-                        auditingData.genesisStateSnapshotData
-                    ));
-                return { builds, verified };
+                    (await chain.isCorrectLatestState.staticCall(dispute));
+                return { builds, otherBuilds, verified };
             } finally {
-                agreementManager.tryBuildStateProof = tryBuildStateProof;
+                stateProof.getProof = getProof;
             }
         },
-        { blocksBehind },
+        { dispute: ProofScope.Dispute },
         { timeoutMs: h.event.hostExecTimeoutMs() }
     );
 }

@@ -60,8 +60,7 @@ import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
-// Plan 35 "Preserve the existing bot-connection fixes" (U70-U76). Every
-// component runs with its real collaborators in a teleported session.
+// Every component runs with its real collaborators in a teleported session.
 
 describe("Unit: bot-connection fixes", function () {
     describe("lobby discovery announcement", function () {
@@ -467,8 +466,7 @@ describe("Unit: bot-connection fixes", function () {
             // the longer watchdog runs past the default test timeout
             this.timeout(90_000);
             const h = TestSession.getHarness();
-            // twice the production default: a watchdog firing as the exit lands
-            // is FIND-LEAVE-5-A1XAA4, recorded open; here it fires well after
+            // twice the production default: it fires well after the exit landed
             const watchdogMs = 30_000;
             const {
                 leaver,
@@ -876,12 +874,20 @@ describe("Unit: bot-connection fixes", function () {
                     await h.channelManager.getParticipants(h.channelId)
                 ).to.include(leaver.address);
 
-                // the watchdog expires while that dispute is open: it
-                // starts nothing
+                // the watchdog expires while that dispute is open: the
+                // dispute manager sends nothing more
                 await expireWatchdog();
-                expect(
-                    (await logs.entries()).map((entry) => entry.message)
-                ).to.not.include("Starting the leave's self-removal dispute");
+                await waitFor(
+                    async () =>
+                        (await logs.entries()).some(
+                            (entry) =>
+                                entry.message ===
+                                "Starting the leave's self-removal dispute"
+                        ),
+                    h.event.protocolEventTimeoutMs()
+                );
+                await h.rpcStub.waitUntilDisputeMutexIdle(leaver.index);
+                expect(await disputes.submissions()).to.have.length(1);
 
                 await h.dispute.resolveDisputeWait({
                     forkId,
@@ -1409,13 +1415,15 @@ describe("Unit: bot-connection fixes", function () {
             expect(result.requesterBlacklisted).to.equal(false);
         });
 
-        it("U73: a latest-state request to a responder whose own fork is behind the chain-derived fork → served from the derived fork, neither side blacklisted", async function () {
+        it("U73: a latest-state request to a responder whose own fork is behind the chain-derived fork while its successor install runs → the answer is served from the derived fork without waiting for the install, neither side blacklisted", async function () {
             const result = await latestSyncFromResponderBehindDerivedFork(
                 TestSession.getHarness()
             );
 
-            // the responder's own fork is the disputed source fork
+            // premise: the responder answered from its disputed source fork,
+            // with the successor computed but not installed
             expect(result.responderOwnFork).to.equal(result.sourceForkId);
+            expect(result.isSuccessorInstalled).to.equal(false);
             expect(result.successor).to.not.equal(result.sourceForkId);
             expect(result.accepted).to.equal(true);
             expect(result.observerForkId).to.equal(result.successor);
@@ -1526,6 +1534,8 @@ describe("Unit: bot-connection fixes", function () {
                 await waitFor(
                     async () => (await recorder.submissions()).length === 1
                 );
+                // the check marks the join once the dispute was accepted
+                await waitForJoinChecks(h, joiner);
                 expect(
                     (await readForceJoinBounds(h, joiner)).disputeStarted
                 ).to.equal(true);
@@ -1737,6 +1747,8 @@ describe("Unit: bot-connection fixes", function () {
                     async () => (await recorder.submissions()).length === 1,
                     h.event.protocolEventTimeoutMs()
                 );
+                // the check marks the join once the dispute was accepted
+                await waitForJoinChecks(h, joiner);
 
                 const fired = await readForceJoinBounds(h, joiner);
                 expect(fired.disputeStarted).to.equal(true);

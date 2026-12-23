@@ -1,16 +1,15 @@
 import { StateSnapshot } from "@/models";
+import type { HeldPoint } from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
-import type { BlockPredecessor } from "@/storage/QueueStorage";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
-import { Bytes, Hash, Signature } from "@/types/types";
+import { BlockCalldata, Bytes, Hash, Signature } from "@/types/types";
 import { Codec, DisputeFraudStruct, Logger } from "@/utils";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct,
-    SignedBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
@@ -32,18 +31,15 @@ import {
     DisputeBlockAuthorNotParticipantStruct,
     DisputeInboundAnchorBehindLatestStateStruct,
     TimeoutSupersededByFinalStateStruct,
-    DisputeConflictsWithFinalStateStruct,
+    DisputeInvalidFinalizedStateStruct,
     DisputeInvalidOutboundRunStruct
 } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
-import {
-    DisputeAuditingDataStruct,
-    DisputeStruct
-} from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import {
     DisputeFraudProofStruct,
     FraudProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { BigNumberish, BytesLike } from "ethers";
+import { BytesLike } from "ethers";
 // ────────────────────── FRAUD PROOF SERVICE ─────────────────────
 
 /**
@@ -103,11 +99,13 @@ export default class DisputeFraudProofService {
     createDisputeInvalidBalanceInvariant(
         dispute: DisputeStruct,
         latestStateSnapshot: StateSnapshotStruct,
-        latestStateMachineState: Bytes
+        latestStateMachineState: Bytes,
+        laterOutboundMessageBlocks: MessageBlockStruct[]
     ): Hash {
         const proof: DisputeInvalidBalanceInvariantStruct = {
             latestStateSnapshot,
-            latestStateMachineState
+            latestStateMachineState,
+            laterOutboundMessageBlocks
         };
 
         return this.storeFraudProof(dispute, {
@@ -143,22 +141,17 @@ export default class DisputeFraudProofService {
         });
     }
     buildTimeoutCalldataPosted(
-        genesisStateSnapshotData: DisputeAuditingDataStruct["genesisStateSnapshotData"],
         latestStateSnapshot: StateSnapshotStruct,
         latestStateStateMachineState: Bytes,
-        postedBlock: SignedBlockStruct,
-        onChainTimestamp: BigNumberish,
-        previousBlockOnChainTimestamp: BigNumberish,
-        previousBlockcalldata: SignedBlockStruct
+        timeoutPosting: BlockCalldata,
+        previousPost?: BlockCalldata
     ): TimeoutCalldataPostedStruct {
         return {
-            genesisStateSnapshotData,
             latestStateSnapshot,
             latestStateStateMachineState,
-            postedBlock,
-            onChainTimestamp,
-            previousBlockOnChainTimestamp,
-            previousBlockcalldata
+            postedBlock: timeoutPosting.signedBlock,
+            onChainTimestamp: timeoutPosting.onChainTimestamp,
+            ...this.previousPostEvidence(previousPost)
         };
     }
 
@@ -212,14 +205,10 @@ export default class DisputeFraudProofService {
     }
     createTimeoutTooEarly(
         dispute: DisputeStruct,
-        genesisStateSnapshotData: DisputeAuditingDataStruct["genesisStateSnapshotData"],
-        previousBlockOnChainTimestampIfExists?: BigNumberish
+        previousPost?: BlockCalldata
     ): Hash {
-        const proof: TimeoutTooEarlyStruct = {
-            genesisStateSnapshotData,
-            previousBlockOnChainTimestamp:
-                previousBlockOnChainTimestampIfExists || 0
-        };
+        const proof: TimeoutTooEarlyStruct =
+            this.previousPostEvidence(previousPost);
 
         return this.storeFraudProof(dispute, {
             type: DisputeFraudProofType.TimeoutTooEarly,
@@ -287,22 +276,22 @@ export default class DisputeFraudProofService {
         });
     }
 
-    createDisputeConflictsWithFinalState(
-        dispute: DisputeStruct,
-        proof: DisputeConflictsWithFinalStateStruct
-    ): Hash {
-        return this.storeFraudProof(dispute, {
-            type: DisputeFraudProofType.DisputeConflictsWithFinalState,
-            struct: proof
-        });
-    }
-
     createDisputeInvalidOutboundRun(
         dispute: DisputeStruct,
         proof: DisputeInvalidOutboundRunStruct
     ): Hash {
         return this.storeFraudProof(dispute, {
             type: DisputeFraudProofType.DisputeInvalidOutboundRun,
+            struct: proof
+        });
+    }
+
+    createDisputeInvalidFinalizedState(
+        dispute: DisputeStruct,
+        proof: DisputeInvalidFinalizedStateStruct
+    ): Hash {
+        return this.storeFraudProof(dispute, {
+            type: DisputeFraudProofType.DisputeInvalidFinalizedState,
             struct: proof
         });
     }
@@ -336,16 +325,13 @@ export default class DisputeFraudProofService {
 
     createDisputeBlockAuthorNotParticipant(
         dispute: DisputeStruct,
-        predecessor: BlockPredecessor,
+        predecessor: HeldPoint,
         resultingStateSnapshot: StateSnapshot,
         blockIndex: number
     ): Hash {
         const proof: DisputeBlockAuthorNotParticipantStruct = {
             blockIndex,
-            previousBlock: predecessor.block?.signedBlock ?? {
-                encodedBlock: "0x",
-                signature: "0x"
-            },
+            previousBlock: predecessor.block.signedBlock,
             previousStateSnapshot: predecessor.snapshot.toStruct(),
             resultingStateSnapshot: resultingStateSnapshot.toStruct()
         };
@@ -355,13 +341,27 @@ export default class DisputeFraudProofService {
         });
     }
 
+    /** The post a timeout proof's deadline runs from; empty when none counts. */
+    private previousPostEvidence(
+        previousPost: BlockCalldata | undefined
+    ): TimeoutTooEarlyStruct {
+        return {
+            previousBlockOnChainTimestamp: previousPost?.onChainTimestamp ?? 0,
+            previousBlockcalldata: previousPost?.signedBlock ?? {
+                encodedBlock: "0x",
+                signature: "0x"
+            }
+        };
+    }
+
     private storeFraudProof(
         dispute: DisputeStruct,
         proof: { type: DisputeFraudProofType; struct: DisputeFraudStruct }
     ): Hash {
         const disputeFraudProof: DisputeFraudProofStruct = {
             proofType: toSolidityDisputeFraudProofType(proof.type),
-            participant: dispute.input.disputer,
+            // every dispute fraud proof slashes the disputer
+            slashes: [dispute.input.disputer],
             dispute: dispute,
             encodedProof: Codec.encode(proof.struct, proof.type)
         };

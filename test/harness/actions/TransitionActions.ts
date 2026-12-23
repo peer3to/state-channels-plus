@@ -153,19 +153,21 @@ export class TransitionActions<
                 continue;
             }
             if (blocksAuthored + waitingWindows >= options.maximumBlocks) {
-                const forkId = this.harness.activeForkId;
                 const states = await Promise.all(
                     this.harness.peers.map(async (peer) => {
                         const control = this.harness.control(peer);
                         const status = await control.query
                             .getStatus()
                             .request();
+                        const forkId = await control.query
+                            .getForkId()
+                            .request();
                         const height = forkId
                             ? await control.query
                                   .getLatestBlockHeight(forkId)
                                   .request()
                             : null;
-                        return `peer ${peer.index}: ${Status[status]} at height ${String(height)}`;
+                        return `peer ${peer.index}: ${Status[status]} at height ${String(height)} of fork ${String(forkId)}`;
                     })
                 );
                 throw new Error(
@@ -523,9 +525,10 @@ export class TransitionActions<
     }
 
     /**
-     * White-box: run `StateApplicationService.unsafeSetLatestState` with the
-     * peer's own latest stored snapshot/state, optionally shifting the
-     * snapshot timestamp, and return the recomputed status.
+     * White-box: run `StateApplicationService.unsafeSetLatestState` on the
+     * peer's own latest final point and its state, optionally shifting the
+     * snapshot timestamp (only at the fork genesis: a shifted later point
+     * matches no block), and return the recomputed status.
      */
     async runSetLatestState(options: {
         peerIndex: number;
@@ -535,36 +538,13 @@ export class TransitionActions<
     }): Promise<Status> {
         const { peerIndex, forkId, timestampOverride, timestampOffsetSeconds } =
             options;
-        return await this.harness.execOnHost(
-            this.harness.getPeer(peerIndex),
-            async (sm, args) => {
-                const next = sm.storage.blocks.getNextBlockHeight(args.forkId);
-                const model =
-                    sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
-                        forkId: args.forkId,
-                        height: next
-                    });
-                const encodedState =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        model.stateMachineStateHash
-                    );
-                if (!encodedState) throw new Error("no stored machine state");
-                await sm.stateApplicationService.unsafeSetLatestState(
-                    {
-                        forkId: model.forkID,
-                        blockHeight: model.blockHeight,
-                        timestamp:
-                            args.timestampOverride ??
-                            Number(model.timestamp) +
-                                (args.timestampOffsetSeconds ?? 0),
-                        snapshotData: model.snapshotData
-                    },
-                    encodedState
-                );
-                return sm.status;
-            },
-            { forkId, timestampOverride, timestampOffsetSeconds }
-        );
+        return await this.harness
+            .control(this.harness.getPeer(peerIndex))
+            .transition.applyFinalPointAgain(forkId, {
+                timestampOverride,
+                timestampOffsetSeconds
+            })
+            .request();
     }
 
     /** Waits until `waitForPeers` reach the writer's latest height, or `until` holds. */
@@ -573,13 +553,12 @@ export class TransitionActions<
         waitForPeers: number[] | undefined,
         until: () => boolean | Promise<boolean>
     ): Promise<void> {
-        const forkId = this.harness.activeForkId;
+        const { query } = this.harness.control(writer);
+        // the writer's own fork: another peer can still be on the fork before it
+        const forkId = await query.getForkId().request();
         if (!forkId)
-            throw new Error("No active fork ID - cannot wait for sync");
-        const height = await this.harness
-            .control(writer)
-            .query.getLatestBlockHeight(forkId)
-            .request();
+            throw new Error("The writer has no fork - cannot wait for sync");
+        const height = await query.getLatestBlockHeight(forkId).request();
         const peers =
             waitForPeers !== undefined
                 ? this.harness.getFilteredPeers(waitForPeers)

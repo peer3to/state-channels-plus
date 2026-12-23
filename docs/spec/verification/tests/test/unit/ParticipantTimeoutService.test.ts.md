@@ -18,7 +18,7 @@ for the old fork.
 - `a block arriving during timeout construction prevents the late timeout store`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P15, REQ-DISPUTE-PIPE-13-R2QJZN.T1.P2
 - `timeout construction stores one timeout when no block arrives during the hold`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P16
 - `a later state installed during timeout construction prevents the late timeout store`: REQ-DISPUTE-PIPE-13-R2QJZN.T1.P4
-- `a non-timeout dispute refused as early does not schedule a timeout retry`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P28
+- `a non-timeout dispute refused as too early contradicts our input → fatal: one upload and no timeout retry`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P28
 - `send refused once → rechecks and commits the timeout`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P1, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P1
 - `receipt refused once → rolls back and commits the retry`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P2, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P2
 - `two early refusals → re-arms each time and commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P3, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P3
@@ -26,8 +26,10 @@ for the old fork.
 - `zero reported difference → retains a one-second minimum delay`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P5
 - `verified sync replaces the fork → queued retry and later schedules do nothing`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P6, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P6
 - `the writer block arrives before retry → no second submission`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P7, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P4
+- `runtime disposed before retry → no second submission`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P8, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P5
 - `a plain check meets a valid posted block still in confirmation → no dispute, then the block is stored`: REQ-DISPUTE-PIPE-12-F85KF2.T1.P1, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P17
 - `the pipeline rejects a bad-signature block posted by the writer in turn → a forced timeout names it after the deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P18, UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P21
+- `the chain refuses the forced timeout as too early → it is dropped, the check waits the remaining time, and the next forced timeout is committed`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P46
 - `a bad-signature block posted out of turn → the requested forced check never forces`: REQ-DISPUTE-PIPE-12-F85KF2.T1.P4, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P19
 - `a forced check for a height whose previous block is not stored → returns without disputing or rescheduling`: REQ-DISPUTE-PIPE-12-F85KF2.T1.P6, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P20
 - `a bad-signature block posted into a dispute window opened before the deadline → no forced timeout`: REQ-DISPUTE-PIPE-12-F85KF2.T1.P5, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P21
@@ -49,16 +51,17 @@ for the old fork.
 - `M3 consecutive mismatches each rearm and then commit`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P26, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P12
 - `M4 an injected mismatch refusal before a verified fork replacement leaves its re-arm nothing to do`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P36, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P25
 - `M4 writer block obsoletes mismatch retry`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P29, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P15
-- `a failed predecessor commitment read re-arms the check and the timeout still commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P34, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P22
-- `M5 a check waiting on the predecessor's on-chain validation re-arms after one second`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P31
-- `a writer that signed the predecessor gains no time from its post → the timeout is submitted at the block's own deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P39
-- `a writer that never signed the predecessor waits for its post → the timeout follows the post-based deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P40
-- `runtime disposed before retry → no second submission`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P8, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P5
 - `M4 disposal obsoletes mismatch retry`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P28, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P14
-- `a failed chain read of the dispute window's creation time re-arms the check and the timeout still commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P42, REQ-MIRROR-6-0WSB4V.T2.P6
-- `a failed chain read of the block's calldata commitment re-arms the check and the timeout still commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P43, REQ-MIRROR-6-0WSB4V.T2.P7
-- `a revert of the chain read of the dispute window's creation time is an answer: the check fails, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P39
-- `a failed calldata recovery read of the timeout check re-arms the check and the timeout still commits`: REQ-MIRROR-7-W4ADP7.T1.P43
-- `a revert of the calldata recovery read of the timeout check is an answer: the check fails, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P44
+- `a predecessor commitment read that no RPC provider answers → fatal through the runtime's error funnel: nothing is uploaded`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P34, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P22
+- `a chain read of the dispute window's creation time that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P42, REQ-MIRROR-6-0WSB4V.T2.P6
+- `a revert of the chain read of the dispute window's creation time is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P39
+- `a chain read of the block's calldata commitment that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P43, REQ-MIRROR-6-0WSB4V.T2.P7
+- `a calldata recovery read of the timeout check that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P43
+- `a revert of the calldata recovery read of the timeout check is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P44
+- `a revert of the predecessor commitment read in the timeout construction is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P47
 - `a commitment the chain shows before its calldata-posted event is applied → the check recovers the calldata and re-arms, and the block is stored once the event arrives`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P44, REQ-MIRROR-6-0WSB4V.T1.P4
 - `a commitment the chain shows whose calldata log no search finds → no timeout and no re-arm`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P45, REQ-MIRROR-6-0WSB4V.T1.P5
+- `a writer that signed the predecessor gains no time from its post → the timeout is submitted at the block's own deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P39
+- `a writer that never signed the predecessor waits for its post → the timeout follows the post-based deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P40
+- `a forced check whose deadline the predecessor's post moved past the writer's post → the block is judged again and stored, no timeout`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P48
+- `M5 a check waiting on the predecessor's on-chain validation re-arms after one second`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P31

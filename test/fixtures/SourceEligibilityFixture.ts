@@ -10,15 +10,12 @@ export async function observeSourceEligibility(
     options: {
         refresh?: boolean;
         reset?: boolean;
-        failRead?: boolean;
         lowercase?: boolean;
     } = {}
 ) {
     const peer = h.getPeer(0);
     const control = h.control(peer);
-    await control.stub
-        .observeAdmission({ failMembership: options.failRead })
-        .request();
+    await control.stub.observeAdmission().request();
     try {
         const state = await h.execOnHost(
             peer,
@@ -217,8 +214,8 @@ export async function eligibilityAppearsDuringRefresh() {
 
 /**
  * The observer cannot read the joiner's inbound log. With `syncMembership` it
- * then runs a chain membership sync, which cannot recover the run: the
- * result and the pending-set pin before and after it are returned too.
+ * then runs a chain membership sync, which cannot recover the run: its
+ * result is returned too.
  */
 export async function missingInboundEligibility(syncMembership = false) {
     const h = MathTestSession.getHarness();
@@ -241,10 +238,6 @@ export async function missingInboundEligibility(syncMembership = false) {
                 const before = args.sources.map((source) =>
                     sm.membershipService.getCachedSourceEligibility(source)
                 );
-                const pinBefore = Reflect.get(
-                    sm.membershipService,
-                    "lastPendingSetChangeBlock"
-                );
                 const result =
                     await sm.membershipService.resolveSourceEligibility(
                         args.joiner
@@ -252,19 +245,14 @@ export async function missingInboundEligibility(syncMembership = false) {
                 const synchronized = args.syncMembership
                     ? await sm.eventSyncService.synchronizeChainMembership(
                           sm.channelId,
-                          await sm.eventSyncService.readPinnedChainMembership(
+                          await sm.eventSyncService.readChainMembership(
                               sm.channelId
                           )
                       )
                     : null;
                 return {
                     before,
-                    pinBefore,
                     synchronized,
-                    pinAfter: Reflect.get(
-                        sm.membershipService,
-                        "lastPendingSetChangeBlock"
-                    ),
                     result,
                     after: args.sources.map((source) =>
                         sm.membershipService.getCachedSourceEligibility(source)

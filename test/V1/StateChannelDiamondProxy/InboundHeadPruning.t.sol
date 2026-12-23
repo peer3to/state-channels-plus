@@ -47,8 +47,12 @@ contract InboundHeadPruningHarness is
         disputeData[channelId].disputedForks.push(forkId);
     }
 
+    /// clears the storage an installed snapshot with inbound head `snapshotInboundHash` (and no participants) no
+    /// longer needs
     function clearStorage(bytes32 channelId, bytes32 snapshotInboundHash, bool isChannelClosed) external {
-        _clearStorage(channelId, snapshotInboundHash, isChannelClosed);
+        SnapshotData memory snapshotData;
+        snapshotData.latestInboundMessageBlockHash = snapshotInboundHash;
+        _clearStorage(channelId, snapshotData, isChannelClosed);
     }
 
     function hasInboundBlock(bytes32 channelId, bytes32 hash) external view returns (bool) {

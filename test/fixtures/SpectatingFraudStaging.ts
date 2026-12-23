@@ -114,7 +114,7 @@ export async function assertObserverHook(
     if (hook === "blockForkIsDisputed") {
         expect(result.resultName).to.equal("NOT_READY");
         expect(result.abortCalled).to.equal(false);
-        expect(result.restoreQueuedEntryCalled).to.equal(false);
+        expect(result.restoreQueuedEntryCalled).to.equal(true);
         expect(result.disconnectedAddresses).to.deep.equal([]);
     } else {
         expect(result.resultName).to.equal("DISPUTE");

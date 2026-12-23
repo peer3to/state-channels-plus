@@ -381,7 +381,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
 
     // Overrides MultiRpcProvider.noteDeliveredLog: a log a node delivered
     // raises the block it was seen at.
-    protected override noteDeliveredLog(
+    override noteDeliveredLog(
         node: RpcNodeProvider,
         blockNumber: number
     ): void {
@@ -423,13 +423,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
      * Answers the `eth_estimateGas` `request` with the light client's
      * simulation at the chain's prices when it ran to its end; the nodes answer
      * one that reverted or that it cannot run. With the reads compared the nodes are
-     * asked meanwhile, and their answer is kept next to the simulation's.
+     * asked meanwhile, and their answer is kept next to the simulation's;
+     * their failure fails the estimate only when the simulation gave none.
      */
     private async answerEstimate(
         request: JsonRpcPayload
     ): Promise<JsonRpcResult | JsonRpcError> {
         const forwarding = this.comparesReads
-            ? this.forward(request).then(
+            ? this.forwardBeside(request).then(
                   (forwarded) => ({ forwarded }),
                   (error: unknown) => ({ error })
               )
@@ -458,7 +459,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         }
         if (local) return { id: request.id, ...local };
         if (outcome) {
-            if ("error" in outcome) throw outcome.error;
+            if ("error" in outcome)
+                throw this.asFailureOf(request, outcome.error);
             return outcome.forwarded.answer;
         }
         const { answer: forwarded, answeredBy } = await this.forward(request);

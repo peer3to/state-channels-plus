@@ -13,7 +13,7 @@ and the forged withdrawal total, and an outbound block whose message
 sum exceeds the snapshot's claimed `totalWithdrawals` reverts with
 `ErrorOutboundMessageBlocksInvalid`. The third test covers the case the contract cannot see: all
 peers collude on a state-machine state with one balance inflated by 1, the snapshot (committing
-only the state hash) lands on-chain, every peer serves the inflated bytes, and a fresh spectator
+only the state hash) lands on-chain, every peer serves the inflated bytes with the forged block as the run from the anchor, and a fresh spectator
 syncing against it must hit the balance-invariant check and abort — verified through a host-side
 abort-recording stub, a non-SYNCED status, and zero open connections. Oracles are decoded revert
 names, the on-chain snapshot commitment, and the spectator's abort/status/connection state; the

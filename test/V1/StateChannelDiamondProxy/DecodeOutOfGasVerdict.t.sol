@@ -1,6 +1,7 @@
 pragma solidity ^0.8.8;
 
 import {StateProofStaging, _emptyMessageBlocks} from "../harness/StateProofStaging.sol";
+import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {ErrorBlockDecodeOutOfGas} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {DisputeFraudProofType} from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
@@ -64,24 +65,9 @@ contract DecodeOutOfGasVerdictTest is StateProofStaging {
         _seedAnchor(5);
         MilestoneProof memory run = _run(3, 6, keccak256("block 2"), _signers(ALICE_KEY));
         _otherForkAt(run, 5);
-        _makeHeavy(run, 5);
+        _makeHeavy(run, 5, 50);
         _assertGasDecidesNothing(
             _dispute(_one(run)), DisputeFraudProofType.DisputeStateProofHeaderMismatch, _headerMismatchProof(), true
-        );
-    }
-
-    /// dishonest: heavy block 7 commits another snapshot than final state 7 -> true conflict challenge
-    function test_underfundedTrueConflictChallengeAtAHeavyBlockIsNoVerdict() public {
-        (MilestoneProof memory run,) = _heavyRun(2);
-        _commitAt(run, 2, keccak256("a forked state at 7"), _signers(ALICE_KEY));
-        StateSnapshot[] memory sevenEntries = _entries(_snapshot(7, genesisData.participants));
-        ProofWalkInput memory finalProof =
-            _finalProof(forkId, _one(_hopRun(sevenEntries[0], 1, _signers(ALICE_KEY, BOB_KEY))), sevenEntries);
-        _assertGasDecidesNothing(
-            _dispute(_one(run)),
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(finalProof, 0, 2),
-            true
         );
     }
 
@@ -97,17 +83,31 @@ contract DecodeOutOfGasVerdictTest is StateProofStaging {
         );
     }
 
+    /// the same true challenge with a dispute the upload accepts
+    function test_underfundedTrueChallengeAgainstAnUploadableDisputeIsNoVerdict() public {
+        StateSnapshot memory anchor = _seedAnchor(5);
+        MilestoneProof memory run = _run(5, 4, keccak256("block 4"), _signers(ALICE_KEY));
+        _makeHeavy(run, 1, 12);
+        _breakLinkAt(run, 2);
+        assertLe(
+            abi.encode(_dispute(_one(run))).length,
+            new UtilityFacet().getMaxEncodedDisputeBytes(),
+            "the upload accepts the dispute"
+        );
+        _assertPointerGasDecidesNothing(run, anchor, 2, true);
+    }
+
     /// the anchor run 5..8 from the anchor 5, block `heavyIndex` carrying the heavy inbound payload
     function _heavyRun(uint256 heavyIndex) private returns (MilestoneProof memory run, StateSnapshot memory anchor) {
         anchor = _seedAnchor(5);
         run = _run(5, 4, keccak256("block 4"), _signers(ALICE_KEY));
-        _makeHeavy(run, heavyIndex);
+        _makeHeavy(run, heavyIndex, 50);
     }
 
-    /// block `blockIndex` gets 50x10 empty messages; later blocks relinked
-    function _makeHeavy(MilestoneProof memory run, uint256 blockIndex) private view {
+    /// block `blockIndex` gets `messageBlocks` x 10 empty messages; later blocks relinked
+    function _makeHeavy(MilestoneProof memory run, uint256 blockIndex, uint256 messageBlocks) private view {
         Block memory b = _decode(run, blockIndex);
-        b.messageBlocks = _emptyMessageBlocks(50, 10);
+        b.messageBlocks = _emptyMessageBlocks(messageBlocks, 10);
         _replaceBlock(run, blockIndex, b, _signers(_keyOf(b.transaction.header.participant)));
     }
 
@@ -140,8 +140,9 @@ contract DecodeOutOfGasVerdictTest is StateProofStaging {
         (bool landed,) = _challenge(data, 30_000_000);
         assertTrue(landed, "the funded challenge lands");
         uint256 fullGas = before - gasleft();
-        bool killedAtFull = harness.commitmentCount(CHANNEL, forkId) == 0;
+        bool killedAtFull = harness.survivingCount(CHANNEL, forkId) == 0;
         assertEq(killedAtFull, killed, "the full-gas verdict");
+        assertEq(harness.isSlashed(CHANNEL, bob), !killed, "a rejected challenge slashes its challenger at full gas");
         vm.revertToState(state);
 
         uint256 guardReverts;
@@ -151,7 +152,7 @@ contract DecodeOutOfGasVerdictTest is StateProofStaging {
             (bool ok, bytes4 selector) = _challenge(data, gasLimit);
             if (ok) {
                 assertEq(
-                    harness.commitmentCount(CHANNEL, forkId) == 0,
+                    harness.survivingCount(CHANNEL, forkId) == 0,
                     killedAtFull,
                     string.concat("verdict flipped at gas limit ", vm.toString(gasLimit))
                 );

@@ -7,7 +7,7 @@ import "./UtilityFacet.sol";
 
 contract DisputeManagerFacet is StateChannelCommon {
     function uploadDispute(DisputeConfirmation memory disputeConfirmation) public {
-        Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
+        Dispute memory dispute = _decodeBoundedDispute(disputeConfirmation);
         require(!dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(false, dispute.postedAuditingData));
         _uploadDispute(disputeConfirmation);
     }
@@ -16,7 +16,7 @@ contract DisputeManagerFacet is StateChannelCommon {
         DisputeConfirmation memory disputeConfirmation,
         DisputeAuditingData memory disputeAuditingData
     ) public {
-        Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
+        Dispute memory dispute = _decodeBoundedDispute(disputeConfirmation);
         require(dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(true, dispute.postedAuditingData));
         bytes32 disputeAuditingDataHash = keccak256(abi.encode(disputeAuditingData));
         require(
@@ -36,6 +36,22 @@ contract DisputeManagerFacet is StateChannelCommon {
     }
 
     // ********************** Internal/private functions
+
+    /// Upload admission: the encoded-dispute byte cap, then every milestone, the last included, within the block bound.
+    function _decodeBoundedDispute(DisputeConfirmation memory disputeConfirmation)
+        internal
+        pure
+        returns (Dispute memory dispute)
+    {
+        uint256 size = disputeConfirmation.signedDispute.encodedDispute.length;
+        require(size <= MAX_ENCODED_DISPUTE_BYTES, ErrorDisputeTooLarge(size, MAX_ENCODED_DISPUTE_BYTES));
+        dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
+        MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
+        for (uint256 i = 0; i < milestones.length; i++) {
+            uint256 blocks = milestones[i].blockConfirmations.length;
+            require(blocks <= MAX_MILESTONE_BLOCKS, ErrorMilestoneTooLong(i, blocks, MAX_MILESTONE_BLOCKS));
+        }
+    }
 
     function _uploadDispute(DisputeConfirmation memory disputeConfirmation)
         internal
@@ -77,12 +93,15 @@ contract DisputeManagerFacet is StateChannelCommon {
         DisputeWindow storage disputeWindow = disputeWindowMap[forkId];
         bool isThresholdFinal = _isDisputeThresholdFinal(disputeConfirmation);
 
-        uint256 throttleExpiry = disputerThrottle[dispute.input.channelId][msg.sender];
-        require(
-            throttleExpiry == 0 || block.timestamp >= throttleExpiry,
-            ErrorDisputeThrottled(msg.sender, throttleExpiry, block.timestamp)
-        );
-        disputerThrottle[dispute.input.channelId][msg.sender] = block.timestamp + _getEvidenceTime();
+        // A threshold-final upload neither checks nor consumes the throttle: the threshold agreed to it.
+        if (!isThresholdFinal) {
+            uint256 throttleExpiry = disputerThrottle[dispute.input.channelId][msg.sender];
+            require(
+                throttleExpiry == 0 || block.timestamp >= throttleExpiry,
+                ErrorDisputeThrottled(msg.sender, throttleExpiry, block.timestamp)
+            );
+            disputerThrottle[dispute.input.channelId][msg.sender] = block.timestamp + _getEvidenceTime();
+        }
 
         //check if dispute window is created/opened for the disputed fork, otherwise create/open it
         if (disputeWindow.evidence.creationTimestamp == 0) {
@@ -92,7 +111,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             disputeWindow.evidence.lastEvidenceSubmissionTimestamp = block.timestamp; // kill period recalculated from here
             disputeData.disputedForks.push(forkId); // add the disputed fork to the list
         } else {
-            bool hasNoCommitments = disputeWindow.evidence.disputeCommitments.length == 0;
+            bool hasNoCommitments = _getSurvivingDisputeCommitments(disputeWindow).length == 0;
 
             (bool evidencePeriodExpired, uint256 evidencePeriodEnd) =
                 _isEvidencePeriodExpired(disputeWindow, _getEvidenceTime());
@@ -118,8 +137,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             //finalize the dispute window by making the evidence and kill period expire -> which sets the genesisTimestamp to the current block.timestamp
             disputeWindow.evidence.creationTimestamp = block.timestamp - _getEvidenceTime();
             disputeWindow.evidence.lastEvidenceSubmissionTimestamp = block.timestamp - _getEvidenceTime(); // this implicitly sets the genesisTimestamp
-            //delete all previous commitments - free up storage (gas refund)
-            delete disputeWindow.evidence.disputeCommitments;
+            // Direct settlement: earlier commitments and their markers stay unchanged until the final cleanup.
             //The reduced result is this dispute output. Finalize it by making it expired.
             _commitToDisputeReducedResult(
                 dispute.input.channelId,
@@ -129,6 +147,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             );
         }
         disputeWindow.evidence.disputeCommitments.push(commitment);
+        disputeWindow.evidence.isKilled.push(false);
         disputeWindow.evidence.hasPosted.push(dispute.input.disputer); //disputer has posted the dispute
 
         if (!dispute.postedAuditingData) {
@@ -145,13 +164,13 @@ contract DisputeManagerFacet is StateChannelCommon {
 
     function _disputeRaceConditionCheck(Dispute memory dispute) internal view {
         // *********** 1. Timeout *************
-        if (dispute.input.timeout.participant != address(0) && !dispute.input.timeout.isForced) {
+        if (dispute.input.timeout.participant != address(0)) {
             bytes32 forkId = _getDisputeFork(dispute);
             //check if participant posted calldata commitment
             (bool found, bytes32 blockCalldataCommitment) = _getBlockCallDataCommitment(
                 dispute.input.channelId, forkId, dispute.input.timeout.blockHeight, dispute.input.timeout.participant
             );
-            if (found) {
+            if (found && !dispute.input.timeout.isForced) {
                 revert RaceConditionDisputeTimeoutCalldataPosted(
                     forkId,
                     dispute.input.timeout.blockHeight,
@@ -160,7 +179,8 @@ contract DisputeManagerFacet is StateChannelCommon {
                 );
             }
 
-            //check if previous block producer posted blockCalldata and if the expectation matches
+            //check if previous block producer posted blockCalldata and if the expectation matches; the verified status
+            //fixes the timeout deadline, so a forced timeout is checked too
             if (dispute.input.timeout.previousBlockProducer != address(0)) {
                 (found, blockCalldataCommitment) = _getBlockCallDataCommitment(
                     dispute.input.channelId,
@@ -177,6 +197,7 @@ contract DisputeManagerFacet is StateChannelCommon {
                     );
                 }
             }
+            // a forced timeout is exempt only from the check of the writer's post: both time checks apply to it
             if (block.timestamp < dispute.input.timeout.minTimeStamp) {
                 revert RaceConditionDisputeTimeoutNotMinTimestamp(dispute.input.timeout.minTimeStamp, block.timestamp);
             }
@@ -188,6 +209,16 @@ contract DisputeManagerFacet is StateChannelCommon {
                     windowCreationTimestamp, dispute.input.timeout.minTimeStamp
                 );
             }
+        }
+
+        // *********** 2. Slashes *************
+        // every listed slash must be on chain when the dispute is committed; the chain may hold more
+        if (!_areAllSlashedOnChain(dispute.input.channelId, dispute.input.onChainSlashes)) {
+            revert RaceConditionOnChainSlashes(
+                dispute.input.channelId,
+                dispute.input.onChainSlashes,
+                _getOnChainSlashedParticipants(dispute.input.channelId)
+            );
         }
     }
 

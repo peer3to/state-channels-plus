@@ -49,11 +49,11 @@ The SDK currently supports running EVM smart contracts (state machines).
 We recommend watching our [tech explanation video](https://www.youtube.com/watch?v=RtjiyDDhvWA) to have a rough estimate how things work.
 
 While you can do general (arbitrary) execution, the SDK requires the state machines to implement a base contract [AStateMachine](./contracts/V1/AStateMachine.sol).
-The implemented contract executes p2p with shared security enforced by a blockchain, concretely by a StateChannelManager contract that extends [AStateChannelManager](./contracts/V1/StateChannelDiamondProxy/AStateChannelManagerProxy.sol).
+The implemented contract executes p2p with shared security enforced by a blockchain, concretely by a StateChannelManager contract such as [StateChannelManagerProxy](./contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol).
 
 The TypeScript part of the SDK currently builds on top of [ethers](https://github.com/ethers-io/ethers.js).
 
-The SDK abstracts away most of the complexities of the system and is designed to have the same development experience as if the contracts were executing on-chain. It takes an ethers contract instance and enshrines it during [setup](./src/evm/EvmStateMachine.ts#L205). The enshrined contract has the same type and functionality as the original contract, but it executes p2p. The setup also wraps the ethers signer by giving it more functionality that's used within the system.
+The SDK abstracts away most of the complexities of the system and is designed to have the same development experience as if the contracts were executing on-chain. It takes an ethers contract instance and enshrines it during [setup](./src/evm/EvmDiamondStateMachine.ts#L489). The enshrined contract has the same type and functionality as the original contract, but it executes p2p. The setup also wraps the ethers signer by giving it more functionality that's used within the system.
 
 ### Upgrade notes
 
@@ -176,8 +176,12 @@ default. `--e2e-only` selects the Mocha end-to-end tier and drops the forge and
 browser tiers with it. Use `--mocha-test-pattern`, `--forge-test-pattern` or
 `--browser-test-pattern` when only one tier needs a filename filter.
 
-`--parachain` runs the slot nodes and tests on the parachain dev node
-(`PEER3_NODE_BIN`, default `zero-fee-node` on `PATH`) instead of Hardhat. The
+Local and distributed test slots default to the Peer3 parachain with light-client
+endpoints enabled. The explicit `--parachain` flag still works. For local slots set
+`PEER3_NODE_BIN` or put `zero-fee-node` on `PATH`. Distributed slots use protocol
+17 workers. Set `PEER3_NODE_LIGHT_CLIENT=0` for a comparison without those
+endpoints. Use `--hardhat` only for legacy slot tests. This does not change
+contract compilation or separate test harnesses that launch their own nodes. The
 runner image copies the node from the image peer3-parachain publishes
 (`docker/zero-fee-node.Dockerfile` there), pinned by digest. A PR that changes
 that pin also runs the chosen node-sensitive cases (pending-block gas estimates
@@ -414,29 +418,34 @@ state. When no node binary can be found, or against a node that does not list
 the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
 
 `LightClientPrecompileStub.test.ts` also needs the node to store the revert
-stub at each chain precompile address: node PR #3 plus the stub change
-(`feat/poker-precompile-stub` in `peer3-parachain`, not merged yet). On a node
-without the stub at `0x…0101`, which is every binary built from PR #3 alone,
-its `getCode` asserts fail.
+stub at each chain precompile address, which `peer3-parachain` does since its
+PR #11. On a node without the stub at `0x…0101` its `getCode` asserts fail.
 
 Two suites, `LightClientChannelFollow.test.ts` and
 `LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes, so they need all three of `--lc-tests`, `--parachain` and
-`PEER3_NODE_LIGHT_CLIENT=1` (which makes each slot node start with the light
-client endpoints), with `PEER3_NODE_BIN` naming the node binary; without them
-they fail at once:
+nodes. Keep the default light-client setting for these tests.
 
 ```shell
-PEER3_NODE_BIN=/path/to/zero-fee-node PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
 ```
 
-These tests run on the local runner only. No distributed worker protocol
-advertises `lightClient`, because the runner image's pinned node
-(`PEER3_NODE_IMAGE` in
-`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) has no light client,
-so a distributed run skips them with a warning that lists them. The remaining
-step is to pin a node with the light client in that image, advertise
-`lightClient` again from the worker protocol, and pass `--lc-tests` in CI.
+A distributed run hands these tests only to worker hosts on distributed
+protocol 17 or newer, whose runner image carries a node with the light client
+endpoints (`PEER3_NODE_IMAGE` in
+`scripts/e2e-parallel/distributed/runner-image.Dockerfile`), and skips them with
+a warning that lists them when no such host connects. The image puts
+`zero-fee-node` on `PATH`, where the tests find it without `PEER3_NODE_BIN`.
+The runner forwards the light-client setting to the workers automatically.
+
+```shell
+yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+```
+
+Such a run starts every slot node with `--light-client`, so the orchestrator
+refuses worker hosts below protocol 17 for the whole run, with a warning naming
+each one. CI's distributed gate passes `--lc-tests`. A PR that moves the runner image
+runs `LightClientEndpoints.test.ts` and `LightClientPrecompileStub.test.ts` in
+that image on the local runner.
 
 ### Distributed parallel tests
 
@@ -807,16 +816,16 @@ See the [persistent PR review service guide](docs/pr-review-bot.md) for setup, a
 
 Normal parallel runs omit `e2eParallel*.test.*` runner self-tests, browser
 checks (both browser gates and Mocha files marked `@distributed-requires: browser`)
-and light client tests (Mocha files marked `@distributed-requires: lightClient`, local runner only).
+and light client tests (Mocha files marked `@distributed-requires: lightClient`).
 Enable them explicitly, including when using `--grep`:
 
 ```shell
 yarn test:parallel:distributed --test-parallel-script
 yarn test:parallel:distributed --test-browser
-yarn test:parallel:distributed --test-parallel-script --test-browser
+yarn test:parallel:distributed --test-parallel-script --test-browser --lc-tests
 PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
 ```
 
-CI passes the first two flags, and `--parachain`, for the full test gate; see
-[Light client tests](#light-client-tests) for `--lc-tests`. `--browser-only` still selects only
+CI passes all three flags, and `--parachain`, for the full test gate; see
+[Light client tests](#light-client-tests) for what `--lc-tests` needs. `--browser-only` still selects only
 browser gates. `--e2e-only` retains its existing tier restrictions.

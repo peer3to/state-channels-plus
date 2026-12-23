@@ -117,6 +117,9 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
             });
             const forkId = h.activeForkId!;
             h.contextApi.markAfkPeer({ afkPeerIndex: 2 });
+            // Peer 1's only dispute is the one below: its runtime would add
+            // the planted timeout to the opener's window on its own.
+            await h.dispute.suppressDisputeInitiation([1]);
 
             // The opener needs its own reason before a dispute window exists.
             await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
@@ -134,6 +137,12 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
                     h.activeForkId!
                 );
             await h.tamper.plantFreshTimeoutForNextWriter(1);
+            // The contract checks block.timestamp >= minTimeStamp before the
+            // window-age guard; a chain still at the window's creation second
+            // reverts with RaceConditionDisputeTimeoutNotMinTimestamp instead.
+            await h.event.waitForChainTimeAfter(
+                Number(windowCreationTimestamp)
+            );
 
             try {
                 await h.tamper.postTamperedDispute(
@@ -243,9 +252,12 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
             await h.tamper.submitForgedFraudProof(
                 0,
                 DisputeFraudProofType.TimeoutTooEarly,
-                ({ genesisSnapshot }): TimeoutTooEarlyStruct => ({
-                    genesisStateSnapshotData: genesisSnapshot.snapshotData,
-                    previousBlockOnChainTimestamp: 0
+                (): TimeoutTooEarlyStruct => ({
+                    previousBlockOnChainTimestamp: 0,
+                    previousBlockcalldata: {
+                        encodedBlock: "0x",
+                        signature: "0x"
+                    }
                 })
             );
 
@@ -309,10 +321,11 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
         const staged = await postTimeoutOfCalldataPostedBlock(h, {
             blocksBefore: 0
         });
-        // premise: the posted block is the fork's first block
+        // premise: the posted block is the fork's first produced block, block
+        // one (block zero is the genesis block)
         expect(
             Number(staged.postedBlock.transaction.header.transactionCnt)
-        ).to.equal(0);
+        ).to.equal(1);
         await expectTimeoutOfCalldataPostedBlockKilled(h, staged);
     });
 
@@ -495,8 +508,7 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
         await h.tamper.submitForgedFraudProof(
             3,
             DisputeFraudProofType.TimeoutCalldataPosted,
-            ({ genesisSnapshot }): TimeoutCalldataPostedStruct => ({
-                genesisStateSnapshotData: genesisSnapshot.snapshotData,
+            (): TimeoutCalldataPostedStruct => ({
                 latestStateSnapshot,
                 latestStateStateMachineState: machineState,
                 postedBlock: postedSignedBlock,

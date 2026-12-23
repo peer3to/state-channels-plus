@@ -183,6 +183,8 @@ function peer3NodeArgs(nodePort, seal, chain, basePath, extraArgs = []) {
         "archive",
         "--rpc-port",
         String(nodePort),
+        // Port zero requires the RPC startup line even under RUST_LOG=warn.
+        ...(nodePort === 0 ? ["--log", "sc_rpc_server=info"] : []),
         "--rpc-max-connections",
         "10000",
         "--pool-limit",
@@ -220,8 +222,9 @@ async function startHardhatNode({
             env,
             seal,
             chain,
-            // the light client endpoints (peer3-parachain PR #3), opt-in until the
-            // node image the workers copy carries them
+            // the light client endpoints (peer3-parachain PR #3). Opt-in: a node
+            // older than e1cc583 has no --light-client, and a --parachain run that
+            // forwards the switch leases only protocol 17 hosts
             extraArgs:
                 process.env.PEER3_NODE_LIGHT_CLIENT === "1"
                     ? ["--light-client"]
@@ -628,14 +631,19 @@ async function provisionSlots(slotCount, logDir) {
 
     const bootNode = async (id) => {
         const port = await claimPort();
-        console.log(`Starting slot ${id} hardhat node on port ${port}...`);
+        const backend = isParachain()
+            ? process.env.PEER3_NODE_LIGHT_CLIENT === "1"
+                ? "Peer3 parachain with light-client endpoints"
+                : "Peer3 parachain"
+            : "Hardhat";
+        console.log(`Starting slot ${id} ${backend} on port ${port}...`);
         const node = await startHardhatNode({
             port,
             logPath: infraPath(`hardhat-node-slot${id}.log`),
-            label: `slot ${id} hardhat node`,
+            label: `slot ${id} ${backend} node`,
             env: { E2E_INTERVAL_MINING: "1" }
         });
-        node.label = `slot ${id} hardhat node`;
+        node.label = `slot ${id} ${backend} node`;
         node.slotId = id;
         node.logPath = infraPath(`hardhat-node-slot${id}.log`);
         infra.nodes.push(node);

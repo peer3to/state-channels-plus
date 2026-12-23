@@ -98,12 +98,12 @@ Four windows are fixed at manager deployment
 deployment configuration; mirrored in the off-chain participant as
 `TimeConfig`):
 
-| Window              | Default (s) | Role                                                                                                                              |
-| ------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `p2pTime`           | 15          | How far a block's timestamp may advance past its predecessor's relevant timestamp; the per-turn authoring budget.                 |
-| `agreementTime`     | 5           | How long peers subjectively allow for a block to arrive and gather signatures before treating the p2p path as stalled.            |
-| `chainFallbackTime` | 30          | Extra budget to reach the chain (post calldata) once the p2p path has stalled.                                                    |
-| `evidenceTime`      | 30          | Dispute evidence window; also granted as extra grace to a fork's first block (`firstBlockGrace`: height 0 gets `+ evidenceTime`). |
+| Window              | Default (s) | Role                                                                                                                               |
+| ------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `p2pTime`           | 15          | How far a block's timestamp may advance past its predecessor's relevant timestamp; the per-turn authoring budget.                  |
+| `agreementTime`     | 5           | How long peers subjectively allow for a block to arrive and gather signatures before treating the p2p path as stalled.             |
+| `chainFallbackTime` | 30          | Extra budget to reach the chain (post calldata) once the p2p path has stalled.                                                     |
+| `evidenceTime`      | 30          | Dispute evidence window; also granted as extra grace to a fork's first block (`firstBlockGrace`: block one gets `+ evidenceTime`). |
 
 These are deliberate trade-offs, not derived constants. Tighter windows improve responsiveness
 and shorten the exposure to stalling peers, but raise the false-failure rate under network delay,
@@ -160,7 +160,7 @@ each check `objective` or `subjective`).
 
 - Arrival window: a block whose `|now − block.timestamp| > agreementTime` (by the local estimated
   clock) is treated as `NOT_ENOUGH_TIME` under normal execution — the peer declines to build the
-  p2p agreement on it and the fallback path takes over. This is explicitly fallible: a slow
+  p2p agreement on it and the fallback path takes over. The window does not apply to a spectator. This is explicitly fallible: a slow
   network or a skewed local clock produces the same observation as a late author.
 
 ### 5.2 Objective timestamp validity (fraud-provable)
@@ -169,13 +169,13 @@ The on-chain rule
 (fraud-proof verifier.\_hasInvalidTimestamp,
 evaluated by building the same proof and calling the adjudicator on the chain, never on the local mirror):
 
-**First block of a fork (height 0),** linked to the genesis snapshot:
+**First block of a fork (block one),** linked to genesis block zero, which carries the genesis timestamp:
 
 ```
 valid  ⇔  genesis.timestamp ≤ ts ≤ genesis.timestamp + evidenceTime + p2pTime
 ```
 
-**Height > 0,** linked to the previous block:
+**Every later block,** linked to the previous block:
 
 ```
 valid  ⇔  previousBlock.timestamp ≤ ts ≤ relevantTimestamp + p2pTime
@@ -201,21 +201,17 @@ never builds a fraud proof from incomplete timing data
 **Boundary behavior (normative, as specified):** both bounds are inclusive — the adjudicator flags
 fraud only for `ts < lower` or `ts > upper`, so a timestamp exactly at either bound is valid.
 
-**Late on-chain posting** is objectively checkable too: a block whose calldata was posted on-chain
-later than
-
-```
-previousRelevantTimestamp + firstBlockGrace + p2pTime + agreementTime + chainFallbackTime
-```
-
-is invalid (`OnChainPostTiming.TOO_LATE`), while posting exactly at the deadline is on time
-(inclusive boundary; covered by a dedicated unit test).
+**Late on-chain posting** is objectively checkable too: a block whose calldata was posted on-chain after the
+timeout deadline of its slot (§5.3) is rejected (`OnChainPostTiming.TOO_LATE`), while posting exactly at the
+deadline is on time. No fraud proof exists for a late post: a valid signed timestamp with a late post is no
+provable violation. The peers do not sign the block and time its author out by force
+([`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2)).
 
 **Where the posting time is read.** A block received within `agreementTime` of the local estimated
 clock (`|now − block.timestamp| ≤ agreementTime`) whose on-chain posting timestamp is not already
 stored is not looked up on chain: it is treated as not posted and the subjective in-time check
-(§5.1) accepts it. A stored on-chain posting timestamp is still checked, so `TOO_LATE` still
-disputes. A block received outside `agreementTime` (a late arrival, a replay) has its posting
+(§5.1) accepts it. A stored on-chain posting timestamp is still checked, so a late post is still
+rejected. A block received outside `agreementTime` (a late arrival, a replay) has its posting
 looked up as before, and an on-time posting is persisted. The read cannot change the verdict of a
 block received in time: once the objective check passed, `block.timestamp ≤ R + grace + p2pTime`,
 with `R` the previous relevant timestamp and `grace` the `firstBlockGrace`; received in time,
@@ -236,12 +232,16 @@ claims are themselves fraud-provable (`TimeoutTooEarly`, `TimeoutCalldataPosted`
 `Timeout*` dispute fraud proofs — see [fraud-proofs.md](../disputes/fraud-proofs.md), and
 [disputes.md](../disputes/disputes.md) for timeout precedence in reduction).
 
-**Open question:** the exact boundary comparisons of the `Timeout*` dispute-fraud-proof rules
-(inclusive vs. exclusive at `minTimeStamp`, and how `minTimeStamp` must be derived from the timed
-out block's predecessor timestamps) are not yet specified here; they must be reverse-engineered
-from
-DisputeFraudProofFacet
-and stated normatively before the dispute documents are approved.
+The timeout deadline has one definition, owned by [`REQ-DIS-10-SAHJBN`](../disputes/disputes.md#req-dis-10-sahjbn)
+([disputes.md §6.3](../disputes/disputes.md)). The timeout proofs on chain and the client's own timers and posting checks
+use it. In short:
+
+- it runs from the latest block's signed timestamp, or from that block's later on-chain post when the post was on
+  chain before the timeout was uploaded and the timed-out author had not signed that block;
+- it adds `firstBlockGrace` (when the latest block is genesis block zero) `+ p2pTime + agreementTime + chainFallbackTime`;
+- it is fixed at upload when the dispute names the author of the latest block: a later post then changes nothing;
+- the deadline second belongs to the author: a post at the deadline is in time, and a timeout is valid only
+  strictly after it, so a client sets `minTimeStamp` to the next second.
 
 **Open question:** underlying-chain timestamp quality is assumed but unquantified: block
 timestamps are miner/validator-controlled within consensus bounds, and the protocol windows

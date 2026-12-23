@@ -61,8 +61,6 @@ const notRoutedByFacet: Record<
         // The stateless helpers are called externally on the deployed facet by
         // StateChannelCommon, so they are not part of the diamond's surface.
         areAddressArraysEqual: "stateless helper called on the facet directly",
-        concatAddressArraysNoDuplicates:
-            "stateless helper called on the facet directly",
         concatBytesArrays: "stateless helper called on the facet directly",
         concatExitChannelArrays:
             "stateless helper called on the facet directly",
@@ -77,7 +75,10 @@ const notRoutedByFacet: Record<
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         isDisputeInboundAnchorBehindLatestState:
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
-        retrieveSignerAddress: "stateless helper called on the facet directly",
+        isProgressAbove:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
+        retrieveSignerAddress:
+            "public signer recovery for off-chain callers; contracts use `_recoverSigner`",
         retrieveSignerAddresses:
             "stateless helper called on the facet directly",
         subtractAddressArrays: "stateless helper called on the facet directly",

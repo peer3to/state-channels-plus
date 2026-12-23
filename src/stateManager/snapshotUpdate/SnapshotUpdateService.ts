@@ -1,4 +1,6 @@
 import type StateManager from "../StateManager";
+import type { ChainSnapshotAndForkDispute } from "@/agreementManager/AgreementManager";
+import { isRevert } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { StateSnapshot } from "@/models";
 
 import type { ForkId } from "@/types/types";
@@ -7,33 +9,26 @@ import { errorMessage } from "@/utils/errorMessage";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
-import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { ethers } from "ethers";
 
-type SnapshotSubmission = {
-    expectedSnapshot: StateSnapshot;
-    completion: Promise<void>;
-};
+/** A post request's identity: its fork and whether it posts the fork adoption only. */
+type PostRequestKey = string;
 
-type ForkSnapshotUpdatePreparation = {
+/** One prepared part of a snapshot post: the fork update or the same-fork update. */
+export type SnapshotUpdatePreparation = {
     canPost: boolean;
     callData: string[];
     expectedSnapshot?: StateSnapshot;
-    outboundMessageBlocks: MessageBlockStruct[];
-};
-
-export type SameForkSnapshotUpdatePreparation = {
-    canPost: boolean;
-    callData: string[];
-    expectedSnapshot?: StateSnapshot;
-    milestoneProofs: MilestoneProofStruct[];
-    milestoneSnapshots: StateSnapshot[];
     outboundMessageBlocks: MessageBlockStruct[];
 };
 
 export default class SnapshotUpdateService {
     private readonly logger: Logger;
-
+    // the post in flight per request key
+    private readonly inFlightPosts = new Map<
+        PostRequestKey,
+        Promise<StateSnapshot | undefined>
+    >();
     constructor(
         private readonly stateManager: StateManager,
         logger: Logger
@@ -44,64 +39,46 @@ export default class SnapshotUpdateService {
     /**
      * Posts the latest state snapshot of `forkId` and resolves with it once
      * the post is mined; undefined when nothing can be posted yet. A chain
-     * revert rejects with its custom error; the caller reads it.
+     * revert rejects with its custom error; each caller reads it. The one
+     * owner of the in-flight post: a request while a post with the same key
+     * is in flight shares that post and starts no other.
      */
-    public async postStateSnapshotWait(
+    public postStateSnapshotWait(
         forkId: ForkId,
         options?: { forkAdoptionOnly?: boolean }
     ): Promise<StateSnapshot | undefined> {
-        const submission = await this.submitStateSnapshot(forkId, options);
-        if (!submission) return undefined;
-        await submission.completion;
-        return submission.expectedSnapshot;
+        const key: PostRequestKey = `${String(forkId)}:${options?.forkAdoptionOnly === true}`;
+        const inFlight = this.inFlightPosts.get(key);
+        if (inFlight) return inFlight;
+        const post = this.postStateSnapshot(forkId, options).finally(() =>
+            this.inFlightPosts.delete(key)
+        );
+        this.inFlightPosts.set(key, post);
+        return post;
     }
 
-    public buildForkSnapshotCalldata(
-        reducedGenesisSnapshot: StateSnapshot,
-        currentOnChainSnapshot: StateSnapshot
-    ): { calldata: string; outboundMessageBlocks: MessageBlockStruct[] } {
-        // reducedGenesisSnapshot is  newer than currentOnChainSnapshot,
-        const outboundMessageBlocks =
-            this.stateManager.storage.outboundMessages.getMessageBlocksInRange({
-                lowerBlockHash:
-                    currentOnChainSnapshot.latestOutboundMessageBlockHash,
-                upperBlockHash:
-                    reducedGenesisSnapshot.latestOutboundMessageBlockHash
-            });
-        const calldata =
-            this.stateManager.stateChannelManagerContract.interface.encodeFunctionData(
-                "updateStateSnapshotFork",
-                [
-                    this.stateManager.channelId,
-                    reducedGenesisSnapshot.toStruct(),
-                    outboundMessageBlocks
-                ]
-            );
-        return { calldata, outboundMessageBlocks };
-    }
-
-    private async submitStateSnapshot(
+    private async postStateSnapshot(
         forkId: ForkId,
         options?: { forkAdoptionOnly?: boolean }
-    ): Promise<SnapshotSubmission | undefined> {
-        const forkData = await this.prepareUpdateStateSnapshotFork();
-        const sameForkData: Omit<
-            SameForkSnapshotUpdatePreparation,
-            "milestoneProofs" | "milestoneSnapshots"
-        > = options?.forkAdoptionOnly
-            ? { canPost: true, callData: [], outboundMessageBlocks: [] }
+    ): Promise<StateSnapshot | undefined> {
+        const chain =
+            await this.stateManager.agreementManager.readChainSnapshotAndOwnForkDispute();
+        const forkData = await this.prepareUpdateStateSnapshotFork(chain);
+        if (!forkData.canPost) return undefined;
+        // in a multicall the fork update lands first: the same-fork update
+        // chains onto its expected snapshot, else onto the chain's
+        const sameForkData = options?.forkAdoptionOnly
+            ? this.emptyPreparation(true)
             : await this.prepareUpdateSnapshotSameFork(
                   forkId,
-                  forkData.expectedSnapshot
+                  forkData.expectedSnapshot ?? chain.snapshot
               );
 
         const callData = [...forkData.callData, ...sameForkData.callData];
         const expectedSnapshot =
             sameForkData.expectedSnapshot ?? forkData.expectedSnapshot;
 
-        // Preparation always runs to completion. `canPost` only controls
-        // whether the resulting calldata is currently eligible for submission.
-        if (!forkData.canPost || !sameForkData.canPost) return undefined;
+        if (!sameForkData.canPost) return undefined;
 
         if (callData.length === 0) {
             this.logger.debug("No state snapshot updates needed");
@@ -118,55 +95,37 @@ export default class SnapshotUpdateService {
             {
                 expectedSnapshot:
                     LoggerUtils.getSnapshotMetadata(expectedSnapshot),
-                forkData: {
-                    canPost: forkData.canPost,
-                    snapshot: forkData.expectedSnapshot
-                        ? LoggerUtils.getSnapshotMetadata(
-                              forkData.expectedSnapshot
-                          )
-                        : "N/A",
-                    outboundMessageBlocks: forkData.outboundMessageBlocks
-                        ? forkData.outboundMessageBlocks.map(
-                              LoggerUtils.getMessageBlockMetadata
-                          )
-                        : "N/A"
-                },
-                sameForkData: {
-                    canPost: sameForkData.canPost,
-                    snapshot: sameForkData.expectedSnapshot
-                        ? LoggerUtils.getSnapshotMetadata(
-                              sameForkData.expectedSnapshot
-                          )
-                        : "N/A",
-                    outboundMessageBlocks: sameForkData.outboundMessageBlocks
-                        ? sameForkData.outboundMessageBlocks.map(
-                              LoggerUtils.getMessageBlockMetadata
-                          )
-                        : "N/A"
-                }
+                forkData:
+                    LoggerUtils.getSnapshotUpdatePreparationMetadata(forkData),
+                sameForkData:
+                    LoggerUtils.getSnapshotUpdatePreparationMetadata(
+                        sameForkData
+                    )
             }
         );
 
         // A revert rejects with its custom error; each caller reads the races
         // it expects (ReductionExecutor's fork adoption, the leave's post).
-        const completion = this.stateManager.stateChannelManagerContract
-            .multicall(callData)
-            .then(async (response) => {
-                try {
-                    await response.wait();
-                } catch (error) {
-                    throw await this.withRevertData(error, callData);
-                }
-            });
-        return { expectedSnapshot, completion };
+        const response =
+            await this.stateManager.stateChannelManagerContract.multicall(
+                callData
+            );
+        try {
+            await response.wait();
+        } catch (error) {
+            throw await this.withRevertData(error, callData);
+        }
+        return expectedSnapshot;
     }
 
     /**
      * A post that passed its estimate and then reverted in its block (a
      * concurrent post landed first) has a receipt but no revert data, so
-     * `tryDecodeCustomError` finds nothing. Replaying the same call on the
-     * state that block left returns the error with its custom error; any
-     * other failure, or a replay that names no custom error, stays as it was.
+     * `tryDecodeCustomError` finds nothing. Replaying the same call at the
+     * latest block returns the error with the custom error it hits now (the
+     * latest reason is the one that matters); a replay that passes or
+     * reverts without one leaves the error as it was.
+     * A replay that fails without a revert throws: it is no chain answer.
      *
      * Not `tryHandleEvmError`: it reports a revert through handlers instead
      * of returning it, resends the transaction when its replay passes, and
@@ -182,26 +141,24 @@ export default class SnapshotUpdateService {
             return error;
         try {
             await this.stateManager.stateChannelManagerContract.multicall.staticCall(
-                callData,
-                { blockTag: error.receipt.blockNumber }
+                callData
             );
         } catch (replayed) {
+            if (!isRevert(replayed)) throw replayed;
             if (tryDecodeCustomError(replayed)) return replayed;
         }
         return error;
     }
 
     /**
-     * Prepares data for updateStateSnapshotFork
+     * Prepares data for updateStateSnapshotFork from `chain`: the chain's
+     * snapshot and whether its own fork is disputed.
      */
-    private async prepareUpdateStateSnapshotFork(): Promise<ForkSnapshotUpdatePreparation> {
+    private async prepareUpdateStateSnapshotFork(
+        chain: ChainSnapshotAndForkDispute
+    ): Promise<SnapshotUpdatePreparation> {
         try {
-            // Get the current on-chain snapshot first
-            const currentOnChainSnapshot = StateSnapshot.from(
-                await this.stateManager.stateChannelManagerContract.getStateSnapshot(
-                    this.stateManager.channelId
-                )
-            );
+            const currentOnChainSnapshot = chain.snapshot;
 
             this.logger.debug("prepareUpdateStateSnapshotFork - start", {
                 channelId: this.stateManager.channelId,
@@ -214,11 +171,7 @@ export default class SnapshotUpdateService {
 
             let currentForkId = currentOnChainSnapshot.forkID;
             // Traverse through dispute windows until we reach a fork with no disputes
-            let isDisputed =
-                await this.stateManager.stateChannelManagerContract.isForkDisputed(
-                    this.stateManager.channelId,
-                    currentForkId
-                );
+            let isDisputed = chain.isForkDisputed;
 
             this.logger.verbose(
                 "prepareUpdateStateSnapshotFork - dispute status",
@@ -235,11 +188,7 @@ export default class SnapshotUpdateService {
                         forkId: currentForkId
                     }
                 );
-                return {
-                    canPost: true,
-                    callData: [],
-                    outboundMessageBlocks: []
-                };
+                return this.emptyPreparation(true);
             }
 
             while (isDisputed) {
@@ -249,51 +198,27 @@ export default class SnapshotUpdateService {
                         forkId: currentForkId
                     }
                 );
-                const existingReducedResult =
-                    await this.stateManager.stateChannelManagerContract.getReducedResult(
+                const reducedForkId =
+                    await this.stateManager.reductionManager.readFinalReducedForkId(
                         this.stateManager.channelId,
                         currentForkId
                     );
-                if (existingReducedResult.reducedForkId === ethers.ZeroHash) {
+                if (!reducedForkId) {
                     this.logger.warn(
-                        "State snapshot fork update is waiting for reduction",
+                        "State snapshot fork update is waiting for the final reduction",
                         { forkId: currentForkId }
                     );
-                    return {
-                        canPost: false,
-                        callData: [],
-                        outboundMessageBlocks: []
-                    };
-                }
-
-                const challengePeriodExpired =
-                    await this.stateManager.stateChannelManagerContract.isReduceChallengePeriodExpired(
-                        this.stateManager.channelId,
-                        currentForkId
-                    );
-                if (!challengePeriodExpired) {
-                    this.logger.warn(
-                        "State snapshot fork update is waiting for the reduction challenge period",
-                        {
-                            forkId: currentForkId,
-                            reducedForkId: existingReducedResult.reducedForkId
-                        }
-                    );
-                    return {
-                        canPost: false,
-                        callData: [],
-                        outboundMessageBlocks: []
-                    };
+                    return this.emptyPreparation(false);
                 }
 
                 this.logger.verbose(
                     "prepareUpdateStateSnapshotFork - reduced result is final; traversing",
                     {
                         fromForkId: currentForkId,
-                        toForkId: existingReducedResult.reducedForkId
+                        toForkId: reducedForkId
                     }
                 );
-                currentForkId = existingReducedResult.reducedForkId;
+                currentForkId = reducedForkId;
                 isDisputed =
                     await this.stateManager.stateChannelManagerContract.isForkDisputed(
                         this.stateManager.channelId,
@@ -320,19 +245,13 @@ export default class SnapshotUpdateService {
             // a fork the chain reduced to final that this node has not
             // installed yet: nothing is postable until it is installed
             const genesisSnapshot =
-                this.stateManager.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                    currentForkId
-                );
+                this.stateManager.stateProof.getGenesis(currentForkId);
             if (!genesisSnapshot) {
                 this.logger.warn(
                     "State snapshot fork update is waiting for the local reduction",
                     { forkId: currentForkId }
                 );
-                return {
-                    canPost: false,
-                    callData: [],
-                    outboundMessageBlocks: []
-                };
+                return this.emptyPreparation(false);
             }
 
             if (genesisSnapshot.forkID !== this.stateManager.forkId) {
@@ -369,136 +288,94 @@ export default class SnapshotUpdateService {
         }
     }
 
+    private buildForkSnapshotCalldata(
+        reducedGenesisSnapshot: StateSnapshot,
+        currentOnChainSnapshot: StateSnapshot
+    ): { calldata: string; outboundMessageBlocks: MessageBlockStruct[] } {
+        // reducedGenesisSnapshot is  newer than currentOnChainSnapshot,
+        const outboundMessageBlocks =
+            this.stateManager.storage.outboundMessages.getMessageBlocksInRange({
+                lowerBlockHash:
+                    currentOnChainSnapshot.latestOutboundMessageBlockHash,
+                upperBlockHash:
+                    reducedGenesisSnapshot.latestOutboundMessageBlockHash
+            });
+        const calldata =
+            this.stateManager.stateChannelManagerContract.interface.encodeFunctionData(
+                "updateStateSnapshotFork",
+                [
+                    this.stateManager.channelId,
+                    reducedGenesisSnapshot.toStruct(),
+                    outboundMessageBlocks
+                ]
+            );
+        return { calldata, outboundMessageBlocks };
+    }
+
     /**
-     * Prepares data for updating the state snapshot when the fork is the same.
+     * Prepares data for updating the state snapshot when the fork is the
+     * same. `baseSnapshot` is the snapshot that will be on chain when this
+     * calldata executes.
      */
     private async prepareUpdateSnapshotSameFork(
         forkId: ForkId,
-        baseSnapshot?: StateSnapshot
-    ): Promise<SameForkSnapshotUpdatePreparation> {
+        baseSnapshot: StateSnapshot
+    ): Promise<SnapshotUpdatePreparation> {
         try {
-            // `baseSnapshot` is the snapshot that will be on-chain when this
-            // calldata executes - in a multicall the fork update lands first,
-            // so the same-fork update chains onto its expected result rather
-            // than the raw current on-chain snapshot.
-            // The fallback supports callers that prepare raw same-fork calldata
-            // without first running the combined snapshot-post preparation.
-            let preparationBaseSnapshot =
-                baseSnapshot ??
-                StateSnapshot.from(
-                    await this.stateManager.stateChannelManagerContract.getStateSnapshot(
-                        this.stateManager.channelId
-                    )
-                );
-            let canPost = true;
-
             // No open channel on chain (closed, its snapshot deleted): no
             // snapshot can land, and the local blocks may not reach the
             // fork genesis, so nothing is prepared.
-            if (preparationBaseSnapshot.forkID === ethers.ZeroHash) {
+            if (baseSnapshot.forkID === ethers.ZeroHash) {
                 this.logger.debug(
                     "No same-fork snapshot update: the channel is not open on chain",
                     { requestedForkId: forkId }
                 );
-                return {
-                    canPost: false,
-                    callData: [],
-                    milestoneProofs: [],
-                    milestoneSnapshots: [],
-                    outboundMessageBlocks: []
-                };
+                return this.emptyPreparation(false);
             }
 
-            // A locally reduced fork can have finalized milestones before its
-            // fork snapshot reaches the chain. Use that fork's genesis as the
-            // prospective base so callers can inspect the prepared update, but
-            // keep canPost false: without preceding fork-update calldata this
-            // same-fork update cannot yet be submitted independently.
-            if (preparationBaseSnapshot.forkID !== forkId) {
-                const resolvedBaseForkId = preparationBaseSnapshot.forkID;
-                canPost = false;
-                const genesisSnapshot =
-                    this.stateManager.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                        forkId
-                    );
-                if (!genesisSnapshot) {
-                    throw new Error(
-                        `Genesis snapshot unavailable for fork ${forkId}`
-                    );
-                }
-                preparationBaseSnapshot = genesisSnapshot;
+            if (
+                this.stateManager.reductionManager.isDeletedReducedFork(forkId)
+            ) {
+                this.logger.info(
+                    "No same-fork snapshot update: the fork was deleted at its cleanup boundary",
+                    { forkId }
+                );
+                return this.emptyPreparation(false);
+            }
+
+            // The maintained proof of the latest final point, from the
+            // fork's start. Its target is the snapshot the last milestone's
+            // first block commits to; the unfinalized tail is never the
+            // target. No hop above the start: no newer final point to post.
+            if (!this.stateManager.stateProof.hasProof(forkId))
+                throw new Error(
+                    `SnapshotUpdateService - no proof for fork ${forkId}`
+                );
+            // a locally reduced fork whose fork snapshot has not reached
+            // the chain: a same-fork update cannot land without the fork
+            // update before it
+            if (baseSnapshot.forkID !== forkId) {
                 this.logger.debug(
-                    "Preparing same-fork snapshot update from the local fork genesis",
+                    "No same-fork snapshot update: the chain's snapshot is on another fork",
                     {
                         requestedForkId: forkId,
-                        resolvedBaseForkId
+                        baseForkId: baseSnapshot.forkID
                     }
                 );
+                return this.emptyPreparation(false);
             }
-
-            const latestBlockHeight =
-                this.stateManager.storage.blocks.getLatestBlockHeight(forkId);
-            // nothing at or above the base: no newer final point to post
-            if (
-                latestBlockHeight < 0 ||
-                (canPost &&
-                    latestBlockHeight < preparationBaseSnapshot.blockHeight)
-            ) {
-                return {
-                    canPost,
-                    callData: [],
-                    milestoneProofs: [],
-                    milestoneSnapshots: [],
-                    outboundMessageBlocks: []
-                };
-            }
-            // The proof of the latest final point, built from the chain's
-            // anchor. Its target
-            // is the snapshot the last milestone's first block commits to;
-            // the unfinalized tail is never the target.
             const built =
-                await this.stateManager.agreementManager.buildStateProof(
-                    forkId,
-                    latestBlockHeight,
-                    { finalizedOnly: true }
-                );
+                this.stateManager.agreementManager.getFinalProof(forkId);
+            if (!built) return this.emptyPreparation(true);
             const latestSnapshot = built.finalizedSnapshot;
-            const milestoneProofs = built.stateProof.milestones;
-            const milestoneSnapshots = built.evidence.milestoneSnapshots.map(
-                (snapshot) => StateSnapshot.from(snapshot)
-            );
             // no newer finalized point than the base: nothing to post
             if (
                 !(await this.stateManager.stateChannelManagerContract.isSnapshotNewer(
                     latestSnapshot.toStruct(),
-                    preparationBaseSnapshot.toStruct()
+                    baseSnapshot.toStruct()
                 ))
             ) {
-                return {
-                    canPost,
-                    callData: [],
-                    milestoneProofs: [],
-                    milestoneSnapshots: [],
-                    outboundMessageBlocks: []
-                };
-            }
-
-            // A same-fork update only applies within one fork.
-            if (preparationBaseSnapshot.forkID !== latestSnapshot.forkID) {
-                this.logger.debug(
-                    "prepareUpdateSnapshotSameFork - base and latest snapshot on different forks, skipping",
-                    {
-                        baseForkId: preparationBaseSnapshot.forkID,
-                        latestForkId: latestSnapshot.forkID
-                    }
-                );
-                return {
-                    canPost: false,
-                    callData: [],
-                    milestoneProofs: [],
-                    milestoneSnapshots: [],
-                    outboundMessageBlocks: []
-                };
+                return this.emptyPreparation(true);
             }
 
             // No inbound pre-check: the chain refuses a snapshot that has not
@@ -508,7 +385,7 @@ export default class SnapshotUpdateService {
                 this.stateManager.storage.outboundMessages.getMessageBlocksInRange(
                     {
                         lowerBlockHash:
-                            preparationBaseSnapshot.snapshotData
+                            baseSnapshot.snapshotData
                                 .latestOutboundMessageBlockHash,
                         upperBlockHash:
                             latestSnapshot.snapshotData
@@ -520,20 +397,16 @@ export default class SnapshotUpdateService {
                     "updateStateSnapshotSameFork",
                     [
                         this.stateManager.channelId,
-                        milestoneProofs,
-                        milestoneSnapshots.map((snapshot) =>
-                            snapshot.toStruct()
-                        ),
+                        built.finalProof.stateProof.milestones,
+                        built.finalProof.milestoneSnapshots,
                         outboundMessageBlocks
                     ]
                 );
 
             return {
-                canPost,
+                canPost: true,
                 callData: [sameForkCalldata],
                 expectedSnapshot: latestSnapshot,
-                milestoneProofs,
-                milestoneSnapshots,
                 outboundMessageBlocks
             };
         } catch (error) {
@@ -545,5 +418,10 @@ export default class SnapshotUpdateService {
             );
             throw error;
         }
+    }
+
+    /** A preparation with nothing to post. */
+    private emptyPreparation(canPost: boolean): SnapshotUpdatePreparation {
+        return { canPost, callData: [], outboundMessageBlocks: [] };
     }
 }

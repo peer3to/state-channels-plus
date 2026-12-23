@@ -10,6 +10,7 @@ import {
 } from "./p2pRuntime/setupP2pRuntime";
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
 import ADiamondStateMachine, {
+    type InboundResponse,
     type LocalUtilityChecks
 } from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
@@ -78,6 +79,22 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         return this.stateMachineAddress;
     }
 
+    /**
+     * The same machine over another deployment of the state machine
+     * contract: it shares the contract executor and the local dispute executor.
+     */
+    public withStateMachineAddress(
+        stateMachineAddress: Address
+    ): EvmDiamondStateMachine {
+        return new EvmDiamondStateMachine(
+            this.contractExecutor,
+            stateMachineAddress,
+            this.contractInterface,
+            this.localDisputeExecutor,
+            this.localUtilityChecks
+        );
+    }
+
     public setStateManager(stateManager: StateManager) {
         this.stateManager = stateManager;
     }
@@ -108,10 +125,11 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
             // The one publication: bus listeners in this realm (isolated), any
             // attached ethers instances (via attachContractEvents), and the
             // port bridge to the other realm all ride this emit. This runs
-            // synchronously inside the transition success path, BEFORE the
-            // next onTurn publishes — ordering-critical consumers subscribe on
-            // the bus. A bridge failure is logged and processing continues:
-            // a contract event must never fail the transition.
+            // synchronously at the commit of its block (live, or at a sync's
+            // install), BEFORE the next onTurn publishes — ordering-critical
+            // consumers subscribe on the bus. A bridge failure is logged and
+            // processing continues: a contract event must never fail the
+            // transition.
             try {
                 this.stateManager?.events.emit(
                     "contractEvents",
@@ -360,7 +378,9 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         }
     }
 
-    async processInboundMessage(message: MessageStruct): Promise<boolean> {
+    async processInboundMessage(
+        message: MessageStruct
+    ): Promise<InboundResponse> {
         const callData = this.getEncodedCalldata("processInboundMessage", [
             message
         ]);
@@ -374,8 +394,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 ["bool"],
                 result.returnValue
             );
-            this.processLogs(result.logs);
-            return Boolean(success);
+            return {
+                success: Boolean(success),
+                successCallback: () => this.processLogs(result.logs)
+            };
         } catch (error) {
             throw this.createContextError("processInboundMessage", error);
         }

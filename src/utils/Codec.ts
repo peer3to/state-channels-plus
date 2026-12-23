@@ -22,6 +22,7 @@ import {
     InvalidTimestampProofEthersType,
     WrongGenesisProofEthersType,
     ForgedInboundMessageBlockProofEthersType,
+    ConflictingHistoriesProofEthersType,
     DisputeAuditingDataEthersType,
     DisputeNotLatestStateProofEthersType,
     DisputeInvalidOutputStateProofEthersType,
@@ -35,7 +36,7 @@ import {
     DisputeStateProofBelowOnChainAnchorProofEthersType,
     InvalidDisputeReasonProofEthersType,
     TimeoutSupersededByFinalStateProofEthersType,
-    DisputeConflictsWithFinalStateProofEthersType,
+    DisputeInvalidFinalizedStateProofEthersType,
     DisputeInvalidOutboundRunProofEthersType,
     TimeoutThresholdProofEthersType,
     TimeoutCalldataPostedProofEthersType,
@@ -91,7 +92,7 @@ import {
     DisputeInboundAnchorBehindLatestStateStruct,
     DisputeStateProofBelowOnChainAnchorStruct,
     TimeoutSupersededByFinalStateStruct,
-    DisputeConflictsWithFinalStateStruct,
+    DisputeInvalidFinalizedStateStruct,
     DisputeInvalidOutboundRunStruct
 } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import {
@@ -105,7 +106,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { ethers } from "ethers";
 
@@ -114,7 +116,8 @@ export type FraudStruct =
     | BlockInvalidStateTransitionProofStruct
     | InvalidTimestampProofStruct
     | WrongGenesisProofStruct
-    | ForgedInboundMessageBlockProofStruct;
+    | ForgedInboundMessageBlockProofStruct
+    | ConflictingHistoriesProofStruct;
 
 export type DisputeFraudStruct =
     | DisputeNotLatestStateStruct
@@ -137,8 +140,8 @@ export type DisputeFraudStruct =
     | DisputeInboundAnchorBehindLatestStateStruct
     | DisputeStateProofBelowOnChainAnchorStruct
     | TimeoutSupersededByFinalStateStruct
-    | DisputeConflictsWithFinalStateStruct
-    | DisputeInvalidOutboundRunStruct;
+    | DisputeInvalidOutboundRunStruct
+    | DisputeInvalidFinalizedStateStruct;
 
 type StructType =
     | FraudStruct
@@ -230,6 +233,10 @@ export class Codec {
             FraudProofType.ForgedInboundMessageBlock,
             ForgedInboundMessageBlockProofEthersType
         ],
+        [
+            FraudProofType.ConflictingHistories,
+            ConflictingHistoriesProofEthersType
+        ],
         // Dispute fraud proofs
         [
             DisputeFraudProofType.DisputeNotLatestState,
@@ -309,12 +316,12 @@ export class Codec {
             TimeoutSupersededByFinalStateProofEthersType
         ],
         [
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            DisputeConflictsWithFinalStateProofEthersType
-        ],
-        [
             DisputeFraudProofType.DisputeInvalidOutboundRun,
             DisputeInvalidOutboundRunProofEthersType
+        ],
+        [
+            DisputeFraudProofType.DisputeInvalidFinalizedState,
+            DisputeInvalidFinalizedStateProofEthersType
         ]
     ]);
 
@@ -477,6 +484,10 @@ export class Codec {
     ): ForgedInboundMessageBlockProofStruct;
     public static decode(
         encoded: Bytes,
+        type: FraudProofType.ConflictingHistories
+    ): ConflictingHistoriesProofStruct;
+    public static decode(
+        encoded: Bytes,
         type: DisputeFraudProofType.DisputeNotLatestState
     ): DisputeNotLatestStateStruct;
     public static decode(
@@ -557,12 +568,12 @@ export class Codec {
     ): TimeoutSupersededByFinalStateStruct;
     public static decode(
         encoded: Bytes,
-        type: DisputeFraudProofType.DisputeConflictsWithFinalState
-    ): DisputeConflictsWithFinalStateStruct;
-    public static decode(
-        encoded: Bytes,
         type: DisputeFraudProofType.DisputeInvalidOutboundRun
     ): DisputeInvalidOutboundRunStruct;
+    public static decode(
+        encoded: Bytes,
+        type: DisputeFraudProofType.DisputeInvalidFinalizedState
+    ): DisputeInvalidFinalizedStateStruct;
 
     public static decode<T extends StructType>(
         encoded: Bytes,

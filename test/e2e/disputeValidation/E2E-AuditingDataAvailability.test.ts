@@ -10,6 +10,7 @@ import {
     expectOnlyAvailabilityCounter,
     holdsDisputeLatestState,
     lastInitiatedDispute,
+    lastMilestoneFirstBlockFinalitySigners,
     lastMilestoneFirstBlockSigners,
     lastMilestoneHeights,
     stageAnchoredUnfinalizedTail,
@@ -17,11 +18,12 @@ import {
     stubOmittedDataWithLaterFault,
     waitUntilAuditAccepted
 } from "@test/fixtures/AuditingDataAvailabilityStaging";
-import {
-    assertColludersKilledByConflict,
-    stageBlindPendingAuditor
-} from "@test/fixtures/DisputeAuditStaging";
+import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
+import {
+    assertAuditorAloneGoesOn,
+    expectSlashedSignerRefused
+} from "@test/fixtures/SlashedSignerRefusal";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -151,8 +153,9 @@ describe("E2E: dispute validation / auditing data availability", function () {
                 h,
                 disputerIndex
             );
-            // the precondition: everyone in the required set signed the head,
-            // the offender too, and no chain anchor is in the last milestone
+            // the precondition: everyone in the required set signed the head
+            // or authors a block of the last milestone, the offender too, and
+            // no chain anchor is in the last milestone
             expect(
                 await h.channelManager.isAuditingDataOmissionAllowed.staticCall(
                     dispute
@@ -165,7 +168,7 @@ describe("E2E: dispute validation / auditing data availability", function () {
             expect(first).to.equal(headHeight);
             expect(first).to.be.greaterThan(Number(chainAnchor.blockHeight));
             expect(last).to.equal(headHeight + 1);
-            const signers = lastMilestoneFirstBlockSigners(dispute);
+            const signers = lastMilestoneFirstBlockFinalitySigners(dispute);
             for (const index of [
                 offenderIndex,
                 disputerIndex,
@@ -198,7 +201,9 @@ describe("E2E: dispute validation / auditing data availability", function () {
     });
 
     describe("auditing data omitted while a required signer is missing from the last milestone", function () {
-        it("E13: a participant never signed → the availability counter kills the dispute before the later latest-state check", async function () {
+        // a peer that never signed leaves nothing final above the genesis:
+        // the last milestone holds block zero, which may omit auditing data
+        it("E13: a participant never signed → the last milestone holds the genesis block zero, omitting auditing data is allowed and the later invalid-state-proof check kills the dispute", async function () {
             const h = TestSession.getHarness();
             // peer 2 is disconnected from the start: it signs no block
             await h.scenario.preDisputeSetupDisconnectedPeer();
@@ -219,9 +224,7 @@ describe("E2E: dispute validation / auditing data availability", function () {
                 initiatedWithAuditingData: false
             });
             const { dispute } = lastInitiatedDispute(h, disputerIndex);
-            expect(lastMilestoneFirstBlockSigners(dispute)).to.not.include(
-                h.getPeer(missingSignerIndex).address
-            );
+            expect(lastMilestoneHeights(dispute).first).to.equal(0);
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {
                 mode: "atLeast"
@@ -229,12 +232,17 @@ describe("E2E: dispute validation / auditing data availability", function () {
             await h.assert.dispute.slashedOnChain(
                 h.getPeer(disputerIndex).address
             );
-            await expectAvailabilityKillOnChain(
+            const kill = await readDisputeKill(
                 h,
-                disputerIndex,
-                auditorIndices
+                h.getPeer(disputerIndex).address
             );
-            await expectOnlyAvailabilityCounter(h, auditorIndices);
+            expect(
+                auditorIndices.map((index) => h.getPeer(index).address),
+                "an auditor sent the kill"
+            ).to.include(kill.killer);
+            expect(kill.appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.DisputeInvalidStateProof
+            ]);
 
             await h.tamper.restoreConstructDispute(disputerIndex);
             await h.dispute.resolveDisputeWait({ forkId });
@@ -362,7 +370,7 @@ describe("E2E: dispute validation / auditing data availability", function () {
             );
         });
 
-        it("E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup({ peerCount: 4 });
             const forkId = h.activeForkId!;
@@ -378,6 +386,10 @@ describe("E2E: dispute validation / auditing data availability", function () {
                     h.rpcStub.suppressDisputeKill(index)
                 )
             );
+            // only the auditor reduces: a slashed participant cannot reproduce
+            // the auditor's head, from its own timer or the auditor's reduction
+            for (const index of [0, 1, 2, 3])
+                await h.rpcStub.holdReductionRace(index);
 
             const forged = await h.tamper.buildForgedSnapshot(
                 disputerIndex,
@@ -449,12 +461,14 @@ describe("E2E: dispute validation / auditing data availability", function () {
                 h.getPeer(disputerIndex).address
             );
             await restoreGossip();
-            await assertColludersKilledByConflict(h, {
+            // every participant signed both heads: their conflicting-histories
+            // proof slashes all four, and the auditor alone goes on
+            await assertAuditorAloneGoesOn(h, {
                 forkId,
                 auditorIndex,
-                submitterIndex: disputerIndex,
-                colluderIndices: [0, 1, 3]
+                slashedIndices: [0, 1, 2, 3]
             });
+            await expectSlashedSignerRefused(h);
         });
     });
 });

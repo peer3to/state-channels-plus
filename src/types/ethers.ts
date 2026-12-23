@@ -69,6 +69,7 @@ export const BlockEthersType = `tuple(
   ${TransactionEthersType} transaction,
   bytes32 stateSnapshotHash,
   bytes32 previousBlockHash,
+  uint inboundHeight,
   ${MessageBlockEthersType}[] messageBlocks
 )`;
 

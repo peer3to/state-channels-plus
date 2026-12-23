@@ -89,16 +89,23 @@ export const codecValues = {
     syncPayload: () => ({
         disputeWindows: [
             {
-                disputeConfirmations: [codecValues.disputeConfirmation()],
                 forkId: factory.hash(),
-                latestStateSnapshot: snapshot(),
-                latestEncodedStateMachineState: factory.hexString(4),
-                inboundMessageBlocksAppliedInReduce: [factory.messageBlock()],
-                reducedForkId: factory.hash()
+                reducedForkId: factory.hash(),
+                reduction: [
+                    {
+                        disputeConfirmations: [
+                            codecValues.disputeConfirmation()
+                        ],
+                        latestStateSnapshot: snapshot(),
+                        latestEncodedStateMachineState: factory.hexString(4),
+                        inboundMessageBlocksAppliedInReduce: [
+                            factory.messageBlock()
+                        ]
+                    }
+                ]
             }
         ],
         latestForkGenesisSnapshot: snapshot(),
-        latestForkGenesisEncodedState: factory.hexString(4),
         stateProof: codecValues.stateProof(),
         milestoneSnapshots: [snapshot()],
         latestFinalizedEncodedState: factory.hexString(4),
@@ -119,9 +126,12 @@ export const codecValues = {
     invalidTimestampProof: () => ({
         invalidBlock: factory.signedBlock(),
         previousBlock: factory.signedBlock(),
-        previousStateSnapshot: snapshot(),
         participantSignatureOnPreviousBlock: factory.signature(),
         previousBlockOnChainTimestamp: 71n
+    }),
+    conflictingHistoriesProof: () => ({
+        historyA: [factory.blockConfirmation()],
+        historyB: [factory.blockConfirmation()]
     }),
     wrongGenesisProof: () => ({
         invalidBlock: factory.signedBlock(),
@@ -147,7 +157,8 @@ export const codecValues = {
     }),
     disputeInvalidBalanceInvariantProof: () => ({
         latestStateSnapshot: snapshot(),
-        latestStateMachineState: factory.hexString(4)
+        latestStateMachineState: factory.hexString(4),
+        laterOutboundMessageBlocks: [factory.messageBlock()]
     }),
     booleanProof: () => ({ __: true }),
     timeoutThresholdProof: () => ({
@@ -156,7 +167,6 @@ export const codecValues = {
         thresholdStateSnapshot: snapshot()
     }),
     timeoutCalldataPostedProof: () => ({
-        genesisStateSnapshotData: factory.snapshotData(),
         latestStateSnapshot: snapshot(),
         latestStateStateMachineState: factory.hexString(4),
         postedBlock: factory.signedBlock(),
@@ -169,13 +179,13 @@ export const codecValues = {
         latestStateStateMachineState: factory.hexString(4)
     }),
     timeoutTooEarlyProof: () => ({
-        genesisStateSnapshotData: factory.snapshotData(),
-        previousBlockOnChainTimestamp: 83n
+        previousBlockOnChainTimestamp: 83n,
+        previousBlockcalldata: factory.signedBlock()
     }),
     disputeInvalidBlockApplyFraudProof: () => ({
         fraudProof: {
             proofType: 1n,
-            participant: factory.randomAddress(),
+            slashes: [factory.randomAddress()],
             encodedProof: factory.hexString(4)
         },
         blockIndex: 2n
@@ -203,12 +213,10 @@ export const codecValues = {
     timeoutSupersededByFinalStateProof: () => ({
         finalProof: codecValues.proofWalkInput()
     }),
-    disputeConflictsWithFinalStateProof: () => ({
-        finalProof: codecValues.proofWalkInput(),
-        milestoneIndex: 1n,
-        blockIndex: 2n
-    }),
     disputeInvalidOutboundRunProof: () => ({
+        auditingData: auditingData()
+    }),
+    disputeInvalidFinalizedStateProof: () => ({
         auditingData: auditingData()
     })
 };

@@ -1,14 +1,16 @@
 // @spec-test-coverage-ignore: transition fixture support exercised by owning mapped tests
 import type { TransitionService } from "./TransitionService";
-import { Block, StateSnapshot } from "@/models";
+import { StateSnapshot } from "@/models";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type { IngestBlockConfirmationOptions } from "@/stateManager/ingest/BlockQueueManager";
 import SnapshotUpdateService from "@/stateManager/snapshotUpdate/SnapshotUpdateService";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import type { Status } from "@/types";
 import type { ForkId } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import { Codec, convertEthersValue, Type } from "@/utils";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { HARNESS_POST_SUPPRESSED } from "@test/fixtures/customRpc/harnessControl/services/stub/StubRpcMethods";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
 /**
  * Serializable projection of `prepareUpdateSnapshotSameFork`. Snapshots carry
@@ -77,10 +79,20 @@ export class TransitionRpcMethods extends ANetworkRpcMethods<TransitionService> 
     public async prepareUpdateSnapshotSameFork(
         forkId: ForkId
     ): Promise<SameForkSnapshotUpdate> {
-        const data =
-            await this.service.sm.snapshotUpdateService[
-                "prepareUpdateSnapshotSameFork"
-            ](forkId);
+        const sm = this.service.sm;
+        const data = await sm.snapshotUpdateService[
+            "prepareUpdateSnapshotSameFork"
+        ](forkId, await sm.agreementManager.readChainSnapshot());
+        // the calldata posts exactly these milestone snapshots
+        const milestoneSnapshots = data.callData.flatMap<StateSnapshotStruct>(
+            (callData) =>
+                convertEthersValue(
+                    sm.stateChannelManagerContract.interface.decodeFunctionData(
+                        "updateStateSnapshotSameFork",
+                        callData
+                    )[2]
+                )
+        );
         return {
             canPost: data.canPost,
             callData: data.callData,
@@ -90,8 +102,9 @@ export class TransitionRpcMethods extends ANetworkRpcMethods<TransitionService> 
                       Type.StateSnapshot
                   ) as string)
                 : undefined,
-            encodedMilestoneSnapshots: data.milestoneSnapshots.map(
-                (s) => Codec.encode(s.toStruct(), Type.StateSnapshot) as string
+            encodedMilestoneSnapshots: milestoneSnapshots.map(
+                (snapshot) =>
+                    Codec.encode(snapshot, Type.StateSnapshot) as string
             )
         };
     }
@@ -110,18 +123,57 @@ export class TransitionRpcMethods extends ANetworkRpcMethods<TransitionService> 
     }
 
     /**
-     * Persist a block straight into storage — bypassing the confirmation
-     * pipeline — the way spectate/state-proof persistence does.
+     * Run `StateApplicationService.installLatestState` on this peer's
+     * latest final point of `forkId` and its state, optionally shifting the
+     * snapshot timestamp, and return the recomputed status. Only the fork
+     * genesis takes a shifted timestamp: a shifted later point matches no
+     * block.
      */
-    public async storeBlock(
-        encodedBlockConfirmation: string
-    ): Promise<boolean> {
-        this.service.sm.storage.blocks.storeBlock(
-            Block.fromBlockConfirmation(
-                Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
-            )
+    public async applyFinalPointAgain(
+        forkId: ForkId,
+        options: { timestampOverride?: number; timestampOffsetSeconds?: number }
+    ): Promise<Status> {
+        const sm = this.service.sm;
+        await sm.withMutex(
+            async () => {
+                const final = sm.stateProof.getFinalPoint(forkId);
+                if (!final)
+                    throw new Error(
+                        `applyFinalPointAgain: fork ${forkId} is not held`
+                    );
+                const timestamp =
+                    options.timestampOverride ??
+                    Number(final.snapshot.timestamp) +
+                        (options.timestampOffsetSeconds ?? 0);
+                const point = StateSnapshot.from({
+                    ...final.snapshot.toStruct(),
+                    timestamp
+                });
+                if (
+                    !final.snapshot.isGenesis &&
+                    point.hash !== final.snapshot.hash
+                )
+                    throw new Error(
+                        "applyFinalPointAgain: a shifted timestamp is applied only at the fork genesis"
+                    );
+                const isInstalled =
+                    await sm.stateApplicationService.installLatestState(
+                        final.snapshot.isGenesis
+                            ? { genesis: point, finalState: final.state }
+                            : {
+                                  genesis: sm.stateProof.getGenesis(forkId)!,
+                                  finalState: final.state,
+                                  synced: { point, block: final.block }
+                              }
+                    );
+                if (!isInstalled)
+                    throw new Error(
+                        `applyFinalPointAgain: the final point of fork ${forkId} is not installable`
+                    );
+            },
+            { taskName: "applyFinalPointAgain" }
         );
-        return true;
+        return sm.status;
     }
 }
 

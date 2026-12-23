@@ -37,15 +37,53 @@ describe("Unit: BlockCommitService", function () {
             const signed = await h.execOnHost(
                 h.getPeer(1),
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
-                    if (!block) throw new Error("no stored block");
-                    return await sm.blockCommitService["shouldSignBlock"](
-                        block
+                    // the copy its author sent: without this peer's signature
+                    const block = sm.stateProof
+                        .getTip(args.forkId)!
+                        .block.authorSignedCopy();
+                    return sm.blockCommitService["shouldSignBlock"](
+                        block,
+                        sm.stateProof.getParticipantsUnion(
+                            block.coordinates,
+                            block.stateSnapshotHash
+                        ),
+                        await sm.diamondStateMachine.getNextToWrite()
                     );
                 },
                 { forkId }
             );
             expect(signed).to.equal(true);
+        });
+
+        it("a block this peer already signed → not signed again", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+            const forkId = h.activeForkId!;
+
+            const r = await h.execOnHost(
+                h.getPeer(1),
+                async (sm, args) => {
+                    const block = sm.stateProof
+                        .getTip(args.forkId)!
+                        .block.authorSignedCopy();
+                    block.expandSignatures([await block.sign(sm.signer)]);
+                    return {
+                        author: block.author,
+                        signed: sm.blockCommitService["shouldSignBlock"](
+                            block,
+                            sm.stateProof.getParticipantsUnion(
+                                block.coordinates,
+                                block.stateSnapshotHash
+                            ),
+                            await sm.diamondStateMachine.getNextToWrite()
+                        )
+                    };
+                },
+                { forkId }
+            );
+            // premise: its own confirmation decides, not its authorship
+            expect(r.author).to.not.equal(h.getPeer(1).address);
+            expect(r.signed).to.equal(false);
         });
 
         it("a block authored by a blacklisted peer → not signed", async function () {
@@ -58,9 +96,7 @@ describe("Unit: BlockCommitService", function () {
             const author = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) =>
-                    String(
-                        sm.storage.blocks.getLatestBlock(args.forkId)!.author
-                    ),
+                    String(sm.stateProof.getTip(args.forkId)!.block.author),
                 { forkId }
             );
             const observer = h.peers.find(
@@ -70,13 +106,20 @@ describe("Unit: BlockCommitService", function () {
             const signed = await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
-                    if (!block) throw new Error("no stored block");
+                    // the copy its author sent: without this peer's signature
+                    const block = sm.stateProof
+                        .getTip(args.forkId)!
+                        .block.authorSignedCopy();
                     sm.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
                         block.author
                     );
-                    return await sm.blockCommitService["shouldSignBlock"](
-                        block
+                    return sm.blockCommitService["shouldSignBlock"](
+                        block,
+                        sm.stateProof.getParticipantsUnion(
+                            block.coordinates,
+                            block.stateSnapshotHash
+                        ),
+                        await sm.diamondStateMachine.getNextToWrite()
                     );
                 },
                 { forkId }
@@ -99,12 +142,17 @@ describe("Unit: BlockCommitService", function () {
             const r = await h.execOnHost(
                 h.getPeer(spectatorIndex),
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
+                    const block = sm.stateProof.getTip(args.forkId)?.block;
                     if (!block) throw new Error("spectator has no block");
                     return {
                         status: sm.status,
-                        signed: await sm.blockCommitService["shouldSignBlock"](
-                            block
+                        signed: sm.blockCommitService["shouldSignBlock"](
+                            block,
+                            sm.stateProof.getParticipantsUnion(
+                                block.coordinates,
+                                block.stateSnapshotHash
+                            ),
+                            await sm.diamondStateMachine.getNextToWrite()
                         )
                     };
                 },
@@ -138,6 +186,14 @@ describe("Unit: BlockCommitService", function () {
                     .control(h.getPeer(0))
                     .query.getNextBlockHeight(forkId)
                     .request()) - 1;
+            // the joiner never holds it: it is read from a participant while
+            // it is still the tip (blocks below the final point are pruned)
+            const preJoin = await h
+                .control(h.getPeer(0))
+                .query.getBlockByHeight(forkId, preJoinHeight)
+                .request();
+            // its previous and resulting participants: the two founders
+            const preJoinUnion = [h.getPeer(0).address, h.getPeer(1).address];
             const prepared = await h.join.buildJoinChannelConfirmation({
                 joiner,
                 channelId: h.channelId
@@ -160,23 +216,13 @@ describe("Unit: BlockCommitService", function () {
                 Status.PARTICIPATING
             );
 
-            const r = await h.execOnHost(
-                h.getPeer(joiner.index),
-                async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(
-                        args.forkId,
-                        args.preJoinHeight
-                    );
-                    if (!block) throw new Error("joiner lacks pre-join block");
-                    return {
-                        status: sm.status,
-                        signed: await sm.blockCommitService["shouldSignBlock"](
-                            block
-                        )
-                    };
-                },
-                { forkId, preJoinHeight }
-            );
+            const r = await h
+                .control(h.getPeer(joiner.index))
+                .validation.probeShouldSignBlock(
+                    preJoin!.encodedBlockConfirmation,
+                    preJoinUnion
+                )
+                .request();
             expect(r.status, "the joiner must be PARTICIPATING").to.equal(
                 Status.PARTICIPATING
             );
@@ -189,32 +235,37 @@ describe("Unit: BlockCommitService", function () {
             const forkId = h.activeForkId!;
 
             const next = await h.query.getNextPeerToWrite();
-            const other = h.peers.find((p) => p.index !== next.index)!;
 
             const evaluate = (peerIndex: number) =>
                 h.execOnHost(
                     h.getPeer(peerIndex),
                     async (sm, args) => {
-                        const block = sm.storage.blocks.getLatestBlock(
-                            args.forkId
-                        );
-                        if (!block) throw new Error("no stored block");
-                        sm.storage.blocks.setOnChainTimestamp(
-                            block.hash,
-                            Number(block.timestamp) + 1
-                        );
-                        const withTimestamp = sm.storage.blocks.getBlock(
-                            block.hash
-                        );
-                        return await sm.blockCommitService["shouldSignBlock"](
-                            withTimestamp!
-                        );
+                        const tip = sm.stateProof.getTip(args.forkId)!.block;
+                        // the copy its author sent, once posted on chain
+                        const posted = tip.authorSignedCopy();
+                        posted.onChainTimestamp = Number(tip.timestamp) + 1;
+                        return {
+                            author: tip.author,
+                            signed: sm.blockCommitService["shouldSignBlock"](
+                                posted,
+                                sm.stateProof.getParticipantsUnion(
+                                    posted.coordinates,
+                                    posted.stateSnapshotHash
+                                ),
+                                await sm.diamondStateMachine.getNextToWrite()
+                            )
+                        };
                     },
                     { forkId }
                 );
 
-            expect(await evaluate(next.index)).to.equal(false);
-            expect(await evaluate(other.index)).to.equal(true);
+            const { author, signed } = await evaluate(next.index);
+            expect(signed).to.equal(false);
+            // neither the next writer nor the author, whose own signature counts
+            const other = h.peers.find(
+                (p) => p.index !== next.index && p.address !== author
+            )!;
+            expect((await evaluate(other.index)).signed).to.equal(true);
         });
     });
 

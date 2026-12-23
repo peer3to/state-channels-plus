@@ -11,7 +11,7 @@ by the `stateSnapshot` factory in `test/factory`. Oracles assert that `StateSnap
 round-trips preserve every field, and that `hash` and `snapshotDataHash` equal the keccak256 of
 the corresponding `Codec` encodings. Property getters (`forkID`, `snapshotData`, inbound/outbound
 message block hashes) are checked field-by-field against the source struct, and `isGenesis` is
-verified in both directions by constructing a snapshot whose `forkId` equals its
+verified in both directions with a snapshot at height 0 whose `forkId` equals its
 `snapshotDataHash`. An immutability check confirms that mutating a struct returned by `toStruct`
 does not affect the model's internal state. Out of scope: how snapshots are produced, stored, or
 validated (SnapshotUpdateService, StateSnapshotStorage, and contract facet suites). No test IDs

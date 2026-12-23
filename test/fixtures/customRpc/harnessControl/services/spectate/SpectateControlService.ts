@@ -3,10 +3,10 @@ import SpectateControlRpcMethods from "./SpectateControlRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
-import type { SyncRequest } from "@/rpc/network/services/spectate/SpectateService";
+import type SpectateService from "@/rpc/network/services/spectate/SpectateService";
+import type { SpectateResponse } from "@/rpc/network/services/spectate/syncMessages";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { SyncPayload } from "@/types/spectate";
-import type { ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 
 /**
@@ -45,13 +45,29 @@ export class SpectateControlService extends ANetworkRpcService<
         return this.p2pManager.localRpc.spectateService;
     }
 
-    /** An exact recovery request for this peer's own channel. */
-    buildSyncRequest(forkId: ForkId, blockHeight: number): SyncRequest {
-        return {
-            channelId: this.sm.channelId,
-            forkId,
-            blockHeight
-        };
+    /**
+     * The live spectate service with one difference: every sync request it
+     * sends is answered with `encodedSyncPayload`. A view over the live
+     * service, so its other syncs keep asking their peers.
+     */
+    spectateAnsweredWith(encodedSyncPayload: string): SpectateService {
+        const response: SpectateResponse = { encodedSyncPayload };
+        return Object.create(this.spectate, {
+            remoteRpc: {
+                value: {
+                    spectateService: {
+                        onSpectateRequest: () => ({
+                            request: async () => response
+                        })
+                    }
+                }
+            }
+        }) as SpectateService;
+    }
+
+    /** The verifier's walk over a payload's dispute windows. */
+    get windowLineage() {
+        return this.spectate["verifier"]["windowLineage"];
     }
 
     public createRPCMethods(

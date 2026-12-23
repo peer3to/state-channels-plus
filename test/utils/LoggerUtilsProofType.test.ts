@@ -21,12 +21,11 @@ describe("LoggerUtils proof-type names", function () {
         expect(killReason(1)).to.equal("DisputeInvalidOutputState");
         expect(killReason(1)).to.not.equal(FraudProofType[101]);
         expect(killReason(19)).to.equal("TimeoutSupersededByFinalState");
-        expect(killReason(20)).to.equal("DisputeConflictsWithFinalState");
+        expect(killReason(20)).to.equal("DisputeInvalidOutboundRun");
+        expect(killReason(21)).to.equal("DisputeInvalidFinalizedState");
         expect(
-            killReason(
-                DisputeFraudProofType.DisputeConflictsWithFinalState - 200
-            )
-        ).to.equal("DisputeConflictsWithFinalState");
+            killReason(DisputeFraudProofType.DisputeInvalidOutboundRun - 200)
+        ).to.equal("DisputeInvalidOutboundRun");
     });
 
     it("getFraudProofMetadata names the FraudProofType key for each small number", function () {
@@ -53,8 +52,8 @@ describe("LoggerUtils proof-type names", function () {
         ).to.equal("UNKNOWN(99)");
         expect(
             LoggerUtils.getFraudProofMetadata([
-                factory.fraudProof({ proofType: 5 })
+                factory.fraudProof({ proofType: 6 })
             ])[0].proofType
-        ).to.equal("UNKNOWN(5)");
+        ).to.equal("UNKNOWN(6)");
     });
 });

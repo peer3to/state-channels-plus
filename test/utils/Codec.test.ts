@@ -330,6 +330,19 @@ describe("Codec", function () {
         );
     });
 
+    it("round-trips ConflictingHistories fraud proof", function () {
+        const value = codecValues.conflictingHistoriesProof();
+        const encoded = Codec.encode(
+            value,
+            FraudProofType.ConflictingHistories
+        );
+        expectCodecRoundTrip(
+            value,
+            encoded,
+            Codec.decode(encoded, FraudProofType.ConflictingHistories)
+        );
+    });
+
     it("round-trips DisputeNotLatestState fraud proof", function () {
         const value = codecValues.disputeNotLatestStateProof();
         const type = DisputeFraudProofType.DisputeNotLatestState;
@@ -473,16 +486,16 @@ describe("Codec", function () {
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
 
-    it("round-trips DisputeConflictsWithFinalState fraud proof", function () {
-        const value = codecValues.disputeConflictsWithFinalStateProof();
-        const type = DisputeFraudProofType.DisputeConflictsWithFinalState;
+    it("round-trips DisputeInvalidOutboundRun fraud proof", function () {
+        const value = codecValues.disputeInvalidOutboundRunProof();
+        const type = DisputeFraudProofType.DisputeInvalidOutboundRun;
         const encoded = Codec.encode(value, type);
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
 
-    it("round-trips DisputeInvalidOutboundRun fraud proof", function () {
-        const value = codecValues.disputeInvalidOutboundRunProof();
-        const type = DisputeFraudProofType.DisputeInvalidOutboundRun;
+    it("round-trips DisputeInvalidFinalizedState fraud proof", function () {
+        const value = codecValues.disputeInvalidFinalizedStateProof();
+        const type = DisputeFraudProofType.DisputeInvalidFinalizedState;
         const encoded = Codec.encode(value, type);
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
@@ -723,6 +736,10 @@ describe("Codec", function () {
                 FraudProofType.ForgedInboundMessageBlock
             ],
             [
+                codecValues.conflictingHistoriesProof(),
+                FraudProofType.ConflictingHistories
+            ],
+            [
                 codecValues.disputeNotLatestStateProof(),
                 DisputeFraudProofType.DisputeNotLatestState
             ],
@@ -803,12 +820,12 @@ describe("Codec", function () {
                 DisputeFraudProofType.TimeoutSupersededByFinalState
             ],
             [
-                codecValues.disputeConflictsWithFinalStateProof(),
-                DisputeFraudProofType.DisputeConflictsWithFinalState
-            ],
-            [
                 codecValues.disputeInvalidOutboundRunProof(),
                 DisputeFraudProofType.DisputeInvalidOutboundRun
+            ],
+            [
+                codecValues.disputeInvalidFinalizedStateProof(),
+                DisputeFraudProofType.DisputeInvalidFinalizedState
             ]
         ];
         const testedTypes = new Set(cases.map(([, type]) => type));

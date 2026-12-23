@@ -17,7 +17,10 @@ after a direct final-dispute reduction has its leave re-homed onto the reduced f
 That case authors only after every honest peer reports the completed reduction and the honest mesh
 is back in sync, because the reconnect after reduction outlasts one write's sync wait on a loaded farm.
 A forced failure of final-dispute output
-preparation propagates as a fatal host error while the peer stays `PARTICIPATING`. Oracles are
+preparation propagates as a fatal host error while the peer stays `PARTICIPATING`. In the last
+case the threshold-final dispute ends at an unfinalized tail that the slashed, excluded peer never
+received: that peer fails fatally on the missing latest state, and the honest peers install the
+successor and author on it. Oracles are
 host-side queries (fork ids, genesis timestamps, completed-reduction lookups, status), event-spy
 counts, and quiesced host errors. Ordinary (non-final) reduction submission outcomes are out of
 scope (`E2E-ReductionManager`, `test/stateManager/ReductionManager.test.ts`).
@@ -32,3 +35,4 @@ exit snapshot lands, with the leaver marked AFK from its exit turn on.
 - `duplicate completion is idempotent`: none
 - `missed final-dispute delivery recovers the exact final output during reduction`: REQ-DIS-6-Y92H1M.T1.P16
 - `failed final-dispute preparation propagates without abandoning participation`: REQ-DIS-6-Y92H1M.T1.P15
+- `a threshold-final dispute ends at an unfinalized tail the slashed, excluded peer never received → the slashed peer fails fatally on the missing latest state and aborts, the honest peers install the successor and author on it`: none

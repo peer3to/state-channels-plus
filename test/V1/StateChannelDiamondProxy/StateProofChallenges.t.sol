@@ -8,6 +8,7 @@ import {
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
 
 /// The dispute counters over the state proof, each applied through `applyDisputeFraudProofs` with real evidence:
 /// below-anchor (U45-U48), block-specific eligibility and every block counter family at the boundary (U49-U53, U92,
@@ -59,24 +60,16 @@ contract StateProofChallengesTest is StateProofStaging {
         _assertRejected(dispute);
     }
 
-    function test_U47_genesisAnchorGivesNoCounterToTheEmptyGenesisClaim() public {
-        Dispute memory dispute = _dispute(new MilestoneProof[](0));
+    function test_U47_genesisAnchorGivesNoCounterToTheBlockZeroGenesisClaim() public {
+        Dispute memory dispute = _dispute(_one(_genesisRun(1)));
         _commit(dispute);
         _apply(dispute, DisputeFraudProofType.DisputeStateProofBelowOnChainAnchor, _belowAnchorProof());
         _assertRejected(dispute);
     }
 
-    function test_U47_blockZeroAnchorCountersTheEmptyGenesisClaimAtEqualHeightZero() public {
-        _seedAnchor(0);
-        Dispute memory dispute = _dispute(new MilestoneProof[](0));
-        _commit(dispute);
-        _apply(dispute, DisputeFraudProofType.DisputeStateProofBelowOnChainAnchor, _belowAnchorProof());
-        _assertKilled(dispute);
-    }
-
-    function test_U47_laterSameForkAnchorCountersTheEmptyGenesisClaim() public {
+    function test_U47_laterSameForkAnchorCountersTheBlockZeroGenesisClaim() public {
         _seedAnchor(5);
-        Dispute memory dispute = _dispute(new MilestoneProof[](0));
+        Dispute memory dispute = _dispute(_one(_genesisRun(1)));
         _commit(dispute);
         _apply(dispute, DisputeFraudProofType.DisputeStateProofBelowOnChainAnchor, _belowAnchorProof());
         _assertKilled(dispute);
@@ -160,38 +153,29 @@ contract StateProofChallengesTest is StateProofStaging {
         _assertKilled(dispute);
     }
 
-    function test_U50_unfinalizedZeroWithAGenesisAnchorIsEligible() public view {
-        Dispute memory dispute = _dispute(_one(_genesisRun(3, genesisData.participants, _signers(ALICE_KEY))));
-        assertTrue(_isEligible(dispute, 0));
+    function test_U50_blockZeroWithAGenesisAnchorIsTheBoundary() public view {
+        Dispute memory dispute = _dispute(_one(_genesisRun(3)));
+        assertFalse(_isEligible(dispute, 0), "block zero is final");
+        assertTrue(_isEligible(dispute, 1), "block one is after it");
     }
 
-    function test_U50_thresholdFinalZeroWithAGenesisAnchorIsEligible() public view {
-        Dispute memory dispute = _dispute(_one(_genesisRun(3, genesisData.participants, _signers(ALICE_KEY, BOB_KEY))));
-        assertTrue(_isEligible(dispute, 0));
-    }
-
-    function test_U50_unfinalizedZeroWithAGenesisAnchorIsKilledByABlockChallenge() public {
-        MilestoneProof memory run = _genesisRun(3, genesisData.participants, _signers(ALICE_KEY));
-        _badAuthorAt(run, 0);
-        _assertStructureVerdict(run, 0, true);
-    }
-
-    function test_U50_blockZeroResultingSnapshotAnchorProtectsZero() public {
-        _seedAnchor(0);
-        Dispute memory dispute = _dispute(_one(_genesisRun(3, genesisData.participants, _signers(ALICE_KEY))));
-        assertFalse(_isEligible(dispute, 0), "zero is the anchor");
-        assertTrue(_isEligible(dispute, 1), "one is after it");
+    function test_U50_blockOneAfterAGenesisAnchorIsKilledByABlockChallenge() public {
+        MilestoneProof memory run = _genesisRun(3);
+        _badAuthorAt(run, 1);
+        _assertStructureVerdict(run, 1, true);
     }
 
     function test_U51_earlierMilestoneBlockCannotBeNamedByABlockChallenge() public {
         uint256[] memory both = _signers(ALICE_KEY, BOB_KEY);
         // the earlier run's block 2 is dated before block 1: a genuine block fault
-        MilestoneProof memory earlier = _genesisRun(3, genesisData.participants, both);
+        MilestoneProof memory earlier = _genesisRun(3);
         _backdateAt(earlier, 2, _signers(ALICE_KEY));
         MilestoneProof memory last = _thresholdRun(5, 2, genesisData.participants, both);
         Dispute memory dispute = _dispute(_two(earlier, last));
         _commit(dispute);
-        assertEq(harness.judgeFraudProof(CHANNEL, _invalidTimestampAt(earlier, 2)), alice, "premise: a real fault");
+        assertEq(
+            harness.judgeFraudProof(CHANNEL, _invalidTimestampAt(earlier, 2)), _set(alice), "premise: a real fault"
+        );
         assertFalse(_isEligible(dispute, 2), "position 2 is outside the last milestone");
         _apply(
             dispute,
@@ -231,15 +215,9 @@ contract StateProofChallengesTest is StateProofStaging {
 
     // ==================== U92: every block counter family at the boundary ====================
 
-    /// the anchor is block zero's resulting snapshot and the last milestone [0, 2] starts at it
-    function _zeroAnchoredRun() private returns (MilestoneProof memory) {
-        _seedAnchor(0);
-        return _genesisRun(3, genesisData.participants, _signers(ALICE_KEY));
-    }
-
-    /// a genesis anchor and the last milestone [0, 2] whose block 0 carries A's and B's signatures
-    function _thresholdZeroRun() private view returns (MilestoneProof memory) {
-        return _genesisRun(3, genesisData.participants, _signers(ALICE_KEY, BOB_KEY));
+    /// a genesis anchor and the last milestone [0, 2] that starts at the fork's block zero
+    function _genesisStartRun() private view returns (MilestoneProof memory) {
+        return _genesisRun(3);
     }
 
     /// a genesis anchor and the last milestone [5, 7] whose first block is threshold-final
@@ -249,16 +227,16 @@ contract StateProofChallengesTest is StateProofStaging {
 
     // -- structure --
 
-    function test_U92_structureAtAnchorFinalZeroIsNotChallengeable() public {
-        MilestoneProof memory run = _zeroAnchoredRun();
+    function test_U92_structureAtGenesisBlockZeroIsNotChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
         _badAuthorAt(run, 0);
         _assertStructureVerdict(run, 0, false);
     }
 
-    function test_U92_structureAtThresholdFinalZeroIsChallengeable() public {
-        MilestoneProof memory run = _thresholdZeroRun();
-        _badAuthorAt(run, 0);
-        _assertStructureVerdict(run, 0, true);
+    function test_U92_structureAtBlockOneAfterGenesisBlockZeroIsChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
+        _badAuthorAt(run, 1);
+        _assertStructureVerdict(run, 1, true);
     }
 
     function test_U92_structureAtALaterFinalPointIsNotChallengeable() public {
@@ -286,16 +264,16 @@ contract StateProofChallengesTest is StateProofStaging {
 
     // -- author membership --
 
-    function test_U92_outsiderAuthorAtAnchorFinalZeroIsNotChallengeable() public {
-        MilestoneProof memory run = _zeroAnchoredRun();
+    function test_U92_outsiderAuthorAtGenesisBlockZeroIsNotChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
         _authorAt(run, 0, _signers(DAVE_KEY));
         _assertAuthorVerdict(run, 0, _noBlock(), genesis, false);
     }
 
-    function test_U92_outsiderAuthorAtThresholdFinalZeroIsChallengeable() public {
-        MilestoneProof memory run = _thresholdZeroRun();
-        _authorAt(run, 0, _signers(DAVE_KEY, ALICE_KEY, BOB_KEY));
-        _assertAuthorVerdict(run, 0, _noBlock(), genesis, true);
+    function test_U92_outsiderAuthorAtBlockOneAfterGenesisBlockZeroIsChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
+        _authorAt(run, 1, _signers(DAVE_KEY));
+        _assertAuthorVerdict(run, 1, run.blockConfirmations[0].signedBlock, genesis, true);
     }
 
     function test_U92_outsiderAuthorAtALaterFinalPointIsNotChallengeable() public {
@@ -339,20 +317,11 @@ contract StateProofChallengesTest is StateProofStaging {
 
     // -- wrapped block fraud --
 
-    function test_U92_wrappedFraudAtAnchorFinalZeroIsNotChallengeable() public {
-        MilestoneProof memory run = _zeroAnchoredRun();
-        _redateAt(run, 0, GENESIS_TIMESTAMP - 1, _signers(ALICE_KEY));
-        _assertWrappedVerdict(
-            run, 0, _invalidTimestamp(run.blockConfirmations[0].signedBlock, _noBlock(), genesis), false
-        );
-    }
-
-    function test_U92_wrappedFraudAtThresholdFinalZeroIsChallengeable() public {
-        MilestoneProof memory run = _thresholdZeroRun();
-        _redateAt(run, 0, GENESIS_TIMESTAMP - 1, _signers(ALICE_KEY, BOB_KEY));
-        _assertWrappedVerdict(
-            run, 0, _invalidTimestamp(run.blockConfirmations[0].signedBlock, _noBlock(), genesis), true
-        );
+    function test_U92_wrappedFraudAtBlockOneAfterGenesisBlockZeroIsChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
+        // block one is dated before block zero, which carries the genesis timestamp
+        _redateAt(run, 1, GENESIS_TIMESTAMP - 1, _signers(ALICE_KEY));
+        _assertWrappedVerdict(run, 1, _invalidTimestampAt(run, 1), true);
     }
 
     function test_U92_wrappedFraudAtALaterFinalPointIsNotChallengeable() public {
@@ -363,8 +332,7 @@ contract StateProofChallengesTest is StateProofStaging {
         five.previousBlockHash = keccak256(four.encodedBlock);
         five.transaction.header.timestamp = abi.decode(four.encodedBlock, (Block)).transaction.header.timestamp - 1;
         _replaceBlock(run, 0, five, _signers(ALICE_KEY, BOB_KEY));
-        StateSnapshot memory unused;
-        _assertWrappedVerdict(run, 0, _invalidTimestamp(run.blockConfirmations[0].signedBlock, four, unused), false);
+        _assertWrappedVerdict(run, 0, _invalidTimestamp(run.blockConfirmations[0].signedBlock, four), false);
     }
 
     function test_U92_wrappedFraudInTheUnfinalizedTailIsChallengeable() public {
@@ -381,7 +349,7 @@ contract StateProofChallengesTest is StateProofStaging {
     ) private {
         Dispute memory dispute = _dispute(_one(run));
         _commit(dispute);
-        assertEq(harness.judgeFraudProof(CHANNEL, fraudProof), alice, "premise: a real block fault");
+        assertEq(harness.judgeFraudProof(CHANNEL, fraudProof), _set(alice), "premise: a real block fault");
         _apply(
             dispute,
             DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
@@ -405,15 +373,15 @@ contract StateProofChallengesTest is StateProofStaging {
         _assertHeaderVerdict(run, true);
     }
 
-    function test_U92_headerMismatchAtAnchorFinalZeroIsNotChallengeable() public {
-        MilestoneProof memory run = _zeroAnchoredRun();
+    function test_U92_headerMismatchAtGenesisBlockZeroIsNotChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
         _otherForkAt(run, 0);
         _assertHeaderVerdict(run, false);
     }
 
-    function test_U92_headerMismatchAtThresholdFinalZeroIsChallengeable() public {
-        MilestoneProof memory run = _thresholdZeroRun();
-        _otherForkAt(run, 0);
+    function test_U92_headerMismatchAtBlockOneAfterGenesisBlockZeroIsChallengeable() public {
+        MilestoneProof memory run = _genesisStartRun();
+        _otherForkAt(run, 1);
         _assertHeaderVerdict(run, true);
     }
 
@@ -499,7 +467,7 @@ contract StateProofChallengesTest is StateProofStaging {
             DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
             _applyProof(_invalidTimestampAt(run, 2), 2)
         );
-        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "dispute killed");
+        assertEq(harness.survivingCount(CHANNEL, forkId), 0, "dispute killed");
         assertTrue(harness.isSlashed(CHANNEL, bob), "the dispute submitter is slashed");
         assertFalse(harness.isSlashed(CHANNEL, alice), "the block issuer is not");
     }
@@ -625,7 +593,7 @@ contract StateProofChallengesTest is StateProofStaging {
         _commit(dispute);
         // C proves nothing: B is excluded by the committed list
         _applyBy(carol, dispute, DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData, _notFinalProof());
-        assertEq(harness.commitmentCount(CHANNEL, forkId), 1, "dispute stays committed");
+        assertEq(harness.survivingCount(CHANNEL, forkId), 1, "dispute stays committed");
         assertFalse(harness.isSlashed(CHANNEL, alice), "the disputer is not punished");
     }
 
@@ -637,7 +605,7 @@ contract StateProofChallengesTest is StateProofStaging {
         harness.seedOnChainSlash(CHANNEL, bob);
         assertFalse(harness.isAuditingDataOmissionAllowed(dispute), "after the slash");
         _applyBy(carol, dispute, DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData, _notFinalProof());
-        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "dispute killed");
+        assertEq(harness.survivingCount(CHANNEL, forkId), 0, "dispute killed");
         assertTrue(harness.isSlashed(CHANNEL, alice), "disputer slashed");
     }
 
@@ -648,7 +616,7 @@ contract StateProofChallengesTest is StateProofStaging {
         assertFalse(harness.isAuditingDataOmissionAllowed(dispute));
         _commit(dispute);
         _applyBy(carol, dispute, DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData, _notFinalProof());
-        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "dispute killed");
+        assertEq(harness.survivingCount(CHANNEL, forkId), 0, "dispute killed");
         assertTrue(harness.isSlashed(CHANNEL, alice), "disputer slashed");
     }
 
@@ -667,9 +635,9 @@ contract StateProofChallengesTest is StateProofStaging {
 
     // ==================== U112: successor fork before anchor adoption ====================
 
-    /// the chain holds the ancestor anchor 5; the reduced successor fork's history is a genesis-linked run [0, 5]
-    /// whose block 0 is signed by `zeroSigners`; returns A's dispute on the successor
-    function _successorDispute(uint256[] memory zeroSigners) private returns (Dispute memory dispute) {
+    /// the chain holds the ancestor anchor 5; the reduced successor fork's history is the run [1, 5] after its block
+    /// zero, whose block 1 is signed by `oneSigners`; returns A's dispute on the successor
+    function _successorDispute(uint256[] memory oneSigners) private returns (Dispute memory dispute) {
         _seedAnchor(5);
         SnapshotData memory successorData = genesisData;
         successorData.originForkId = forkId;
@@ -680,8 +648,8 @@ contract StateProofChallengesTest is StateProofStaging {
             blockHeight: 0,
             timestamp: harness.seedExpiredOriginWindow(CHANNEL, forkId)
         });
-        MilestoneProof memory run = _run(0, 6, bytes32(0), zeroSigners);
-        _onFork(run, successorForkId, keccak256(abi.encode(successorGenesis)), zeroSigners);
+        MilestoneProof memory run = _run(1, 5, bytes32(0), oneSigners);
+        _onFork(run, successorForkId, keccak256(abi.encode(_getGenesisBlock(CHANNEL, successorGenesis))), oneSigners);
         dispute = _dispute(_one(run));
         dispute.input.forkId = successorForkId;
     }
@@ -911,6 +879,40 @@ contract StateProofChallengesTest is StateProofStaging {
         (Dispute memory dispute, StateSnapshot memory five, bytes memory fiveState,,) = _balanceDispute(25, 20, false);
         _commit(dispute);
         _apply(dispute, DisputeFraudProofType.DisputeInvalidBalanceInvariant, _balanceProof(five, fiveState));
+        _assertRejected(dispute);
+    }
+
+    // ==================== the not-latest-state counter: inbound height first, then block height ====================
+
+    /// A's dispute over the run [5, 8] from the anchor 5, whose blocks carry `inboundHeight`
+    function _disputeEndingAtEight(uint256 inboundHeight) private returns (Dispute memory dispute) {
+        _seedAnchor(5);
+        MilestoneProof memory run = _run(5, 4, keccak256("block 4"), _signers(ALICE_KEY));
+        if (inboundHeight != 0) _setInboundHeight(run, inboundHeight, _signers(ALICE_KEY));
+        dispute = _dispute(_one(run));
+        Block memory latest = _decode(run, 3);
+        assertEq(latest.transaction.header.transactionCnt, 8, "premise: the latest block is 8");
+        assertEq(latest.inboundHeight, inboundHeight, "premise: its inbound height");
+    }
+
+    function test_notLatestState_disputerBlockWithLowerHeightAndHigherInboundHeightKills() public {
+        Dispute memory dispute = _disputeEndingAtEight(0);
+        _commit(dispute);
+        _apply(dispute, DisputeFraudProofType.DisputeNotLatestState, _notLatestStateProof(7, 1));
+        _assertKilled(dispute);
+    }
+
+    function test_notLatestState_disputerBlockWithHigherHeightAndLowerInboundHeightDoesNotKill() public {
+        Dispute memory dispute = _disputeEndingAtEight(1);
+        _commit(dispute);
+        _apply(dispute, DisputeFraudProofType.DisputeNotLatestState, _notLatestStateProof(9, 0));
+        _assertRejected(dispute);
+    }
+
+    function test_notLatestState_emptyProofHasNoLatestStateAndIsNotCountered() public {
+        Dispute memory dispute = _dispute(new MilestoneProof[](0));
+        _commit(dispute);
+        _apply(dispute, DisputeFraudProofType.DisputeNotLatestState, _notLatestStateProof(1, 0));
         _assertRejected(dispute);
     }
 }

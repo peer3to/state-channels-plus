@@ -3,10 +3,6 @@ import { Hash, ForkId } from "@/types/types";
 
 type StateSnapshotHash = Hash;
 
-type StoreOptions = {
-    hash?: StateSnapshotHash;
-};
-
 export class StateSnapshotStorage {
     private snapshotsByHash: Map<StateSnapshotHash, StateSnapshot>;
     // Store genesis SnapshotData by forkId (forkId = hash(snapshotData)
@@ -21,11 +17,8 @@ export class StateSnapshotStorage {
     // CREATE
     // ====================================
 
-    storeStateSnapshot(
-        snapshot: StateSnapshot,
-        options?: StoreOptions
-    ): StateSnapshotHash {
-        const hash = options?.hash ?? snapshot.hash;
+    storeStateSnapshot(snapshot: StateSnapshot): StateSnapshotHash {
+        const hash = snapshot.hash;
 
         this.snapshotsByHash.set(hash, snapshot);
 
@@ -51,5 +44,23 @@ export class StateSnapshotStorage {
 
     getGenesisSnapshotByForkId(forkId: ForkId): StateSnapshot | undefined {
         return this.genesisSnapshotByForkId.get(forkId);
+    }
+
+    // ====================================
+    // DELETE
+    // ====================================
+
+    /** A fork's genesis identity stays until the fork itself is deleted. */
+    deleteStateSnapshot(snapshotHash: StateSnapshotHash): void {
+        const snapshot = this.snapshotsByHash.get(snapshotHash);
+        if (!snapshot || snapshot.isGenesis) return;
+        this.snapshotsByHash.delete(snapshotHash);
+    }
+
+    deleteGenesis(forkId: ForkId): void {
+        const genesis = this.genesisSnapshotByForkId.get(forkId);
+        if (!genesis) return;
+        this.genesisSnapshotByForkId.delete(forkId);
+        this.snapshotsByHash.delete(genesis.hash);
     }
 }

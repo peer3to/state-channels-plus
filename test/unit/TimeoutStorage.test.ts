@@ -64,6 +64,16 @@ describe("Unit: TimeoutStorage", function () {
         expect(storage.getTimeout(forkId)).to.deep.equal(forced);
     });
 
+    it("deleteTimeout with the stored forced timeout → removed", function () {
+        const storage = new TimeoutStorage();
+        const forced = { ...refused, isForced: true };
+        storage.storeTimeout(forkId, { ...forced });
+
+        storage.deleteTimeout(forkId, forced);
+
+        expect(storage.getTimeout(forkId)).to.equal(undefined);
+    });
+
     it("deleteTimeout at another height → the stored plain timeout stays", function () {
         const storage = new TimeoutStorage();
         const stored = { ...refused, blockHeight: 3n };

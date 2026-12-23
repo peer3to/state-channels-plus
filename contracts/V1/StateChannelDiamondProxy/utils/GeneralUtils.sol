@@ -4,11 +4,14 @@ import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import "../../types/DisputeTypes.sol";
 import "../Errors.sol";
 
+// The reason `_delegatecall` reverts with when the target failed without return data, as it does out of gas.
+string constant DELEGATECALL_FAILED = "StateChannelManagerProxy - Delegatecall failed";
+
 function _delegatecall(address target, bytes memory data) returns (bytes memory) {
     (bool success, bytes memory result) = target.delegatecall(data);
     if (!success) {
         if (result.length == 0) {
-            revert("StateChannelManagerProxy - Delegatecall failed");
+            revert(DELEGATECALL_FAILED);
         }
         assembly ("memory-safe") {
             let returndata_size := mload(result)
@@ -23,6 +26,15 @@ function _isAddressInArray(address[] memory array, address adr) pure returns (bo
         if (array[i] == adr) return true;
     }
     return false;
+}
+
+/// Whether `a` and `b` hold the same addresses; both must be free of duplicates.
+function _isSameAddressSet(address[] memory a, address[] memory b) pure returns (bool) {
+    if (a.length != b.length) return false;
+    for (uint256 i = 0; i < a.length; i++) {
+        if (!_isAddressInArray(b, a[i])) return false;
+    }
+    return true;
 }
 
 /// EIP-191 - the digest every signature over `encodedData` is actually made
