@@ -45,6 +45,12 @@ export type ChainGasPricing = {
     gasPerProofSizeByte: bigint;
     /** Gas the runner charges per byte of storage growth; the block's gas limit over its growth limit. */
     gasPerStorageGrowthByte: bigint;
+    /**
+     * How near its gas limit, in percent of it, a call's modelled gas may
+     * come before the call is left to the node: this model may undercount
+     * what the chain uses (`REQ-LC-21-6C48MG`).
+     */
+    nearLimitPercent: bigint;
 };
 
 /** What the light client must know of the chain its nodes serve. */
@@ -79,10 +85,12 @@ export type LightClientChain = {
      */
     ethereumPrecompiles: readonly string[];
     /**
-     * How many blocks back from the one a call runs in the chain still holds a
-     * block hash for, the genesis one apart: its `BlockHashCount` of 4,096, and
-     * one more block than the pruning leaves. A number further back is the
-     * zero hash; a number this near is proven.
+     * How many blocks back from the block whose state a call runs on the
+     * chain still holds a block hash for, the genesis one apart: its
+     * runtime's `BlockHashCount`. pallet-ethereum stores block n's hash and
+     * removes block n - BlockHashCount - 1's when n is finalized, so the
+     * state after block n holds n - BlockHashCount to n. A number further
+     * back is the zero hash; a number this near is proven.
      */
     blockHashWindow: number;
     /**
@@ -152,13 +160,16 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         extrinsicOverhead: 67n,
         // 75M block gas over 5 MiB, and over 600 KiB
         gasPerProofSizeByte: 75_000_000n / (5n * 1024n * 1024n),
-        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n)
+        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n),
+        // the spec's margin for an undercount; no measured bound is known
+        nearLimitPercent: 5n
     },
     hardfork: "prague",
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
-    blockHashWindow: 4_098,
+    // polkadot-runtime-common's BlockHashCount, which peer3's frame_system uses
+    blockHashWindow: 4_096,
     executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
 

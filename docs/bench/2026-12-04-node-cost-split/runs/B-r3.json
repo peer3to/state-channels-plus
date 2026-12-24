@@ -1,0 +1,75 @@
+{
+    "run": {
+        "date": "2026-12-04T01:11:36.172Z",
+        "host": {
+            "platform": "linux 6.12.101+deb13-amd64",
+            "cpus": "8 x AMD EPYC 9645 96-Core Processor",
+            "memoryGb": 16,
+            "loadAverage": [0.39, 0.4, 0.72]
+        },
+        "node": {
+            "url": "external",
+            "measuredHere": false
+        },
+        "parameters": {
+            "STEPS": [1000, 3000],
+            "STEP_SECONDS": 60,
+            "WARMUP_SECONDS": 10,
+            "CHANNELS": 1000,
+            "BUSY_FRACTION": 0.5,
+            "FALLBACK_FRACTION": 1,
+            "VERIFY_FRACTION": 0.05,
+            "LEAN_PEERS": false,
+            "PARTITION_KEYS": 110,
+            "WRITES_PER_BLOCK": 3,
+            "PEERS_PER_CHANNEL": 3,
+            "WATCHED_KEYS": 50,
+            "WATCH_FRESH": 0,
+            "WATCH_PREFILL": 0,
+            "WATCH_AHEAD_KEYS": 0,
+            "WATCH_AHEAD_EVERY": 16,
+            "WATCH_AHEAD_STEP": 48,
+            "WATCH_CONFIG_EVERY": 0,
+            "SETUP_PER_BLOCK": 6,
+            "CHANNELS_READY": 0,
+            "BUSY_CHANNELS": 20,
+            "STOP_AT_MISS": false,
+            "NO_SUBSCRIBERS": true,
+            "WORKERS": 8,
+            "PEER_HOSTS": [
+                "root@testing2",
+                "root@testing3",
+                "root@testing4",
+                "root@testing5"
+            ],
+            "BLOCK_TIME_MS": 2000
+        },
+        "contract": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+        "channelsReady": 1000,
+        "blocksWritten": 236
+    },
+    "steps": [
+        {
+            "subscribers": 0,
+            "stepSubscribers": 1000,
+            "durationSeconds": 60.006,
+            "firstBlock": 66,
+            "lastBlock": 96,
+            "blocks": 30,
+            "blocksWritten": 30,
+            "writerFailure": null,
+            "sustained": true
+        },
+        {
+            "subscribers": 0,
+            "stepSubscribers": 3000,
+            "durationSeconds": 60.001,
+            "firstBlock": 211,
+            "lastBlock": 242,
+            "blocks": 31,
+            "blocksWritten": 31,
+            "writerFailure": null,
+            "sustained": true
+        }
+    ]
+}

@@ -11,6 +11,9 @@ The suite builds the SDK's `LightClientRpcProvider` over one real `RpcNodeProvid
 
 - `answers an estimate with the chain's gas of the simulation, asks the node no estimate, and counts it as answered from a proof`: REQ-LC-20-D5P9W5.T1.P19
 - `sends the node an estimate from an account without the value, answers with its answer, and counts it as left to the node`: REQ-LC-20-D5P9W5.T1.P20
+- `sends the node an estimate that names a gas cap, below the gas the call needs and above it, answers with its answer, and counts each as left to the node`: REQ-LC-20-D5P9W5.T1.P24
 - `sends the node a creation, answers with its answer, and counts it as left to the node`: REQ-LC-20-D5P9W5.T1.P21
 - `sends the node an estimate, counts the failure and logs an error when the node's proof decides nothing`: REQ-LC-20-D5P9W5.T1.P22
 - `sends the node an estimate and counts it unsupported when the node lists no light client endpoints`: REQ-LC-20-D5P9W5.T1.P23
+- `logs with the counts how many estimates and calls it left to the node for each reason`: REQ-LC-23-SBA62Q.T1.P11
+- `counts an estimate that runs out of gas only at the chain's prices as one that did not run to its end`: REQ-LC-23-SBA62Q.T1.P12

@@ -1,18 +1,18 @@
 /**
  * Settles with `work`, or at `deadlineMs` (epoch milliseconds) while it still runs; work still
- * running at the deadline is left to finish unawaited.
+ * running at the deadline is left to finish unawaited. Whether `work` settled in time.
  */
 export async function settleBy(
     work: Promise<unknown>,
     deadlineMs: number
-): Promise<void> {
+): Promise<boolean> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-        await Promise.race([
-            work,
-            new Promise<void>((resolve) => {
+        return await Promise.race([
+            work.then(() => true),
+            new Promise<boolean>((resolve) => {
                 timer = setTimeout(
-                    resolve,
+                    () => resolve(false),
                     Math.max(0, deadlineMs - Date.now())
                 );
             })

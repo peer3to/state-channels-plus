@@ -121,6 +121,31 @@ export const codecValues = {
         outboundMessageBlocksOfTheLatestFork: [factory.messageBlock()],
         chainBlock: 7n
     }),
+    /** A light client call with every optional field present. */
+    lightClientCall: () => ({
+        hasFrom: true,
+        from: factory.randomWallet().address,
+        to: factory.randomWallet().address,
+        data: ethers.hexlify(ethers.randomBytes(4)),
+        hasValue: true,
+        value: 2n ** 255n,
+        hasGas: true,
+        gas: 30_000_000n,
+        hasFees: true,
+        fees: {
+            gasPrice: false,
+            maxFeePerGas: true,
+            maxPriorityFeePerGas: true
+        },
+        hasAccessList: true,
+        accessList: [
+            {
+                account: factory.randomWallet().address,
+                storageKeys: [factory.hash(), factory.hash()]
+            }
+        ]
+    }),
+    lightClientQuantity: () => ({ quantity: 2n ** 256n - 1n }),
     blockDoubleSignProof: () => ({
         block1: factory.signedBlock(),
         block2: factory.signedBlock()

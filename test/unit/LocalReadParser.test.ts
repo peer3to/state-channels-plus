@@ -137,14 +137,18 @@ describe("LocalReadParser", function () {
                 message: "invalid opcode",
                 opcode: 0x0c
             })
-        ).to.throw(NotLocalError, /invalid opcode/);
+        )
+            .to.throw(NotLocalError, /invalid opcode/)
+            .with.property("reason", "unnamedFailure");
         expect(() =>
             callAnswer({
                 kind: "failure",
                 message: "invalid opcode",
                 opcode: 0x1e
             })
-        ).to.throw(NotLocalError, /invalid opcode/);
+        )
+            .to.throw(NotLocalError, /invalid opcode/)
+            .with.property("reason", "unnamedFailure");
         expect(
             callAnswer({ kind: "failure", message: "stack underflow" })
         ).to.deep.equal(error("StackUnderflow"));
@@ -153,7 +157,9 @@ describe("LocalReadParser", function () {
         ).to.deep.equal(error("OutOfFund"));
         expect(() =>
             callAnswer({ kind: "failure", message: "static state change" })
-        ).to.throw(NotLocalError, /static state change/);
+        )
+            .to.throw(NotLocalError, /static state change/)
+            .with.property("reason", "unnamedFailure");
     });
 
     it("answers storage, balance, code and transaction count at the latest block locally", async function () {

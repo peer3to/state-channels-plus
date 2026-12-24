@@ -7,7 +7,9 @@ import { Worker } from "node:worker_threads";
 // while a worker thread is still alive - or the whole process aborts with
 // "uv_loop_close() while having open handles" when the worker still holds
 // native handles (udx/hyperswarm sockets; observed on Node 22.12 and 22.17
-// under parallel-test load). A worker's own process.exit() is different: node
+// under parallel-test load). One worker the process may exit under: the one of
+// a light client root that hung (RootHungError), which is unreferenced, may
+// never end and opens no such socket itself. A worker's own process.exit() is different: node
 // closes that thread's handles and ends only that thread, even with a bound
 // native udx socket still open. That is why this wait has no timeout of its
 // own: the bound lives in the worker. A disposed root worker whose loop has

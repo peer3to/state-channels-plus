@@ -128,7 +128,7 @@ socket's own detection.
 - `asks no node for the chain id beyond each node socket's own detection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34
 - `logs nothing and leaves no unhandled rejection when destroyed during a connection attempt`: UNIT-TEST-RPC-NODE-1-VTXH1M.P9
 - `keeps a node whose heartbeat is answered with an error`: UNIT-TEST-RPC-NODE-1-VTXH1M.P10, REQ-CHAINOBS-3-N137ZP.T1.P16
-- `asks the next node when the first node answers a read with an error no rule names`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13, REQ-CHAINOBS-2-2NCSQ3.T1.P11
+- `asks the next node when the first node answers a read with an error no rule names`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P68, REQ-CHAINOBS-2-2NCSQ3.T1.P38
 - `fails a call over to the next node when the first answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P19, REQ-CHAINOBS-2-2NCSQ3.T1.P13
 - `rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P39, REQ-CHAINOBS-2-2NCSQ3.T1.P22
 - `passes a transaction's internal error to the caller without sending it to the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P21, REQ-CHAINOBS-2-2NCSQ3.T1.P15
@@ -156,7 +156,7 @@ socket's own detection.
 - `fails a read over to the next node when the first answers -32000 header not found`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63, REQ-CHAINOBS-2-2NCSQ3.T1.P33
 - `fails a read over to the next node when the first answers -32005 limit exceeded`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65, REQ-CHAINOBS-2-2NCSQ3.T1.P35
 - `fails a read over to the next node when the first answers -32002 resource unavailable`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66, REQ-CHAINOBS-2-2NCSQ3.T1.P36
-- `asks every node again for three passes when each answers a read with another -32000 answer, then passes that answer to the caller`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
+- `asks every node again for three passes when each answers a read with another -32000 answer, then passes that answer to the caller`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P69, REQ-CHAINOBS-2-2NCSQ3.T1.P39
 - `passes a node's -32000 answer to a transaction to the caller without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P67, REQ-CHAINOBS-2-2NCSQ3.T1.P37
 - `fails a read over to the next node when the first answers with an unknown block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P48, REQ-CHAINOBS-2-2NCSQ3.T1.P28
 - `fails a block read by number over to the next node when the first answers null at or below its pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P49, REQ-CHAINOBS-2-2NCSQ3.T1.P30
@@ -166,6 +166,9 @@ socket's own detection.
 - `waits again with the one warning when a head below its block wakes it, and answers once a head reaches the block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P53, REQ-CHAINOBS-5-CKK3ZN.T1.P4
 - `counts the cap of a waiting read from its first wait, not from a head below its block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P54, REQ-CHAINOBS-5-CKK3ZN.T1.P5
 - `ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P55, REQ-CHAINOBS-5-CKK3ZN.T1.P6
+- `waits between a read's passes the block time given when it waits, not the one the provider was made with`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P70, REQ-CHAINOBS-2-2NCSQ3.T1.P40
+- `answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P72, REQ-CHAINOBS-5-CKK3ZN.T1.P14
+- `ends a read pinned to a block no node reaches after four of the block times given when its wait starts`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P71, REQ-CHAINOBS-5-CKK3ZN.T1.P13
 - `rejects a read waiting for a node to reach its block when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P56, REQ-CHAINOBS-5-CKK3ZN.T1.P7
 - `wakes a read waiting for a node to reach its block when a node connects, and asks that node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61, REQ-CHAINOBS-5-CKK3ZN.T1.P12
 - `never answers a log read past every node's head with no logs`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P57, REQ-CHAINOBS-5-CKK3ZN.T1.P8
@@ -176,3 +179,7 @@ socket's own detection.
 - `answers a window as failed, not as empty, when the node holds no state for its first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P3, REQ-CHAINOBS-6-ZFK0BR.T1.P1
 - `checks the state of every window's first block, not only the first window's`: UNIT-TEST-LOG-PAGES-1-39HC9S.P4, REQ-CHAINOBS-6-ZFK0BR.T1.P2
 - `hands over no page of logs from a node that holds no state for the window's first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P5, REQ-CHAINOBS-6-ZFK0BR.T1.P7
+- `answers a later read pinned to the same block with the first one's answer over stalled head streams, before its own wait ends`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P73, REQ-CHAINOBS-5-CKK3ZN.T1.P15
+- `answers a read over stalled head streams from the second node when the first refuses its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P74, REQ-CHAINOBS-5-CKK3ZN.T1.P16
+- `answers a read over stalled head streams from the second node without waiting for a first that is silent on its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P75, REQ-CHAINOBS-5-CKK3ZN.T1.P17
+- `answers two reads sent together over stalled head streams from the second node, neither waiting for a first that is silent on its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P76, REQ-CHAINOBS-5-CKK3ZN.T1.P18

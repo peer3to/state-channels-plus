@@ -12,6 +12,7 @@ Registered precompiles are started by the first call that reaches them: the case
 ## Tests
 
 - `answers a read from the state its serving node pushed, and says no node proved any of it`: REQ-LC-13-A4P3HJ.T1.P1
+- `leaves to the node a read at a block older than the newest pushed one, and says why: another block`: REQ-LC-23-SBA62Q.T1.P9
 - `answers a read that needs a node's proof, and says a node proved some of it`: REQ-LC-13-A4P3HJ.T1.P2
 - `refuses a push its partition cannot take, with the error that refused it`: REQ-LC-14-A1TXP1.T1.P5
 - `reads at the pushed state of the node it was last told serves it, between two reads`: REQ-LC-14-A1TXP1.T1.P1

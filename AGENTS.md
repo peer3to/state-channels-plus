@@ -290,6 +290,19 @@ methods }`. Never interleave a field declaration between methods. When adding a
 - Keep one owner for each operation. Callers should delegate to that owner
   instead of maintaining parallel implementations that can drift.
 
+### No magic numbers
+
+- A number in `src/` that sets behavior (a limit, a timeout, a retry count,
+  a margin, a window) has a named owner and a stated source. Compute it from
+  what it depends on (a block time, a chain constant), read it from the chain
+  or runtime config, or keep it as a named constant whose doc says where the
+  value comes from: a spec or protocol definition, a measurement, or "chosen,
+  not measured".
+- A chain's property belongs in that chain's definition (`LightClientChain`),
+  with the runtime or pallet value it mirrors, not at the call site.
+- Definitions (opcodes, byte lengths, error codes, hash constants) are named
+  constants that name their standard; they need no further reason.
+
 ### Solidity validators shared with the off-chain TS pipeline
 
 - A check that must agree on- and off-chain (dispute fraud-proof handlers) lives

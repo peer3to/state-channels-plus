@@ -17,17 +17,35 @@ import {
     ZeroAddress
 } from "ethers";
 
-/** First reconnect delay after a dropped or refused socket. */
+/**
+ * First reconnect delay after a dropped or refused socket.
+ * The value was chosen, not measured or derived.
+ */
 export const RECONNECT_INITIAL_DELAY_MS = 250;
-/** Upper bound of the doubling reconnect delay. */
+/**
+ * Upper bound of the doubling reconnect delay.
+ * The value was chosen, not measured or derived.
+ */
 const RECONNECT_MAX_DELAY_MS = 5_000;
-/** How long one connection attempt may take before it counts as failed. */
+/**
+ * How long one connection attempt may take before it counts as failed.
+ * The value was chosen, not measured or derived.
+ */
 const CONNECT_TIMEOUT_MS = 10_000;
-/** How often an open socket proves it still answers. */
+/**
+ * How often an open socket proves it still answers.
+ * The value was chosen, not measured or derived.
+ */
 const HEARTBEAT_INTERVAL_MS = 10_000;
-/** How long a heartbeat may take before the socket counts as dead. */
+/**
+ * How long a heartbeat may take before the socket counts as dead.
+ * The value was chosen, not measured or derived.
+ */
 const HEARTBEAT_TIMEOUT_MS = 5_000;
-/** Least time between two warnings about one node's failed reconnects. */
+/**
+ * Least time between two warnings about one node's failed reconnects.
+ * The value was chosen, not measured or derived.
+ */
 const RECONNECT_WARNING_INTERVAL_MS = 60_000;
 
 /** Marks a request whose socket ended before it answered. */

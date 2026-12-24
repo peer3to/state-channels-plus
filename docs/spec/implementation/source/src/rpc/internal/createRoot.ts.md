@@ -16,6 +16,7 @@
 - [`REQ-CONFIG-4-WW7BRX` (Isolated contexts start with their creator's configuration)](../../../../../specification/runtime/configuration.md#req-config-4-ww7brx)
 - [`REQ-LOG-10-69CTN1` (A thread that is ending waits only for its own logs)](../../../../../specification/runtime/log-collection.md#req-log-10-69ctn1)
 - [`REQ-RUNTIME-9-P5VPT5` (An uncaught non-error failure is reported as one error)](../../../../../specification/runtime/execution.md#req-runtime-9-p5vpt5)
+- [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
 
 ## UNIT-TEST-ROOT-CREATION-1-1NWN3V
 

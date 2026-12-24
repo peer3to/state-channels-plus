@@ -131,6 +131,21 @@ export class TestSession {
         }
     }
 
+    /**
+     * The failure of a passing test whose light client answered a compared
+     * read otherwise than the node; undefined when none did or the reads are
+     * not compared. Each such read is also logged as an error on its peer.
+     */
+    static async comparedReadFailure(): Promise<Error | undefined> {
+        const differed = await this.getHarness().differedComparedReads();
+        if (differed.length === 0) return undefined;
+        return new Error(
+            `Light client answered compared reads otherwise than the RPC node: ${differed
+                .map(({ peer, differed }) => `peer ${peer}: ${differed}`)
+                .join(", ")}`
+        );
+    }
+
     static async settleDetached(options?: {
         expectedErrorIncludes?: string;
         throwOnError?: boolean;

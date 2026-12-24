@@ -34,9 +34,9 @@ describe("LightClient precompiles of the application and of the chain", function
                 (error: unknown) => error
             );
 
-        expect(directFailure, "call to the address").to.be.instanceOf(
-            NotLocalError
-        );
+        expect(directFailure, "call to the address")
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "chainPrecompile" });
 
         const viaContract = lightClientOverAccounts({
             [STUB_ADDRESS]: { code: STUB },
@@ -48,9 +48,9 @@ describe("LightClient precompiles of the application and of the chain", function
             (error: unknown) => error
         );
 
-        expect(failure, "call through a contract").to.be.instanceOf(
-            NotLocalError
-        );
+        expect(failure, "call through a contract")
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "chainPrecompile" });
     });
 
     it("runs a registered precompile at an address that holds the chain's stub, also when a contract in the call reaches it", async function () {

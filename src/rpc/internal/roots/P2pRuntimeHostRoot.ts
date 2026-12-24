@@ -469,27 +469,16 @@ export class P2pRuntimeHostRoot<
             signer
         );
 
+        // Sync clock to DLT before the first chain read: the light client root,
+        // which following the contract starts, has its start and its answers
+        // bounded in block times, and before the sync a block counts as one
+        // second. Decided 22 Dec 2026.
+        await Clock.init(signer.provider!);
+
         // The SCM's subscription is kept from here on, so that the keys its
         // reads prove are pushed current instead of proven again each block.
         this.chainContext.provider.followContract(payload.scm.address);
 
-        // Sync clock to DLT while the SCM proxy's configuration is read. A
-        // failed read still waits for the sync: the Clock then owns the
-        // provider, and disposal leaves it to the Clock instead of destroying
-        // it under the sync.
-        const [clockSync, reads] = await Promise.allSettled([
-            Clock.init(signer.provider!),
-            Promise.all([
-                connectedScmContract.getAllTimes(),
-                connectedScmContract.getGasLimit(),
-                connectedScmContract.getStateTransitionReplayGas(),
-                connectedScmContract.getMaxChannelParticipants(),
-                connectedScmContract.getMaxEncodedDisputeBytes(),
-                connectedScmContract.getMaxMilestoneBlocks()
-            ])
-        ]);
-        if (clockSync.status === "rejected") throw clockSync.reason;
-        if (reads.status === "rejected") throw reads.reason;
         const [
             configTimes,
             disputeExecutionGasLimit,
@@ -497,7 +486,14 @@ export class P2pRuntimeHostRoot<
             maxChannelParticipants,
             maxEncodedDisputeBytes,
             maxMilestoneBlocks
-        ] = reads.value;
+        ] = await Promise.all([
+            connectedScmContract.getAllTimes(),
+            connectedScmContract.getGasLimit(),
+            connectedScmContract.getStateTransitionReplayGas(),
+            connectedScmContract.getMaxChannelParticipants(),
+            connectedScmContract.getMaxEncodedDisputeBytes(),
+            connectedScmContract.getMaxMilestoneBlocks()
+        ]);
         const timeConfig: TimeConfig = (this.timeConfig = {
             p2pTime: Number(configTimes[0]),
             agreementTime: Number(configTimes[1]),

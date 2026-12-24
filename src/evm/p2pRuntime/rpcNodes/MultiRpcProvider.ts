@@ -39,10 +39,17 @@ type BlockNumber = number;
 /** A log's identity on every node of one chain: block hash and index. */
 type LogId = string;
 
-/** Block heights below the highest delivered log whose log ids are kept. */
+/**
+ * Block heights below the highest delivered log whose log ids are kept.
+ * The value was chosen, not measured or derived.
+ */
 const REMEMBERED_LOG_BLOCKS = 128;
 
-/** Passes over the nodes a read makes while no node can answer it, the first one included. */
+/**
+ * Passes over the nodes a read makes while no node can answer it, the first one included.
+ * With one block time between passes, three give a lagging node about two
+ * blocks to catch up; the number was chosen, not measured.
+ */
 const CHAIN_READ_PASSES = 3;
 
 /**
@@ -91,7 +98,7 @@ const BLOCK_TAG_POSITIONS: ReadonlyMap<string, number> = new Map([
     ["eth_getBlockByNumber", 0]
 ]);
 
-/** How many block times a read waits for a node to reach its block. */
+/** How many block times a read waits for a node to reach its block (REQ-CHAINOBS-5-CKK3ZN). */
 const HEAD_WAIT_BLOCK_TIMES = 4;
 
 /**
@@ -578,6 +585,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         const pinnedBlock = pinnedBlockOf(request.method, params);
         // the read gives up on a node reaching its block at this time
         let headWaitDeadline: number | undefined;
+        // the nodes' block numbers were asked once the head wait ended
+        let askedBlockNumbers = false;
         for (let pass = 1; ; ) {
             this.assertServing(request.method);
             let unanswered: unknown;
@@ -650,13 +659,20 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                         { method: request.method, block: pinnedBlock }
                     );
                 }
-                if (!(await this.waitForHead(headWaitDeadline - Date.now())))
+                if (!(await this.waitForHead(headWaitDeadline - Date.now()))) {
+                    // a node's head stream may have stalled while the node itself moved on
+                    if (!askedBlockNumbers) {
+                        askedBlockNumbers = true;
+                        if (await this.raiseHeadsFromBlockNumbers(pinnedBlock))
+                            continue;
+                    }
                     throw this.failRead(
                         new Error(
                             `no RPC node reached block ${pinnedBlock} in ${HEAD_WAIT_BLOCK_TIMES} block times`
                         ),
                         params
                     );
+                }
                 continue;
             }
             if (!this.reconnects)
@@ -721,6 +737,59 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (resumed)
                 for (const unwatch of unwatchNodes.splice(0)) unwatch();
         });
+    }
+
+    /**
+     * Asks each connected node whose pushed head is below `block` for its
+     * block number once, and raises its head to the answer: its head stream
+     * may have stalled while its socket stays open. Whether a node has `block`
+     * now, as soon as one does: a node that does not answer in one block time
+     * is not waited for, and keeps its head until it answers.
+     */
+    private async raiseHeadsFromBlockNumbers(block: number): Promise<boolean> {
+        const behind = this.nodes.filter(
+            (node) =>
+                node.isConnected && (this.nodeHeads.get(node) ?? block) < block
+        );
+        const isAtBlock = () =>
+            this.nodes.some(
+                (node) =>
+                    node.isConnected &&
+                    (this.nodeHeads.get(node) ?? block) >= block
+            );
+        let isEveryNodeAsked = false;
+        void Promise.all(
+            behind.map(async (node) => {
+                const sent = await node
+                    .trySendOnCurrentSocket("eth_blockNumber", [])
+                    .catch(() => undefined);
+                if (!sent || typeof sent.result !== "string") return;
+                const answered = Number(sent.result);
+                const head = this.nodeHeads.get(node) ?? -1;
+                if (!Number.isSafeInteger(answered) || answered <= head) return;
+                this.logger.warn(
+                    "RPC node answered a block number past its pushed head; its head stream may have stalled",
+                    {
+                        pushedHead: head,
+                        blockNumber: answered,
+                        ...LoggerUtils.getRpcNodeMetadata(node.url)
+                    }
+                );
+                this.nodeHeads.set(node, answered);
+                this.releaseHeadWaiters();
+            })
+        ).then(() => {
+            isEveryNodeAsked = true;
+            this.releaseHeadWaiters();
+        });
+        // a head may be raised by another read's question or a push: every move is looked at
+        const deadline = Date.now() + Clock.getBlockSpanMs(1);
+        while (
+            !isAtBlock() &&
+            !isEveryNodeAsked &&
+            (await this.waitForHead(deadline - Date.now()))
+        );
+        return isAtBlock();
     }
 
     /** Resolves true once a node's head moves or a node is lost, false after `ms`. */

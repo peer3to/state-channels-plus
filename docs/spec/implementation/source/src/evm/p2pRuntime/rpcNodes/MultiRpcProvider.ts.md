@@ -35,7 +35,7 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P10` — destroy rejects a waiting request
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P11` — stopReconnecting rejects a waiting request
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P12` — silent node marked dead and the read failed over
-- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13` — first node's error answer to a read that no rule names fails the read over: the next node answers
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P68` — first node's error answer to a read that no rule names fails the read over: the next node answers
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P14` — one warning per outage of every node, again after a reconnect
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P15` — each matching log relayed once from both node sockets, bound to the provider, with no `eth_newFilter`
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P16` — logs keep coming through the second node socket after the first node drops, each once
@@ -81,7 +81,14 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61` — a node that connects while a read waits for a node to reach its block wakes the read, which is sent to that node and answered before the wait's cap
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62` — a log query by block hash, or from the `latest` tag, is sent to a node that cannot serve a state read, with no state read
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63` — a read answered with -32000 "header not found" by the first node is asked of the second node, and the first node is asked once
-- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64` — a read answered with any other -32000 message by every node asks each node again on each of the three passes, then rejects with that answer, not a `ChainReadFailedError`
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P69` — a read answered with any other -32000 message by every node asks each node again on each of the three passes, then rejects with that answer, not a `ChainReadFailedError`
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P70` — a read's passes wait the block time given when they wait, not the one the provider was made with
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P71` — a read pinned to a block no node reaches ends after four of the block times given when its wait starts
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P72` — a read pinned past every node's stalled head stream is answered once its wait ends, from the block number each node answers once
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P73` — a head raised by a node's block number wakes the other reads waiting for that block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P74` — a first node that refuses its block number does not keep a read from the second node, whose block number reached the block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P75` — a first node silent on its block number is not waited for once the second node reached the block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P76` — two reads sent together: a head the first read's question raised also ends the second read's wait for a silent node
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P67` — a transaction answered with a -32000 message by the first node rejects after one request, and the second node is not sent it
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65` — a read answered with -32005 "limit exceeded" by the first node is asked of the second node, and the first node is asked once
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66` — a read answered with -32002 "resource unavailable" by the first node is asked of the second node, and the first node is asked once

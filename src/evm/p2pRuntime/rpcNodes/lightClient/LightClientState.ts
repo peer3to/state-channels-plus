@@ -368,7 +368,10 @@ export class LightClientState extends RPCStateManager {
             !this.isRegistered(address) &&
             equalsBytes(code, this.precompileStub)
         )
-            throw new NotLocalError(`${address} is a chain precompile`);
+            throw new NotLocalError(
+                "chainPrecompile",
+                `${address} is a chain precompile`
+            );
     }
 
     private accountOf(address: AccountAddress): HeldAccount {

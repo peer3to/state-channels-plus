@@ -734,6 +734,8 @@ describe("Codec", function () {
             [codecValues.signedBlock(), Type.SignedBlock],
             [codecValues.stateProof(), Type.StateProof],
             [codecValues.syncPayload(), Type.SyncPayload],
+            [codecValues.lightClientCall(), Type.LightClientCall],
+            [codecValues.lightClientQuantity(), Type.LightClientQuantity],
             [
                 codecValues.blockDoubleSignProof(),
                 FraudProofType.BlockDoubleSign

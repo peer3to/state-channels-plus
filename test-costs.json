@@ -7183,6 +7183,12 @@
       "peakRssGb": 0.875,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once": {
+      "durationMs": 10762,
+      "avgCores": 0.276,
+      "peakRssGb": 0.64,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers reads through the next node while the first is cut": {
       "durationMs": 8485,
       "avgCores": 0.896,
@@ -7235,6 +7241,12 @@
       "durationMs": 10886,
       "avgCores": 3.631,
       "peakRssGb": 0.855,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider ends a read pinned to a block no node reaches after four of the block times given when its wait starts": {
+      "durationMs": 11611,
+      "avgCores": 0.252,
+      "peakRssGb": 0.639,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times": {
@@ -7589,6 +7601,12 @@
       "durationMs": 23081,
       "avgCores": 1.529,
       "peakRssGb": 0.813,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider waits between a read's passes the block time given when it waits, not the one the provider was made with": {
+      "durationMs": 3662,
+      "avgCores": 0.732,
+      "peakRssGb": 0.635,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider wakes a read waiting for a node to reach its block when a node connects, and asks that node": {
@@ -7955,6 +7973,12 @@
       "durationMs": 2569,
       "avgCores": 0.969,
       "peakRssGb": 0.104,
+      "measurementReason": null
+    },
+    "hardhat|test/harness/ComparedReadFailure.test.ts|Compared light client reads at the end of a test session fails a passing test whose light client answered a compared read otherwise than its node": {
+      "durationMs": 20286,
+      "avgCores": 0.408,
+      "peakRssGb": 1.186,
       "measurementReason": null
     },
     "hardhat|test/harness/ContractSendHolds.test.ts|contract send holds preserves simulation and the outer submission recorder through snapshot-send release": {
@@ -23281,6 +23305,12 @@
       "peakRssGb": 0.145,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH answers another call while a call waits for the chain's proof of a block hash, then answers the waiting call with the proven hash": {
+      "durationMs": 815,
+      "avgCores": 1.006,
+      "peakRssGb": 0.177,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH answers the hash of the blocks before the one it runs on from the chain's map, the previous one included, the hash of the block whose state it runs on and zero for a later block, asks the chain for the blocks inside its window and answers zero for older ones, and asks it for the genesis block's hash whatever the window": {
       "durationMs": 852,
       "avgCores": 1.045,
@@ -23291,6 +23321,36 @@
       "durationMs": 720,
       "avgCores": 1.264,
       "peakRssGb": 0.153,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call across as a hex string, which a structured clone keeps unchanged": {
+      "durationMs": 398,
+      "avgCores": 0.829,
+      "peakRssGb": 0.086,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call whose optional fields are present at zero or empty across as present, not as absent": {
+      "durationMs": 344,
+      "avgCores": 1.105,
+      "peakRssGb": 0.099,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call with no optional field across as one with none: no sender, value, gas, fee fields or access list": {
+      "durationMs": 406,
+      "avgCores": 0.936,
+      "peakRssGb": 0.086,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a quantity across as the same bigint, from zero to the largest uint256": {
+      "durationMs": 306,
+      "avgCores": 0.327,
+      "peakRssGb": 0.063,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries an estimate with every field set across unchanged, its access list keys in order": {
+      "durationMs": 429,
+      "avgCores": 0.886,
+      "peakRssGb": 0.083,
       "measurementReason": null
     },
     "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds answers out of gas for a call whose gas limit is one below the gas it needs, and at the 95% boundary of that gas leaves the call to the node up to the highest limit at which it needs 95%, and runs it locally from the lowest at which it needs less, both for gas needed that is the limit's 95% and for one that is not": {
@@ -23527,6 +23587,12 @@
       "peakRssGb": 0.151,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface leaves to the node a read at a block older than the newest pushed one, and says why: another block": {
+      "durationMs": 957,
+      "avgCores": 0.899,
+      "peakRssGb": 0.149,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface reads at the pushed state of the node it was last told serves it, between two reads": {
       "durationMs": 1231,
       "avgCores": 0.626,
@@ -23707,6 +23773,12 @@
       "peakRssGb": 0.159,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate that names a gas cap, below the gas the call needs and above it, answers with its answer, and counts each as left to the node": {
+      "durationMs": 590,
+      "avgCores": 0.61,
+      "peakRssGb": 0.108,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate, counts the failure and logs an error when the node's proof decides nothing": {
       "durationMs": 941,
       "avgCores": 0.882,
@@ -23723,6 +23795,12 @@
       "durationMs": 3963,
       "avgCores": 0.527,
       "peakRssGb": 0.254,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies keeps a root whose read waits on the node for longer than four block times, as the root answers each ping": {
+      "durationMs": 3090,
+      "avgCores": 0.437,
+      "peakRssGb": 0.245,
       "measurementReason": null
     },
     "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies starts a new root at the next read when the worker dies before the provider has recorded the root": {
@@ -23927,6 +24005,18 @@
       "durationMs": 1242,
       "avgCores": 0.556,
       "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientWithdrawnOpcodes.test.ts|LightClient opcodes of the withdrawn EIP-3074 runs AUTH and AUTHCALL in a call as invalid opcodes, as the chain does, and leaves the call to the node": {
+      "durationMs": 764,
+      "avgCores": 1.27,
+      "peakRssGb": 0.175,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientWithdrawnOpcodes.test.ts|LightClient opcodes of the withdrawn EIP-3074 runs AUTH and AUTHCALL in a gas estimate at the chain's prices as invalid opcodes": {
+      "durationMs": 1175,
+      "avgCores": 0.715,
+      "peakRssGb": 0.139,
       "measurementReason": null
     },
     "hardhat|test/unit/LocalDisputeExecutorBinding.test.ts|local dispute executor binding declares exactly the seven functions that run the state machine": {

@@ -8,8 +8,8 @@ import type {
 import type {
     PushedReply,
     ReadReply,
-    RemoteLocalCall,
-    RemoteLocalEstimate
+    EncodedLocalCall,
+    EncodedQuantity
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import type {
     ContractAddress,
@@ -19,16 +19,20 @@ import { AInternalRpcMethods } from "@/rpc/internal/AInternalRpcMethods";
 
 export class LightClientRpcMethods extends AInternalRpcMethods<LightClientService> {
     public call(
-        request: RemoteLocalCall,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalCallOutcome>> {
-        return this.service.call(request, blockNumber);
+        return this.service.call(encodedRequest, blockNumber);
     }
     public estimateGas(
-        request: RemoteLocalEstimate,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalEstimateOutcome>> {
-        return this.service.estimateGas(request, blockNumber);
+        return this.service.estimateGas(encodedRequest, blockNumber);
+    }
+    /** Answers at once: the provider asks it of a root that is slow to answer, to tell a hung one. */
+    public ping(): true {
+        return true;
     }
     public getStorageAt(
         address: string,
@@ -40,13 +44,13 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     public getBalance(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedBalance: EncodedQuantity }>> {
         return this.service.getBalance(address, blockNumber);
     }
     public getTransactionCount(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedNonce: EncodedQuantity }>> {
         return this.service.getTransactionCount(address, blockNumber);
     }
     public getCode(

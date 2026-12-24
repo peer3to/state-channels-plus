@@ -1,6 +1,9 @@
 import { getReconnectDelayMs } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import {
     assertBlockEventsComeFromNodeSockets,
+    assertLaterReadIsAnsweredWithTheFirstOverStalledHeads,
+    assertStalledReadPassesANodeSilentOnItsBlockNumber,
+    assertStalledReadPassesANodeThatRefusesItsBlockNumber,
     assertChainIdAskedOncePerConnection,
     assertChainIdAskedOnlyByNodeSockets,
     assertConnectingNodeWakesAWaitingRead,
@@ -66,6 +69,10 @@ import {
     assertReadSkipsNodeBehindItsBlock,
     assertReadWaitsForANodeToReachItsBlock,
     assertDestroyRejectsReadWaitingForABlock,
+    assertHeadWaitIsFourBlockTimesWhenItStarts,
+    assertPassesWaitTheBlockTimeOfEachWait,
+    assertSimultaneousStalledReadsPassASilentNode,
+    assertStalledHeadStreamReadIsAnsweredFromBlockNumbers,
     assertEveryLogWindowChecksItsFirstBlockState,
     assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
     assertLogPageOverPrunedStateIsNotNoLogs,
@@ -283,6 +290,34 @@ describe("MultiRpcProvider", () => {
 
     it("ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times", async () => {
         await assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock();
+    });
+
+    it("waits between a read's passes the block time given when it waits, not the one the provider was made with", async () => {
+        await assertPassesWaitTheBlockTimeOfEachWait();
+    });
+
+    it("answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once", async () => {
+        await assertStalledHeadStreamReadIsAnsweredFromBlockNumbers();
+    });
+
+    it("answers a later read pinned to the same block with the first one's answer over stalled head streams, before its own wait ends", async () => {
+        await assertLaterReadIsAnsweredWithTheFirstOverStalledHeads();
+    });
+
+    it("answers a read over stalled head streams from the second node when the first refuses its block number", async () => {
+        await assertStalledReadPassesANodeThatRefusesItsBlockNumber();
+    });
+
+    it("answers a read over stalled head streams from the second node without waiting for a first that is silent on its block number", async () => {
+        await assertStalledReadPassesANodeSilentOnItsBlockNumber();
+    });
+
+    it("answers two reads sent together over stalled head streams from the second node, neither waiting for a first that is silent on its block number", async () => {
+        await assertSimultaneousStalledReadsPassASilentNode();
+    });
+
+    it("ends a read pinned to a block no node reaches after four of the block times given when its wait starts", async () => {
+        await assertHeadWaitIsFourBlockTimesWhenItStarts();
     });
 
     it("rejects a read waiting for a node to reach its block when destroyed", async () => {

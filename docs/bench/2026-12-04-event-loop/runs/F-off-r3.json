@@ -1,0 +1,826 @@
+{
+    "run": {
+        "date": "2026-12-04T13:06:44.877Z",
+        "nodeBinary": "/srv/lc-bench/zero-fee-node-9b08dff.bin",
+        "repeats": 1,
+        "modes": ["off"],
+        "lightClientThread": null
+    },
+    "flows": {
+        "transitions": {
+            "test": "e2e/E2E-StateTransition.test.ts: should handle multiple rotation rounds",
+            "off": [
+                {
+                    "file": "transitions-off.json",
+                    "passed": true,
+                    "wallSeconds": 28.142,
+                    "nodeCpuSeconds": 29.73,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 20.463615,
+                                "max": 25.346047,
+                                "mean": 10.539346019417476
+                            },
+                            "utilization": 0.14587964944131082,
+                            "durationMs": 4347.412878000001
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 21.184511,
+                                "max": 28.950527,
+                                "mean": 10.645224149068325
+                            },
+                            "utilization": 0.18097850065890103,
+                            "durationMs": 3432.439593000001
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 23.625727,
+                                "max": 35.586047,
+                                "mean": 10.864395982978724
+                            },
+                            "utilization": 0.24199979999862054,
+                            "durationMs": 2560.9658180000006
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 6,
+                        "eth_call": 106,
+                        "eth_blockNumber": 3
+                    },
+                    "totalRequests": 127,
+                    "proofRequests": 0,
+                    "remoteSimulations": 106,
+                    "bytes": 166091,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 106
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 127
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "steadyState": {
+            "test": "e2e/E2E-StateTransition.test.ts: keeps peers in sync over 12 rotation rounds",
+            "off": [
+                {
+                    "file": "steadyState-off.json",
+                    "passed": true,
+                    "wallSeconds": 33.104,
+                    "nodeCpuSeconds": 33.14,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.117119,
+                                "p99": 21.659647,
+                                "max": 28.983295,
+                                "mean": 10.833042285714285
+                            },
+                            "utilization": 0.25427993759191553,
+                            "durationMs": 7217.128113
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 21.233663,
+                                "max": 28.508159,
+                                "mean": 10.911168558464224
+                            },
+                            "utilization": 0.2904854295493459,
+                            "durationMs": 6266.929425
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.117119,
+                                "p99": 22.560767,
+                                "max": 27.426815,
+                                "mean": 10.986933333333335
+                            },
+                            "utilization": 0.34232752295463537,
+                            "durationMs": 5284.52585
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 6,
+                        "eth_call": 380,
+                        "eth_blockNumber": 3
+                    },
+                    "totalRequests": 401,
+                    "proofRequests": 0,
+                    "remoteSimulations": 380,
+                    "bytes": 557757,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 380
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 401
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "longSteadyState": {
+            "test": "e2e/E2E-StateTransition.test.ts: keeps peers in sync over 42 rotation rounds",
+            "off": [
+                {
+                    "file": "longSteadyState-off.json",
+                    "passed": true,
+                    "wallSeconds": 39.773,
+                    "nodeCpuSeconds": 30.98,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.125311,
+                                "p99": 20.840447,
+                                "max": 27.525119,
+                                "mean": 10.995497795918368
+                            },
+                            "utilization": 0.34917933567732784,
+                            "durationMs": 17252.578884
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.117119,
+                                "p99": 21.774335,
+                                "max": 26.804223,
+                                "mean": 11.037384317845117
+                            },
+                            "utilization": 0.36535882923287843,
+                            "durationMs": 16397.717005
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.125311,
+                                "p99": 22.364159,
+                                "max": 28.770303,
+                                "mean": 11.191514265895954
+                            },
+                            "utilization": 0.3878402813705358,
+                            "durationMs": 15496.870417
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 6,
+                        "eth_call": 1290,
+                        "eth_blockNumber": 6
+                    },
+                    "totalRequests": 1314,
+                    "proofRequests": 0,
+                    "remoteSimulations": 1290,
+                    "bytes": 1864070,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 1290
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 1314
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "snapshot": {
+            "test": "e2e/E2E-StateSnapshots.test.ts: should post updated state snapshot on-chain after 3 transitions",
+            "off": [
+                {
+                    "file": "snapshot-off.json",
+                    "passed": true,
+                    "wallSeconds": 30.171,
+                    "nodeCpuSeconds": 29.4,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 17.170431,
+                                "max": 31.424511,
+                                "mean": 10.409609767068272
+                            },
+                            "utilization": 0.09506801940841651,
+                            "durationMs": 5197.586364000001
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 21.954559,
+                                "max": 25.509887,
+                                "mean": 10.395989333333334
+                            },
+                            "utilization": 0.07934650000767746,
+                            "durationMs": 4307.868179000001
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 15.605759,
+                                "max": 22.675455,
+                                "mean": 10.312395866261399
+                            },
+                            "utilization": 0.09060760080216061,
+                            "durationMs": 3400.109396
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 7,
+                        "eth_call": 66,
+                        "eth_blockNumber": 12,
+                        "eth_getTransactionCount": 3,
+                        "eth_estimateGas": 1,
+                        "state_getStorage": 1,
+                        "eth_sendRawTransaction": 1,
+                        "eth_getTransactionReceipt": 4,
+                        "eth_getTransactionByHash": 2
+                    },
+                    "totalRequests": 109,
+                    "proofRequests": 0,
+                    "remoteSimulations": 67,
+                    "bytes": 187855,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 69
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 109
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "deposit": {
+            "test": "e2e/E2E-JoinSnapshotGuard.test.ts: concurrent topUpBalance calls with one prepared request",
+            "off": [
+                {
+                    "file": "deposit-off.json",
+                    "passed": true,
+                    "wallSeconds": 29.255,
+                    "nodeCpuSeconds": 30.4,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 4,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 19.546111,
+                                "max": 23.789567,
+                                "mean": 10.368490842975207
+                            },
+                            "utilization": 0.09012349956110552,
+                            "durationMs": 5022.913116000001
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 21.528575,
+                                "max": 33.210367,
+                                "mean": 10.527211102040816
+                            },
+                            "utilization": 0.10371777589698379,
+                            "durationMs": 4135.453340999999
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 21.151743,
+                                "max": 41.025535,
+                                "mean": 10.571599682119206
+                            },
+                            "utilization": 0.12667157389833525,
+                            "durationMs": 3204.3260410000003
+                        },
+                        {
+                            "peer": 3,
+                            "mainThread": false,
+                            "threadId": 7,
+                            "delayMs": {
+                                "p50": 10.117119,
+                                "p99": 17.694719,
+                                "max": 27.557887,
+                                "mean": 10.668102620689655
+                            },
+                            "utilization": 0.20669446767205468,
+                            "durationMs": 936.1434939999999
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 4,
+                        "eth_subscribe": 8,
+                        "rpc_methods": 4,
+                        "eth_getBlockByNumber": 9,
+                        "eth_call": 80,
+                        "eth_blockNumber": 15,
+                        "eth_getTransactionCount": 3,
+                        "eth_estimateGas": 1,
+                        "state_getStorage": 1,
+                        "eth_sendRawTransaction": 1,
+                        "eth_getTransactionReceipt": 4,
+                        "eth_getTransactionByHash": 2
+                    },
+                    "totalRequests": 132,
+                    "proofRequests": 0,
+                    "remoteSimulations": 81,
+                    "bytes": 164228,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 83
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 132
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "leaveAndWithdraw": {
+            "test": "e2e/E2E-ParticipantLifecycle.test.ts: public terminal leave settles before disposal and excludes the former signer",
+            "off": [
+                {
+                    "file": "leaveAndWithdraw-off.json",
+                    "passed": true,
+                    "wallSeconds": 30.184,
+                    "nodeCpuSeconds": 32.24,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.108927,
+                                "p99": 18.071551,
+                                "max": 24.281087,
+                                "mean": 10.363908096000001
+                            },
+                            "utilization": 0.06347026830291871,
+                            "durationMs": 5191.184699999999
+                        },
+                        {
+                            "peer": 1
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 18.939903,
+                                "max": 29.917183,
+                                "mean": 10.381726704049845
+                            },
+                            "utilization": 0.09095104599743975,
+                            "durationMs": 3339.3996750000006
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 7,
+                        "eth_call": 54,
+                        "eth_blockNumber": 12,
+                        "eth_getTransactionCount": 3,
+                        "eth_estimateGas": 1,
+                        "state_getStorage": 1,
+                        "eth_sendRawTransaction": 1,
+                        "eth_getTransactionReceipt": 4,
+                        "eth_getTransactionByHash": 2,
+                        "eth_unsubscribe": 1
+                    },
+                    "totalRequests": 98,
+                    "proofRequests": 0,
+                    "remoteSimulations": 55,
+                    "bytes": 138987,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 35
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 98
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "dispute": {
+            "test": "e2e/E2E-DisputeManager.test.ts: should reduce invalid state transition disputes and create new fork",
+            "off": [
+                {
+                    "file": "dispute-off.json",
+                    "passed": true,
+                    "wallSeconds": 44.05,
+                    "nodeCpuSeconds": 30.51,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 4,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 15.376383,
+                                "max": 45.580287,
+                                "mean": 10.290656720257234
+                            },
+                            "utilization": 0.04980168269074916,
+                            "durationMs": 19208.184957
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 17.694719,
+                                "max": 35.749887,
+                                "mean": 10.283043567507002
+                            },
+                            "utilization": 0.049514617889973155,
+                            "durationMs": 18371.042825
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 16.449535,
+                                "max": 34.111487,
+                                "mean": 10.283977788235294
+                            },
+                            "utilization": 0.05307048278315678,
+                            "durationMs": 17495.015719000003
+                        },
+                        {
+                            "peer": 3,
+                            "mainThread": false,
+                            "threadId": 7,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 16.670719,
+                                "max": 32.833535,
+                                "mean": 10.279643247524753
+                            },
+                            "utilization": 0.05474419667177196,
+                            "durationMs": 16622.269318
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 4,
+                        "eth_subscribe": 8,
+                        "rpc_methods": 4,
+                        "eth_getBlockByNumber": 18,
+                        "eth_call": 330,
+                        "eth_blockNumber": 62,
+                        "eth_estimateGas": 11,
+                        "eth_getTransactionCount": 18,
+                        "state_getStorage": 7,
+                        "eth_sendRawTransaction": 7,
+                        "eth_getTransactionReceipt": 28,
+                        "eth_getTransactionByHash": 14
+                    },
+                    "totalRequests": 511,
+                    "proofRequests": 0,
+                    "remoteSimulations": 341,
+                    "bytes": 1695736,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 355
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 511
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        },
+        "rejoin": {
+            "test": "e2e/E2E-ParticipantLifecycle.test.ts: remaining peers do not blacklist the leaver after its exit and it can be force-joined back",
+            "off": [
+                {
+                    "file": "rejoin-off.json",
+                    "passed": true,
+                    "wallSeconds": 31.169,
+                    "nodeCpuSeconds": 30.88,
+                    "nodeProcesses": 1,
+                    "lightClientDedicatedThread": true,
+                    "peers": 3,
+                    "hostLoops": [
+                        {
+                            "peer": 0,
+                            "mainThread": false,
+                            "threadId": 1,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 19.791871,
+                                "max": 36.995071,
+                                "mean": 10.318810181818181
+                            },
+                            "utilization": 0.056934995251602116,
+                            "durationMs": 7276.124090000001
+                        },
+                        {
+                            "peer": 1,
+                            "mainThread": false,
+                            "threadId": 3,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 17.203199,
+                                "max": 24.526847,
+                                "mean": 10.323309479099677
+                            },
+                            "utilization": 0.07998376317759104,
+                            "durationMs": 6428.2478360000005
+                        },
+                        {
+                            "peer": 2,
+                            "mainThread": false,
+                            "threadId": 5,
+                            "delayMs": {
+                                "p50": 10.100735,
+                                "p99": 20.037631,
+                                "max": 23.986175,
+                                "mean": 10.305231464684015
+                            },
+                            "utilization": 0.06876089851704072,
+                            "durationMs": 5553.028936000001
+                        }
+                    ],
+                    "requests": {
+                        "eth_chainId": 3,
+                        "eth_subscribe": 6,
+                        "rpc_methods": 3,
+                        "eth_getBlockByNumber": 8,
+                        "eth_call": 78,
+                        "eth_blockNumber": 17,
+                        "eth_getTransactionCount": 5,
+                        "eth_estimateGas": 2,
+                        "state_getStorage": 2,
+                        "eth_sendRawTransaction": 2,
+                        "eth_getTransactionReceipt": 7,
+                        "eth_getTransactionByHash": 4
+                    },
+                    "totalRequests": 137,
+                    "proofRequests": 0,
+                    "remoteSimulations": 80,
+                    "bytes": 192595,
+                    "lightClient": {
+                        "fromPushedState": 0,
+                        "withFallbackRead": 0,
+                        "leftToNodes": 0,
+                        "failed": 0,
+                        "unsupported": 84
+                    },
+                    "pushedState": {
+                        "acceptedBlocks": 0,
+                        "refusedBlocks": 0,
+                        "resubscriptions": 0
+                    },
+                    "readComparisons": {
+                        "matched": 0,
+                        "differed": 0,
+                        "notCompared": 0
+                    },
+                    "gasComparisons": {
+                        "compared": 0,
+                        "notLocal": 0,
+                        "failed": 0
+                    }
+                }
+            ],
+            "medianRequests": {
+                "off": 137
+            },
+            "failedRuns": {
+                "off": 0
+            },
+            "requestsOnPerOff": null
+        }
+    }
+}

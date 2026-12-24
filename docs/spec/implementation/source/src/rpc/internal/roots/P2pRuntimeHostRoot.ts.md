@@ -108,6 +108,7 @@ Startup chain requests
 
 - [x] `UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P1` — the startup clock log uses the block the clock synchronization read and reads no latest block of its own
 - [x] `UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P2` — the chain id is asked once, by the node socket's own detection
+- [x] `UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P3` — with the clock's block reads held, the proxy sees no `eth_call` and no `rpc_methods` until they are answered
 
 ## UNIT-TEST-P2P-RUNTIME-HOST-34-517JAX
 

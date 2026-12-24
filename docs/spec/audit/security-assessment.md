@@ -778,7 +778,7 @@ A read that no endpoint can answer now is classified and bounded
 read that still has no answer ends in a typed failure that no caller takes for a verdict. The chain's own answers (a
 revert with data, out of gas by the node's listed messages) are final, so a transient node fault no longer decides a
 protocol step. A read pinned to a block goes only to an endpoint whose own head reached it, and waits at most four block
-times for one ([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)). A log window counts only after a state read at
+times for one, then at most one more for the block numbers of the endpoints whose head streams stalled ([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)). A log window counts only after a state read at
 its first block succeeded on the same endpoint ([`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)), so a pruned or
 lagging endpoint can no longer answer no logs for blocks that have events and let the progress marker pass them. Residual
 risks: the SDK's RPC endpoints must keep archive state, an operating condition stated as an assumption of the

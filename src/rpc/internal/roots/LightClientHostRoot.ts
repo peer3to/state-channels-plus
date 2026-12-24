@@ -1,8 +1,9 @@
 import { createRoot, type RootStartContext } from "../createRoot";
-import type { RemoteRoot } from "../RemoteRoot";
+import { RootHungError, type RemoteRoot } from "../RemoteRoot";
 import { LightClientRoot } from "./LightClientRoot";
 import type { LightClientInitialization } from "../services/lightClient/LightClientService";
 import { LightClientHostService } from "../services/lightClientHost/LightClientHostService";
+import { endHungRoot } from "@/evm/p2pRuntime/rpcNodes/lightClient/endHungRoot";
 import type { LightClientNodeAccess } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import workerUrl from "@platform/lightClientRootUrl";
@@ -13,8 +14,9 @@ export type LightClientHostLocal = {
     /** Called once with the light client root this host root created as its child. */
     lightClientStarted(lightClient: RemoteRoot<LightClientRoot>): void;
     /**
-     * The light client root reported an error, with the root and whether it
-     * can no longer serve: its worker died or its connection closed.
+     * The light client root reported an error, with the root and the error.
+     * Whether it can no longer serve (its worker died or its connection
+     * closed) is the root's `isClosed`, not an argument.
      */
     lightClientFailed(
         lightClient: RemoteRoot<LightClientRoot>,
@@ -29,6 +31,8 @@ export type LightClientHostLocal = {
 export type LightClientHostArguments = {
     /** The thread the light client root runs in: this one, or a worker of its own. */
     placement: "inline" | "worker";
+    /** How long the light client root may take to start before it is hung. */
+    startMaxMs: number;
     lightClient: LightClientInitialization;
 };
 
@@ -69,8 +73,12 @@ export class LightClientHostRoot extends AInternalRpcRoot {
 
     /** Create the light client root as this root's child, and hand it to the provider. */
     public async start(): Promise<void> {
-        const { placement, lightClient: args } = this.initialization;
-        const lightClient = await createRoot(LightClientRoot, {
+        const {
+            placement,
+            startMaxMs,
+            lightClient: args
+        } = this.initialization;
+        const starting = createRoot(LightClientRoot, {
             workerUrl,
             parent: this,
             mode: placement,
@@ -83,6 +91,32 @@ export class LightClientHostRoot extends AInternalRpcRoot {
                       }),
             args
         });
+        const startBound = setTimeout(() => {
+            this.rootLogger.error(
+                "Light client root did not start in its bound; it was ended",
+                { startMaxMs }
+            );
+            // the light client root is the only child, and its start rejects with this
+            for (const child of this.children)
+                child.fail(
+                    new RootHungError(
+                        "The light client root did not start in its bound"
+                    )
+                );
+        }, startMaxMs);
+        let lightClient: RemoteRoot<LightClientRoot>;
+        try {
+            lightClient = await starting;
+        } finally {
+            clearTimeout(startBound);
+        }
+        // a hung root cannot answer its disposal, which would wait for it without a bound
+        lightClient.onDisposalRequested(
+            (request) =>
+                void endHungRoot(lightClient, request, {
+                    logger: this.rootLogger
+                })
+        );
         // an error of the root, a worker's death included, is the provider's to handle
         lightClient.onError((error) =>
             this.provider.lightClientFailed(lightClient, error)

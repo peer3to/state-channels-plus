@@ -58,6 +58,32 @@ type PushedEthereumHeaderParams = {
     result: { ethereumHeader: string };
 };
 
+/**
+ * Stops the endpoint's pushes of a followed channel, then reads a key the
+ * channel's next write changed twice: the first read waits for the push.
+ */
+async function readTwiceAfterPushesStop(
+    fixture: LightClientProviderFixture
+): Promise<{ firstReadMs: number; secondReadMs: number }> {
+    const { node, provider, proxy } = fixture;
+    const contract = await node.deploy(PARTITION_CONTRACT);
+    await fixture.follow(contract, CHANNEL_A);
+    const stale = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
+    await fixture.pushedThrough(stale.blockNumber);
+    // the socket stays open, but the endpoint pushes nothing more
+    proxy.changeNotifications(PUSHED_BLOCK, () => undefined);
+    const write = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+
+    await provider.getTransactionReceipt(write.hash);
+    const waitedFrom = Date.now();
+    expect(await provider.getStorage(contract, 10)).to.equal(toBeHex(8, 32));
+    const firstReadMs = Date.now() - waitedFrom;
+    const againFrom = Date.now();
+    expect(await provider.getStorage(contract, 10)).to.equal(toBeHex(8, 32));
+    const secondReadMs = Date.now() - againFrom;
+    return { firstReadMs, secondReadMs };
+}
+
 describe("Light client followed channel", function () {
     let fixture: LightClientProviderFixture | undefined;
 
@@ -578,26 +604,9 @@ describe("Light client followed channel", function () {
 
     it("reads at the endpoint's best block once the pushes stop, not at the last pushed block, and waits for them only once", async function () {
         fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const contract = await node.deploy(PARTITION_CONTRACT);
-        await fixture.follow(contract, CHANNEL_A);
-        const stale = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
-        await fixture.pushedThrough(stale.blockNumber);
-        // the socket stays open, but the endpoint pushes nothing more
-        proxy.changeNotifications(PUSHED_BLOCK, () => undefined);
-        const write = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
-
-        await provider.getTransactionReceipt(write.hash);
-        const waitedFrom = Date.now();
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        const firstReadMs = Date.now() - waitedFrom;
-        const againFrom = Date.now();
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        const secondReadMs = Date.now() - againFrom;
+        const { provider } = fixture;
+        const { firstReadMs, secondReadMs } =
+            await readTwiceAfterPushesStop(fixture);
 
         expect(firstReadMs).to.be.at.least(pushWaitMs());
         expect(secondReadMs).to.be.below(pushWaitMs());
@@ -878,7 +887,11 @@ describe("Light client followed channel", function () {
         if (!isError(failure, "CALL_EXCEPTION") || !failure.receipt)
             throw new Error("Expected the transaction to be mined and fail");
         const requestsBefore = proxy.forwardedRequests.length;
-        const matchedBefore = provider.readComparisons.matched;
+        // ethers' wait() reads the nonce on each new block to look for a
+        // replacement, and a read it started still runs after wait() settles,
+        // so other reads may be compared alongside the replay: none may differ
+        // or go uncompared
+        const comparedBefore = { ...provider.readComparisons };
 
         expect(await tryHandleEvmError(failure, { tx: sent, signer })).to.equal(
             false
@@ -892,13 +905,15 @@ describe("Light client followed channel", function () {
                 .filter(({ method }) => method === "eth_call")
                 .map(({ params }) => (params as unknown[])[1])
         ).to.deep.equal([{ blockHash: failure.receipt.blockHash }]);
-        // the wait for the receipt reads the sender's nonce, whose comparison can still end here
-        expect(provider.readComparisons.matched).to.be.above(matchedBefore);
-        // so the replay, whose one comparison ended before it returned, matched
-        expect(provider.readComparisons).to.deep.include({
-            differed: 0,
-            notCompared: 0
-        });
+        expect(provider.readComparisons.differed).to.equal(
+            comparedBefore.differed
+        );
+        expect(provider.readComparisons.notCompared).to.equal(
+            comparedBefore.notCompared
+        );
+        expect(provider.readComparisons.matched).to.be.greaterThan(
+            comparedBefore.matched
+        );
         const methods = requests.map(({ method }) => method);
         expect(methods).to.not.include("eth_estimateGas");
         expect(methods).to.not.include("eth_sendRawTransaction");

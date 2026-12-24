@@ -22,8 +22,7 @@ export function assertLightClientSlotNode(): void {
         process.env.PEER3_NODE_LIGHT_CLIENT !== "1"
     )
         throw new Error(
-            "These tests need slot nodes with the light client endpoints: run with --parachain, " +
-                "PEER3_NODE_LIGHT_CLIENT=1 and (distributed) --forward-env PEER3_NODE_LIGHT_CLIENT"
+            "These tests need slot nodes with the light client endpoints: run with --parachain and without PEER3_NODE_LIGHT_CLIENT=0"
         );
 }
 

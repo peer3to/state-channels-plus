@@ -1982,6 +1982,20 @@ async function mineBlockBehindHeldHeads(
     };
 }
 
+/**
+ * Mines a block that no node of `proxies` shows it reached: their heads are
+ * held, and each answers a block number one below the block.
+ */
+async function mineBlockNoNodeReaches(
+    node: JsonRpcProvider,
+    proxies: RpcNodeProxy[]
+): Promise<{ block: number; release: () => void }> {
+    const mined = await mineBlockBehindHeldHeads(node, proxies);
+    for (const proxy of proxies)
+        proxy.answerRequests("eth_blockNumber", toQuantity(mined.block - 1));
+    return mined;
+}
+
 export async function assertReadSkipsNodeBehindItsBlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = new MultiRpcProvider(nodes, logger);
@@ -2123,6 +2137,9 @@ export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
         // two blocks no head shows; the read is pinned to the second
         await mineTransferBlock(node);
         const pinned = await mineTransferBlock(node);
+        // nor does a node's answered block number reach it
+        for (const proxy of proxies)
+            proxy.answerRequests("eth_blockNumber", toQuantity(pinned - 1));
         const startedAt = Date.now();
         const read = exhaustedReadFailureOf(() =>
             provider.getBalance(funded, pinned)
@@ -2142,10 +2159,7 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
         const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
-        const { block, release } = await mineBlockBehindHeldHeads(
-            node,
-            proxies
-        );
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
 
         const error = await exhaustedReadFailureOf(() =>
             provider.getBalance(funded, block)
@@ -2154,6 +2168,175 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([0, 0]);
+        release();
+    });
+}
+
+export async function assertPassesWaitTheBlockTimeOfEachWait(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // made at a block time the passes must not wait: it is read when they wait
+        await stageBlockTime(10_000);
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        for (const proxy of proxies)
+            proxy.rejectRequests("eth_getBalance", {
+                code: -32000,
+                message: "busy"
+            });
+        await stageBlockTime(700);
+        const from = Date.now();
+
+        await provider.getBalance(funded).catch(() => undefined);
+
+        // three passes, two waits between them
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([3, 3]);
+        expect(Date.now() - from)
+            .to.be.at.least(2 * 700)
+            .and.below(10_000);
+    });
+}
+
+export async function assertHeadWaitIsFourBlockTimesWhenItStarts(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // made at a block time a test would time out waiting four of
+        await stageBlockTime(60_000);
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
+        await stageBlockTime(250);
+        const from = Date.now();
+
+        await exhaustedReadFailureOf(() => provider.getBalance(funded, block));
+
+        expect(Date.now() - from).to.be.at.least(4 * 250);
+        release();
+    });
+}
+
+export async function assertStalledHeadStreamReadIsAnsweredFromBlockNumbers(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        // both head streams stall while the nodes keep mining
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const askedBefore = proxies.map((proxy) =>
+            proxy.forwardedCount("eth_blockNumber")
+        );
+        const from = Date.now();
+
+        const balance = await provider.getBalance(funded, block);
+
+        // the read waited out its four block times, then asked each node once
+        expect(Date.now() - from).to.be.at.least(4 * TEST_BLOCK_TIME_MS);
+        expect(
+            proxies.map(
+                (proxy, index) =>
+                    proxy.forwardedCount("eth_blockNumber") - askedBefore[index]
+            )
+        ).to.deep.equal([1, 1]);
+        expect(balance).to.equal(await node.getBalance(funded, block));
+        release();
+    });
+}
+
+/** The block time of the stalled-head cases that measure waits: far above what an answer takes on a loaded host. */
+const STALLED_HEAD_BLOCK_MS = 1_000;
+
+export async function assertLaterReadIsAnsweredWithTheFirstOverStalledHeads(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        await stageBlockTime(STALLED_HEAD_BLOCK_MS);
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const first = provider.getBalance(funded, block);
+        await sleep(2 * STALLED_HEAD_BLOCK_MS);
+        const laterFrom = Date.now();
+
+        const later = await provider.getBalance(funded, block);
+
+        // woken by the head the first read raised, not at the end of its own wait
+        expect(Date.now() - laterFrom).to.be.below(4 * STALLED_HEAD_BLOCK_MS);
+        expect(later).to.equal(await node.getBalance(funded, block));
+        expect(await first).to.equal(later);
+        release();
+    });
+}
+
+/** Both heads stall and `stage` keeps the first node from answering its block number: the second node answers the read. */
+async function assertStalledReadAnsweredBySecondNode(
+    stage: (first: RpcNodeProxy) => () => void
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        await stageBlockTime(STALLED_HEAD_BLOCK_MS);
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const unstage = stage(proxies[0]);
+        const from = Date.now();
+
+        const balance = await provider.getBalance(funded, block);
+
+        // four block times of waiting, and less than the one a silent node is given
+        expect(Date.now() - from).to.be.below(5 * STALLED_HEAD_BLOCK_MS);
+        expect(balance).to.equal(await node.getBalance(funded, block));
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(0);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
+        unstage();
+        release();
+    });
+}
+
+export async function assertStalledReadPassesANodeThatRefusesItsBlockNumber(): Promise<void> {
+    await assertStalledReadAnsweredBySecondNode((first) => {
+        first.rejectRequests("eth_blockNumber", INTERNAL_ERROR);
+        return () => undefined;
+    });
+}
+
+export async function assertStalledReadPassesANodeSilentOnItsBlockNumber(): Promise<void> {
+    await assertStalledReadAnsweredBySecondNode((first) =>
+        first.holdRequests("eth_blockNumber")
+    );
+}
+
+export async function assertSimultaneousStalledReadsPassASilentNode(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        await stageBlockTime(STALLED_HEAD_BLOCK_MS);
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const answerFirst = proxies[0].holdRequests("eth_blockNumber");
+        const from = Date.now();
+
+        const [balance, nonce] = await Promise.all([
+            provider.getBalance(funded, block),
+            provider.getTransactionCount(funded, block)
+        ]);
+
+        // neither waits out the block time the silent node is given
+        expect(Date.now() - from).to.be.below(5 * STALLED_HEAD_BLOCK_MS);
+        expect(balance).to.equal(await node.getBalance(funded, block));
+        expect(nonce).to.equal(await node.getTransactionCount(funded, block));
+        answerFirst();
         release();
     });
 }
@@ -2181,10 +2364,7 @@ export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> 
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = new MultiRpcProvider(nodes, logger);
         await mineBlockEveryNodePushed(node, proxies, provider);
-        const { block, release } = await mineBlockBehindHeldHeads(
-            node,
-            proxies
-        );
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
 
         const error = await exhaustedReadFailureOf(() =>
             provider.getLogs({ fromBlock: block, toBlock: block })

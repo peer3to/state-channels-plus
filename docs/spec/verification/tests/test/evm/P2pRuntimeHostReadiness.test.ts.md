@@ -28,3 +28,4 @@ Create a real port and host before deployComplete; each signer/hostRpc request r
 - `rejects disconnectFromPeers before deployment`: UNIT-TEST-P2P-RUNTIME-HOST-32-V48CB1.P13
 - `rejects hostRpc before deployment`: UNIT-TEST-P2P-RUNTIME-HOST-32-V48CB1.P14
 - `allows deploy signer address reads before deployment`: UNIT-TEST-P2P-RUNTIME-HOST-32-V48CB1.P15
+- `measures the block time before the first contract read and before the light client can start`: UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P3, REQ-LC-13-A4P3HJ.T1.P20

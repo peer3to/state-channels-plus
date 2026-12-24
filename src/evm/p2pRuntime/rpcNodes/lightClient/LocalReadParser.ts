@@ -61,6 +61,7 @@ const SUPPORTED_CALL_FIELDS: ReadonlySet<string> = new Set([
  */
 function blockOfTag(tag: unknown): { number?: number } | undefined {
     if (tag === undefined || tag === "latest") return {};
+    // LeftToNodeReason pendingRead for "pending", otherBlock for any other tag or a block hash
     if (!isQuantity(tag)) return undefined;
     const number = Number(tag);
     return Number.isSafeInteger(number) ? { number } : undefined;
@@ -111,6 +112,7 @@ function parseCallLimit(
             tx[name] !== undefined &&
             (!isQuantity(tx[name]) || BigInt(tx[name] as string) !== 0n)
         )
+            // LeftToNodeReason feeAboveZero
             return undefined;
     if (tx.gas !== undefined && !isQuantity(tx.gas)) return undefined;
     return {
@@ -121,11 +123,12 @@ function parseCallLimit(
 
 /**
  * The fields an `eth_estimateGas` may carry besides the call's own. The
- * estimate runs the call with the block's gas limit and no fee, so `gas`,
- * the fee fields and `nonce` change nothing in it.
+ * estimate runs the call with the block's gas limit and no fee, so the fee
+ * fields and `nonce` change nothing in it. A `gas` cap is not among them:
+ * the node estimates within it, or answers that the call needs more, so an
+ * estimate that names one goes to the node.
  */
 const ESTIMATE_FIELDS: ReadonlySet<string> = new Set([
-    "gas",
     "gasPrice",
     "maxFeePerGas",
     "maxPriorityFeePerGas",
@@ -151,6 +154,7 @@ export function parseCall(
             (name) => SUPPORTED_CALL_FIELDS.has(name) || extraFields.has(name)
         )
     )
+        // LeftToNodeReason unknownField
         return undefined;
     const data = fields.data ?? fields.input ?? "0x";
     const { from, to, value } = fields;
@@ -262,6 +266,7 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
     // an error the node has no name for here: only the node can say
     if (!name)
         throw new NotLocalError(
+            "unnamedFailure",
             `The local call failed without reverting: ${outcome.message}`
         );
     return {
@@ -340,6 +345,7 @@ export function paramsAtBlock(
 
 /** The local read for `request`, or undefined when the nodes must answer it. */
 export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
+    // LeftToNodeReason otherMethod
     if (!LOCAL_READ_METHODS.has(request.method)) return undefined;
     const params = paramsOf(request);
     switch (request.method) {

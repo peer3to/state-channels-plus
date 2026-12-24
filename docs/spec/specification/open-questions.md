@@ -776,8 +776,8 @@ of 2026-11-20 re-executed each block to find its reads. The node now records the
 touches, reads included, while it executes the block, as the card asks, and executes no block twice.
 One message per peer per block is met.
 
-Blocking effect: none for safety. Items 1 and 2 bound how much RPC work the light client removes;
-items 3, 4, 6 and 8 bound what the report can claim. Requested decisions: the card's owner accepts or
+Blocking effect: none for safety. Items 3, 4, 6 and 8 bound what the report can claim. Items 1 and 2
+no longer bound the RPC work the light client removes: neither leaves a departure. Requested decisions: the card's owner accepts or
 rejects items 1 to 9. Affected layers: [light-client.md](runtime/light-client.md),
 [local-mirror.md](enforcement/local-mirror.md), and the report (`docs/light-client-report.md`).
 

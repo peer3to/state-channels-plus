@@ -421,13 +421,20 @@ the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`
 stub at each chain precompile address, which `peer3-parachain` does since its
 PR #11. On a node without the stub at `0x…0101` its `getCode` asserts fail.
 
-Two suites, `LightClientChannelFollow.test.ts` and
-`LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes. Keep the default light-client setting for these tests.
+Three suites, `LightClientChannelFollow.test.ts`,
+`LightClientReplicatedReads.test.ts` and `test/harness/ComparedReadFailure.test.ts`,
+run their peers on the `--parachain` slot nodes. Keep the default light-client
+setting for these tests; with `PEER3_NODE_LIGHT_CLIENT=0` or `--hardhat` they
+fail at once:
 
 ```shell
-yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "**/@(LightClientChannelFollow|LightClientReplicatedReads|ComparedReadFailure).test.ts"
 ```
+
+A harness session with `LIGHT_CLIENT_COMPARE_READS` on fails a test whose body
+passed when a peer's light client answered a compared read otherwise than its
+node. The failure names each such peer and its count of differing reads; each
+read is also logged as an error on its peer.
 
 A distributed run hands these tests only to worker hosts on distributed
 protocol 17 or newer, whose runner image carries a node with the light client
@@ -438,7 +445,7 @@ a warning that lists them when no such host connects. The image puts
 The runner forwards the light-client setting to the workers automatically.
 
 ```shell
-yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "**/@(LightClient*|ComparedReadFailure).test.ts"
 ```
 
 Such a run starts every slot node with `--light-client`, so the orchestrator

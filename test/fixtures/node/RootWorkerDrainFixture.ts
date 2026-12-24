@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: real root worker drain staging; executable evidence is mapped from test/rpc/RootWorkerDrain.test.ts
+import { runHostProcess } from "./hostProcess";
 import { RootWorkerControl } from "./RootWorkerControl";
 import { createUploaderFixture } from "../logging/LogUploader.fixture";
 import { createRoot } from "@/rpc/internal/createRoot";
@@ -9,18 +10,13 @@ import {
 } from "@/rpc/internal/node/RootWorkerRuntime";
 import { ContractExecutorRoot } from "@/rpc/internal/roots/ContractExecutorRoot";
 import type { LogEntry, Logger } from "@/utils/logging/Logger";
-import { resolveRuntimeModulePath } from "@/utils/moduleLoader/node/resolveRuntimeModulePath";
 import contractExecutorRootUrl from "@platform/contractExecutorRootUrl";
 import { expect } from "chai";
-import { spawn } from "node:child_process";
 import path from "node:path";
 
 const LEAKED_TIMER_ENTRY = path.join(__dirname, "LeakedTimerRootEntry.ts");
 const TEARDOWN_ENTRY = path.join(__dirname, "TeardownExecutorEntry.ts");
-// The source host, or its compiled twin when the suite runs under dist/.
-const NATIVE_HANDLE_HOST = resolveRuntimeModulePath(
-    path.join(__dirname, "NativeHandleDrainHost.ts")
-);
+const NATIVE_HANDLE_HOST = path.join(__dirname, "NativeHandleDrainHost.ts");
 /**
  * How long the native-handle host may run: the drain bound plus generous
  * process and TypeScript startup, below the 60s Mocha timeout.
@@ -219,44 +215,10 @@ export async function runNativeHandleDrain(): Promise<NativeHandleDrainResult> {
  * the udp handle.
  */
 export async function assertNativeHandleExitsWithoutAbort(): Promise<void> {
-    // Only the source host needs the TypeScript loaders.
-    const execArgv = NATIVE_HANDLE_HOST.endsWith(".ts")
-        ? [
-              "-r",
-              require.resolve("ts-node/register/transpile-only"),
-              "-r",
-              require.resolve("tsconfig-paths/register")
-          ]
-        : [];
-    const child = spawn(process.execPath, [...execArgv, NATIVE_HANDLE_HOST], {
-        stdio: ["ignore", "pipe", "inherit"]
-    });
-    let output = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-        output += chunk.toString();
-    });
-    let deadline: NodeJS.Timeout | undefined;
-    let code: number | null, signal: string | null;
-    try {
-        [code, signal] = await Promise.race([
-            new Promise<[number | null, string | null]>((resolve) =>
-                child.once("exit", (exitCode, exitSignal) =>
-                    resolve([exitCode, exitSignal])
-                )
-            ),
-            new Promise<never>((_, reject) => {
-                deadline = setTimeout(
-                    () => reject(new Error("native handle host did not exit")),
-                    NATIVE_HANDLE_HOST_EXIT_DEADLINE_MS
-                );
-            })
-        ]);
-    } finally {
-        clearTimeout(deadline);
-        // A hung host must not keep its worker and socket alive after the test.
-        if (child.exitCode === null && child.signalCode === null)
-            child.kill("SIGKILL");
-    }
+    const { code, signal, output } = await runHostProcess(
+        NATIVE_HANDLE_HOST,
+        NATIVE_HANDLE_HOST_EXIT_DEADLINE_MS
+    );
     expect(signal).to.equal(null);
     expect(code).to.equal(0);
     const line = output

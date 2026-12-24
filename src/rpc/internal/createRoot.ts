@@ -4,7 +4,7 @@ import "./rootWorkerGlobals";
 import "./threadName";
 import { AInternalRpcRoot } from "./AInternalRpcRoot";
 import { serializeError } from "./errorWire";
-import { RemoteRoot, childDisposedError } from "./RemoteRoot";
+import { RemoteRoot, RootHungError, childDisposedError } from "./RemoteRoot";
 import type { HostHandlerExecutionContext } from "@/evm/p2pRuntime/HostHandlerExecutionContext";
 import type { WorkerBootstrapMessage } from "@/evm/p2pRuntime/types";
 import type { RuntimePort } from "@/transport/RuntimePort";
@@ -33,6 +33,8 @@ export interface RootWorker {
     /** Mark owner-initiated closure before the worker can observe its closed port. */
     expectShutdown(): void;
     shutdown: () => Promise<void>;
+    /** Let the process end while this worker, a hung one, still runs. */
+    unref?(): void;
     /**
      * Wait, bounded, for a worker its owner stops from outside to end its own
      * cleanup (its log uploads included) before `shutdown` stops it.
@@ -328,9 +330,17 @@ async function createChildRoot<TRoot extends AInternalRpcRoot, TArgs, TLocal>(
                     // close itself; drain, bounded, before closing the port.
                     // A ready child that closed its port without disposing
                     // waits the whole bound and warns.
-                    () => (isChildReady ? worker?.drain?.() : undefined),
+                    // A hung one can do neither.
+                    () =>
+                        isChildReady && !childRemoteRoot.hung
+                            ? worker?.drain?.()
+                            : undefined,
                     () => childRemoteRoot.closeWithReason(childDisposedError()),
-                    () => worker?.shutdown(),
+                    () => {
+                        const { hung } = childRemoteRoot;
+                        if (!hung || !worker) return worker?.shutdown();
+                        releaseHungWorker(worker, hung);
+                    },
                     () => afterCleanup?.()
                 );
             })())
@@ -419,13 +429,24 @@ async function createChildRoot<TRoot extends AInternalRpcRoot, TArgs, TLocal>(
                 );
                 await localRoot.dispose();
             }
-            await worker?.shutdown();
+            if (worker && error instanceof RootHungError)
+                releaseHungWorker(worker, error);
+            else await worker?.shutdown();
         } finally {
             localRoot?.closeConnections();
             throw error;
         }
     }
     return childRemoteRoot;
+}
+
+/**
+ * Ends the worker of a hung root without its owner waiting for it, since it
+ * may never end; `hung.workerEnd` settles once it did.
+ */
+function releaseHungWorker(worker: RootWorker, hung: RootHungError): void {
+    worker.unref?.();
+    hung.workerEnd = worker.shutdown().catch(() => undefined);
 }
 
 export function rootStartContext(

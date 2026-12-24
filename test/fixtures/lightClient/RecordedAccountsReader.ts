@@ -22,6 +22,8 @@ export type RecordedChainOptions = {
     blockHashes?: Record<number, string>;
     /** Whether its proofs of block hashes fail. */
     refusesBlockHashes?: boolean;
+    /** Settles when the chain answers the proofs of block hashes asked for before then. */
+    blockHashesAnswered?: Promise<void>;
 };
 
 /** What the chain holds of one account at the recorded block. */
@@ -66,6 +68,7 @@ export class RecordedAccountsReader extends AProvenStateReader {
 
     async blockHash(_block: ProvenBlock, number: number): Promise<string> {
         this.requestedBlockHashes.push(number);
+        await this.options.blockHashesAnswered;
         if (this.options.refusesBlockHashes)
             throw new StorageProofError("The proof decides no block hash");
         // the hash a test records for the number, else the zero hash the chain answers for a number it holds none for

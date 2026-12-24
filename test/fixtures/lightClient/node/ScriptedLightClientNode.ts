@@ -112,8 +112,13 @@ export class ScriptedLightClientNode {
             .length;
     }
 
-    async close(): Promise<void> {
+    /** Drops every open socket; the server goes on listening, so a client can connect again. */
+    dropSockets(): void {
         for (const socket of this.server.clients) socket.terminate();
+    }
+
+    async close(): Promise<void> {
+        this.dropSockets();
         this.server.close();
         await once(this.server, "close");
     }

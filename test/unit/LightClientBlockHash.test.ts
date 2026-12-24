@@ -1,9 +1,12 @@
 import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
+import { sleep } from "@/utils";
+import { Address } from "@ethereumjs/util";
 import {
     lightClientOverAccounts,
     RecordedAccountsReader
 } from "@test/fixtures/lightClient/RecordedAccountsReader";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { keccak256, toBeHex, ZeroHash } from "ethers";
 
@@ -14,6 +17,8 @@ const CONTRACT = `0x${"b10c".repeat(10)}`;
 const CURRENT = 100n;
 /** A window of three blocks, small enough to leave in a test. */
 const WINDOW = 3;
+/** Far longer than a call over recorded state takes: one still unanswered by then waits for something else. */
+const OTHER_CALL_WAIT_MS = 2_000;
 /** The most block hashes one read proves; a call that asks for more is left to the node. */
 const MAX_PROVEN_BLOCK_HASHES = 256;
 /** The block the call that reads many hashes runs on, and the window that reaches back to the genesis block. */
@@ -26,13 +31,31 @@ const FAR_WINDOW = 300;
  */
 const READS_MANY_HASHES = "0x60005b804050600101600035811060025700";
 
+/**
+ * STATICCALLs the counted precompile, then reads the hash of the word it is
+ * called with and, when that is not zero, runs JUMPDEST PUSH1 POP before it stops.
+ */
+const COUNTED = "0x0000000000000000000000000000000000000101";
+const ESTIMATED = `0x600060006000600073${COUNTED.slice(2)}5afa5060003540602857005b60005000`;
+
+/**
+ * What ESTIMATED executes with a hash that is not zero: 5 x 3 for the pushes, 2
+ * for GAS, 100 for the call of a warm address, 2 for POP; 3 + 3 + 20 for the
+ * hash; 3 + 10 for the jump; 1 + 3 + 2 where it lands. A zero hash ends 6 short.
+ */
+const ESTIMATED_EXECUTION = 164;
+/** The runs of ESTIMATED that reach its precompile: one that finds the hash unproven, then one at Ethereum's prices and one at the chain's over the proven hash. */
+const DISCOVERY_RUNS = 3;
+
 /** A hash a test gives block `number`. */
 function hashOf(number: number): string {
     return keccak256(toBeHex(number, 32));
 }
 
 /** A light client over a chain that holds the hash of every number 0 to 100, with `reader` recording what it is asked. */
-function lightClientOverBlocks(options: { refuses?: boolean } = {}) {
+function lightClientOverBlocks(
+    options: { refuses?: boolean; answered?: Promise<void> } = {}
+) {
     const blockHashes = Object.fromEntries(
         Array.from({ length: 101 }, (_, number) => [number, hashOf(number)])
     );
@@ -41,7 +64,8 @@ function lightClientOverBlocks(options: { refuses?: boolean } = {}) {
         {
             currentNumber: CURRENT,
             blockHashes,
-            refusesBlockHashes: options.refuses
+            refusesBlockHashes: options.refuses,
+            blockHashesAnswered: options.answered
         }
     );
     return {
@@ -147,6 +171,24 @@ describe("LightClient BLOCKHASH", function () {
         expect(failure).to.be.instanceOf(StorageProofError);
     });
 
+    it("answers another call while a call waits for the chain's proof of a block hash, then answers the waiting call with the proven hash", async function () {
+        let answer!: () => void;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const { reader, lightClient } = lightClientOverBlocks({ answered });
+        const waiting = blockHashOf(lightClient, 99);
+        await waitFor(() => reader.requestedBlockHashes.includes(99));
+
+        // a later block's hash is zero without a proof: this call asks the chain for nothing
+        const other = await Promise.race([
+            blockHashOf(lightClient, 101),
+            sleep(OTHER_CALL_WAIT_MS).then(() => "still waiting")
+        ]);
+
+        expect(other).to.equal(ZeroHash);
+        answer();
+        expect(await waiting).to.equal(hashOf(99));
+    });
+
     it("answers a call that reads as many block hashes as one read proves, and leaves to the node a call that reads one more, without asking the chain for it", async function () {
         const atMost = lightClientOverFarBlocks();
 
@@ -173,12 +215,58 @@ describe("LightClient BLOCKHASH", function () {
                 (error: unknown) => error
             );
 
-        expect(failure, "call that reads 257 hashes").to.be.instanceOf(
-            NotLocalError
-        );
+        expect(failure, "call that reads 257 hashes")
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "tooManyBlockHashes" });
         expect(
             oneMore.reader.requestedBlockHashes,
             "requested for 257 hashes"
         ).to.have.length(MAX_PROVEN_BLOCK_HASHES);
+    });
+
+    it("estimates a call that reads a block hash with the gas its proven hash makes it use, asks the chain for the hash once, and runs it at the chain's prices once", async function () {
+        const accounts = { [CONTRACT]: { code: ESTIMATED } };
+        const reader = new RecordedAccountsReader(accounts, {
+            currentNumber: CURRENT,
+            blockHashes: { 99: hashOf(99) }
+        });
+        let runs = 0;
+        const lightClient = lightClientOverAccounts(
+            accounts,
+            [
+                {
+                    address: Address.fromString(COUNTED),
+                    function: () => {
+                        runs++;
+                        return {
+                            executionGasUsed: 0n,
+                            returnValue: new Uint8Array()
+                        };
+                    }
+                }
+            ],
+            reader,
+            WINDOW
+        );
+        const estimate = { to: CONTRACT, data: toBeHex(99, 32) };
+        // a later block's hash is zero without a proof: this proves all the state
+        await lightClient.estimateGas({
+            to: CONTRACT,
+            data: toBeHex(101, 32)
+        });
+        runs = 0;
+
+        const discovered = await lightClient.estimateGas(estimate);
+        const runsToDiscover = runs;
+        const proven = await lightClient.estimateGas(estimate);
+
+        expect(discovered.value).to.include({
+            kind: "estimate",
+            execution: ESTIMATED_EXECUTION
+        });
+        expect(discovered.value).to.deep.equal(proven.value);
+        expect(reader.requestedBlockHashes).to.deep.equal([99]);
+        expect(runs - runsToDiscover, "runs over proven state").to.equal(2);
+        expect(runsToDiscover, "runs to discover").to.equal(DISCOVERY_RUNS);
     });
 });
