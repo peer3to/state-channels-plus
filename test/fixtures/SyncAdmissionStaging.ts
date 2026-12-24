@@ -1,8 +1,10 @@
 // @spec-test-coverage-ignore: sync admission staging exercised by explicit SpectateService declarations
 import StateSnapshot from "@/models/StateSnapshot";
+import { isResponderSyncingResponse } from "@/rpc/network/services/spectate/syncMessages";
 import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { getProofBytes } from "@/stateProof/ProofBuilder";
 import { Status, type SyncPayload } from "@/types";
+import type { ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type { Config } from "@/utils/config";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
@@ -14,6 +16,8 @@ import { stageHeldSuccessorAdoption } from "@test/fixtures/SettledAdoptionStagin
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
+
+type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
 /** What a requester did with a reshaped served payload. */
 export type SyncAdmissionOutcome = {
@@ -176,27 +180,6 @@ export async function assertOverLimitResponderAnswersStillSyncing(
     const requester = h.getPeer(2);
     const stub = h.control(responder).stub;
     const timeoutMs = h.event.protocolEventTimeoutMs();
-    // `requester`'s raw sync request to `source`: its answer
-    const answerOf = (source: string) =>
-        h.execOnHost(
-            requester,
-            async (sm, args) => {
-                const response = await sm.p2pManager.remoteRpc.spectateService
-                    .onSpectateRequest({
-                        channelId: sm.channelId,
-                        forkId: args.forkId
-                    })
-                    .request(args.source, { timeoutMs: args.timeoutMs });
-                return {
-                    isResponderSyncing:
-                        "isResponderSyncing" in response &&
-                        response.isResponderSyncing,
-                    hasProof: "encodedSyncPayload" in response
-                };
-            },
-            { source, forkId, timeoutMs },
-            { timeoutMs }
-        );
     const limit = await stub.stubSyncProofBytesBelowOwnProof(forkId).request();
     try {
         expect(
@@ -205,9 +188,9 @@ export async function assertOverLimitResponderAnswersStillSyncing(
         ).to.be.above(limit.syncProofBytes);
 
         expect(
-            await answerOf(responder.address),
+            await requestLatestState(h, requester, responder),
             "still syncing, no proof sent"
-        ).to.deep.equal({ isResponderSyncing: true, hasProof: false });
+        ).to.equal(undefined);
 
         const observed = await h
             .control(requester)
@@ -232,9 +215,9 @@ export async function assertOverLimitResponderAnswersStillSyncing(
         await stub.restoreSyncProofBytes().request();
     }
     expect(
-        await answerOf(responder.address),
+        await requestLatestState(h, requester, responder),
         "back within the limits, the responder serves its proof"
-    ).to.deep.equal({ isResponderSyncing: false, hasProof: true });
+    ).to.not.equal(undefined);
     expect(
         await h
             .control(requester)
@@ -314,6 +297,99 @@ export function withDisputeWindows(
 }
 
 /**
+ * The encoded state padded with zero bytes until the whole encoded answer is
+ * `answerBytes` bytes.
+ */
+export function withAnswerBytes(
+    answerBytes: number
+): (payload: SyncPayload) => void {
+    return (payload) => {
+        const encodedBytes = () =>
+            ethers.dataLength(Codec.encode(payload, Type.SyncPayload));
+        const padding = answerBytes - encodedBytes();
+        expect(padding, "premise: a smaller served answer").to.be.above(0);
+        payload.latestFinalizedEncodedState = ethers.concat([
+            payload.latestFinalizedEncodedState,
+            new Uint8Array(padding)
+        ]);
+        expect(encodedBytes(), "premise: the staged answer").to.equal(
+            answerBytes
+        );
+    };
+}
+
+/**
+ * Three peers, three blocks. Peer 0's own encoded answer is one byte above
+ * its limit: it answers still syncing. With the limit at exactly its size it
+ * serves the answer.
+ */
+export async function assertResponderAboveAnswerLimitAnswersStillSyncing(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 3);
+    const [responder, requester] = [h.getPeer(0), h.getPeer(2)];
+    const { stub } = h.control(responder);
+    const served = await requestLatestState(h, requester, responder);
+    expect(served, "premise - served within the default limit").to.not.equal(
+        undefined
+    );
+    const answerBytes = ethers.dataLength(
+        Codec.encode(served!, Type.SyncPayload)
+    );
+    const limit = await stub.setMaxSyncAnswerBytes(answerBytes - 1).request();
+    try {
+        expect(
+            await requestLatestState(h, requester, responder),
+            "still syncing"
+        ).to.equal(undefined);
+        await stub.setMaxSyncAnswerBytes(answerBytes).request();
+        expect(
+            await requestLatestState(h, requester, responder),
+            "served at exactly the limit"
+        ).to.not.equal(undefined);
+    } finally {
+        await stub.setMaxSyncAnswerBytes(limit).request();
+    }
+}
+
+/** One milestone snapshot more than the proof has milestones. */
+export function withExcessMilestoneSnapshot(payload: SyncPayload): void {
+    payload.milestoneSnapshots.push(payload.latestForkGenesisSnapshot);
+}
+
+/** `responder`'s answer to `requester` for the channel's latest state: its payload, undefined when it answers still syncing. */
+async function requestLatestState(
+    h: MathPeerTestHarness,
+    requester: Peer,
+    responder: Peer
+): Promise<SyncPayload | undefined> {
+    const timeoutMs = h.event.protocolEventTimeoutMs();
+    const response = await h.execOnHost(
+        requester,
+        (sm, args) =>
+            sm.p2pManager.remoteRpc.spectateService
+                .onSpectateRequest({ channelId: sm.channelId })
+                .request(args.responder, { timeoutMs: args.timeoutMs }),
+        { responder: responder.address, timeoutMs },
+        { timeoutMs }
+    );
+    if (isResponderSyncingResponse(response)) {
+        expect(
+            response,
+            "still syncing carries no payload"
+        ).to.not.have.property("encodedSyncPayload");
+        return undefined;
+    }
+    return Codec.decode(response.encodedSyncPayload!, Type.SyncPayload);
+}
+
+async function readChainForkId(h: MathPeerTestHarness): Promise<ForkId> {
+    return StateSnapshot.from(
+        await h.channelManager.getStateSnapshot(h.channelId)
+    ).forkID;
+}
+
+/**
  * No dispute window is allowed in a sync answer. The chain reduced a fork,
  * and the reducer's post of the successor's snapshot is held at its send,
  * so one window stands above the chain's snapshot. A participant asked for
@@ -328,23 +404,6 @@ export async function assertResponderAboveWindowLimitAdoptsFork(
     });
     const [requester, responder] = [h.getPeer(2), h.getPeer(3)];
     const timeoutMs = h.event.protocolEventTimeoutMs();
-    const chainForkId = async () =>
-        StateSnapshot.from(await h.channelManager.getStateSnapshot(h.channelId))
-            .forkID;
-    const requestState = async () => {
-        const response = await h.execOnHost(
-            requester,
-            (sm, args) =>
-                sm.p2pManager.remoteRpc.spectateService
-                    .onSpectateRequest({ channelId: sm.channelId })
-                    .request(args.responder, { timeoutMs: args.timeoutMs }),
-            { responder: responder.address, timeoutMs },
-            { timeoutMs }
-        );
-        return "encodedSyncPayload" in response
-            ? Codec.decode(response.encodedSyncPayload, Type.SyncPayload)
-            : undefined;
-    };
     try {
         await waitFor(
             async () =>
@@ -352,22 +411,77 @@ export async function assertResponderAboveWindowLimitAdoptsFork(
                 held.successorForkId,
             timeoutMs
         );
-        expect(await chainForkId(), "premise - not adopted yet").to.equal(
+        expect(await readChainForkId(h), "premise - not adopted yet").to.equal(
             held.sourceForkId
         );
 
-        expect(await requestState(), "still syncing").to.equal(undefined);
+        expect(
+            await requestLatestState(h, requester, responder),
+            "still syncing"
+        ).to.equal(undefined);
 
         await waitFor(
-            async () => (await chainForkId()) === held.successorForkId,
+            async () => (await readChainForkId(h)) === held.successorForkId,
             timeoutMs
         );
-        const payload = await requestState();
+        const payload = await requestLatestState(h, requester, responder);
         expect(payload?.disputeWindows).to.deep.equal([]);
         expect(payload?.latestForkGenesisSnapshot.forkId).to.equal(
             held.successorForkId
         );
     } finally {
+        await held.release();
+    }
+}
+
+/**
+ * As in {@link assertResponderAboveWindowLimitAdoptsFork}, one window stands
+ * above the chain's snapshot. A spectator synced through that window; then
+ * its limit drops to none. Asked for its state, it answers still syncing
+ * and sends no snapshot post: only a participant moves the chain.
+ */
+export async function assertSpectatorAboveWindowLimitPostsNothing(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const held = await stageHeldSuccessorAdoption(h);
+    let restoreLimit: (() => Promise<unknown>) | undefined;
+    try {
+        const spectator = h.getPeer((await h.join.addSpectatorWait()).index);
+        const sends = await h.rpcStub.failFirstAdoptionPost(spectator.index, 0);
+        expect(
+            await h.control(spectator).query.getForkId().request(),
+            "premise - the spectator is on the successor"
+        ).to.equal(held.successorForkId);
+        expect(
+            (await requestLatestState(h, h.getPeer(2), spectator))
+                ?.disputeWindows,
+            "premise - within the limit the spectator serves the window"
+        ).to.have.length(1);
+
+        const { stub } = h.control(spectator);
+        const limit = await stub.setMaxSyncDisputeWindows(0).request();
+        restoreLimit = () => stub.setMaxSyncDisputeWindows(limit).request();
+        expect(
+            await requestLatestState(h, h.getPeer(2), spectator),
+            "still syncing"
+        ).to.equal(undefined);
+        // a post is marked as pending before the answer is sent
+        expect(
+            await h.execOnHost(
+                spectator,
+                (sm) =>
+                    sm.reductionManager["reductionExecutor"]["adoptingForks"]
+                        .size
+            ),
+            "no pending snapshot post"
+        ).to.equal(0);
+        expect(await sends.recorded(), "no snapshot post").to.deep.equal([]);
+        expect(await readChainForkId(h)).to.equal(held.sourceForkId);
+        expect(await h.control(spectator).query.getStatus().request()).to.equal(
+            Status.SYNCED
+        );
+    } finally {
+        await restoreLimit?.();
         await held.release();
     }
 }

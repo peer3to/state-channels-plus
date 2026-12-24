@@ -319,20 +319,24 @@ Hardhat chain has no size limit, so no test reaches this.
 ### FIND-PAYLOAD-SIZE-1-7MFHN2
 
 **Defect:** Open (2026-12-23). The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe)
-bounds one received block and the start snapshot of a sync answer. These peer inputs are bounded only by the
-16 MiB RPC frame:
+bounds one received block and the start snapshot of a sync answer, and the
+[answer size limit](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9) bounds a whole sync answer (default
+524,288 bytes) before it is decoded. These peer inputs are bounded only by the 16 MiB RPC frame:
 
 - a block posted on chain, which every peer processes and which has no network sender to exclude;
-- in a sync answer: the milestone snapshots, the encoded state, the outbound blocks, and the content of a dispute
-  window (the count of windows is bounded);
 - the block frames a peer retains until its initial sync ends;
 - the confirmation signatures of a block, which are normalized before their count is cut.
+
+An answer within the size limit still blocks the requester's thread while it is decoded, and the decoding time grows
+faster than the size. Measured on the test servers: 0.31 to 0.39 MB take 1.5 to 1.9 seconds and 0.61 MB takes 4 seconds, so
+an answer at the limit (0.52 MB) takes about 3 seconds (estimated). Any
+peer that sends a block can be asked for such an answer, an outsider included. An honest responder whose answer is above the limit answers "still syncing"; for a requested height the
+requester rejects and blacklists it.
 
 Pending inbound blocks also have no limit in an authored block: when they alone exceed the block size limit, no
 participant can write, and their joins stay pending. This comes from reading the code and is not reproduced.
 
-**Proposed direction:** Bound every variable-size field of a sync answer before it is used, bound the retained frames
-per peer, and let an author take only the pending inbound blocks that fit.
+**Proposed direction:** Decode a sync answer in time proportional to its size, bound the retained frames per peer, and let an author take only the pending inbound blocks that fit.
 
 <a id="find-proof-size-2-mnb0th"></a>
 
@@ -350,7 +354,8 @@ per peer, and let an author take only the pending inbound blocks that fit.
   an honest dispute that contains it is refused. A participant can write such a block on purpose and then stop: the
   others can neither dispute the timeout nor leave by force.
 - A block between 24,001 and 50,016 bytes does not fit in a sync answer at the default settings: the
-  responder answers that it is still syncing until that block has left its proof.
+  responder answers that it is still syncing until that block has left its proof. A peer that asked for a
+  specific height treats this answer as a failure, so honest peers blacklist each other.
 - `MAX_BLOCK_BYTES` can be set above the dispute limit. The poker clients set it to 65,536 bytes for now.
 
 **Proposed direction:** Make the poker proofs smaller, then derive the block limit from the dispute limit minus the

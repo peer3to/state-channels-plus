@@ -1083,7 +1083,7 @@ Specification cases tested: 4/6. Untested: T1.P5, T1.P6.
 Specification cases tested: 4/6. Untested: T1.P1, T1.P5.
 
 [`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
-Specification cases tested: 9/10. Untested: T1.P1.
+Specification cases tested: 11/12. Untested: T1.P1.
 
 [`REQ-SPC-4-Y33NQX` (Independent requests)](../specification/peer-communication/synchronization.md#req-spc-4-y33nqx)
 Specification cases tested: 5/5.
@@ -1143,7 +1143,7 @@ Specification cases tested: 2/5. Untested: T1.P1, T1.P3, T1.P5.
 Specification cases tested: 7/10. Untested: T1.P7, T1.P8, T1.P9.
 
 [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)
-Specification cases tested: 9/10. Untested: T1.P5.
+Specification cases tested: 15/16. Untested: T1.P5.
 
 [`REQ-SYNC-8-6GN10G` (Verdict consequences)](../specification/peer-communication/synchronization.md#req-sync-8-6gn10g)
 Specification cases tested: 4/6. Untested: T1.P2, T1.P5.

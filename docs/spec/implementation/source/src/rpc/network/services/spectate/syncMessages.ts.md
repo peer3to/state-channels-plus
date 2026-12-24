@@ -4,4 +4,4 @@
 
 ## Requirements
 
-No specified behavior: the file holds only the message types of the sync request and answer and one type check.
+- [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)

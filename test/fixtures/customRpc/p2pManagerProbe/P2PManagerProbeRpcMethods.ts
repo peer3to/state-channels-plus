@@ -543,6 +543,11 @@ export class P2PManagerProbeRpcMethods extends ANetworkRpcMethods<P2PManagerProb
         return true;
     }
 
+    public async settleDetachedWork(): Promise<boolean> {
+        await this.service.settleDetachedWork();
+        return true;
+    }
+
     public abortOnNextHandshake(): boolean {
         this.service.abortOnNextHandshake();
         return true;

@@ -77,6 +77,12 @@ export type Config = {
     // fork, which moves the chain past them, and answers still syncing.
     // Every peer of a channel needs the same value.
     MAX_SYNC_DISPUTE_WINDOWS: number;
+    // Most encoded bytes of one whole sync answer. A peer that sends more is
+    // blacklisted before the answer is decoded: decoding blocks the thread,
+    // longer than in proportion to the size. A responder whose own answer is
+    // above it answers still syncing. Every peer of a channel needs the same
+    // value; a channel with many participants or large states may need more.
+    MAX_SYNC_ANSWER_BYTES: number;
     // Chain seconds a join authorization stays valid after it is prepared;
     // no block after its deadline admits the join.
     JOIN_CHANNEL_DEADLINE_SECONDS: number;
@@ -139,6 +145,7 @@ const DEFAULT_CONFIG: Config = {
     SYNC_PROOF_BYTES_TOLERANCE_PERCENT: 50,
     MAX_BLOCK_BYTES: 0,
     MAX_SYNC_DISPUTE_WINDOWS: 6,
+    MAX_SYNC_ANSWER_BYTES: 512 * 1024,
     JOIN_CHANNEL_DEADLINE_SECONDS: DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS,
     GAS_USAGE_SETTLE_BLOCKS: 3,
     // the peer3 parachain runtime's MAX_TX_GAS (TransactionGasLimit). startup

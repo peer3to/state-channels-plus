@@ -99,6 +99,7 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
+import { config } from "@/utils/config";
 import { encodedCustomErrorRevert } from "@test/factory";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -4546,6 +4547,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     public restoreSyncProofBytes(): boolean {
         this.service.restoreSyncProofBytes();
         return true;
+    }
+
+    /** Sets `MAX_SYNC_DISPUTE_WINDOWS` (inline peers share it); returns the value it had, to restore. */
+    public setMaxSyncDisputeWindows(limit: number): number {
+        const previous = config.MAX_SYNC_DISPUTE_WINDOWS;
+        config.MAX_SYNC_DISPUTE_WINDOWS = limit;
+        return previous;
+    }
+
+    /** Sets `MAX_SYNC_ANSWER_BYTES` (inline peers share it); returns the value it had, to restore. */
+    public setMaxSyncAnswerBytes(limit: number): number {
+        const previous = config.MAX_SYNC_ANSWER_BYTES;
+        config.MAX_SYNC_ANSWER_BYTES = limit;
+        return previous;
     }
 
     public observeSync(

@@ -511,6 +511,9 @@ export async function admitJoinedSender(
         blockHash = String(Block.fromBlockConfirmation(confirmation).hash);
     } else {
         const others = [0, 1, 2].filter((index) => index !== observerIndex);
+        // the author posts the block on chain when the observer's signature
+        // stays out: the observer must not take it from there
+        await h.byzantine.stubCalldataHandler(observerIndex);
         const missed = await authorNextUnseenBy(h, forkId, writerIndex, {
             unawareIndex: observerIndex,
             signerIndices: others,
@@ -582,7 +585,10 @@ export async function admitJoinedSender(
                 );
                 return read();
             },
-            restore: () => disputes.restore()
+            restore: async () => {
+                await disputes.restore();
+                await h.byzantine.restoreCalldataHandler(observerIndex);
+            }
         };
     } finally {
         await sync.release();

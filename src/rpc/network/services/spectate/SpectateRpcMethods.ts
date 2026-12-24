@@ -1,5 +1,6 @@
 import type SpectateService from "./SpectateService";
 import {
+    findAnswerSizeViolation,
     isResponderSyncingResponse,
     RESPONDER_SYNCING,
     type SpectateResponse,
@@ -26,7 +27,8 @@ class SpectateServiceRpcMethods extends ANetworkRpcMethods<SpectateService> {
      * whose own initial sync has not finished (OPENED) answers
      * `isResponderSyncing` at once: it has no state to prove yet, and the
      * requester syncs from another peer. So does a responder whose held
-     * signatures do not prove its proof. A target our own lagging state can't
+     * signatures do not prove its proof, or whose answer is above the size a
+     * requester takes. A target our own lagging state can't
      * prove yet fails the request with no verdict on the requester. A request
      * pinned to a fork other than the derived latest one is answered with the
      * latest view: the requester judges the fork mismatch.
@@ -66,10 +68,18 @@ class SpectateServiceRpcMethods extends ANetworkRpcMethods<SpectateService> {
             throw new Error("onSpectateRequest - no sync payload to prove");
         }
 
+        const encodedSyncPayload = Codec.encode(syncPayload, Type.SyncPayload);
+        const sizeViolation = findAnswerSizeViolation(encodedSyncPayload);
+        if (sizeViolation) {
+            this.service.logger.warn(
+                "onSpectateRequest - own answer above the sync size limit: answering still syncing",
+                { sizeViolation }
+            );
+            return RESPONDER_SYNCING;
+        }
+
         this.service.logger.debug(`onSpectateRequest - done`);
-        return {
-            encodedSyncPayload: Codec.encode(syncPayload, Type.SyncPayload)
-        };
+        return { encodedSyncPayload };
     }
 }
 

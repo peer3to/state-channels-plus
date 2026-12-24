@@ -59,6 +59,11 @@ The reduce-data failure uses a spectator that is cut off before the window's red
 - `a served answer with 6 dispute windows → not refused for their count: the sync goes on to its chain reads`: REQ-SYNC-7-C4NHG9.T1.P9
 - `a served answer with 7 dispute windows → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P10
 - `a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window`: REQ-SPC-3-AZBKR1.T1.P13
+- `a synced spectator with more dispute windows above the chain's snapshot than its limit → answers still syncing and posts nothing: the chain's snapshot stays and the spectator stays SYNCED`: REQ-SPC-3-AZBKR1.T1.P14
+- `a served answer with one milestone snapshot more than milestones → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P11
+- `a served whole answer of exactly the configured maximum of 65,536 encoded bytes → not refused for its size: the sync goes on to its chain reads`: REQ-SYNC-7-C4NHG9.T1.P14
+- `a served whole answer one word above 524,288 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P15
+- `a responder whose own encoded answer is one byte above the limit → answers still syncing; at exactly the limit it serves the answer`: REQ-SPC-3-AZBKR1.T1.P15
 - `a served start snapshot of exactly 50,016 encoded bytes → not refused for its size`: REQ-SYNC-7-C4NHG9.T1.P6
 - `a served start snapshot one word above 50,016 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P7
 - `a served block above 50,016 encoded bytes in a proof that a raised proof limit admits → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P8, UNIT-TEST-INCOMING-PROOFS-2-YEHPFZ.P4
@@ -108,7 +113,8 @@ The reduce-data failure uses a spectator that is cut off before the window's red
 - `chain-final unadopted window with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → rejected for the uncommitted dispute, none of them stored`: INV-SYNC-1-XCQZ28.T1.P18, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P111
 - `reduction lands on chain after the sync read the window, with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → rejected for the uncommitted dispute, none of them stored`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P112
 - `chain-final unadopted window synced by a requester that handled none of its dispute logs → the sync stores no confirmation and deletes the left fork: a later read of the window keeps none of its disputes and audits nothing`: INV-SYNC-1-XCQZ28.T1.P19
-- `unreduced window served with its reduce input twice → rejected, more than one reduce input in a window, responder blacklisted, the requester stays on the source fork without the successor genesis`: UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P3
+- `unreduced window served with its reduce input twice → rejected, more than one reduce input in a window, responder blacklisted, the requester stays on the source fork without the successor genesis`: REQ-SYNC-7-C4NHG9.T1.P13
+- `unreduced window whose reduce input lists its dispute twice → rejected, a dispute listed twice in a window, responder blacklisted, the requester stays on the source fork`: REQ-SYNC-7-C4NHG9.T1.P12
 - `unreduced window served without a reduce input → rejected, unresolved window without its reduce input, responder blacklisted, the requester stays on the source fork without the successor genesis`: UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P4
 - `unreduced window served with a reduce input that carries no dispute → rejected, reduce input without disputes, responder blacklisted, the requester stays on the source fork without the successor genesis`: UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P5
 - `chain-final unadopted window served with another reduced fork than the chain recorded → rejected, reduced fork mismatch, responder blacklisted, nothing persisted`: INV-SYNC-1-XCQZ28.T1.P1, INV-SYNC-3-A7A2ED.T1.P10, UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P6

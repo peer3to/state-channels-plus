@@ -4,15 +4,19 @@ import type { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { config } from "@/utils/config";
 import { exitOnLeaveTurn } from "@test/fixtures/BotConnectionFixesStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     finalPointHeight,
     stagePromotedChannel
 } from "@test/fixtures/MilestoneSyncStaging";
+import { fetchServedSyncPayload } from "@test/fixtures/PinnedSyncStaging";
+import { withExcessMilestoneSnapshot } from "@test/fixtures/SyncAdmissionStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { ethers } from "ethers";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -34,6 +38,11 @@ export type OwedBlockRequester = "spectator" | "participant";
  *   height, it serves its own valid proof, whose lineage holds another
  *   block there: the target is met, and the block, still to be processed,
  *   leaves the outsider no participant at it.
+ * - `outsiderExcessSnapshots`: as `outsiderUnknownBlock`, but the outsider
+ *   answers with one milestone snapshot more than its proof has milestones.
+ * - `outsiderOversizedAnswer`: as `outsiderUnknownBlock`, but the outsider
+ *   answers with one byte more than a sync answer may have, no sync payload:
+ *   decoded first, it would be rejected as undecodable.
  * - `outsiderStaleProof`: the same outsider captures its proof of its
  *   final point, two more blocks follow that the requester misses, and it
  *   sends its latest block;
@@ -48,6 +57,8 @@ export type OwedBlockSource =
     | "outsiderValidProof"
     | "outsiderHeldBlock"
     | "outsiderUnknownBlock"
+    | "outsiderExcessSnapshots"
+    | "outsiderOversizedAnswer"
     | "outsiderStaleProof"
     | "outsiderInvalidProof"
     | "memberInvalidProof";
@@ -173,7 +184,10 @@ export async function owedBlockVerdict(
         sourceKind === "outsiderInvalidProof" ||
         sourceKind === "memberInvalidProof";
     const isStubbedProof =
-        isInvalidProof || sourceKind === "outsiderStaleProof";
+        isInvalidProof ||
+        sourceKind === "outsiderStaleProof" ||
+        sourceKind === "outsiderExcessSnapshots" ||
+        sourceKind === "outsiderOversizedAnswer";
     try {
         if (!queueTimeouts)
             await requesterControl.stub
@@ -181,6 +195,28 @@ export async function owedBlockVerdict(
                 .request();
         if (isInvalidProof)
             await sourceStub.stubSpectatePayload(UNDECODABLE_PAYLOAD).request();
+        if (sourceKind === "outsiderOversizedAnswer")
+            await sourceStub
+                .stubSpectatePayload(
+                    ethers.hexlify(
+                        new Uint8Array(config.MAX_SYNC_ANSWER_BYTES + 1)
+                    )
+                )
+                .request();
+        if (sourceKind === "outsiderExcessSnapshots") {
+            const payload = await fetchServedSyncPayload(
+                h,
+                requester,
+                outsider,
+                forkId
+            );
+            withExcessMilestoneSnapshot(payload);
+            await sourceStub
+                .stubSpectatePayload(
+                    Codec.encode(payload, Type.SyncPayload) as string
+                )
+                .request();
+        }
         if (sourceKind === "outsiderStaleProof") {
             const staleHeight = await h
                 .control(outsider)
@@ -207,7 +243,11 @@ export async function owedBlockVerdict(
                     latest! + 3
                 );
             ({ encodedBlockConfirmation, hash } = future);
-        } else if (sourceKind === "outsiderUnknownBlock") {
+        } else if (
+            sourceKind === "outsiderUnknownBlock" ||
+            sourceKind === "outsiderExcessSnapshots" ||
+            sourceKind === "outsiderOversizedAnswer"
+        ) {
             const tip = await requesterControl.query
                 .getLatestBlockHeight(forkId)
                 .request();

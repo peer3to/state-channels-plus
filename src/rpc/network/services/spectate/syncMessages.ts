@@ -1,5 +1,7 @@
 import { SyncPayload } from "@/types";
 import { Bytes, ChannelId, ForkId } from "@/types/types";
+import { config } from "@/utils/config";
+import { dataLength } from "ethers";
 
 /** A sync request: the target the requester asks its peer to prove. */
 export interface SyncRequest {
@@ -18,6 +20,19 @@ export const RESPONDER_SYNCING = { isResponderSyncing: true } as const;
 export type SpectateResponse =
     | { encodedSyncPayload: Bytes }
     | typeof RESPONDER_SYNCING;
+
+/**
+ * Why an encoded sync payload is refused for its size alone, undefined when
+ * it is within the limit. Throws on a value that is no bytes.
+ */
+export function findAnswerSizeViolation(
+    encodedSyncPayload: Bytes
+): string | undefined {
+    const bytes = dataLength(encodedSyncPayload);
+    return bytes > config.MAX_SYNC_ANSWER_BYTES
+        ? `the answer is ${bytes} bytes, above ${config.MAX_SYNC_ANSWER_BYTES}`
+        : undefined;
+}
 
 /** A malformed answer is no syncing note: the payload check rejects it. */
 export function isResponderSyncingResponse(

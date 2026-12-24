@@ -3661,6 +3661,18 @@
       "peakRssGb": 1.025,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant asks an outsider for an unknown block it authored; the outsider answers with 524,289 bytes that are no sync payload → rejected for the size, before decoding: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING": {
+      "durationMs": 12617,
+      "avgCores": 0.858,
+      "peakRssGb": 1.012,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant asks an outsider for an unknown block it authored; the outsider answers with more milestone snapshots than milestones → rejected: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING": {
+      "durationMs": 19355,
+      "avgCores": 0.649,
+      "peakRssGb": 1.018,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant's queue timeout asks the other participant for its queued block; its proof does not verify → that participant is blacklisted with no strike, the requester stays PARTICIPATING": {
       "durationMs": 4602,
       "avgCores": 1.119,
@@ -25381,6 +25393,12 @@
       "peakRssGb": 1.341,
       "measurementReason": null
     },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService dispute window linkage unreduced window whose reduce input lists its dispute twice → rejected, a dispute listed twice in a window, responder blacklisted, the requester stays on the source fork": {
+      "durationMs": 25576,
+      "avgCores": 1.184,
+      "peakRssGb": 1.338,
+      "measurementReason": null
+    },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService dispute window linkage window past its kill period served with only the dispute the chain killed → nothing is left to reduce: the responder is suspected (one strike), not rejected or blacklisted, the requester stays on the fork": {
       "durationMs": 22827,
       "avgCores": 0.484,
@@ -25645,6 +25663,12 @@
       "peakRssGb": 1.345,
       "measurementReason": null
     },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a responder whose own encoded answer is one byte above the limit → answers still syncing; at exactly the limit it serves the answer": {
+      "durationMs": 11996,
+      "avgCores": 0.964,
+      "peakRssGb": 1.03,
+      "measurementReason": null
+    },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a responder whose own proof is above the sync admission limits → answers still syncing with no proof; the requester gives it no verdict and keeps its view, and syncs from another responder; back within the limits the responder serves again": {
       "durationMs": 3906,
       "avgCores": 1.208,
@@ -25667,6 +25691,12 @@
       "durationMs": 16057,
       "avgCores": 0.864,
       "peakRssGb": 1.025,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served answer with one milestone snapshot more than milestones → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted": {
+      "durationMs": 14993,
+      "avgCores": 0.904,
+      "peakRssGb": 1.035,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served block above 50,016 encoded bytes in a proof that a raised proof limit admits → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted": {
@@ -25699,6 +25729,18 @@
       "peakRssGb": 1.027,
       "measurementReason": null
     },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served whole answer of exactly the configured maximum of 65,536 encoded bytes → not refused for its size: the sync goes on to its chain reads": {
+      "durationMs": 20009,
+      "avgCores": 0.703,
+      "peakRssGb": 1.057,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served whole answer one word above 524,288 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted": {
+      "durationMs": 16613,
+      "avgCores": 1.057,
+      "peakRssGb": 1.074,
+      "measurementReason": null
+    },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served whole proof of exactly 24,000 encoded bytes → admitted: the sync goes on to its chain reads": {
       "durationMs": 5824,
       "avgCores": 0.807,
@@ -25709,6 +25751,12 @@
       "durationMs": 3440,
       "avgCores": 0.983,
       "peakRssGb": 1.024,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a synced spectator with more dispute windows above the chain's snapshot than its limit → answers still syncing and posts nothing: the chain's snapshot stays and the spectator stays SYNCED": {
+      "durationMs": 40088,
+      "avgCores": 1.051,
+      "peakRssGb": 1.63,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync batches finality reads for two supplied windows before rejection": {
@@ -26131,10 +26179,10 @@
       "peakRssGb": 1.31,
       "measurementReason": null
     },
-    "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: a served proof missing a milestone snapshot entry → rejected, milestones invalid, responder blacklisted, nothing of the proof stored": {
-      "durationMs": 19763,
-      "avgCores": 1.051,
-      "peakRssGb": 1.298,
+    "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: a served proof missing a milestone snapshot entry → rejected, responder blacklisted, nothing of the proof stored": {
+      "durationMs": 18229,
+      "avgCores": 1.002,
+      "peakRssGb": 1.302,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: a served proof with exactly one snapshot entry per milestone → accepted, its blocks stored, the rebuilt proof verifies": {
@@ -26143,10 +26191,10 @@
       "peakRssGb": 1.31,
       "measurementReason": null
     },
-    "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: a served proof with excess milestone snapshot entries → rejected, milestones invalid, responder blacklisted, nothing of the proof or the excess entries stored": {
-      "durationMs": 19032,
-      "avgCores": 1.1,
-      "peakRssGb": 1.317,
+    "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: a served proof with excess milestone snapshot entries → rejected before any walk, responder blacklisted, nothing of the proof or the excess entries stored": {
+      "durationMs": 19937,
+      "avgCores": 1.034,
+      "peakRssGb": 1.288,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateSyncProofStart.test.ts|Unit: SpectateService sync proof verification order milestone snapshot envelope U120: the genesis proof (block zero alone, the genesis snapshot its one entry) → accepted, the genesis state installed, the head at block zero": {

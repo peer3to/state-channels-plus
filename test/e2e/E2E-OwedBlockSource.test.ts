@@ -246,6 +246,39 @@ describe("E2E: owed-block source verdicts", function () {
         expect(verdict.status).to.equal(Status.PARTICIPATING);
     });
 
+    it("a participant asks an outsider for an unknown block it authored; the outsider answers with more milestone snapshots than milestones → rejected: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING", async function () {
+        const verdict = await owedBlockVerdict(
+            TestSession.getHarness(),
+            "participant",
+            "outsiderExcessSnapshots"
+        );
+        expect(verdict.syncVerdicts).to.deep.equal([SyncVerdict.Rejected]);
+        expect(verdict.rejections).to.have.length(1);
+        expect(verdict.rejections[0]).to.match(
+            /^\d+ milestone snapshots for \d+ milestones$/
+        );
+        expect(verdict.isBlacklisted).to.equal(true);
+        expect(verdict.strikes).to.equal(0);
+        expect(verdict.isAborted).to.equal(false);
+        expect(verdict.status).to.equal(Status.PARTICIPATING);
+    });
+
+    it("a participant asks an outsider for an unknown block it authored; the outsider answers with 524,289 bytes that are no sync payload → rejected for the size, before decoding: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING", async function () {
+        const verdict = await owedBlockVerdict(
+            TestSession.getHarness(),
+            "participant",
+            "outsiderOversizedAnswer"
+        );
+        expect(verdict.syncVerdicts).to.deep.equal([SyncVerdict.Rejected]);
+        expect(verdict.rejections).to.deep.equal([
+            "the answer is 524289 bytes, above 524288"
+        ]);
+        expect(verdict.isBlacklisted).to.equal(true);
+        expect(verdict.strikes).to.equal(0);
+        expect(verdict.isAborted).to.equal(false);
+        expect(verdict.status).to.equal(Status.PARTICIPATING);
+    });
+
     it("a participant's queue timeout asks the other participant for its queued block; its proof does not verify → that participant is blacklisted with no strike, the requester stays PARTICIPATING", async function () {
         const verdict = await owedBlockVerdict(
             TestSession.getHarness(),

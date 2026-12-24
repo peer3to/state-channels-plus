@@ -69,11 +69,15 @@ import {
     applyReshapedSyncPayload,
     assertOverLimitResponderAnswersStillSyncing,
     assertOverLimitResponderFailsPinnedTarget,
+    assertResponderAboveAnswerLimitAnswersStillSyncing,
     assertResponderAboveWindowLimitAdoptsFork,
+    assertSpectatorAboveWindowLimitPostsNothing,
     withDisputeWindows,
+    withExcessMilestoneSnapshot,
     withProofBytes,
     withStartSnapshotBytes,
-    withLastMilestoneBlocks
+    withLastMilestoneBlocks,
+    withAnswerBytes
 } from "@test/fixtures/SyncAdmissionStaging";
 import { applyOnFreshRequester } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -768,6 +772,63 @@ describe("Unit: SpectateService", function () {
 
         it("a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window", async function () {
             await assertResponderAboveWindowLimitAdoptsFork(
+                TestSession.getHarness()
+            );
+        });
+
+        it("a synced spectator with more dispute windows above the chain's snapshot than its limit → answers still syncing and posts nothing: the chain's snapshot stays and the spectator stays SYNCED", async function () {
+            await assertSpectatorAboveWindowLimitPostsNothing(
+                TestSession.getHarness()
+            );
+        });
+
+        it("a served answer with one milestone snapshot more than milestones → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withExcessMilestoneSnapshot
+            );
+            const milestones = outcome.lastMilestoneIndex + 1;
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones + 1} milestone snapshots for ${milestones} milestones`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        // the default MAX_SYNC_ANSWER_BYTES
+        const MAX_ANSWER_BYTES = 524_288;
+        // an answer of the default maximum blocks the thread while it is
+        // decoded: the case at the limit uses a smaller one
+        const CONFIGURED_ANSWER_BYTES = 65_536;
+
+        it("a served whole answer of exactly the configured maximum of 65,536 encoded bytes → not refused for its size: the sync goes on to its chain reads", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withAnswerBytes(CONFIGURED_ANSWER_BYTES),
+                { MAX_SYNC_ANSWER_BYTES: CONFIGURED_ANSWER_BYTES }
+            );
+            expect(outcome.rejections.join()).to.not.include("the answer is");
+            expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        it("a served whole answer one word above 524,288 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withAnswerBytes(MAX_ANSWER_BYTES + WORD)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `the answer is ${MAX_ANSWER_BYTES + WORD} bytes, above ${MAX_ANSWER_BYTES}`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a responder whose own encoded answer is one byte above the limit → answers still syncing; at exactly the limit it serves the answer", async function () {
+            await assertResponderAboveAnswerLimitAnswersStillSyncing(
                 TestSession.getHarness()
             );
         });
@@ -1901,6 +1962,26 @@ describe("Unit: SpectateService", function () {
                     )
                     .request()
             ).to.equal(null);
+        });
+
+        it("unreduced window whose reduce input lists its dispute twice → rejected, a dispute listed twice in a window, responder blacklisted, the requester stays on the source fork", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    const { disputeConfirmations } =
+                        served.disputeWindows[0].reduction[0];
+                    disputeConfirmations.push(disputeConfirmations[0]);
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "a dispute listed twice in a window"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            expect(
+                await h.control(h.getPeer(2)).query.getForkId().request()
+            ).to.equal(sourceForkId);
         });
 
         it("unreduced window served without a reduce input → rejected, unresolved window without its reduce input, responder blacklisted, the requester stays on the source fork without the successor genesis", async function () {

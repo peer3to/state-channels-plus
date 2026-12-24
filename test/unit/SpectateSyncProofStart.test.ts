@@ -626,11 +626,12 @@ describe("Unit: SpectateService sync proof verification order", function () {
     });
 
     describe("milestone snapshot envelope", function () {
-        it("U120: a served proof with excess milestone snapshot entries → rejected, milestones invalid, responder blacklisted, nothing of the proof or the excess entries stored", async function () {
+        it("U120: a served proof with excess milestone snapshot entries → rejected before any walk, responder blacklisted, nothing of the proof or the excess entries stored", async function () {
             const h = TestSession.getHarness();
             const { forkId, onChainSnapshot, payload } =
                 await stageAnchoredSyncPayload(h);
             const proofBlockHeights = proofHeights(payload).flat();
+            const milestones = payload.stateProof.milestones.length;
             // real snapshots the proof never carries: the genesis and the
             // chain anchor (the blocks between them are pruned on every
             // peer, so no other real snapshot below the proof remains)
@@ -668,10 +669,12 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.outcomes).to.deep.equal([
                 { accepted: false, threw: "", head: -1 }
             ]);
-            expect(outcome.rejections).to.deep.equal(["milestones invalid"]);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones + excessSnapshots.length} milestone snapshots for ${milestones} milestones`
+            ]);
             expect(outcome.blacklisted).to.equal(true);
             expect(outcome.walks!.storage.local.reads).to.equal(0);
-            expect(outcome.walks!.storage.chain.answers).to.deep.equal([false]);
+            expect(outcome.walks!.storage.chain.answers).to.deep.equal([]);
             expect(outcome.blocks).to.deep.equal(
                 [...excessHeights, ...proofBlockHeights].map(() => null)
             );
@@ -680,10 +683,11 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.changeHeights).to.deep.equal([]);
         });
 
-        it("U120: a served proof missing a milestone snapshot entry → rejected, milestones invalid, responder blacklisted, nothing of the proof stored", async function () {
+        it("U120: a served proof missing a milestone snapshot entry → rejected, responder blacklisted, nothing of the proof stored", async function () {
             const h = TestSession.getHarness();
             const { forkId, payload } = await stageAnchoredSyncPayload(h);
             const proofBlockHeights = proofHeights(payload).flat();
+            const milestones = payload.stateProof.milestones.length;
             expect(payload.milestoneSnapshots.length).to.be.greaterThan(0);
             payload.milestoneSnapshots.pop();
             const outcome = await applyOnFreshRequester(
@@ -695,7 +699,9 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.outcomes).to.deep.equal([
                 { accepted: false, threw: "", head: -1 }
             ]);
-            expect(outcome.rejections).to.deep.equal(["milestones invalid"]);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones - 1} milestone snapshots for ${milestones} milestones`
+            ]);
             expect(outcome.blacklisted).to.equal(true);
             expect(outcome.blocks).to.deep.equal(
                 proofBlockHeights.map(() => null)

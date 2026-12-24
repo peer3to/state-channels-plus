@@ -1,4 +1,4 @@
-import type { SyncRequest } from "./syncMessages";
+import { findAnswerSizeViolation, type SyncRequest } from "./syncMessages";
 import { orderOutboundSnapshots } from "./SyncPayloadGenerator";
 import {
     ABORTED,
@@ -110,7 +110,7 @@ export default class SyncPayloadVerifier {
     /**
      * Verifies `encodedSyncPayload` from `peerAddress` for `syncRequest`
      * against the chain. The channel is taken from the request, never from
-     * the payload. Order: decode, admission, conflicting blocks within the
+     * the payload. Order: answer size, decode, admission, conflicting blocks within the
      * proof, chain head wait, an outdated fork (initial sync), the dispute
      * windows and their reductions, the genesis, the outbound runs, the
      * latest fork and the requested height, the proof walk, the replay base,
@@ -149,31 +149,15 @@ export default class SyncPayloadVerifier {
         // Codec.encode(SyncPayload): that is the peer's fault.
         let syncPayload: SyncPayload;
         try {
+            const sizeViolation = findAnswerSizeViolation(encodedSyncPayload);
+            if (sizeViolation) return reject(sizeViolation);
             syncPayload = Codec.decode(encodedSyncPayload, Type.SyncPayload);
         } catch (e) {
             this.logger.warn(e);
             return reject("payload undecodable");
         }
-        // the window count and the start snapshot's and the proof's size are
-        // admitted before any verification, chain read or replay
-        const windowCount = syncPayload.disputeWindows.length;
-        if (windowCount > config.MAX_SYNC_DISPUTE_WINDOWS)
-            return reject(
-                `${windowCount} dispute windows, above ${config.MAX_SYNC_DISPUTE_WINDOWS}`
-            );
         const stateManager = this.p2pManager.stateManager;
-        const snapshotViolation = stateManager.stateProof.findSizeViolation(
-            Codec.encode(
-                syncPayload.latestForkGenesisSnapshot,
-                Type.StateSnapshot
-            )
-        );
-        if (snapshotViolation)
-            return reject(`the start snapshot is ${snapshotViolation}`);
-        const admissionViolation =
-            stateManager.stateProof.findAdmissionViolation(
-                syncPayload.stateProof
-            );
+        const admissionViolation = this.findAdmissionViolation(syncPayload);
         if (admissionViolation) return reject(admissionViolation);
         // two different blocks at one height of a fork are no history,
         // whatever part of the proof the chain's walk checks
@@ -252,6 +236,49 @@ export default class SyncPayloadVerifier {
     // ====================================
     // PRIVATE
     // ====================================
+
+    /**
+     * Why a served payload is refused before any verification, chain read or
+     * replay: too many dispute windows, a window with more than one reduce
+     * input or with a dispute listed twice, an oversized start snapshot, a
+     * proof above the admission limits, or another count of milestone
+     * snapshots than of milestones (the walk takes one each). Undefined when
+     * it is admitted.
+     */
+    private findAdmissionViolation(
+        syncPayload: SyncPayload
+    ): string | undefined {
+        const { stateProof } = this.p2pManager.stateManager;
+        const { disputeWindows, milestoneSnapshots } = syncPayload;
+        const { milestones } = syncPayload.stateProof;
+        if (disputeWindows.length > config.MAX_SYNC_DISPUTE_WINDOWS)
+            return `${disputeWindows.length} dispute windows, above ${config.MAX_SYNC_DISPUTE_WINDOWS}`;
+        for (const { reduction } of disputeWindows) {
+            // a window carries zero or one reduce input
+            if (reduction.length > 1)
+                return "more than one reduce input in a window";
+            const disputes = (reduction[0]?.disputeConfirmations ?? []).map(
+                ({ signedDispute }) => signedDispute.encodedDispute
+            );
+            if (new Set(disputes).size < disputes.length)
+                return "a dispute listed twice in a window";
+        }
+        const snapshotViolation = stateProof.findSizeViolation(
+            Codec.encode(
+                syncPayload.latestForkGenesisSnapshot,
+                Type.StateSnapshot
+            )
+        );
+        if (snapshotViolation)
+            return `the start snapshot is ${snapshotViolation}`;
+        const proofViolation = stateProof.findAdmissionViolation(
+            syncPayload.stateProof
+        );
+        if (proofViolation) return proofViolation;
+        if (milestoneSnapshots.length !== milestones.length)
+            return `${milestoneSnapshots.length} milestone snapshots for ${milestones.length} milestones`;
+        return undefined;
+    }
 
     /**
      * Hands every member of the channel (participant or pending participant)

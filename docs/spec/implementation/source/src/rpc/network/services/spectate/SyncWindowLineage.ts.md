@@ -36,7 +36,6 @@ Served window judgement
 
 - [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P1` — a window served with a killed dispute next to surviving ones: only the survivors are reduced and the sync is accepted
 - [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P2` — a window past its kill period served with only the killed dispute: suspected, the fork stays
-- [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P3` — an unresolved window with two reduce inputs: rejected
 - [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P4` — an unresolved window without a reduce input: rejected
 - [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P5` — a reduce input without disputes: rejected
 - [x] `UNIT-TEST-SYNC-WINDOW-LINEAGE-1-0VCHCF.P6` — a final window with another reduced fork than the chain recorded: rejected as `reduced fork mismatch`

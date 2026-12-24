@@ -78,6 +78,13 @@ credential-bearing endpoint URLs) are supplied at runtime through the environmen
   to use the same values. The settings are used by
   [`REQ-SP-13-HDX4ZE`](../disputes/state-proofs.md#req-sp-13-hdx4ze) and
   [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../peer-communication/synchronization.md#req-sync-7-c4nhg9).
+- One setting bounds the dispute windows of a sync answer (default 6). Every peer of a channel needs the same value: a
+  peer with a lower one blacklists an honest responder. It is used by
+  [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../peer-communication/synchronization.md#req-sync-7-c4nhg9).
+- One setting bounds the encoded bytes of a whole sync answer (default 524,288). Every peer of a channel needs the same
+  value: a peer with a lower one blacklists the others for answers they are allowed to send. A channel with many
+  participants or large states can need a higher one:
+  [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../peer-communication/synchronization.md#req-sync-7-c4nhg9).
 
 ## Security considerations
 

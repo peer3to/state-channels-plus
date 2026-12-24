@@ -252,9 +252,6 @@ export default class SyncWindowLineage {
             } = served[index];
             if (onChainDw.evidence.creationTimestamp == 0n)
                 return reject("dispute window not on chain");
-            // a window carries zero or one reduce input
-            if (dw.reduction.length > 1)
-                return reject("more than one reduce input in a window");
             const [reduction] = dw.reduction;
 
             // 2.5) a reduction final on chain is authoritative: follow its

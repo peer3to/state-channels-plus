@@ -76,8 +76,12 @@ export async function runHandshakeFailure(
                 .request();
         if (staging === "sync")
             await control(1).stub.holdSpectateResponses().request();
-        if (staging === "teardown")
+        if (staging === "teardown") {
+            // the opening's own chain reads end first: only the handshake's
+            // read is in flight at the teardown
+            await control(0).p2pManagerProbe.settleDetachedWork().request();
             await control(0).p2pManagerProbe.abortOnNextHandshake().request();
+        }
 
         const topic = harness.channelId!.toString();
         await control(0).network.joinSelectedKey(topic).request();
