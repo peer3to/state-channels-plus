@@ -145,7 +145,10 @@ export class ByzantineActions<
                 authentic: options.authentic,
                 previousBlockHash: options.previousBlockHash
             })
-            .request();
+            // waits for the transaction's receipt
+            .request({
+                timeoutMs: this.harness.event.protocolEventTimeoutMs()
+            });
 
         this.logger.info(`Junk calldata posted on-chain by peer ${peerIndex}`);
         return {
