@@ -5,6 +5,7 @@ import {
     stopRuntimeTransportModesFixture
 } from "./RuntimeTransportModesFixture";
 
+import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import type { RuntimeConnection } from "@/rpc/internal/AInternalRpcRoot";
 import { P2pRuntimeClientRoot } from "@/rpc/internal/roots/P2pRuntimeClientRoot";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
@@ -17,6 +18,12 @@ import { expect } from "chai";
 
 /** Long enough for a chain read that must not be sent to have been sent. */
 const ABSENCE_WINDOW_MS = 1_000;
+/** What a contract read asks a node for: the call, or the proofs the light client answers it with. */
+const CONTRACT_READ_METHODS = [
+    "eth_call",
+    "state_getReadProof",
+    LIGHT_CLIENT_METHODS.watch
+];
 
 export async function checkPreDeploymentRequest<
     THost extends P2pRuntimeHostRoot = P2pRuntimeHostRoot
@@ -109,14 +116,18 @@ export async function assertClockMeasuredBeforeFirstChainRead(): Promise<void> {
             await waitFor(() => blockReads.heldReplies() > 0);
             await sleep(ABSENCE_WINDOW_MS);
             const early = proxy.forwardedMethods.filter((method) =>
-                ["eth_call", "rpc_methods"].includes(method)
+                [...CONTRACT_READ_METHODS, "rpc_methods"].includes(method)
             );
             blockReads.release();
             const instance = await starting;
             await instance.dispose();
 
             expect(early).to.deep.equal([]);
-            expect(proxy.forwardedCount("eth_call")).to.be.greaterThan(0);
+            expect(
+                proxy.forwardedMethods.filter((method) =>
+                    CONTRACT_READ_METHODS.includes(method)
+                )
+            ).to.not.be.empty;
             expect(proxy.forwardedCount("rpc_methods")).to.be.greaterThan(0);
         } finally {
             await proxy.close();

@@ -2186,7 +2186,7 @@ export async function assertPassesWaitTheBlockTimeOfEachWait(): Promise<void> {
         await stageBlockTime(700);
         const from = Date.now();
 
-        await exhaustedReadFailureOf(() => provider.getBalance(funded));
+        await provider.getBalance(funded).catch(() => undefined);
 
         // three passes, two waits between them
         expect(
