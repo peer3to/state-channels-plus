@@ -11,6 +11,7 @@ import {
     reduceWindowOnChain
 } from "@test/fixtures/PinnedSyncStaging";
 import type { HeldScheduledTasks } from "@test/harness/actions/rpcStubActions";
+import { MIN_TEST_TIME_CONFIG } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -418,7 +419,10 @@ async function reduceAndInstall(
  * joiner, peer 0 (the responder), the held JOIN and its release.
  */
 export async function stagePendingJoinerOnDisputedFork(h: MathPeerTestHarness) {
-    const prepared = await h.scenario.syncSpectatorAndPrepareJoin(2);
+    // the responder audits the dispute before it can serve the open window
+    const prepared = await h.scenario.syncSpectatorAndPrepareJoin(2, {
+        timeConfig: { evidenceTime: MIN_TEST_TIME_CONFIG.evidenceTime }
+    });
     const joiner = h.getPeer(prepared.joiner.index);
     const forkId = h.activeForkId!;
     const releaseJoin = await h.rpcStub.holdMembershipSubmission(

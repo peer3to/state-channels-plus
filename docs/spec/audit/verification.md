@@ -543,6 +543,14 @@ Stage B, on the node binary that stores the stub at `0x…0800` and `0x…0101` 
 
 Limits: the real verifier's local run is not covered here; it is the farm's poker flows. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
+## Test timing inputs — 2026-12-24
+
+Engineer decision (Luka, 2026-12-24, PR #651): `evidenceTime` 4 → 10 in `stagePendingJoinerOnDisputedFork`
+([SpectatorPostDisputeSyncStaging](../../../test/fixtures/SpectatorPostDisputeSyncStaging.ts)), the staging of the
+locally pending participant whose sync meets a window the chain has not reduced yet. The sync must run while the kill period is
+open, and the responder can serve the window only after its own audit of the dispute. On a loaded test server that audit took about
+3 s, and the 4 s period was over before the sync started. This is a protocol input, not a wait budget; no oracle changed.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
