@@ -166,7 +166,7 @@ export async function assertUnpublishedPromotionTimeout() {
         const synced = await h
             .control(newcomer)
             .spectate.sync(author.address, h.activeForkId!, next.height)
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(synced).to.equal(true);
         const after = await readMathPeer(h, newcomer.index);
         expect(after.height).to.equal(before.height + 1);

@@ -202,7 +202,7 @@ export async function assertVerifiedSyncPromotion() {
                 h.activeForkId!,
                 insertion.height
             )
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(synced).to.equal(true);
         const replay = await h
             .control(spectator)
