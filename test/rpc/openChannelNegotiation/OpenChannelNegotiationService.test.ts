@@ -317,7 +317,10 @@ describe("OpenChannelNegotiationService", function () {
         const result = await fixture
             .control()
             .p2pManagerProbe.probeNegotiationFailure("already-open")
-            .request();
+            // opens the channel on chain, then reads it
+            .request({
+                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
+            });
 
         // A stale view of the chain is not a fault, so the peer keeps its
         // standing: no verdict and no strike.
