@@ -9,7 +9,7 @@ import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
 import { startOwnerRoot } from "@test/fixtures/lightClient/LightClientRootFixture";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
-import { stageBlockTime } from "@test/fixtures/TestClockProvider";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -58,6 +58,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     });
 
     afterEach(async function () {
+        await restoreClock();
         captured.stop();
         provider.destroy();
         await node.close();

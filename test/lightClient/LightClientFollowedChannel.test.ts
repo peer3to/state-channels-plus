@@ -13,6 +13,7 @@ import {
     pushedCount,
     withoutNewHeads
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { isError, solidityPackedKeccak256, toBeHex, toQuantity } from "ethers";
@@ -608,6 +609,39 @@ describe("Light client followed channel", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
+    it("waits for a push the block time the Clock measures at the read, also when only that changed since the read before it", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        // no new head raises the block floor between the two reads
+        proxy.changeNotifications("eth_subscription", withoutNewHeads);
+        const contract = await node.deploy(PARTITION_CONTRACT);
+        await fixture.follow(contract, CHANNEL_A);
+        const stale = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
+        await fixture.pushedThrough(stale.blockNumber);
+        const held = proxy.holdNotifications(PUSHED_BLOCK);
+        const write = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+        // long enough that the first read is still in its wait after the second
+        const firstWaitMs = 20_000;
+        await stageBlockTime(firstWaitMs);
+        // the light client is told this block time with the floor the receipt raises
+        await provider.getTransactionReceipt(write.hash);
+        const firstRead = provider.getStorage(contract, 10);
+        await sleep(UNSENT_REQUEST_WAIT_MS);
+
+        await stageBlockTime(500);
+        const secondFrom = Date.now();
+        expect(await provider.getStorage(contract, 10)).to.equal(
+            toBeHex(8, 32)
+        );
+        const secondReadMs = Date.now() - secondFrom;
+
+        expect(secondReadMs).to.be.at.least(pushWaitMs());
+        expect(secondReadMs).to.be.below(firstWaitMs / 2);
+        held.release();
+        expect(await firstRead).to.equal(toBeHex(8, 32));
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
     it("waits again for pushes once they arrive after a read stopped waiting, and reads from them", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
@@ -860,7 +894,11 @@ describe("Light client followed channel", function () {
         ).to.deep.equal([{ blockHash: failure.receipt.blockHash }]);
         // the wait for the receipt reads the sender's nonce, whose comparison can still end here
         expect(provider.readComparisons.matched).to.be.above(matchedBefore);
-        expect(provider.readComparisons.differed).to.equal(0);
+        // so the replay, whose one comparison ended before it returned, matched
+        expect(provider.readComparisons).to.deep.include({
+            differed: 0,
+            notCompared: 0
+        });
         const methods = requests.map(({ method }) => method);
         expect(methods).to.not.include("eth_estimateGas");
         expect(methods).to.not.include("eth_sendRawTransaction");

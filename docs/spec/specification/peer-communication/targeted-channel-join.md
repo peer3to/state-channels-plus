@@ -61,8 +61,8 @@ Before accepted participation, a failed initial sync returns `false`, fires `onA
 the runtime. A proven first-join failure returns `false` and restores `SYNCED`; only a race or authorization
 revert of the join (a stale pin or fork, an expired or disputed join, an invalid or non-threshold signature)
 also fires `onAbort` and disposes the runtime, and that only once no race retry below remains. A first join
-whose join authorization cannot be collected (a threshold member unreachable, with no answer, or with a
-wrong-signer answer) submits nothing: connect returns `false`, fires `onAbort` and disposes the runtime. Any other
+whose join authorization cannot be collected (a threshold member unreachable, with no answer, with a
+wrong-signer answer, or with a countersignature for another snapshot after the last round) submits nothing: connect returns `false`, fires `onAbort` and disposes the runtime. Any other
 failure while the authorization is prepared rejects the call, with no abort and no submission. A committed caller's
 top-up whose authorization cannot be collected returns `false`, submits nothing and keeps its status. A full channel
 ends a first join, whether connect finds it before collecting or enforcement refuses a submission for it; it

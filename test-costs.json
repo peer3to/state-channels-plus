@@ -8497,6 +8497,12 @@
       "peakRssGb": 0.912,
       "measurementReason": null
     },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for a push the block time the Clock measures at the read, also when only that changed since the read before it": {
+      "durationMs": 23056,
+      "avgCores": 1.382,
+      "peakRssGb": 0.85,
+      "measurementReason": null
+    },
     "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for no push of a block only an endpoint that does not serve the requests names in its new heads": {
       "durationMs": 13753,
       "avgCores": 2.447,
@@ -11407,10 +11413,22 @@
       "peakRssGb": 1.028,
       "measurementReason": null
     },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests a threshold member that answers with no signature object is a named collection failure: a connect's join returns false and submits nothing": {
+      "durationMs": 20062,
+      "avgCores": 0.782,
+      "peakRssGb": 1.324,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests accepts the exact responder deadline and rejects one second past it on the responder's local clock": {
       "durationMs": 16679,
       "avgCores": 0.882,
       "peakRssGb": 1.008,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests asks the threshold set of each round: a join that lands after a round failed on another snapshot is countersigned by its participant in the next one": {
+      "durationMs": 28053,
+      "avgCores": 0.802,
+      "peakRssGb": 1.603,
       "measurementReason": null
     },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests collects again for the moved snapshot when a snapshot post lands between the joiner's pin read and the countersigners' replies": {
@@ -11477,6 +11495,12 @@
       "durationMs": 11320,
       "avgCores": 0.99,
       "peakRssGb": 1.293,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests stops collecting again after the channel's maximum participant count of further rounds, when a member's chain view stays behind": {
+      "durationMs": 29075,
+      "avgCores": 0.624,
+      "peakRssGb": 1.325,
       "measurementReason": null
     },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests validates requests, signs exact joins, and waits through reachability grace for a missing threshold transport": {

@@ -788,13 +788,15 @@ and costs three passes. A request on a live socket has no timeout ([`FIND-RPC-10
 a read at the latest block has no monotonic guard across endpoints ([`FIND-RPC-11-D0JDDD`](open-findings.md#find-rpc-11-d0jddd)),
 and a calldata post that fails is not sent again ([`FIND-RPC-9-07ZG44`](open-findings.md#find-rpc-9-07zg44)).
 
-A join-signature responder now answers from local reads
-([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)): the deadline against its own protocol
-time, and its threshold membership from its local view, with a chain read only when that view does not
-list it. A probe no longer costs the responder chain reads while its view lists it. A responder whose
-protocol time is behind chain time can sign a join whose deadline chain time already passed;
-enforcement refuses that join at submission, so this costs the joiner one failed submission and grants
-no authority.
+A join-signature responder checks the deadline against its own protocol time, and reads its threshold
+membership and the snapshot from the chain
+([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)).
+A request that passes the identity, channel and deadline checks costs the responder these two chain
+reads, so an authenticated peer can make a member send them by asking repeatedly; a request that fails
+an earlier check costs none. The signature is bound to the snapshot the member read: it admits the
+joiner only while that snapshot is the on-chain one. A responder whose protocol time is behind chain
+time can sign a join whose deadline chain time already passed; enforcement refuses that join at
+submission, so this costs the joiner one failed submission and grants no authority.
 
 A frame that arrives on a transport the participant already closed is now dropped before parsing
 ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)), so a late frame cannot reach a disposed

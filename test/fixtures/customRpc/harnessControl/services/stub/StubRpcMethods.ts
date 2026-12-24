@@ -63,6 +63,7 @@ import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import InitHandshakeRpcMethods from "@/rpc/network/services/initHandshake/InitHandshakeRpcMethods";
 import type IsForkDisputedRpcMethods from "@/rpc/network/services/isForkDisputedService/IsForkDisputedRpcMethods";
 import type JoinChannelRpcMethods from "@/rpc/network/services/joinChannel/JoinChannelRpcMethods";
+import type { JoinCountersignature } from "@/rpc/network/services/joinChannel/JoinChannelService";
 import {
     OPEN_CHANNEL_DEADLINE_SECONDS,
     OPEN_CHANNEL_MIN_REMAINING_SECONDS
@@ -1041,6 +1042,27 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
                     snapshotHash
                 };
             };
+            return methods;
+        };
+        return true;
+    }
+
+    /** Answer every join-signature request with `null` instead of a signature. */
+    public stubEmptyJoinSignatureAnswer(): boolean {
+        const service = this.p2pManager.localRpc.joinChannelService;
+        if (!this.service.stubOriginals.has("joinSignatureCreateRpcMethods")) {
+            this.service.stubOriginals.set(
+                "joinSignatureCreateRpcMethods",
+                service.createRPCMethods.bind(service)
+            );
+        }
+        const original = this.service.stubOriginals.get(
+            "joinSignatureCreateRpcMethods"
+        ) as typeof service.createRPCMethods;
+        service.createRPCMethods = (transport: NetworkTransport) => {
+            const methods = original(transport);
+            methods.requestJoinSignature = async () =>
+                null as unknown as JoinCountersignature;
             return methods;
         };
         return true;

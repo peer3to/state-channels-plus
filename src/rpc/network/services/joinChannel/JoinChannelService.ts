@@ -315,9 +315,11 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         } catch (error) {
             return failure("no-answer", errorMessage(error));
         }
-        const signature = String(response.signature);
+        let signature: string;
         let recovered: Address;
         try {
+            // a member can answer with anything, also with no object at all
+            signature = String(response.signature);
             recovered = SignatureUtils.getJoinCountersigner(
                 encodedJoinChannel,
                 response.snapshotHash,

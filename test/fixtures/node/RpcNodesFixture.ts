@@ -22,7 +22,7 @@ import { createLogger } from "@/utils/logging";
 import type { LogEntry, Logger } from "@/utils/logging/Logger";
 import { LogStore } from "@/utils/logging/logStore";
 import { NodeLogger } from "@/utils/logging/node/NodeLogger";
-import { stageBlockTime } from "@test/fixtures/TestClockProvider";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -116,6 +116,7 @@ export async function withProxiedNodes(
                 for (const rpcNode of nodes) rpcNode.destroy();
                 await Promise.all(proxies.map((proxy) => proxy.close()));
                 logger.dispose();
+                await restoreClock();
             }
         },
         { seal: options.seal }
@@ -2603,6 +2604,7 @@ export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Prom
             provider.destroy();
             await Promise.all(proxies.map((proxy) => proxy.close()));
             logger.dispose();
+            await restoreClock();
         }
     });
 }

@@ -22,7 +22,7 @@ import {
     answerMethodsWithout,
     isLightClientMethod
 } from "@test/fixtures/node/RpcNodeWithoutLightClient";
-import { stageBlockTime } from "@test/fixtures/TestClockProvider";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { toBeHex, type Interface } from "ethers";
 import { ethers } from "hardhat";
@@ -140,6 +140,7 @@ export class LightClientProviderFixture {
             );
         } catch (error) {
             await node.stop();
+            await restoreClock();
             throw error;
         }
     }
@@ -148,6 +149,7 @@ export class LightClientProviderFixture {
         this.provider.destroy();
         this.disposeLogger();
         await this.node.stop();
+        await restoreClock();
     }
 
     /** Deploys `SimpleNumberStorage`; its lowercase address. */

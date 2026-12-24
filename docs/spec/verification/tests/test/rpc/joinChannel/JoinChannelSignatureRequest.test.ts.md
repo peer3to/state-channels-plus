@@ -23,9 +23,12 @@ each of the three participants gets. The first holds a synced joiner's collectio
 right after it pinned the snapshot, while the participants finalize a block and post a real snapshot; the
 released collection is collected again, returns the moved snapshot's pin with three signatures over it, and each
 member was asked twice. The second serves one member's snapshot reads from the block before a snapshot post until
-it is asked a second time: the collection is collected again and completes for the joiner's snapshot. Two more keep
-that member's view behind: with another member that refuses to sign, and with a join whose lifetime fits one round
-only, the collection fails after one request to it. The reachability-grace case disconnects a synced joiner
+it is asked a second time: the collection is collected again and completes for the joiner's snapshot. A third adds a spectator whose join lands
+after the first round while the member is behind; the member's view catches up once that spectator was asked, and the
+signers must equal the on-chain threshold set. Three more keep the member's view behind: until the rounds of a channel
+of three participants run out, after four requests to it; and with another member that refuses to sign, or with a join
+whose lifetime fits one round only, after one request to it. One case makes a member answer `null`: the
+collection names it as a wrong signer, and a connect's join returns `false` with an unchanged nonce. The reachability-grace case disconnects a synced joiner
 from peer 1 and holds the joiner's handshake initiation, so peer 1 stays unproven after rediscovery;
 once the joiner's reachability timeout is scheduled the collection is waiting, and releasing the
 handshake lets it assemble both threshold signatures. With two of three members missing, releasing
@@ -61,8 +64,10 @@ reset, a runtime without the option gets the chain timestamp plus the default li
 - `excludes an on-chain-slashed participant from collection`: REQ-JOINSIG-2-RR2G4Q.T1.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P8, UNIT-TEST-STATE-MANAGER-5-D8GDWH.P1
 - `collects again for the moved snapshot when a snapshot post lands between the joiner's pin read and the countersigners' replies`: REQ-JOINSIG-1-D5P6WP.T1.P2, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P14
 - `collects again when one member's chain view is a block behind the joiner's: the confirmation is complete once that member sees the joiner's snapshot`: REQ-JOINSIG-1-D5P6WP.T1.P36, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P18
-- `does not collect again when a member refuses to sign, even with another member's chain view a block behind`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P19
-- `does not collect again when the join expires before another round fits: the collection ends as failed, not as expired`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P20
+- `asks the threshold set of each round: a join that lands after a round failed on another snapshot is countersigned by its participant in the next one`: REQ-JOINSIG-1-D5P6WP.T1.P43, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P22
+- `stops collecting again after the channel's maximum participant count of further rounds, when a member's chain view stays behind`: REQ-JOINSIG-1-D5P6WP.T1.P41, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P21, UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P3
+- `does not collect again when a member refuses to sign, even with another member's chain view a block behind`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P19, UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P4
+- `does not collect again when the join expires before another round fits: the collection ends as failed, not as expired`: REQ-JOINSIG-1-D5P6WP.T1.P42, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P20
 - `rejects collector identity and deadline failures before requesting signatures`: REQ-JOINSIG-2-RR2G4Q.T1.P8, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P5, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P9
 - `accepts the exact responder deadline and rejects one second past it on the responder's local clock`: UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P12, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P13, REQ-JOINSIG-3-VAGFVD.T1.P2
 - `collects every countersignature: the member reads its threshold membership from the chain, not its local diamond`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P81, REQ-JOINSIG-1-D5P6WP.T1.P34, REQ-MIRROR-6-0WSB4V.T1.P19
@@ -72,5 +77,6 @@ reset, a runtime without the option gets the chain timestamp plus the default li
 - `keeps waiting through reachability grace after a handshake that leaves another threshold participant unreachable`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P16
 - `rejects erroring, wrong-signer, and deadline-silent threshold members`: REQ-JOINSIG-2-RR2G4Q.T1.P2, REQ-JOINSIG-2-RR2G4Q.T1.P4, REQ-JOINSIG-2-RR2G4Q.T1.P5, REQ-JOINSIG-2-RR2G4Q.T1.P6, REQ-JOINSIG-2-RR2G4Q.T1.P9, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P2, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P4, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P6, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P17, UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P2
 - `a connect's join with one silent threshold member returns false: the joiner aborts and disposes, and submits nothing`: REQ-TJOIN-5-Q795M7.T1.P27, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P107
+- `a threshold member that answers with no signature object is a named collection failure: a connect's join returns false and submits nothing`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P23
 - `a committed member's top-up through connect with one silent threshold member returns false: it keeps its status and submits nothing`: REQ-TJOIN-5-Q795M7.T1.P29, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P108, UNIT-TEST-LOCAL-P2P-SIGNER-1-Q80VPW.P9
 - `a connect's join whose threshold set read fails rejects: the failure is not a collection failure, so the joiner neither aborts nor submits`: REQ-TJOIN-5-Q795M7.T1.P28, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P109

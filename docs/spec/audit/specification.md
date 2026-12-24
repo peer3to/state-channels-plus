@@ -169,6 +169,8 @@ comes from every node socket, each log once. Its limits (no re-read, no removal 
 full outage) are stated in the chain-observation assumptions and tracked as findings.
 [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp) and the responder algorithm now say that a
 countersigner answers from local reads, with a chain read only when its local view does not list it.
+Superseded: a countersigner now reads its threshold membership and the snapshot it signs for from the chain;
+only the deadline check stays local.
 The RPC ingress algorithm now drops a frame on a closed transport before step 1. Each change has new
 planned permutations; the application startup failure through the exported entry
 ([`REQ-CHAINOBS-4-JA3YF8.T1.P7`](../specification/runtime/chain-observation.md#req-chainobs-4-ja3yf8.t1.p7)), the reconnected endpoint
@@ -515,7 +517,7 @@ countersignature round and one more funded submission per join or top-up. Residu
 snapshot gets the one retry; a pin the runtime never stored gets none. A
 snapshot observation omitting an unseated joiner does not itself abort it; when the new snapshot is
 unstored, no retry is available and the final submission-refusal path determines the outcome. A collection failure of the fresh collection itself (a threshold member unreachable,
-with no answer or with a wrong-signer answer) ends the call `false` with no second
+with no answer, with a wrong-signer answer, or with a countersignature for another snapshot after the last round) ends the call `false` with no second
 submission: a first join becomes `SYNCED`, a top-up keeps participating; any other error of the fresh collection
 rejects the call (Luka, 2026-10-10, narrowed 2026-10-26;
 [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P60`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb), `.P64`). The older contradiction in targeted-channel-join.md between "proven

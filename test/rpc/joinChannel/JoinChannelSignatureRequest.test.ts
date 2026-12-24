@@ -6,10 +6,12 @@ import { DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS } from "@/utils/config";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { prepareFirstJoinDeadline } from "@test/fixtures/JoinDeadlineStaging";
 import {
+    collectAcrossLandingJoin,
     collectAcrossSnapshotMove,
     collectWithMemberBehind,
-    rejectCollectionWithMemberBehind,
-    expectCountersignedByMembers
+    expectCountersignedBy,
+    expectCountersignedByMembers,
+    rejectCollectionWithMemberBehind
 } from "@test/fixtures/JoinPinRaceStaging";
 import { remoteThresholdPeerIndices } from "@test/fixtures/JoinSnapshotRetryStaging";
 import { assertJoinSignatureDeadlineBoundary } from "@test/fixtures/node/JoinSignatureDeadlineStaging";
@@ -162,6 +164,35 @@ describe("JoinChannel signature requests", function () {
         expect(prepared.expectedSnapshotHash).to.equal(movedSnapshotHash);
         for (const count of requests) expect(count).to.be.greaterThan(1);
         expectCountersignedByMembers(h, prepared);
+    });
+
+    it("asks the threshold set of each round: a join that lands after a round failed on another snapshot is countersigned by its participant in the next one", async function () {
+        const h = TestSession.getHarness();
+        const { landing, prepared, requests } =
+            await collectAcrossLandingJoin(h);
+        // the first round asked the members alone
+        expect(requests.landing).to.be.greaterThan(0);
+        expect(requests.behind).to.be.greaterThan(requests.landing);
+        const thresholdSet = (
+            await h.channelManager.getOnChainThresholdSet(h.channelId)
+        ).map(String);
+        expect(thresholdSet).to.include(landing.address);
+        expectCountersignedBy(prepared, thresholdSet);
+    });
+
+    it("stops collecting again after the channel's maximum participant count of further rounds, when a member's chain view stays behind", async function () {
+        const h = TestSession.getHarness();
+        const maxChannelParticipants = 3;
+        const { error, behindAddress, requests } =
+            await rejectCollectionWithMemberBehind(h, {
+                maxChannelParticipants
+            });
+        expect(error.name).to.equal("JoinCollectionError");
+        expect(error.message).to.include(
+            `collection failed: ${behindAddress} (other-snapshot: signed for`
+        );
+        // the first round and the further ones
+        expect(requests).to.equal(1 + maxChannelParticipants);
     });
 
     it("does not collect again when a member refuses to sign, even with another member's chain view a block behind", async function () {
@@ -956,6 +987,42 @@ describe("JoinChannel signature requests", function () {
                 .stub.releaseJoinSignatureResponses()
                 .request();
         }
+    });
+
+    it("a threshold member that answers with no signature object is a named collection failure: a connect's join returns false and submits nothing", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const [emptyIndex] = await remoteThresholdPeerIndices(h, joiner.index);
+        const empty = h.getPeer(emptyIndex);
+        await h.control(empty).stub.stubEmptyJoinSignatureAnswer().request();
+        const nonceBefore = await h.provider.getTransactionCount(
+            joiner.address
+        );
+        const chainTime = await Clock.getBlockchainTime();
+        await assert.rejects(
+            joiner.p2pInstance.p2pSigner.collectJoinChannelConfirmation({
+                participant: joiner.address,
+                channelId: h.channelId,
+                balance: { amount: 500n, data: "0x00" },
+                deadlineTimestamp: BigInt(chainTime.timestamp + 120)
+            }),
+            (error: Error) => {
+                expect(error.name).to.equal("JoinCollectionError");
+                expect(error.message).to.include(
+                    `collection failed: ${empty.address} (wrong-signer:`
+                );
+                return true;
+            }
+        );
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.connectToChannel(h.channelId!, {
+                shouldJoin: true
+            })
+        ).to.equal(false);
+        expect(await h.provider.getTransactionCount(joiner.address)).to.equal(
+            nonceBefore
+        );
     });
 
     it("a committed member's top-up through connect with one silent threshold member returns false: it keeps its status and submits nothing", async function () {
