@@ -48,8 +48,9 @@ describe("LightClientSubscriptions pause", function () {
         await node.close();
     });
 
-    function unsubscribedIds(): unknown[] {
-        return node.requests
+    /** The subscriptions `asked` was told to end, in order. */
+    function unsubscribedIds(asked = node): unknown[] {
+        return asked.requests
             .filter(({ method }) => method === LIGHT_CLIENT_METHODS.unsubscribe)
             .map(({ params }) => params[0]);
     }
@@ -183,5 +184,77 @@ describe("LightClientSubscriptions pause", function () {
             method: LIGHT_CLIENT_METHODS.watch,
             params: ["opened again", [key], null]
         });
+    });
+
+    it("ends the subscription on each of two endpoints, and opens one on each again after it", async function () {
+        const other = await ScriptedLightClientNode.start();
+        const { logger } = recordingLogger("error");
+        const otherProvider = new RpcNodeProvider(other.url, logger);
+        const onBoth = new LightClientSubscriptions(
+            [provider, otherProvider],
+            logger,
+            new HeldPushes()
+        );
+        try {
+            await otherProvider.firstAttempt;
+            onBoth.followContract(OTHER_CONTRACT);
+            onBoth.start();
+            // the first endpoint has the subscribe of the hook too
+            await waitFor(
+                () =>
+                    node.subscribes.length === 2 &&
+                    other.subscribes.length === 1
+            );
+            node.subscribes[1].reply("on the first");
+            other.subscribes[0].reply("on the second");
+            await provider.send("eth_blockNumber", []);
+            await otherProvider.send("eth_blockNumber", []);
+
+            onBoth.pause();
+            await waitFor(
+                () =>
+                    unsubscribedIds(node).length > 0 &&
+                    unsubscribedIds(other).length > 0
+            );
+            await sleep(PAST_RETRY_MS);
+            expect(unsubscribedIds(node)).to.deep.equal(["on the first"]);
+            expect(unsubscribedIds(other)).to.deep.equal(["on the second"]);
+            expect(node.subscribes).to.have.length(2);
+            expect(other.subscribes).to.have.length(1);
+
+            onBoth.reopenAll();
+            await waitFor(
+                () => node.subscribes.length > 2 && other.subscribes.length > 1
+            );
+            await sleep(PAST_RETRY_MS);
+            expect(node.subscribes).to.have.length(3);
+            expect(other.subscribes).to.have.length(2);
+        } finally {
+            onBoth.close();
+            otherProvider.destroy();
+            await other.close();
+        }
+    });
+
+    it("subscribes on a connection that reopened during the pause only once it ends", async function () {
+        node.subscribes[0].reply("held");
+        node.notify("held", "first");
+        await waitFor(() => listener.handed.length === 1);
+        subscriptions.pause();
+        await waitFor(() => unsubscribedIds().length === 1);
+
+        // told of the socket open now, then of each one after it
+        let sockets = 0;
+        const unwatch = provider.watchSockets(() => sockets++);
+        node.dropSockets();
+        await waitFor(() => sockets === 2);
+        unwatch();
+        await sleep(PAST_RETRY_MS);
+        expect(node.subscribes).to.have.length(1);
+
+        subscriptions.reopenAll();
+        await waitFor(() => node.subscribes.length > 1);
+        await sleep(PAST_RETRY_MS);
+        expect(node.subscribes).to.have.length(2);
     });
 });

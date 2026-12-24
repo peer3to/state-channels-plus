@@ -160,7 +160,8 @@ told to follow a channel of a contract, and to stop. While a channel of a contra
 endpoint serves the light client endpoints, the participant MUST hold one subscription for that
 contract and the log topics of its followed channels on every connection to an endpoint, MUST
 subscribe again on a connection that reopens, and MUST end the subscription when no channel of the
-contract is followed and the contract is not followed for itself ([`REQ-LC-12-VPAAP0`](light-client.md#req-lc-12-vpaap0)). What a connection that ended pushed MUST NOT be used. A channel followed while the
+contract is followed and the contract is not followed for itself ([`REQ-LC-12-VPAAP0`](light-client.md#req-lc-12-vpaap0)). From
+a root declared hung until the next root has started, it holds none, as [`REQ-LC-15-X13XBD`](light-client.md#req-lc-15-x13xbd) requires. What a connection that ended pushed MUST NOT be used. A channel followed while the
 endpoint has not answered which methods it serves MUST stay followed, and its subscriptions MUST be
 made once the serving endpoint answers that it serves the light client endpoints, when the next channel
 is followed or at the next read.
@@ -171,7 +172,7 @@ subscription holding nothing, MUST be counted and logged as an error, and the pa
 subscription again after one block time, the chain access's ([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](chain-observation.md#req-chainobs-2-2ncsq3)), so that the endpoint syncs it and an endpoint whose
 messages keep being refused is not asked for a whole partition at every round trip. A subscription the
 endpoint ends MUST be opened again after the same wait, and the endpoint's reason MUST be logged as a
-warning. Each opening again MUST be counted. From a refusal on, nothing the endpoint pushes for the
+warning. From a root declared hung until the next root has started, neither is opened again ([`REQ-LC-15-X13XBD`](light-client.md#req-lc-15-x13xbd)). Each opening again MUST be counted. From a refusal on, nothing the endpoint pushes for the
 refused subscription MUST be handed on or counted again. An endpoint that fails to end a subscription
 MUST be warned about, not logged as an error. Until the new sync arrives, reads MUST be answered as
 [`REQ-LC-9-KWXV43`](light-client.md#req-lc-9-kwxv43) requires for state no subscription holds; they are
@@ -217,7 +218,7 @@ longer has, MUST be counted as not compared, with a warning.
 **<a id="req-lc-12-vpaap0"></a>`REQ-LC-12-VPAAP0` — Keys a read had proven are kept current on the subscription of the contract followed for itself.** The
 chain access can be told to follow a contract for itself. It MUST then hold a subscription for that
 contract on every connection until it is closed, with the log topics of the contract's followed
-channels or with none. The chain access MUST watch a key only when a read asks for it again at a
+channels or with none, except from a root declared hung until the next root has started ([`REQ-LC-15-X13XBD`](light-client.md#req-lc-15-x13xbd)). The chain access MUST watch a key only when a read asks for it again at a
 later block than its first read, and MUST prove a key read for the first time by a read proof. It MUST
 remember the keys read once, with the block of the read, for the last 64 blocks as the blocks advance, and
 a key read again after that is a first read again; a key read twice at one block, or again at an
@@ -292,8 +293,8 @@ and every request in flight on it MUST fall back to the endpoint. The same bound
 so that a root that hangs before or during its disposal, with or without a read in flight, does not hold its owner's disposal. While the worker
 of a hung root still runs, the chain access MUST NOT start another root: at most one hung worker runs for each chain
 access, and reads meanwhile go to the endpoint, counted as unsupported and not logged. The chain access MUST close its
-subscriptions on every endpoint when it declares a root hung, MUST open none while no root may start, and MUST open them
-again when the next root has started, with what was followed and the watched keys kept. One missed ping may be a stall of the chain
+subscriptions on every endpoint when it declares a root hung, MUST open none until the next root has started, and MUST then open them
+again, with what was followed and the watched keys kept. One missed ping may be a stall of the chain
 access's own thread. The engineer decided the bounds on 2026-12-11, and the second ping and the limit of one hung worker on 2026-12-22.
 A read MUST wait for a start under way for at most four block times from when that start began; it then goes to the
 endpoint, counted as unsupported, with one warning for each start, while the start goes on. A start that has not ended after 32
