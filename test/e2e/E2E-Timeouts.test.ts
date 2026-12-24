@@ -774,7 +774,7 @@ describe("E2E: Timeouts", function () {
                 await h
                     .control(parentAuthor)
                     .dispute.startSelfRemovalDispute(forkId)
-                    .request();
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
                 await waitFor(
                     async () =>
                         await h.execOnHost(

@@ -1312,7 +1312,7 @@ describe("Unit: DisputeManager", function () {
 
                 const started = await laggingCtl.dispute
                     .startSelfRemovalDispute(forkId)
-                    .request();
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
                 expect(started).to.equal(true);
                 const committed = await waitForCommittedDisputeOf(
                     h,

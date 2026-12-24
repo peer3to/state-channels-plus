@@ -370,7 +370,7 @@ describe("E2E: Join channel race conditions", function () {
                 await h
                     .control(h.getPeer(joiner.index))
                     .dispute.startSelfRemovalDispute(originalForkId)
-                    .request()
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() })
             ).to.equal(true);
             const dispute = joiner.eventSpies.onInitiatingDispute!.lastCall
                 .args[1] as DisputeStruct;
