@@ -328,14 +328,9 @@ describe("LightClient gas estimate's transaction terms", function () {
         expect(aboveFloor.gas, "floor above the gas used: gas").to.equal(
             821_890
         );
-        expect(
-            aboveFloor.chain?.gas,
-            "floor above the gas used: chain gas"
-        ).to.equal(821_890);
 
         // 100 non-zero bytes: the floor is 21,000 + 10 x 400 = 25,000; the
-        // intrinsic gas 21,000 + 100 x 16 = 22,600, and a new slot 22,106
-        // at Ethereum's prices, 14,358 at the chain's
+        // intrinsic gas 21,000 + 100 x 16 = 22,600, and a new slot 14,358
         const data = "0x" + "ff".repeat(100);
 
         const belowGasUsed = await estimateOfCode("0x600160005500", { data });
@@ -346,12 +341,8 @@ describe("LightClient gas estimate's transaction terms", function () {
             25_000
         );
         expect(belowGasUsed.gas, "gas used above the floor: gas").to.equal(
-            22_600 + 22_106
+            22_600 + 14_358
         );
-        expect(
-            belowGasUsed.chain?.execution,
-            "gas used above the floor: chain execution"
-        ).to.equal(22_600 + 14_358);
     });
 
     it("charges 2,400 for each address of the access list and 1,900 for each of its keys, and counts the proof size of the access list and of 32 bytes for each fee field the request names", async function () {
@@ -369,7 +360,7 @@ describe("LightClient gas estimate's transaction terms", function () {
         expect(listed.intrinsic, "access list intrinsic").to.equal(27_200);
         expect(listed.gas, "access list gas").to.equal(27_200 + 18);
         // the proof size of the access list: 20 + 1 + 2 x 32 = 85
-        expect(listed.chain?.proofSize, "access list proof size").to.equal(
+        expect(listed.proofSize, "access list proof size").to.equal(
             RETURNS_42_PROOF + 85
         );
 
@@ -382,7 +373,7 @@ describe("LightClient gas estimate's transaction terms", function () {
         });
 
         if (priced.kind !== "estimate") throw new Error("Expected an estimate");
-        expect(priced.chain?.proofSize, "fee fields proof size").to.equal(
+        expect(priced.proofSize, "fee fields proof size").to.equal(
             RETURNS_42_PROOF + 3 * 32
         );
     });

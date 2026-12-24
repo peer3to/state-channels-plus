@@ -140,9 +140,9 @@ describe("Light client provider", function () {
             withFallbackRead: 1,
             ...NO_NODE_ANSWER
         });
-        // the block's values, then the forwarder and the caller: nothing of
-        // the precompile
-        expect(proxy.forwardedCount("state_getReadProof")).to.equal(2);
+        // the block's values, the caller, then the forwarder: nothing of the
+        // precompile
+        expect(proxy.forwardedCount("state_getReadProof")).to.equal(3);
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
 

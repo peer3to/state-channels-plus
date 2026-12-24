@@ -1988,8 +1988,7 @@ is unreferenced, so the process can exit. No root starts while the worker of a h
 subscription again when its subscribe was still unanswered as a new root started; before, the new root was never told of it and
 refused nothing, so its pushes were dropped. It ends every subscription when a root is declared hung and opens them again
 once the next root has started (review finding PY4, 2026-12-24): on Node a hung worker can run until the process exits, and the
-nodes would push whole partitions to nobody for that time. Block-hash proofs are read outside the lock of the local EVM, and an
-estimate runs at the chain's prices only once its hashes are proven.
+nodes would push whole partitions to nobody for that time.
 
 **Why.** Engineer decisions of 2026-12-22 on the review of PR #647
 ([`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj),
@@ -2016,3 +2015,25 @@ Luka decided these changes. They replace the deadline hold of 2026-10-26: `parti
 2. A client that holds nothing of the channel syncs and takes the seat its key holds, wherever the chain is.
    Owner: [SyncPayloadVerifier.ts](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md).
    Requirement: [`REQ-SYNC-12-VYJAZG` (Initial participant)](../specification/peer-communication/synchronization.md#req-sync-12-vyjazg).
+
+## One EVM run for each local call — 2026-12-24
+
+**What.** A call or a gas estimate the light client answers runs in the local EVM once. When the run reaches state that is not
+proven, [LightClientState](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md) has it taken
+from the partitions the serving endpoint pushed at the call's block, or proven by the endpoint at that block, and the run goes
+on. BLOCKHASH waits for its proof in the same way. Each running call has a
+[LocalEvm](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LocalEvm.ts.md) of its own, with its state;
+[LightClient](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md) keeps up to eight idle ones of
+each kind, at Ethereum's prices and at the chain's. An estimate runs at the chain's prices only, and its record no longer holds
+the gas at Ethereum's prices.
+
+**Why.** Before, a run that found state missing went on with placeholders, was thrown away and started again, up to 256 times,
+one run at a time under a lock, and an estimate then ran a second time at the chain's prices. Engineer decisions of 2026-12-24
+on card 482: a call waits for the proof, and has its own EVM
+([`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43),
+[`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz),
+[`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)).
+
+**Residual.** Values no push holds are asked for one by one, also where they do not depend on each other. The number of values
+one call may ask for has no limit but the call's gas. No error of a proof can be taken for one of the EVM: the EVM passes on
+every error that is not its own.

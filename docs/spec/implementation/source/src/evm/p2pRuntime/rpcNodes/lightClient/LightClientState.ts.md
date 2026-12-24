@@ -17,20 +17,20 @@
 
 The EVM's view of proven state
 
-- Setup: One `LightClientState` driven only through its public methods and the inherited `StateManager` calls the EVM makes; filled with chosen proven accounts, code and slots, from a node or a pushed partition; no reader, no node and no EVM run.
-- Oracle: The accounts, words and code it returns, `takeMisses`, `takeUsedNodeProof` and `takeUnprovenCredit`, and the errors it throws.
+- Setup: One `LightClientState` driven only through its public methods and the inherited `StateManager` calls the EVM makes; filled with chosen proven accounts, code and slots, from a node or a pushed partition, or by a `proveMissing` the test records; no reader, no node and no EVM run.
+- Oracle: The accounts, words and code it returns, `takeMisses`, `takeUsedNodeProof` and `takeUnprovenCredit`, and the errors it throws, and what it asks to have proven.
 
-- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P1` — an account not proven yet is answered as absent, and its account and code are recorded as missing
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P1` — an account not proven yet is proven when the EVM first reads it, its nonce, balance and code asked for together, and is answered with what was proven
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P2` — the nonce, balance and code hash of a proven account are answered once it is filled
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P3` — a proven account that holds nothing is answered as absent, with no miss
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P4` — a proven account without code is answered with the empty code hash
-- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P5` — a local-only address is answered as absent and records nothing as missing
-- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P6` — a slot not proven yet is answered as zero and recorded once as missing, and the proven word is answered once it is filled
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P5` — a local-only address is answered as absent and nothing is asked for it
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P6` — a plain read of a slot not proven yet is answered as zero and recorded once as missing, and with the proven word once it is filled
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P7` — a storage key that is not 32 bytes is refused
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P8` — a slot the call wrote is answered before the proven one
-- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P9` — code not proven yet is answered as empty and recorded as missing, and the proven code is answered once it is filled
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P9` — code not proven yet is proven when the EVM first reads it; a plain read of it is answered as empty and recorded as missing
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P10` — the nonce and balance of an account not proven yet are answered as zero and recorded as missing
-- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P11` — the misses of a pass are handed over once, and the next pass starts with none
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P11` — a value the EVM read is asked for once, and leaves nothing missing for a plain read
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P12` — code that is the chain's precompile stub at an address the application registered no precompile at is refused
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P13` — the precompile stub is served at an address the application registered a precompile at
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P14` — a use of node-proven state is reported once, for an account, code or slot a node proved, and not for a pushed one
@@ -47,3 +47,6 @@ The EVM's view of proven state
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P25` — clearing its caches forgets the proven state
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P26` — setting the block tag keeps the proven state
 - [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P27` — copying the state and serving a proof are refused
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P28` — a slot not proven yet is proven when the EVM first reads it, and counts as node-proven state used
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P29` — an EVM read whose proof fails fails with that proof's error, for a slot, an account and code
+- [x] `UNIT-TEST-LC-STATE-1-S5QDGP.P30` — an EVM read of state not proven yet outside a call fails

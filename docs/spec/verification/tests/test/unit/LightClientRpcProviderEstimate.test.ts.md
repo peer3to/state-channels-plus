@@ -16,4 +16,4 @@ The suite builds the SDK's `LightClientRpcProvider` over one real `RpcNodeProvid
 - `sends the node an estimate, counts the failure and logs an error when the node's proof decides nothing`: REQ-LC-20-D5P9W5.T1.P22
 - `sends the node an estimate and counts it unsupported when the node lists no light client endpoints`: REQ-LC-20-D5P9W5.T1.P23
 - `logs with the counts how many estimates and calls it left to the node for each reason`: REQ-LC-23-SBA62Q.T1.P11
-- `counts an estimate that runs out of gas only at the chain's prices as one that did not run to its end`: REQ-LC-23-SBA62Q.T1.P12
+- `counts an estimate that runs out of gas as one that did not run to its end`: REQ-LC-23-SBA62Q.T1.P12

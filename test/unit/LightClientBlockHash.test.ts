@@ -39,13 +39,13 @@ const COUNTED = "0x0000000000000000000000000000000000000101";
 const ESTIMATED = `0x600060006000600073${COUNTED.slice(2)}5afa5060003540602857005b60005000`;
 
 /**
- * What ESTIMATED executes with a hash that is not zero: 5 x 3 for the pushes, 2
- * for GAS, 100 for the call of a warm address, 2 for POP; 3 + 3 + 20 for the
- * hash; 3 + 10 for the jump; 1 + 3 + 2 where it lands. A zero hash ends 6 short.
+ * The execution gas of a transaction to ESTIMATED that is given block 99: its
+ * intrinsic gas, 21,000 and 31 x 4 + 16 for the calldata; and the run with a
+ * hash that is not zero: 5 x 3 for the pushes, 2 for GAS, 100 for the call of a
+ * warm address and the 900 the chain adds, 2 for POP; 3 + 3 + 20 for the hash;
+ * 3 + 10 for the jump; 1 + 3 + 2 where it lands. A zero hash ends 6 short.
  */
-const ESTIMATED_EXECUTION = 164;
-/** The runs of ESTIMATED that reach its precompile: one that finds the hash unproven, then one at Ethereum's prices and one at the chain's over the proven hash. */
-const DISCOVERY_RUNS = 3;
+const ESTIMATED_EXECUTION = 21_140 + 1_064;
 
 /** A hash a test gives block `number`. */
 function hashOf(number: number): string {
@@ -224,7 +224,7 @@ describe("LightClient BLOCKHASH", function () {
         ).to.have.length(MAX_PROVEN_BLOCK_HASHES);
     });
 
-    it("estimates a call that reads a block hash with the gas its proven hash makes it use, asks the chain for the hash once, and runs it at the chain's prices once", async function () {
+    it("estimates a call that reads a block hash with the gas its proven hash makes it use, asks the chain for the hash once, and runs it once", async function () {
         const accounts = { [CONTRACT]: { code: ESTIMATED } };
         const reader = new RecordedAccountsReader(accounts, {
             currentNumber: CURRENT,
@@ -266,7 +266,7 @@ describe("LightClient BLOCKHASH", function () {
         });
         expect(discovered.value).to.deep.equal(proven.value);
         expect(reader.requestedBlockHashes).to.deep.equal([99]);
-        expect(runs - runsToDiscover, "runs over proven state").to.equal(2);
-        expect(runsToDiscover, "runs to discover").to.equal(DISCOVERY_RUNS);
+        expect(runsToDiscover, "runs that prove the hash").to.equal(1);
+        expect(runs - runsToDiscover, "runs over proven state").to.equal(1);
     });
 });

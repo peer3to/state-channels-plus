@@ -747,14 +747,17 @@ decided by the engineer on the date given.
    gives the remote simulation's cost, and a light client path alone the serving node's push and
    proof cost (2026-11-22). Not measured: a remote simulation's latency on a node that does not also
    push.
-7. **Strategy 2 is chosen.** The card asks to benchmark the strategies before choosing one. Strategy 1
+7. **Strategy 1 is chosen.** The card asks to benchmark the strategies before choosing one. Strategy 1
    (prove each miss as the call reaches it and go on) and strategy 2 (prove each pass's misses in one
    request and run the call again) were measured on 2026-11-22 (`docs/light-client-report.md`, Calls).
    In the channel flows a steady-state round needs 0.07 requests to the endpoint once received blocks
    no longer read their commitment (testing1, 2026-11-27), and 1.11 after the mirror removal, whose
    chain timestamp check reads a new commitment key at every height (accepted by the engineer on
-   2026-11-27), so how a miss is fetched changes little. Strategy 2 stays and strategy 1, which was a benchmark
-   configuration, is removed (2026-11-26). Strategy 3, the endpoint's own simulation, stays as the
+   2026-11-27), so how a miss is fetched changes little. Strategy 2 was chosen on 2026-11-26. The engineer reversed that on
+   2026-12-24 (card 482): in poker games the repeated runs of strategy 2 took 44 to 69% of the local EVM's time. A
+   call now waits for each proof and goes on ([`REQ-LC-9-KWXV43`](runtime/light-client.md#req-lc-9-kwxv43)), in an
+   EVM of its own, so that a slow endpoint holds up no other call
+   ([`REQ-LC-16-SH35JZ`](runtime/light-client.md#req-lc-16-sh35jz)). Strategy 3, the endpoint's own simulation, stays as the
    fallback of a read that fails ([`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](runtime/light-client.md#req-lc-3-w7rrhm)) and for
    the calls the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)).
 8. **Channel flows are measured; the synthetic drivers stay for capacity.** Participants run the seven

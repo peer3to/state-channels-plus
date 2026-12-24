@@ -21,8 +21,8 @@ async function pass(turns: number): Promise<void> {
     for (let turn = 0; turn < turns; turn++) await Promise.resolve();
 }
 
-describe("LightClient plain reads and EVM passes", function () {
-    it("answers a plain read while a call's EVM pass runs", async function () {
+describe("LightClient plain reads and calls", function () {
+    it("answers a plain read while a call runs in the EVM", async function () {
         const reader = new HeldProofReader(HELD);
         const { logger } = recordingLogger("error");
         const lightClient = lightClientOverReader(logger, reader);
@@ -69,15 +69,16 @@ describe("LightClient plain reads and EVM passes", function () {
             lightClient.pushed(SUBSCRIPTION, messages[index], Date.now());
         push(0);
         push(1);
-        // the call at this block reads the sender from the push, and HELD from the node
+        // the call at this block asks the node for what the push does not hold of the sender, then for HELD
         const call = lightClient.call({ from: sender, to: HELD, data: "0x" });
-        await reader.requested(1);
+        await reader.requested(2);
+        const held = reader.requests[1];
 
         push(2);
         // a plain read moves to the pushed block, the newest
         const balance = await lightClient.getBalance(sender);
-        reader.requests[0].resolve(
-            reader.requests[0].reads.map(({ address }) => ({
+        held.resolve(
+            held.reads.map(({ address }) => ({
                 address,
                 storage: [],
                 account: { nonce: 0n, balance: 0n },
@@ -86,9 +87,9 @@ describe("LightClient plain reads and EVM passes", function () {
         );
         const answer = await call;
 
-        // the call kept the sender it read from the push at its own block
+        // the call kept the state it had read at its own block
         expect(answer.value).to.deep.equal({ kind: "return", data: "0x" });
         expect(answer.block.number).to.be.lessThan(balance.block.number);
-        expect(reader.requests).to.have.length(1);
+        expect(reader.requests).to.have.length(2);
     });
 });

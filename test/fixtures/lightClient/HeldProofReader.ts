@@ -27,6 +27,8 @@ export const ENVIRONMENT: BlockEnvironment = {
 
 /** One request the reader holds for the test to settle. */
 export type HeldRequest = {
+    /** The block the proof is asked at. */
+    block: ProvenBlock;
     reads: AccountStateRead[];
     resolve(proven: ProvenAccountState[]): void;
     reject(error: Error): void;
@@ -62,14 +64,14 @@ export class HeldProofReader extends AProvenStateReader {
     }
 
     read(
-        _block: ProvenBlock,
+        block: ProvenBlock,
         reads: AccountStateRead[]
     ): Promise<ProvenAccountState[]> {
         const isHeld = reads.some(
             (read) => read.address.toLowerCase() === this.heldAddress
         );
         const request = new Promise<ProvenAccountState[]>((resolve, reject) => {
-            this.requests.push({ reads, resolve, reject });
+            this.requests.push({ block, reads, resolve, reject });
         });
         if (!isHeld)
             this.requests[this.requests.length - 1].resolve(

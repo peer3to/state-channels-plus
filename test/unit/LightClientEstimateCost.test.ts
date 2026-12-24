@@ -86,7 +86,7 @@ const STORING = `0x${"57a0".repeat(10)}`;
 
 const ESTIMATE = { from: SENDER, to: CHAIN[0], data: "0x" };
 
-describe("LightClient estimate that needs several discovery passes", function () {
+describe("LightClient estimate that finds state missing as it runs", function () {
     it("gives the gas it gives once all the state is proven", async function () {
         const { lightClient, reader } = countedClient();
 
@@ -100,31 +100,13 @@ describe("LightClient estimate that needs several discovery passes", function ()
         expect(discovered.value).to.deep.equal(proven.value);
     });
 
-    it("simulates it at the chain's prices once, not in every pass", async function () {
+    it("runs it once, however much of its state is proven while it runs", async function () {
         const { lightClient, runs } = countedClient();
 
         await lightClient.estimateGas(ESTIMATE);
 
-        // each pass proves one more contract of the chain, and its run at
-        // Ethereum's prices reaches the precompile once per contract proven:
-        // 1 + 2 + 3 + 4; the one run at the chain's prices reaches it from all 4
-        const sumOfPasses = (CHAIN.length * (CHAIN.length + 1)) / 2;
-        expect(runs.reached).to.equal(sumOfPasses + CHAIN.length);
-    });
-
-    it("lets the event loop run other work before it ends", async function () {
-        const { lightClient } = countedClient();
-        // the EVMs start before the estimate under test: their start is not
-        // part of what it is asked to yield in
-        await lightClient.estimateGas({ from: SENDER, to: SENDER, data: "0x" });
-        let otherWorkRan = false;
-        setTimeout(() => {
-            otherWorkRan = true;
-        }, 0);
-
-        await lightClient.estimateGas(ESTIMATE);
-
-        expect(otherWorkRan).to.equal(true);
+        // each contract of the chain calls the precompile once
+        expect(runs.reached).to.equal(CHAIN.length);
     });
 
     it("prices the storage a run touches where no Buffer global exists, as in a browser thread without a shim", async function () {

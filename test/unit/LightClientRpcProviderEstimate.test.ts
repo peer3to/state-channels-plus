@@ -181,7 +181,7 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
         expect(node.requestCount("state_getReadProof")).to.equal(0);
     });
 
-    it("counts an estimate that runs out of gas only at the chain's prices as one that did not run to its end", async function () {
+    it("counts an estimate that runs out of gas as one that did not run to its end", async function () {
         provider.destroy();
         const { logger } = recordingLogger("error");
         const ownedNode = new RpcNodeProvider(node.url, logger);
@@ -192,10 +192,9 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             PEER3_LIGHT_CLIENT_CHAIN,
             {
                 dedicatedThread: false,
-                // a pass that finds state missing calls it first, the pass at
-                // Ethereum's prices second and the one at the chain's third
                 customPrecompiles: [
-                    answerPrecompileManifest({ outOfGasFromCall: 3 })
+                    // an estimate runs once: its one call of the precompile
+                    answerPrecompileManifest({ outOfGasFromCall: 1 })
                 ]
             }
         );

@@ -1381,7 +1381,7 @@ describe("Light client followed channel", function () {
         expect(fixture.loggedErrorMessages()).to.deep.equal([REFUSED_BLOCK]);
     });
 
-    it("reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests", async function () {
+    it("reads the followed contract's slots from the push and proves another contract's account, then each of its slots as the call reaches it", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const probe = await ethers.getContractFactory("LightClientProbe");
@@ -1422,8 +1422,8 @@ describe("Light client followed channel", function () {
             .slice(sent)
             .filter(({ method }) => method === "state_getReadProof")
             .map(({ params }) => (params as [string[]])[0].length);
-        // the token's account and code first; its four slots only once its code ran
-        expect(proofKeyCounts).to.deep.equal([2, 4]);
+        // the token's account and code first; then its four slots
+        expect(proofKeyCounts).to.deep.equal([2, 1, 1, 1, 1]);
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 0,
             withFallbackRead: 1,
@@ -1431,7 +1431,7 @@ describe("Light client followed channel", function () {
         });
     });
 
-    it("reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block", async function () {
+    it("reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance, then its supply, and proves them again at a later block", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const probe = await ethers.getContractFactory("LightClientProbe");
@@ -1475,8 +1475,8 @@ describe("Light client followed channel", function () {
             probe.interface.decodeFunctionResult("tokenHolding", answer)
         ).to.deep.equal([1000n, 1000n]);
         const first = proofRequests(sent);
-        // the holder from the push; the token's account and code first, its
-        // balance and supply only once its code ran, known together
+        // the holder from the push; the token's account and code first, then
+        // its balance and its supply, each as the call reaches it
         const tokenKeys = [
             [systemAccountKey(token), accountCodeKey(token)],
             [
@@ -1486,9 +1486,9 @@ describe("Light client followed channel", function () {
                         ["uint256", "uint256"],
                         [node.senderAddress, TOKEN_BALANCES_SLOT]
                     )
-                ),
-                contractStorageKey(token, toBeHex(TOKEN_SUPPLY_SLOT, 32))
-            ]
+                )
+            ],
+            [contractStorageKey(token, toBeHex(TOKEN_SUPPLY_SLOT, 32))]
         ].map((keys) => keys.map((key) => key.toLowerCase()).sort());
         const sortedKeys = (requests: [string[], string][]) =>
             requests.map(([keys]) =>

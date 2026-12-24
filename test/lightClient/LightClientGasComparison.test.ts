@@ -1,5 +1,8 @@
 // @distributed-requires: lightClient
-import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
+import {
+    chainGasOf,
+    LightClientProviderFixture
+} from "@test/fixtures/lightClient/LightClientProviderFixture";
 import { numberStorageInterface } from "@test/fixtures/lightClient/LightClientProxyRecords";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -31,12 +34,7 @@ describe("Light client gas comparison", function () {
 
         const answer = await provider.send("eth_estimateGas", [tx]);
 
-        expect(answer).to.equal(
-            toBeHex(
-                (provider.gasEstimates[0].local as { chain: { gas: number } })
-                    .chain.gas
-            )
-        );
+        expect(answer).to.equal(toBeHex(chainGasOf(provider.gasEstimates[0])));
         expect(provider.gasComparisons).to.deep.equal({
             compared: 1,
             notLocal: 0,
@@ -56,10 +54,11 @@ describe("Light client gas comparison", function () {
             throw new Error("Expected a simulated estimate");
         // the selector has four non-zero bytes: 21,000 + 4 x 16
         expect(record.local.intrinsic).to.equal(21_064);
-        expect(record.local.execution).to.be.greaterThan(0);
-        expect(record.local.gas).to.equal(
-            record.local.intrinsic + record.local.execution
+        expect(record.local.execution).to.be.greaterThan(
+            record.local.intrinsic
         );
+        // the proof size of a call of this contract costs more than running it
+        expect(record.local.gas).to.be.at.least(record.local.execution);
         expect(record.local.floor).to.equal(BASE_GAS + 10 * 4 * 4);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });

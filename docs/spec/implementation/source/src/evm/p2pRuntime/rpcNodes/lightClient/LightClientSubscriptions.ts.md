@@ -39,3 +39,13 @@ Subscriptions while no root may take what they push
 - [x] `UNIT-TEST-LC-15-1FWXBT.P6` — the keys watched before the pause are watched again on the subscription opened after it
 - [x] `UNIT-TEST-LC-15-1FWXBT.P7` — with two endpoints, the subscription on each is ended, and one is opened on each when the pause ends
 - [x] `UNIT-TEST-LC-15-1FWXBT.P8` — a connection that reopens during the pause is subscribed only once it ends
+
+## UNIT-TEST-LC-12-2AFZ1Y
+
+The most keys one watch names
+
+- Setup: A `LightClientSubscriptions` over a real `RpcNodeProvider` connected to a test-owned WebSocket endpoint, with the subscription of the contract followed for itself held and its first message taken.
+- Oracle: The answer of `watchKeys` and the watch requests the endpoint received.
+
+- [x] `UNIT-TEST-LC-12-2AFZ1Y.P1` — as many keys as one watch takes: one watch request, and its proof
+- [x] `UNIT-TEST-LC-12-2AFZ1Y.P2` — one key more: no watch request, and no proof
