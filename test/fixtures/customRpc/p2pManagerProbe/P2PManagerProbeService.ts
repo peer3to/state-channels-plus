@@ -3578,16 +3578,16 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         }) as typeof read;
     }
 
-    /**
-     * On the next completed handshake, abort the runtime and close its chain
-     * provider. This listener runs after the P2PManager listener, so the
-     * participant read is already in flight and fails during the teardown.
-     */
     /** Waits until the work this runtime started in the background has ended. */
     public async settleDetachedWork(): Promise<void> {
         await DetachedPromises.awaitAllAndClear();
     }
 
+    /**
+     * On the next completed handshake, abort the runtime and close its chain
+     * provider. This listener runs after the P2PManager listener, so the
+     * participant read is already in flight and fails during the teardown.
+     */
     public abortOnNextHandshake(): void {
         const stateManager = this.p2pManager.stateManager;
         const unsubscribe = stateManager.events.on(

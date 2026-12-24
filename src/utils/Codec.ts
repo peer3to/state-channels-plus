@@ -193,6 +193,9 @@ export enum Type {
     SyncPayload
 }
 
+/** The factor ethers lets decoded data exceed its encoding by. */
+const ETHERS_DEFAULT_MAX_INFLATION = 1024;
+
 export class Codec {
     private static readonly abiCoder = ethers.AbiCoder.defaultAbiCoder();
 
@@ -580,7 +583,7 @@ export class Codec {
         type: Type | FraudProofType | DisputeFraudProofType
     ): T {
         const abiTypes = this.getAbiTypes(type);
-        const decoded = this.abiCoder.decode(abiTypes, encoded);
+        const decoded = this.decodeWithoutReuse(abiTypes, encoded);
         const reencoded = ethers
             .hexlify(this.abiCoder.encode(abiTypes, decoded))
             .toLowerCase();
@@ -638,5 +641,27 @@ export class Codec {
 
     public static convertEthersResultToObject<T>(result: ethers.Result): T {
         return this.ethersResultToObjectRecursive(result) as T;
+    }
+
+    /**
+     * Decodes and throws as soon as more bytes were read than `encoded`
+     * has. A canonical encoding holds each byte once; offsets that point at
+     * the same bytes many times would let a small input describe a structure
+     * up to 1,024 times its size. ethers takes the factor only as a setting of
+     * the whole library, so it is set for this synchronous call alone. That
+     * setting cannot be read, so the default of ethers is put back.
+     */
+    private static decodeWithoutReuse(
+        abiTypes: readonly [ethers.ParamType],
+        encoded: Bytes
+    ): ethers.Result {
+        ethers.AbiCoder._setDefaultMaxInflation(1);
+        try {
+            return this.abiCoder.decode(abiTypes, encoded);
+        } finally {
+            ethers.AbiCoder._setDefaultMaxInflation(
+                ETHERS_DEFAULT_MAX_INFLATION
+            );
+        }
     }
 }

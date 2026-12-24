@@ -455,36 +455,46 @@ describe("Light client provider", function () {
         const abi = await numberStorageInterface();
         const address = await fixture.deployNumberStorage();
         await node.transact(address, abi.encodeFunctionData("setValue", [1n]));
-        const latest = await node.transact(
-            address,
-            abi.encodeFunctionData("setValue", [2n])
-        );
-        const at = latest.blockNumber;
+        await node.transact(address, abi.encodeFunctionData("setValue", [2n]));
 
-        expect(
-            await provider.call({
-                to: address,
-                data: abi.encodeFunctionData("getValue"),
-                blockTag: at
-            })
-        ).to.equal(toBeHex(2n, 32));
-        expect(await provider.getStorage(address, 0, at)).to.equal(
-            toBeHex(2n, 32)
-        );
-        expect(await provider.getCode(address, at)).to.not.equal("0x");
-        expect(await provider.getBalance(node.senderAddress, at)).to.not.equal(
-            0n
-        );
-        expect(
-            await provider.getTransactionCount(node.senderAddress, at)
-        ).to.equal(3);
+        const reads = await fixture.readAtOneBlock(async (at) => {
+            const forwarded = fixture!.forwardedReadCount();
+            const counters = { ...provider.lightClientCounters };
+            const answers = {
+                value: await provider.call({
+                    to: address,
+                    data: abi.encodeFunctionData("getValue"),
+                    blockTag: at
+                }),
+                slot: await provider.getStorage(address, 0, at),
+                code: await provider.getCode(address, at),
+                balance: await provider.getBalance(node.senderAddress, at),
+                nonce: await provider.getTransactionCount(
+                    node.senderAddress,
+                    at
+                )
+            };
+            const after = provider.lightClientCounters;
+            return {
+                answers,
+                forwarded: fixture!.forwardedReadCount() - forwarded,
+                proven:
+                    after.withFallbackRead +
+                    after.fromPushedState -
+                    counters.withFallbackRead -
+                    counters.fromPushedState
+            };
+        });
 
-        expect(fixture.forwardedReadCount()).to.equal(0);
-        expect(
-            provider.lightClientCounters.withFallbackRead +
-                provider.lightClientCounters.fromPushedState
-        ).to.equal(5);
-        expect(provider.lightClientCounters).to.include(NO_NODE_ANSWER);
+        expect(reads.answers.value).to.equal(toBeHex(2n, 32));
+        expect(reads.answers.slot).to.equal(toBeHex(2n, 32));
+        expect(reads.answers.code).to.not.equal("0x");
+        expect(reads.answers.balance).to.not.equal(0n);
+        expect(reads.answers.nonce).to.equal(3);
+        expect(reads.forwarded).to.equal(0);
+        expect(reads.proven).to.equal(5);
+        expect(provider.lightClientCounters.failed).to.equal(0);
+        expect(provider.lightClientCounters.unsupported).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

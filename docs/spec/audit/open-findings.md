@@ -321,7 +321,8 @@ Hardhat chain has no size limit, so no test reaches this.
 **Defect:** Open (2026-12-23). The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe)
 bounds one received block and the start snapshot of a sync answer, and the
 [answer size limit](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9) bounds a whole sync answer (default
-524,288 bytes) before it is decoded. These peer inputs are bounded only by the 16 MiB RPC frame:
+524,288 bytes) before it is decoded. Decoding refuses an answer that names the same bytes many times once it has read more
+bytes than the answer has. These peer inputs are bounded only by the 16 MiB RPC frame:
 
 - a block posted on chain, which every peer processes and which has no network sender to exclude;
 - the block frames a peer retains until its initial sync ends;
@@ -329,7 +330,8 @@ bounds one received block and the start snapshot of a sync answer, and the
 
 An answer within the size limit still blocks the requester's thread while it is decoded, and the decoding time grows
 faster than the size. Measured on the test servers: 0.31 to 0.39 MB take 1.5 to 1.9 seconds and 0.61 MB takes 4 seconds, so
-an answer at the limit (0.52 MB) takes about 3 seconds (estimated). Any
+an answer at the limit (0.52 MB) takes about 3 seconds (estimated). One cause is ethers: it copies the whole input each time it
+reads a value. Any
 peer that sends a block can be asked for such an answer, an outsider included. An honest responder whose answer is above the limit answers "still syncing"; for a requested height the
 requester rejects and blacklists it.
 
@@ -337,6 +339,8 @@ Pending inbound blocks also have no limit in an authored block: when they alone 
 participant can write, and their joins stay pending. This comes from reading the code and is not reproduced.
 
 **Proposed direction:** Decode a sync answer in time proportional to its size, bound the retained frames per peer, and let an author take only the pending inbound blocks that fit.
+
+**Follow-up:** [decode time and the remaining bounds](https://trello.com/c/HeaXQnMP), [pending inbound blocks](https://trello.com/c/tnUE8qvj).
 
 <a id="find-proof-size-2-mnb0th"></a>
 
@@ -361,6 +365,8 @@ participant can write, and their joins stay pending. This comes from reading the
 **Proposed direction:** Make the poker proofs smaller, then derive the block limit from the dispute limit minus the
 room for the rest of a dispute.
 
+**Follow-up:** [dispute size](https://trello.com/c/CBpXJ6Ec) in the SDK and [proof size](https://trello.com/c/wtDacd5V) in poker.
+
 <a id="find-proof-size-1-hmvk6n"></a>
 
 ### FIND-PROOF-SIZE-1-HMVK6N
@@ -381,7 +387,7 @@ out of gas, and no peer could sync.
 
 **Open:** the root cause of the `game2` incident is unknown: with one signer every block should have been
 final, so a required signer did not match. A recurrence cannot grow the proof without end; it ends in the forced
-exit.
+exit. [Follow-up](https://trello.com/c/yIKXkyM7).
 
 <a id="find-finality-stall-1-f8rkbb"></a>
 
@@ -2989,6 +2995,7 @@ it, the fork stays stalled until another dispute reason applies. No honest write
 **Disposition:** the search span, the retry and the evidence rules stay as they are. Do not infer the deadline from the age of a missing
 post. Persisted posts and progress marks close the gap; cover the case in the persistence recovery tests
 ([`OQ-23-SDBGYB` (SDK restart and recovery semantics)](../implementation/open-questions.md#oq-23-sdbgyb)).
+[Persistence follow-up](https://trello.com/c/hbtPxOEG).
 
 ## Channel ID reuse after closure
 
@@ -3041,6 +3048,7 @@ its join landed. After an older answer it reads again at the next event or when 
 can start late. The join itself is not lost. This was found by reading the code and has not been reproduced.
 
 **Disposition:** undecided. The rule that another endpoint never raises the floor is a decision of the engineer and stays as it is.
+[Follow-up](https://trello.com/c/upxpGWfS).
 
 ## Late event of a channel no longer selected
 
@@ -3058,6 +3066,7 @@ of the earlier channel puts that participant on the blocklist while another chan
 The behavior is older than the block floor and latest-read changes.
 
 **Disposition:** undecided; no change yet.
+[Follow-up](https://trello.com/c/upxpGWfS).
 
 ## Base fee a local call reads
 

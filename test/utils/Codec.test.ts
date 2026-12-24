@@ -1,11 +1,13 @@
 import {
     canonicalBlockCorpus,
     codecValues,
+    encodeSyncPayloadReusingBytes,
     codecTestAddress,
     expectCodecRoundTrip
 } from "../fixtures/CodecFixtures";
 import { deployUtilityFacetTestContract } from "../test_utils/testHelpers";
 import Block from "@/models/Block";
+import { SyncPayloadEthersType } from "@/types";
 import { DisputeFraudProofType, FraudProofType } from "@/types/sol-enums";
 import { Codec, Type } from "@/utils/Codec";
 import { expect } from "chai";
@@ -858,6 +860,23 @@ describe("Codec", function () {
                 `type ${type} must reject a trailing word`
             ).to.throw("Non-canonical encoding");
         }
+    });
+
+    it("refuses a sync payload that names the same bytes many times once it has read more bytes than the input holds, and the plain ethers decoder still decodes it afterwards", function () {
+        const encodedPayload = encodeSyncPayloadReusingBytes(
+            codecValues.syncPayload(),
+            20
+        );
+        expect(() => Codec.decode(encodedPayload, Type.SyncPayload)).to.throw(
+            "exceeds inflation ratio of 1 "
+        );
+        const [payload] = ethers.AbiCoder.defaultAbiCoder().decode(
+            [SyncPayloadEthersType],
+            encodedPayload
+        );
+        const blocks = payload.outboundMessageBlocksOfTheLatestFork;
+        expect(blocks).to.have.length(20);
+        expect(blocks[19].messages).to.have.length(20);
     });
 
     it("Block model wrappers enforce canonical decoding failure policy", function () {

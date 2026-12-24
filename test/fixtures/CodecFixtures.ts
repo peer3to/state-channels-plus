@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: shared factory-built Codec inputs; no executable test behavior
 import * as factory from "../factory";
+import type { SyncPayload } from "@/types";
 import { Codec, Type } from "@/utils/Codec";
 import type { BlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
@@ -263,6 +264,50 @@ export function canonicalBlockCorpus() {
         encodedTruncated: encodedCanonical.slice(0, -2),
         encodedEmpty: "0x"
     };
+}
+
+/**
+ * `payload`, encoded so that its last list, the outbound message blocks of the
+ * latest fork, names one block's bytes `times` times, and that block's list
+ * names one message's bytes `times` times: small bytes that describe
+ * `times` * `times` messages. No canonical encoding.
+ */
+export function encodeSyncPayloadReusingBytes(
+    payload: SyncPayload,
+    times: number
+): string {
+    const word = (value: number) => ethers.toBeHex(value, 32).slice(2);
+    const wordAt = (bytes: string, index: number) =>
+        Number("0x" + bytes.slice(index * 64, (index + 1) * 64));
+    const listReusing = (item: string) =>
+        word(times) + word(times * 32).repeat(times) + item;
+
+    const messageBlock = codecValues.messageBlock();
+    const encoded = Codec.encode(
+        { ...payload, outboundMessageBlocksOfTheLatestFork: [messageBlock] },
+        Type.SyncPayload
+    ) as string;
+    // a lone block's encoding: the word that points at it, then its bytes
+    const block = (
+        Codec.encode(messageBlock, Type.MessageBlock) as string
+    ).slice(2 + word(0).length);
+    const listOfOne = word(1) + word(32) + block;
+    if (!encoded.endsWith(listOfOne))
+        throw new Error("the list is not at the end of the encoding");
+
+    // the block's third word points at its messages, the fourth at the balance behind them
+    const message = block.slice(
+        (wordAt(block, 2) + 64) * 2,
+        wordAt(block, 3) * 2
+    );
+    const blockReusingMessage =
+        block.slice(0, 2 * 64) +
+        word(block.length / 2) +
+        block.slice(3 * 64) +
+        listReusing(message);
+    return (
+        encoded.slice(0, -listOfOne.length) + listReusing(blockReusingMessage)
+    );
 }
 
 export function expectCodecRoundTrip(

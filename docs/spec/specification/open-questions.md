@@ -604,6 +604,7 @@ Affected layers: specification, implementation, verification and audit.
 
 Owner: [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8). Alternatives for each case: (1) end quietly; (2) report the possible loss as fatal; (3) wait until the
 comparison is possible. Blocking effect: none for the decided cases. Requested engineer decision: which alternative applies to each case, after an investigation.
+[Follow-up](https://trello.com/c/VkoPyppX).
 
 <a id="oq-spec-topup-1-g3d2mf"></a>
 

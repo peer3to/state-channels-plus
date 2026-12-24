@@ -3673,6 +3673,12 @@
       "peakRssGb": 1.018,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant asks an outsider for an unknown block it authored; the outsider's answer, within the size limit, names the same bytes so often that it describes 4 million messages → rejected as undecodable: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING": {
+      "durationMs": 13671,
+      "avgCores": 1.186,
+      "peakRssGb": 1.339,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant's queue timeout asks the other participant for its queued block; its proof does not verify → that participant is blacklisted with no strike, the requester stays PARTICIPATING": {
       "durationMs": 4602,
       "avgCores": 1.119,
@@ -28271,6 +28277,12 @@
       "durationMs": 2401,
       "avgCores": 0.591,
       "peakRssGb": 0.1,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/Codec.test.ts|Codec refuses a sync payload that names the same bytes many times once it has read more bytes than the input holds, and the plain ethers decoder still decodes it afterwards": {
+      "durationMs": 657,
+      "avgCores": 0.548,
+      "peakRssGb": 0.108,
       "measurementReason": null
     },
     "hardhat|test/utils/Codec.test.ts|Codec rejects forced object conversion for a primitive EVM result": {
