@@ -230,7 +230,7 @@ and answered by the endpoint. A read is never answered from a guess.
 **When a pushed proof suffices and when a fallback runs.** A call runs once (`LightClient`, `LocalEvm`).
 When it reaches state that is not held, it waits (`LightClientState`): the partitions decide what they
 can at the read's block, and what is left is proven in a `state_getReadProof` request at that block. The
-run then goes on with the proven value. The read counts as served from pushed state
+run then goes on with the proven value. A call that needs more than 256 such requests goes to the node instead. The read counts as served from pushed state
 only if nothing it used came from a fallback proof, including one fetched for an earlier read at the
 same block.
 

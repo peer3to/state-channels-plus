@@ -2034,6 +2034,6 @@ on card 482: a call waits for the proof, and has its own EVM
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz),
 [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)).
 
-**Residual.** Values no push holds are asked for one by one, also where they do not depend on each other. The number of values
-one call may ask for has no limit but the call's gas. No error of a proof can be taken for one of the EVM: the EVM passes on
+**Residual.** Values no push holds are asked for one by one, also where they do not depend on each other. A call that
+needs more than 256 such proofs goes to the endpoint, whose answer is unproven; the number was chosen, not measured. No error of a proof can be taken for one of the EVM: the EVM passes on
 every error that is not its own.

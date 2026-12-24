@@ -157,7 +157,7 @@ describe("Light client local runs", function () {
         });
     });
 
-    it("answers a call that reads 300 slots each named by the one before", async function () {
+    it("leaves a call that needs more than 256 proofs of missing state to the node, which answers it, and logs no error", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
@@ -172,12 +172,12 @@ describe("Light client local runs", function () {
             await new Contract(address, factory.interface, provider).walk()
         ).to.equal(LINKED_SLOTS);
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 1,
-            leftToNodes: 0,
+            withFallbackRead: 0,
+            leftToNodes: 1,
             failed: 0
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
-        expect(fixture.forwardedCount("eth_call")).to.equal(0);
+        expect(fixture.forwardedCount("eth_call")).to.equal(1);
     });
 
     it("proves each slot a call needs once, as the call reaches it, and answers as the node does", async function () {

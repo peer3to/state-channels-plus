@@ -44,6 +44,11 @@ const MAX_IDLE_EVMS = 8;
  * The value was chosen, not measured or derived.
  */
 const MAX_PROVEN_BLOCK_HASHES = 256;
+/**
+ * Most proofs of missing state one call waits for, one after the other: a node answers a call that needs more in one request, sooner.
+ * The value was chosen, not measured or derived.
+ */
+const MAX_STATE_PROOFS_PER_CALL = 256;
 
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
@@ -623,6 +628,7 @@ export class LightClient {
                 (await this.environmentOf(block, proofs));
             const evm = await this.takeEvm(pool, block);
             const { state } = evm;
+            let stateProofs = 0;
             try {
                 // a read counts only the state it reads itself
                 state.takeUsedNodeProof();
@@ -634,6 +640,12 @@ export class LightClient {
                             [missing]
                         );
                         if (undecided.length === 0) return;
+                        if (stateProofs >= MAX_STATE_PROOFS_PER_CALL)
+                            throw new NotLocalError(
+                                "tooManyStateProofs",
+                                "The call needs more proofs of missing state than one call waits for"
+                            );
+                        stateProofs++;
                         state.fill(
                             undecided,
                             await this.prove(block, proofs, undecided),

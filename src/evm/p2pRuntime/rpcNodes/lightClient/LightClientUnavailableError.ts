@@ -38,6 +38,8 @@ export type LeftToNodeReason =
     | "estimateNotRunToItsEnd"
     /** A call that reads more block hashes than one read proves. REQ-LC-22-794TN8. */
     | "tooManyBlockHashes"
+    /** A call that needs more proofs of state no push holds than one call waits for. REQ-LC-9-KWXV43. */
+    | "tooManyStateProofs"
     /** A block hash asked for other than through the BLOCKHASH opcode. REQ-LC-22-794TN8. */
     | "unprovenBlockHash";
 
