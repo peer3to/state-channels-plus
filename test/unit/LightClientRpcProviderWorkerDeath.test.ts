@@ -503,21 +503,23 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         expect(await hanging).to.equal(NODE_ANSWER);
         expect(loggedErrors()).to.include(ROOT_HUNG);
 
-        await waitFor(() => captured.workers.at(-1)!.threadId === -1);
-        // starts the new root; the refused push and the root's start each open
-        // the subscription again, so every subscribe is served as it comes
+        // no root may start while the worker runs: the node pushes to nobody
+        await sleep(3 * PING_BLOCK_MS);
         await provider.send("eth_getStorageAt", STORAGE_READ);
-        let served = 1;
-        await waitFor(() => {
-            for (; served < node.subscribes.length; served++) {
-                const id = `after the hang ${served}`;
-                node.subscribes[served].reply(id);
-                for (const message of messages) node.notify(id, message);
-            }
-            return (
+        expect(captured.workers.at(-1)!.threadId).to.not.equal(-1);
+        expect(node.requestCount(LIGHT_CLIENT_METHODS.unsubscribe)).to.equal(1);
+        expect(node.subscribes).to.have.length(1);
+
+        await waitFor(() => captured.workers.at(-1)!.threadId === -1);
+        // starts the new root, which opens the subscription again
+        await provider.send("eth_getStorageAt", STORAGE_READ);
+        await waitFor(() => node.subscribes.length === 2);
+        node.subscribes[1].reply("after the hang");
+        for (const message of messages) node.notify("after the hang", message);
+        await waitFor(
+            () =>
                 provider.pushedStateCounters.acceptedBlocks === messages.length
-            );
-        });
+        );
         const fromPushedState = provider.lightClientCounters.fromPushedState;
 
         expect(

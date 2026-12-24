@@ -7,7 +7,6 @@ import {
     type ChainGasProbeName
 } from "./ChainGasProbes";
 import { LightClientNodeFixture } from "./LightClientNodeFixture";
-import Clock from "@/Clock";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { GasEstimateRecord } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters";
 import {
@@ -25,7 +24,7 @@ import {
 } from "@test/fixtures/node/RpcNodeWithoutLightClient";
 import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
-import { toBeHex, type Interface, type Provider } from "ethers";
+import { toBeHex, type Interface } from "ethers";
 import { ethers } from "hardhat";
 
 /** A channel id, which the partition contract logs as its second topic. */

@@ -163,6 +163,8 @@ export class LightClientSubscriptions {
     private reopenedAllCount = 0;
     /** Whether the sockets subscribe: what is followed before it is only kept. */
     private hasStarted = false;
+    /** Whether the sockets hold no subscription for now, see {@link pause}. */
+    private isPaused = false;
 
     constructor(
         nodes: readonly RpcNodeProvider[],
@@ -281,12 +283,28 @@ export class LightClientSubscriptions {
     }
 
     /**
+     * Ends every subscription until {@link reopenAll}, for a time in which the
+     * listener takes nothing. What is followed and the watched keys are kept.
+     */
+    pause(): void {
+        this.isPaused = true;
+        for (const [socket, subscribed] of this.sockets)
+            for (const held of [...subscribed.byId.values()])
+                this.end(socket, subscribed, held);
+    }
+
+    /**
      * Opens every subscription again, as one the listener refused: the
      * listener lost what they pushed, and the nodes sync them again. One that
-     * still waits for its id is opened again once it has it.
+     * still waits for its id is opened again once it has it. Ends a
+     * {@link pause}.
      */
     reopenAll(): void {
         this.reopenedAllCount++;
+        if (this.isPaused) {
+            this.isPaused = false;
+            this.subscribeSockets();
+        }
         for (const [socket, subscribed] of this.sockets)
             for (const held of [...subscribed.byId.values()])
                 this.reopen(socket, subscribed, held);
@@ -459,14 +477,21 @@ export class LightClientSubscriptions {
         subscribed: SubscribedSocket,
         held: HeldSubscription
     ): void {
-        for (const [contract, current] of subscribed.held)
-            if (current === held) {
-                subscribed.held.delete(contract);
-                this.listener.resubscribed();
-            }
+        if (this.end(socket, subscribed, held)) this.listener.resubscribed();
         this.subscribeLater(socket, subscribed);
+    }
+
+    /** Ends `held` and has the node end it too. False when it was not held any more. */
+    private end(
+        socket: NodeSocket,
+        subscribed: SubscribedSocket,
+        held: HeldSubscription
+    ): boolean {
+        let wasHeld = false;
+        for (const [contract, current] of subscribed.held)
+            if (current === held) wasHeld = subscribed.held.delete(contract);
         // what the node pushes for it until the node ends it is not handed on
-        if (!subscribed.byId.delete(held.id)) return;
+        if (!subscribed.byId.delete(held.id)) return wasHeld;
         this.listener.unsubscribed(held.key);
         subscribed.changes = subscribed.changes.then(() =>
             socket
@@ -486,6 +511,7 @@ export class LightClientSubscriptions {
                     );
                 })
         );
+        return wasHeld;
     }
 
     /** Brings every socket's subscriptions to what is followed now, once started. */
@@ -555,6 +581,8 @@ export class LightClientSubscriptions {
                 subscribed.held.delete(address);
                 await this.unsubscribe(socket, subscribed, held);
             }
+            // while paused nothing is opened, whatever queued this change
+            if (this.isPaused) return;
             const key = String(this.nextKey++);
             const reopenedAllBefore = this.reopenedAllCount;
             this.listener.subscribed(key, address, subscribed.node);
@@ -584,6 +612,11 @@ export class LightClientSubscriptions {
             };
             subscribed.held.set(address, subscription);
             subscribed.byId.set(id, subscription);
+            if (this.isPaused) {
+                subscribed.early.clear();
+                this.end(socket, subscribed, subscription);
+                return;
+            }
             // the listener was told of it before it lost what it held
             if (this.reopenedAllCount !== reopenedAllBefore) {
                 subscribed.early.clear();

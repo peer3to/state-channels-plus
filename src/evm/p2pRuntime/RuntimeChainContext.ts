@@ -1,4 +1,3 @@
-import Clock from "@/Clock";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import {
     PEER3_EXECUTION_FAILURE_MESSAGES,

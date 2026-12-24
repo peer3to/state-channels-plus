@@ -976,10 +976,12 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
 
     /**
      * Starts no root until `workerEnd`, the end of a hung root's worker, so
-     * that at most one hung worker runs. Decided 22 Dec 2026.
+     * that at most one hung worker runs. Decided 22 Dec 2026. The nodes push
+     * nothing meanwhile: the next root to start opens the subscriptions again.
      */
     private startNoRootBefore(workerEnd: Promise<void>): void {
         this.isHungWorkerRunning = true;
+        this.subscriptions.pause();
         void workerEnd
             .catch((error: unknown) =>
                 this.logger.warn("Light client root disposal failed", { error })

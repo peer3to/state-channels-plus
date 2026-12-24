@@ -10,7 +10,7 @@
 - [`REQ-TIME-5-S9NQXK` (Every local contract execution observes the runtime's current estimated chain…)](../../../specification/protocol-model/time.md#req-time-5-s9nqxk)
 - [`REQ-RUNTIME-6-6F4SSM` (Cross-context clock equivalence)](../../../specification/runtime/execution.md#req-runtime-6-6f4ssm)
 - [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../../../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-  `getBlockSpanMs` is the block time a read's passes, its head wait and the chain-read rechecks wait.
+  `getBlockSpanMs` is the block time a read waits between its passes and in its head wait.
 
 ## UNIT-TEST-CLOCK-1-6K546K
 

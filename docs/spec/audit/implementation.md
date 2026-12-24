@@ -1986,7 +1986,9 @@ worker. `endHungRoot` holds these bounds; `LightClientHostRoot` applies them to 
 is unreferenced, so the process can exit. No root starts while the worker of a hung one runs. Reads wait four block times for a start; `LightClientHostRoot` ends a start after 32 block times, 60 seconds at least.
 [LightClientSubscriptions](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions.ts.md) opens a
 subscription again when its subscribe was still unanswered as a new root started; before, the new root was never told of it and
-refused nothing, so its pushes were dropped. Block-hash proofs are read outside the lock of the local EVM, and an
+refused nothing, so its pushes were dropped. It ends every subscription when a root is declared hung and opens them again
+once the next root has started (review finding PY4, 2026-12-24): on Node a hung worker can run until the process exits, and the
+nodes would push whole partitions to nobody for that time. Block-hash proofs are read outside the lock of the local EVM, and an
 estimate runs at the chain's prices only once its hashes are proven.
 
 **Why.** Engineer decisions of 2026-12-22 on the review of PR #647

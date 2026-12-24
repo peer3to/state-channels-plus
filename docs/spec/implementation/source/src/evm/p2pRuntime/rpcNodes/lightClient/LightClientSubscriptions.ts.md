@@ -23,3 +23,17 @@ Notifications that arrive before the subscribe's answer
 - [x] `UNIT-TEST-LC-14-7D91NA.P4` — the 65th notification of one id is dropped and the first 64 are replayed
 - [x] `UNIT-TEST-LC-14-7D91NA.P5` — a refused subscribe, made again, replays nothing of the refused attempt
 - [x] `UNIT-TEST-LC-14-7D91NA.P6` — the buffer is empty after a replay: a later subscribe is not given what an earlier one left
+
+## UNIT-TEST-LC-15-1FWXBT
+
+Subscriptions while no root may take what they push
+
+- Setup: A `LightClientSubscriptions` over a real `RpcNodeProvider` connected to a test-owned WebSocket endpoint that holds each subscribe until the test answers it; a listener that holds the answer to each push. `pause` is called with a subscription held, with a push refused, with a subscribe unanswered, or before a contract is followed; `reopenAll` ends it.
+- Oracle: The endpoint receives one unsubscribe per held subscription and no subscribe until `reopenAll`; the listener is handed nothing of an ended subscription; afterwards each followed contract is subscribed once and the watched keys are watched again.
+
+- [x] `UNIT-TEST-LC-15-1FWXBT.P1` — a held subscription is ended once, hands over nothing pushed after, and is opened again without a wait when the pause ends
+- [x] `UNIT-TEST-LC-15-1FWXBT.P2` — a subscription refused before the pause is not opened again during it
+- [x] `UNIT-TEST-LC-15-1FWXBT.P3` — a contract followed during the pause is subscribed only once it ends
+- [x] `UNIT-TEST-LC-15-1FWXBT.P4` — a subscribe answered during the pause is ended, and nothing of it is handed over
+- [x] `UNIT-TEST-LC-15-1FWXBT.P5` — a subscribe answered only after the pause has ended is opened again
+- [x] `UNIT-TEST-LC-15-1FWXBT.P6` — the keys watched before the pause are watched again on the subscription opened after it

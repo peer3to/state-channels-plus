@@ -87,7 +87,8 @@ export async function checkPreDeploymentRequest<
  * that keeps the replies to the block reads the clock measures the block time
  * with. Until they are released the runtime must read no contract and ask no
  * node for its light client endpoints, which is what starts the light client
- * root: the root takes its block time once, as it starts.
+ * root: the clock comes first so that the first root does not start on the
+ * one-second default.
  */
 export async function assertClockMeasuredBeforeFirstChainRead(): Promise<void> {
     await startRuntimeTransportModesFixture();
