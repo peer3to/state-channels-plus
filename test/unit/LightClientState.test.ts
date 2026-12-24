@@ -6,7 +6,7 @@ import type {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { Account, Address } from "@ethereumjs/util";
 import { expect } from "chai";
-import { getAddress, getBytes, keccak256, zeroPadValue } from "ethers";
+import { getAddress, getBytes, hexlify, keccak256, zeroPadValue } from "ethers";
 
 const HELD = getAddress("0x1000000000000000000000000000000000000001");
 const OTHER = getAddress("0x2000000000000000000000000000000000000002");
@@ -57,16 +57,43 @@ function fillHeld(
     );
 }
 
+/** Has what `state`'s EVM reads miss filled with what a node proved of {@link HELD}, and gives what was asked. */
+function proveHeldFor(state: LightClientState): AccountStateRead[] {
+    const asked: AccountStateRead[] = [];
+    state.proveMissing = async (missing) => {
+        asked.push(missing);
+        state.fill(
+            [missing],
+            [
+                proven(missing.address, {
+                    storage: missing.slots.map(() => WORD),
+                    ...(missing.account && {
+                        account: { nonce: 3n, balance: 7n }
+                    }),
+                    ...(missing.code && { code: "0x602a00" })
+                })
+            ],
+            true
+        );
+    };
+    return asked;
+}
+
 describe("LightClientState", function () {
-    it("answers an account not proven yet as absent and records its account and code as missing, once for the pass and not at all for a local-only address", async function () {
+    it("has an account's nonce, balance and code proven together when the EVM first reads it and answers what was proven, asks for it once, and asks nothing for a local-only address", async function () {
         const state = newState();
+        const asked = proveHeldFor(state);
 
+        const account = await state.getAccount(addressOf(HELD));
+
+        expect(account?.nonce, "nonce").to.equal(3n);
+        expect(account?.balance, "balance").to.equal(7n);
         expect(
-            await state.getAccount(addressOf(HELD)),
-            "account not proven yet"
-        ).to.equal(undefined);
-
-        expect(state.takeMisses(), "misses of the pass").to.deep.equal([
+            Buffer.from(account!.codeHash).toString("hex"),
+            "code hash"
+        ).to.equal(keccak256(CODE).slice(2));
+        await state.getAccount(addressOf(HELD));
+        expect(asked, "asked of the account").to.deep.equal([
             {
                 address: HELD.toLowerCase(),
                 slots: [],
@@ -74,18 +101,40 @@ describe("LightClientState", function () {
                 code: true
             }
         ]);
-        expect(state.takeMisses(), "misses of the next pass").to.deep.equal([]);
-
-        const localOnly = newState();
+        expect(state.takeMisses(), "misses left to a plain read").to.deep.equal(
+            []
+        );
 
         expect(
-            await localOnly.getAccount(addressOf(LOCAL_ONLY)),
+            await state.getAccount(addressOf(LOCAL_ONLY)),
             "local-only address"
         ).to.equal(undefined);
+        expect(asked, "asked after the local-only address").to.have.length(1);
+    });
+
+    it("fails an EVM read of a slot, an account or code whose proof fails with that proof's error, and one made outside a call", async function () {
+        const refused = new Error("the node's proof is refused");
+        const state = newState();
+        const reads = () => [
+            state.getContractStorage(addressOf(HELD), SLOT),
+            state.getAccount(addressOf(HELD)),
+            state.getContractCode(addressOf(HELD))
+        ];
+        state.proveMissing = () => Promise.reject(refused);
+
+        const failed = await Promise.allSettled(reads());
+
+        expect(failed, "reads whose proof fails").to.deep.equal(
+            failed.map(() => ({ status: "rejected", reason: refused }))
+        );
+
+        state.proveMissing = undefined;
+        const outside = await Promise.allSettled(reads());
+
         expect(
-            localOnly.takeMisses(),
-            "misses of a local-only address"
-        ).to.deep.equal([]);
+            outside.map(({ status }) => status),
+            "reads outside a call"
+        ).to.deep.equal(["rejected", "rejected", "rejected"]);
     });
 
     it("answers the proven nonce, balance and code hash of an account once it is filled", async function () {
@@ -137,21 +186,43 @@ describe("LightClientState", function () {
         ).to.equal(keccak256("0x").slice(2));
     });
 
-    it("answers a slot not proven yet as zero, records it once as missing and answers the proven word once it is filled", async function () {
+    it("has a slot proven when the EVM first reads it, once, and answers the proven word", async function () {
         const state = newState();
+        const asked = proveHeldFor(state);
 
         expect(
             await state.getContractStorage(addressOf(HELD), SLOT)
-        ).to.deep.equal(new Uint8Array(32));
+        ).to.deep.equal(getBytes(WORD));
+        expect(
+            await state.getContractStorage(addressOf(HELD), SLOT)
+        ).to.deep.equal(getBytes(WORD));
+
+        expect(asked).to.deep.equal([
+            {
+                address: HELD.toLowerCase(),
+                slots: [hexlify(SLOT)],
+                account: false,
+                code: false
+            }
+        ]);
+        expect(state.takeUsedNodeProof()).to.equal(true);
+    });
+
+    it("answers a plain read of a slot not proven yet as zero, records it once as missing and answers the proven word once it is filled", function () {
+        const state = newState();
+
+        expect(state.readStorageOf(addressOf(HELD), SLOT)).to.deep.equal(
+            new Uint8Array(32)
+        );
         state.readStorageOf(addressOf(HELD), SLOT);
         const [miss] = state.takeMisses();
         expect(miss.slots).to.have.length(1);
         expect(miss.account).to.equal(false);
 
         fillHeld(state, false);
-        expect(
-            await state.getContractStorage(addressOf(HELD), SLOT)
-        ).to.deep.equal(getBytes(WORD));
+        expect(state.readStorageOf(addressOf(HELD), SLOT)).to.deep.equal(
+            getBytes(WORD)
+        );
         expect(state.takeMisses()).to.deep.equal([]);
     });
 
@@ -184,25 +255,36 @@ describe("LightClientState", function () {
         );
     });
 
-    it("answers code not proven yet as empty and records it as missing, and the proven code once filled", async function () {
+    it("has code proven when the EVM first reads it, once, and answers it, and answers a plain read of code not proven yet as empty and records it as missing", async function () {
         const state = newState();
+        const asked = proveHeldFor(state);
 
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            new Uint8Array()
-        );
-        expect(state.readCodeOf(addressOf(OTHER))).to.deep.equal(
-            new Uint8Array()
-        );
-        expect(state.takeMisses().map(({ code }) => code)).to.deep.equal([
-            true,
-            true
+        expect(
+            await state.getContractCode(addressOf(HELD)),
+            "code the EVM reads"
+        ).to.deep.equal(CODE);
+        await state.getContractCode(addressOf(HELD));
+        expect(asked, "asked of the code").to.deep.equal([
+            {
+                address: HELD.toLowerCase(),
+                slots: [],
+                account: false,
+                code: true
+            }
         ]);
+        expect(
+            state.readCodeOf(addressOf(HELD)),
+            "plain read of proven code"
+        ).to.deep.equal(CODE);
 
-        fillHeld(state, false);
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            CODE
-        );
-        expect(state.readCodeOf(addressOf(HELD))).to.deep.equal(CODE);
+        expect(
+            state.readCodeOf(addressOf(OTHER)),
+            "plain read of code not proven yet"
+        ).to.deep.equal(new Uint8Array());
+        expect(
+            state.takeMisses().map(({ code }) => code),
+            "misses of the plain read"
+        ).to.deep.equal([true]);
     });
 
     it("answers the proven nonce and balance with zero for an account not proven yet, recorded as missing", function () {
@@ -376,6 +458,7 @@ describe("LightClientState", function () {
 
     it("goes back on a revert to the code the call had created at its checkpoint, not to none, and keeps the code the call created at a commit", async function () {
         const state = newState();
+        proveHeldFor(state);
         const outer = new Uint8Array([0x01]);
         const inner = new Uint8Array([0x02]);
 
@@ -388,7 +471,7 @@ describe("LightClientState", function () {
         expect(
             await state.getContractCode(addressOf(OTHER)),
             "inner code after the revert"
-        ).to.deep.equal(new Uint8Array());
+        ).to.deep.equal(CODE);
         expect(
             await state.getContractCode(addressOf(HELD)),
             "outer code after the revert"
@@ -398,7 +481,7 @@ describe("LightClientState", function () {
         expect(
             await state.getContractCode(addressOf(HELD)),
             "outer code after the second revert"
-        ).to.deep.equal(new Uint8Array());
+        ).to.deep.equal(CODE);
 
         const committed = newState();
         const created = new Uint8Array([0x03]);
@@ -450,7 +533,7 @@ describe("LightClientState", function () {
     it("forgets the proven state and the misses when told the block moved, and keeps what the call wrote", async function () {
         const state = newState();
         fillHeld(state, false);
-        await state.getAccount(addressOf(OTHER));
+        state.readAccountOf(addressOf(OTHER));
         await state.putContractStorage(
             addressOf(HELD),
             SLOT,
@@ -460,7 +543,7 @@ describe("LightClientState", function () {
         state.forgetProvenState();
 
         expect(state.takeMisses()).to.deep.equal([]);
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
+        expect(state.readCodeOf(addressOf(HELD))).to.deep.equal(
             new Uint8Array()
         );
         expect(state.takeMisses()[0]).to.deep.include({ code: true });
@@ -476,7 +559,7 @@ describe("LightClientState", function () {
         cleared.clearCaches();
 
         expect(
-            await cleared.getContractCode(addressOf(HELD)),
+            cleared.readCodeOf(addressOf(HELD)),
             "code after the caches are cleared"
         ).to.deep.equal(new Uint8Array());
 

@@ -1,51 +1,47 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
-import { HeldProofReader } from "@test/fixtures/lightClient/HeldProofReader";
-import { lightClientOverReader } from "@test/fixtures/lightClient/PushedLightClientFixture";
-import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { sleep } from "@/utils";
+import { lightClientOverHeldProofs } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { expect } from "chai";
 import { getAddress } from "ethers";
 
 const CONTRACT = getAddress("0x5FbDB2315678afecb367f032d93F642f64180aa3");
-/** PUSH1 0, SLOAD, PUSH1 0, MSTORE, PUSH1 32, PUSH1 0, RETURN: returns slot 0. */
-const READ_SLOT_ZERO = "0x60005460005260206000f3";
-const WORD = `0x${"00".repeat(31)}2a`;
+/** An account the chain holds nothing of. */
+const EMPTY = getAddress("0x2000000000000000000000000000000000000002");
 
 describe("LightClient shared proofs", function () {
     it("fails a read that shares a rejected proof with that proof's own error", async function () {
-        const reader = new HeldProofReader(CONTRACT);
-        const { logger } = recordingLogger("error");
-        const lightClient = lightClientOverReader(logger, reader);
+        const { lightClient, reader } = lightClientOverHeldProofs([CONTRACT]);
 
-        // the call needs the contract's code, which an earlier read proves
+        // starts the EVM and proves the caller, which asks for no more after it
+        await lightClient.call({ to: EMPTY, data: "0x" });
+        const asked = reader.requests.length;
+
+        // read A asks for the contract's code, read B for its account: two held requests
         const codeRead = lightClient.getCode(CONTRACT);
-        await reader.requested(1);
-        reader.requests[0].resolve([
-            { address: CONTRACT, storage: [], code: READ_SLOT_ZERO }
-        ]);
-        await codeRead;
-
-        // read A asks for slot 0, read B for the account: two held requests
-        const slotRead = lightClient.getStorageAt(CONTRACT, "0x0");
-        await reader.requested(2);
+        const code = await reader.requestFor(CONTRACT, "code", asked);
         const accountRead = lightClient.getBalance(CONTRACT);
-        await reader.requested(3);
-        // read C asks for both and reuses both in-flight proofs; it asks the
-        // node only for the caller's account, which is the fourth request
+        const account = await reader.requestFor(CONTRACT, "account", asked);
+        // read C asks for both and reuses both in-flight proofs
         const callRead = lightClient.call({ to: CONTRACT, data: "0x" });
-        await reader.requested(4);
-        const settled = Promise.allSettled([slotRead, accountRead, callRead]);
+        const settled = Promise.allSettled([codeRead, accountRead, callRead]);
+        // nothing the call does before it waits for them takes a turn of the event loop
+        await sleep(0);
 
-        // request 2 (the account) is rejected first, then request 1 (the slot) answers
+        // the account is rejected first, then the code is answered
         const rejection = new StorageProofError("the node's proof is refused");
-        reader.requests[2].reject(rejection);
-        reader.requests[1].resolve([{ address: CONTRACT, storage: [WORD] }]);
+        account.reject(rejection);
+        reader.answerAccount(code, "0x00");
 
-        const [slot, account, call] = await settled;
-        expect(slot.status).to.equal("fulfilled");
-        expect(account).to.deep.include({
+        const [codeAnswer, accountAnswer, callAnswer] = await settled;
+        expect(codeAnswer.status).to.equal("fulfilled");
+        expect(accountAnswer).to.deep.include({
             status: "rejected",
             reason: rejection
         });
-        expect(call).to.deep.include({ status: "rejected", reason: rejection });
+        expect(callAnswer).to.deep.include({
+            status: "rejected",
+            reason: rejection
+        });
+        expect(reader.requests).to.have.length(asked + 2);
     });
 });

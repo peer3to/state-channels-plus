@@ -252,7 +252,7 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
     /**
      * The precompile of `manifest` as the EVMs run it: its factory runs at the
      * first call, once for calls that come together, and a failed run is tried
-     * again by the next call. One precompile serves both EVMs of the light
+     * again by the next call. One precompile serves every EVM of the light
      * client, so a precompile that starts child roots starts none until then.
      */
     private createLazyPrecompile(

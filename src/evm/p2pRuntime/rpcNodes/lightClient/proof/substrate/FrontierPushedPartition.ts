@@ -15,7 +15,8 @@ import type {
 } from "../AProvenStateReader";
 import APushedPartition, {
     type AcceptedBlock,
-    type PartitionDecision
+    type PartitionDecision,
+    type PartitionView
 } from "../APushedPartition";
 import type { StorageSlot } from "../AStorageProofVerifier";
 import StorageProofError from "../StorageProofError";
@@ -27,7 +28,11 @@ type StorageKey = string;
 type StorageValue = string | null;
 
 /** The held state at one block. */
-type HeldBlock = { block: ProvenBlock; environment: BlockEnvironment };
+type HeldBlock = {
+    block: ProvenBlock;
+    environment: BlockEnvironment;
+    view: PartitionView;
+};
 
 /** Where a partition stands: the hash and the height of a pushed block. */
 type BlockPosition = { hash: string; number: number };
@@ -77,8 +82,6 @@ export default class FrontierPushedPartition extends APushedPartition {
     private values = new Map<StorageKey, StorageValue>();
     /** The trie nodes on the paths to the held keys under the held block's state root. */
     private nodes = new Map<NodeHash, string>();
-    /** {@link nodes} as a proof, built once per accepted block for every read of it. */
-    private proof = new SubstrateTrieProof([]);
     private held?: HeldBlock;
 
     constructor(constants: FrontierChainConstants) {
@@ -93,6 +96,10 @@ export default class FrontierPushedPartition extends APushedPartition {
         return this.held?.block;
     }
 
+    get view(): PartitionView | undefined {
+        return this.held?.view;
+    }
+
     get environment(): BlockEnvironment | undefined {
         return this.held?.environment;
     }
@@ -104,23 +111,30 @@ export default class FrontierPushedPartition extends APushedPartition {
             // a refused message leaves nothing to build on until a sync
             this.values = new Map();
             this.nodes = new Map();
-            this.proof = new SubstrateTrieProof([]);
             this.held = undefined;
             throw error;
         }
     }
 
     decide(reads: AccountStateRead[]): PartitionDecision {
+        return (
+            this.held?.view.decide(reads) ?? {
+                decided: [],
+                undecided: [...reads]
+            }
+        );
+    }
+
+    /** What the proof `proofNodes` under `stateRoot` decides of `reads`. */
+    private decideWith(
+        stateRoot: string,
+        proofNodes: SubstrateTrieProof,
+        reads: AccountStateRead[]
+    ): PartitionDecision {
         const decision: PartitionDecision = { decided: [], undecided: [] };
-        if (!this.held) {
-            decision.undecided.push(...reads);
-            return decision;
-        }
-        const { stateRoot } = this.held.block;
-        const proofNodes = this.proof;
         for (const read of reads) {
             const { address } = read;
-            const storage = this.decideSlots(stateRoot, read);
+            const storage = this.decideSlots(stateRoot, proofNodes, read);
             const account = read.account
                 ? this.decided(() =>
                       this.accountVerifier.provenAccount(
@@ -232,9 +246,15 @@ export default class FrontierPushedPartition extends APushedPartition {
 
         this.values = values;
         this.nodes = nodes;
-        this.proof = SubstrateTrieProof.ofHashedNodes(nodes);
+        // the view's proof, built once per accepted block for every read of it
+        const heldProof = SubstrateTrieProof.ofHashedNodes(nodes);
         this.held = {
             block,
+            view: {
+                block,
+                decide: (reads) =>
+                    this.decideWith(block.stateRoot, heldProof, reads)
+            },
             environment: ethereumHeader.environment(
                 this.constants.baseFeePerGas
             )
@@ -249,15 +269,15 @@ export default class FrontierPushedPartition extends APushedPartition {
         };
     }
 
-    /** The slots of `read` the held proof decides, with their values, and the rest. */
+    /** The slots of the read the proof `proofNodes` decides, with their values, and the rest. */
     private decideSlots(
         stateRoot: string,
+        proofNodes: SubstrateTrieProof,
         { address, slots }: AccountStateRead
     ): {
         decided: { slot: StorageSlot; value: string }[];
         undecided: StorageSlot[];
     } {
-        const proofNodes = this.proof;
         // most reads stay inside the partition: one proof for all of them
         const all = this.decided(() =>
             this.storageVerifier.provenStorage(

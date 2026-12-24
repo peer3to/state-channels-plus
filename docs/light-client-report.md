@@ -83,17 +83,17 @@ whose CPU and memory are then measured there.
 
 ## Fallback strategies
 
-What the light client does today when a call reads state that no push holds: it runs the call with
-placeholders for the missing state, collects every miss that pass found, fetches them in one
-`state_getReadProof` at the same block, and runs the call again from the start. A key that only an
-earlier read reveals costs another pass. This is the card's strategy 2 (batch the keys known
-together), with re-execution as its cost.
+What the light client does today when a call reads state that no push holds: the call waits while the
+value is proven by one `state_getReadProof` at the same block, and goes on. It runs once. This is the
+card's strategy 1 (prove each missing value as the call reaches it), chosen on 2026-12-24 (Choice, below).
+A call that needs more than 256 such proofs is left to the node, and one that has not ended after four block
+times fails, is logged and counted, and the node answers it. Both limits were chosen, not measured.
 
 The other two:
 
-- **Strategy 1:** prove each missing value when the call reaches it and continue the same
-  execution, with no re-run. It ran behind `LIGHT_CLIENT_FETCH_EACH_MISS`, a configuration for
-  benchmarks, and was removed on 2026-11-26 (Choice, below).
+- **Strategy 2:** run the call with placeholders for the missing state, collect every miss that pass
+  found, fetch them in one request, and run the call again from the start. A key that only an earlier
+  read reveals costs another pass. The light client did this until 2026-12-24.
 - **Strategy 3:** send the call to an RPC node for a remote simulation. The current path does exactly
   this for every call, so its cost per call is measured there. A remote result carries no proof: it
   is a trusted answer, not a verified one. The card sends it to another RPC node. The peer3 dev node
@@ -104,8 +104,9 @@ The other two:
   node, a remote simulation shares the node with the pushes, so its latency there includes that load.
 
 The driver, `scripts/bench/lightClientCalls.ts` (`yarn bench:light-client`), runs the current path
-and both light client strategies over one node, on the same blocks and calls, each behind its own
-proxy. The calls cover a slot the followed channel holds, a simulated write, a read of another
+and the light client over one node, on the same blocks and calls, each behind its own
+proxy. In the 22 Nov runs it ran both light client strategies; until 2026-12-24 the light client's path was
+named `batchPerPass`, and it is `lightClient` since. The calls cover a slot the followed channel holds, a simulated write, a read of another
 contract (one slot, four slots known together, eight slots that each name the next), the same
 dependent read repeated at the same block, a call without a sender, a call that writes and reverts
 with an error message (added after the 22 Nov runs: a revert is compared as `revert:<data>`, and in
@@ -132,9 +133,16 @@ The driver also measures:
   first push after it, whether that push was a sync, and its size. The node's new sync is part of
   its CPU, so the runs that measure the node's cost per path set `BENCH_RECONNECT_EVERY=0`.
 
-### Choice (2026-11-26)
+### Choice (2026-12-24, reversing 2026-11-26)
 
-Strategy 2 stays. In the 22 Nov calls, keys known together cost strategy 2 one request (4 keys, 9 ms)
+Strategy 1 is used since 2026-12-24 (card 482, engineer decision). In poker games the runs strategy 2
+repeated took 44 to 69% of the local EVM's time, and calls ran one at a time. A call now runs once, in
+an EVM of its own. The cost is one request for each value no push holds, also for values that do not
+depend on each other: 19 ms against 9 ms for the 4 keys below. The poker games were not measured again
+with this change yet. The measurements in this report were made with strategy 2 unless they name
+strategy 1.
+
+The choice of 2026-11-26 was strategy 2, for these reasons. In the 22 Nov calls, keys known together cost strategy 2 one request (4 keys, 9 ms)
 against 4 requests (19 ms) for strategy 1; on a chain of 8 slots that each name the next, strategy 1
 was 12% faster and spent 26 against 38 ms of peer CPU, because strategy 2 runs the call again. In the
 channel flows a steady-state round needed 0.96 to 1.19 requests to the node with the light client on,
@@ -193,8 +201,8 @@ the floor too, the read is left to the endpoint, logged and counted as failed (`
 `reads at the block of a log the serving endpoint delivered, waiting for its push` and
 `leaves a read to the endpoint as a failed one when the endpoint's best block is below the block it has shown`.
 
-**A newer head during a call.** The block is fixed when the read starts. Every pass of the read runs
-at that block under a lock, and every fallback proof is asked for that block's hash. A push that
+**A newer head during a call.** The block is fixed when the read starts. The whole read runs
+at that block, a call in an EVM and state of its own, and every fallback proof is asked for that block's hash. A push that
 arrives during the call is accepted into the partition, but the running read keeps its block: one
 read sees one block. The next read starts at the newer block. When the block moves, the state held
 for the old block is dropped (`moveTo`).
@@ -222,50 +230,46 @@ hold throws `StorageProofError`. In the partition that means "undecided", and th
 fallback request. In a fallback proof the read fails: it is logged as an error, counted as failed,
 and answered by the endpoint. A read is never answered from a guess.
 
-**When a pushed proof suffices and when a fallback runs.** A call runs in passes
-(`LightClient.run`). In each pass, state not held answers a placeholder and is recorded as missing
-(`LightClientState`). After the pass, the partitions decide what they can at the read's block. What
-is left is proven in one `state_getReadProof` request at that block, and the call runs again from the
-start. A pass that finds nothing missing gives the answer. The read counts as served from pushed state
+**When a pushed proof suffices and when a fallback runs.** A call runs once (`LightClient`, `LocalEvm`).
+When it reaches state that is not held, it waits (`LightClientState`): the partitions decide what they
+can at the read's block, and what is left is proven in a `state_getReadProof` request at that block. The
+run then goes on with the proven value. A call that needs more than 256 such requests goes to the node instead. The read counts as served from pushed state
 only if nothing it used came from a fallback proof, including one fetched for an earlier read at the
 same block.
 
 **Example.** A followed channel's contract reads an ERC-20 balance it holds: `tokenHolding` of the
 test contract `LightClientProbe` reads the holder's address from one of its own slots, then asks an
 ERC-20 (`LightClientToken`) for that holder's balance and for its supply. The test is
-`reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block`
+`reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance, then its supply, and proves them again at a later block`
 (`test/lightClient/LightClientFollowedChannel.test.ts`, `REQ-LC-9-KWXV43.T1.P12`).
 
 At the first block:
 
-- Pass 1: the caller's account, the followed contract's code and the slot naming the holder are held:
-  the channel's transaction wrote that slot, so the push carried it. These reads are verified. The
-  call reaches the token and finds its account and code missing; with no code in this pass, the call
-  stops there. The partition does not decide them, so one request at the read's block proves the
-  account and the code together: 2 keys.
-- Pass 2: the token's code runs. The balance's key, `keccak256(holder, slot)`, is known only now, from
-  the holder read in pass 1 and the code fetched for pass 2. The supply's key is known in the same
-  pass, and neither depends on the other: one request proves both together, 2 keys.
-- Pass 3: nothing is missing. The answer (1,000 of 1,000) equals the node's own `eth_call`, and the
-  read counts as one that needed a fallback.
+- The caller's account, the followed contract's code and the slot naming the holder are held: the
+  channel's transaction wrote that slot, so the push carried it. These reads are verified.
+- The call reaches the token, whose account and code the partition does not decide. The call waits while
+  one request at the read's block proves both: 2 keys.
+- The token's code runs. The balance's key, `keccak256(holder, slot)`, is known only now. One request
+  proves the balance, and when the call reaches the supply, another proves that: 1 key each.
+- The answer (1,000 of 1,000) equals the node's own `eth_call`, and the read counts as one that needed a
+  fallback.
 
 At a later block, after a transfer of 300 that no channel transaction logged, so no push carried it:
 
 - What the first read proved belongs to the earlier block, so it is stale. When the newer push moves
   the light client to the new block, everything held for the earlier one is forgotten (`moveTo`). The
-  same two requests run again, both for the new block's hash, and the answer is the new balance (700),
+  same requests run again, all for the new block's hash, and the answer is the new balance (700),
   equal to the node's. With the forgetting removed, the test fails.
 
-So keys known in the same pass (the balance and the supply) are proven together, and keys that only
-an earlier read reveals (the token's code, then the balance's key) cost one request per step. The same
-holds for reads that each name the next key, as the benchmark's chain walk shows. Stale inputs do not
+So an account and its code are proven together, and every other value costs one request, asked for when
+the call reaches it, whether or not an earlier read revealed its key. Stale inputs do not
 arise inside one read: the partition's held values are re-proven at every accepted block, and a
 fallback proof is asked for the read's own block. Altered and missing inputs are refused by the tests
 of `test/unit/FrontierPushedPartition.test.ts`, for example
 `refuses a pushed value the proof decides otherwise, and holds nothing until the next sync` and
 `leaves to the node what the held proof does not reach`. The four-slot version of this example, with
 a contract that is not a token, is
-`reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests`
+`reads the followed contract's slots from the push and proves another contract's account, then each of its slots as the call reaches it`
 (`REQ-LC-9-KWXV43.T1.P11`).
 
 ## Event coverage
@@ -1021,7 +1025,8 @@ five quiet workers 30 of 30 passed with it off and 24 failed with it on. The 24 
 Two more appeared on the fixed head. Tests that wait for a whole dispute inside the 3 s request budget
 missed it when a send missed the 2 s block (they now wait for what they assert), and a heavy estimate
 held the light client's worker for 1.2 to 1.9 s (`E2E-ParticipantLifecycle`). The estimate now runs its
-chain-price simulation once and yields between its runs; the repeated discovery runs remain.
+chain-price simulation once and yields between its runs; the repeated discovery runs remained until
+2026-12-24, when an estimate came to run once (Choice).
 
 | Run | SDK         | Light client | Passing        | Failing                     |
 | --- | ----------- | ------------ | -------------- | --------------------------- |

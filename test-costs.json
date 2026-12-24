@@ -8611,12 +8611,6 @@
       "peakRssGb": 0.857,
       "measurementReason": null
     },
-    "hardhat|test/lightClient/LightClientLocalRuns.test.ts|Light client local runs gives up a read that keeps finding state missing, asks the node and logs it": {
-      "durationMs": 38248,
-      "avgCores": 1.198,
-      "peakRssGb": 1.054,
-      "measurementReason": null
-    },
     "hardhat|test/lightClient/LightClientLocalRuns.test.ts|Light client local runs keeps nothing a reverted sub-call wrote, as the node runs it": {
       "durationMs": 22654,
       "avgCores": 2.051,
@@ -8633,12 +8627,6 @@
       "durationMs": 21932,
       "avgCores": 2.043,
       "peakRssGb": 1.146,
-      "measurementReason": null
-    },
-    "hardhat|test/lightClient/LightClientLocalRuns.test.ts|Light client local runs proves the slots a call needs, known together, in one request": {
-      "durationMs": 21807,
-      "avgCores": 1.767,
-      "peakRssGb": 1.135,
       "measurementReason": null
     },
     "hardhat|test/lightClient/LightClientLocalRuns.test.ts|Light client local runs refuses code over the size limit and runs only the precompiles the chain serves, as the node does": {
@@ -23497,42 +23485,6 @@
       "peakRssGb": 0.84,
       "measurementReason": null
     },
-    "hardhat|test/unit/LightClientEstimateCost.test.ts|LightClient estimate that needs several discovery passes gives the gas it gives once all the state is proven": {
-      "durationMs": 1025,
-      "avgCores": 0.644,
-      "peakRssGb": 0.138,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientEstimateCost.test.ts|LightClient estimate that needs several discovery passes lets the event loop run other work before it ends": {
-      "durationMs": 799,
-      "avgCores": 1.139,
-      "peakRssGb": 0.135,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientEstimateCost.test.ts|LightClient estimate that needs several discovery passes prices the storage a run touches where no Buffer global exists, as in a browser thread without a shim": {
-      "durationMs": 805,
-      "avgCores": 1.13,
-      "peakRssGb": 0.17,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientEstimateCost.test.ts|LightClient estimate that needs several discovery passes simulates it at the chain's prices once, not in every pass": {
-      "durationMs": 825,
-      "avgCores": 1.055,
-      "peakRssGb": 0.17,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientPlainReads.test.ts|LightClient plain reads and EVM passes answers a plain read while a call's EVM pass runs": {
-      "durationMs": 1781,
-      "avgCores": 0.55,
-      "peakRssGb": 0.162,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientPlainReads.test.ts|LightClient plain reads and EVM passes keeps the EVM state at the block of a call waiting for a proof while a plain read moves to a newer block": {
-      "durationMs": 928,
-      "avgCores": 0.884,
-      "peakRssGb": 0.111,
-      "measurementReason": null
-    },
     "hardhat|test/unit/LightClientPrecompileRule.test.ts|LightClient precompiles of the application and of the chain answers the size, balance and code hash of a registered precompile's address as the chain holds them": {
       "durationMs": 903,
       "avgCores": 0.886,
@@ -23827,34 +23779,16 @@
       "peakRssGb": 0.094,
       "measurementReason": null
     },
-    "hardhat|test/unit/LightClientState.test.ts|LightClientState answers a slot not proven yet as zero, records it once as missing and answers the proven word once it is filled": {
-      "durationMs": 499,
-      "avgCores": 0.701,
-      "peakRssGb": 0.083,
-      "measurementReason": null
-    },
     "hardhat|test/unit/LightClientState.test.ts|LightClientState answers a slot the call wrote before the proven one": {
       "durationMs": 582,
       "avgCores": 0.498,
       "peakRssGb": 0.094,
       "measurementReason": null
     },
-    "hardhat|test/unit/LightClientState.test.ts|LightClientState answers an account not proven yet as absent and records its account and code as missing, once for the pass and not at all for a local-only address": {
-      "durationMs": 520,
-      "avgCores": 0.654,
-      "peakRssGb": 0.095,
-      "measurementReason": null
-    },
     "hardhat|test/unit/LightClientState.test.ts|LightClientState answers an account the call wrote before the proven one": {
       "durationMs": 373,
       "avgCores": 0.938,
       "peakRssGb": 0.096,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/LightClientState.test.ts|LightClientState answers code not proven yet as empty and records it as missing, and the proven code once filled": {
-      "durationMs": 575,
-      "avgCores": 0.383,
-      "peakRssGb": 0.095,
       "measurementReason": null
     },
     "hardhat|test/unit/LightClientState.test.ts|LightClientState answers code the call created before the proven code": {

@@ -41,6 +41,8 @@ export type RecordedAccount = {
 export class RecordedAccountsReader extends AProvenStateReader {
     /** The numbers of the block hashes asked of the chain, in order. */
     readonly requestedBlockHashes: number[] = [];
+    /** The requests for state asked of the chain, in order. */
+    readonly requestedState: AccountStateRead[][] = [];
     /** By lowercase address. */
     private readonly accounts = new Map<string, RecordedAccount>();
     private readonly options: RecordedChainOptions;
@@ -79,6 +81,7 @@ export class RecordedAccountsReader extends AProvenStateReader {
         _block: ProvenBlock,
         reads: AccountStateRead[]
     ): Promise<ProvenAccountState[]> {
+        this.requestedState.push(reads);
         return reads.map(({ address, slots, account, code }) => {
             const held = this.accounts.get(address.toLowerCase());
             return {

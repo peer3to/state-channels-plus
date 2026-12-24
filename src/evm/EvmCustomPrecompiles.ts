@@ -33,6 +33,11 @@ export type EvmCustomPrecompileContext = {
     owner?: AInternalRpcRoot;
 };
 
+/**
+ * Makes the function an EVM runs as the precompile. The light client runs
+ * calls at once over one such function, so it may be called again before an
+ * earlier call settles: it must keep no state of a call outside that call.
+ */
 export type EvmCustomPrecompileFactory<TOptions = unknown> = (
     options: TOptions | undefined,
     context: EvmCustomPrecompileContext

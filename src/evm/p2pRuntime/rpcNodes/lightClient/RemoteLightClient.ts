@@ -1,5 +1,4 @@
 import type {
-    LocalCall,
     LocalCallOutcome,
     LocalEstimate,
     LocalEstimateOutcome,
@@ -12,6 +11,7 @@ import {
     type ReadReply
 } from "./LightClientBoundary";
 import { NotLocalError } from "./LightClientUnavailableError";
+import type { LocalCall } from "./LocalEvm";
 import type { LightClientReads } from "./LocalReadParser";
 import { deserializeError } from "@/rpc/internal/errorWire";
 import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";

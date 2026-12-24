@@ -1,12 +1,12 @@
 import type { AccessListEntry } from "./IntrinsicGas";
 import type {
     LightClient,
-    LocalCall,
     LocalCallOutcome,
     LocalEstimate,
     ProvenAnswer
 } from "./LightClient";
 import { NotLocalError } from "./LightClientUnavailableError";
+import type { LocalCall } from "./LocalEvm";
 import { paramsOf } from "../RpcNodeProvider";
 import {
     isHexString,

@@ -7,6 +7,7 @@ import {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { sleep } from "@/utils";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
+import { creationCodeOf } from "@test/fixtures/lightClient/ChainGasProbes";
 import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFixture";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import {
@@ -16,7 +17,13 @@ import {
 import { stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { isError, solidityPackedKeccak256, toBeHex, toQuantity } from "ethers";
+import {
+    concat,
+    isError,
+    solidityPackedKeccak256,
+    toBeHex,
+    toQuantity
+} from "ethers";
 import { ethers } from "hardhat";
 
 /** Channel ids, which the partition contract logs as its second topic. */
@@ -36,6 +43,14 @@ const HOLDER_SLOT = 7n;
 /** `LightClientToken`'s storage: its supply, then its balances by holder. */
 const TOKEN_SUPPLY_SLOT = 0n;
 const TOKEN_BALANCES_SLOT = 1n;
+/**
+ * Called with `[topic, count]`, reads the slots 0 to `count` - 1 and logs
+ * `topic` as its second topic, as {@link PARTITION_CONTRACT} does.
+ */
+const READS_SLOTS_AND_LOGS =
+    "0x60005b8054506001016020358110600257600035600160006000a200";
+/** More slots than one call waits for proofs of. */
+const MANY_SLOTS = 300;
 /** The requests a proven read makes of the node when the pushed state does not answer it. */
 const PROOF_REQUESTS = ["chain_getHeader", "state_getReadProof"];
 /** The longest a read waits for a push of the block it must not read below. */
@@ -186,6 +201,36 @@ describe("Light client followed channel", function () {
         );
         expect(fixture.forwardedReadCount()).to.equal(0);
         expect(provider.lightClientCounters.fromPushedState).to.equal(1);
+    });
+
+    it("runs a call that reads 300 slots the pushed partition holds without a request to the node", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const contract = await node.deploy(
+            creationCodeOf(READS_SLOTS_AND_LOGS)
+        );
+        await fixture.follow(contract, CHANNEL_A);
+        const data = concat([CHANNEL_A, toBeHex(MANY_SLOTS, 32)]);
+        const receipt = await node.transact(contract, data, PROBE_DEPLOY_GAS);
+        await fixture.pushedThrough(receipt.blockNumber);
+        const requestsBefore = fixture.forwardedCount(...PROOF_REQUESTS);
+
+        expect(
+            await provider.call({
+                from: node.senderAddress,
+                to: contract,
+                data
+            })
+        ).to.equal("0x");
+        expect(provider.lightClientCounters).to.deep.include({
+            fromPushedState: 1,
+            leftToNodes: 0,
+            failed: 0
+        });
+        expect(fixture.forwardedCount(...PROOF_REQUESTS)).to.equal(
+            requestsBefore
+        );
+        expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
     it("proves a read outside the partition at the pushed block, without asking for the best block", async function () {
@@ -1381,7 +1426,7 @@ describe("Light client followed channel", function () {
         expect(fixture.loggedErrorMessages()).to.deep.equal([REFUSED_BLOCK]);
     });
 
-    it("reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests", async function () {
+    it("reads the followed contract's slots from the push and proves another contract's account, then each of its slots as the call reaches it", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const probe = await ethers.getContractFactory("LightClientProbe");
@@ -1422,8 +1467,8 @@ describe("Light client followed channel", function () {
             .slice(sent)
             .filter(({ method }) => method === "state_getReadProof")
             .map(({ params }) => (params as [string[]])[0].length);
-        // the token's account and code first; its four slots only once its code ran
-        expect(proofKeyCounts).to.deep.equal([2, 4]);
+        // the token's account and code first; then its four slots
+        expect(proofKeyCounts).to.deep.equal([2, 1, 1, 1, 1]);
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 0,
             withFallbackRead: 1,
@@ -1431,7 +1476,7 @@ describe("Light client followed channel", function () {
         });
     });
 
-    it("reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block", async function () {
+    it("reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance, then its supply, and proves them again at a later block", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const probe = await ethers.getContractFactory("LightClientProbe");
@@ -1475,8 +1520,8 @@ describe("Light client followed channel", function () {
             probe.interface.decodeFunctionResult("tokenHolding", answer)
         ).to.deep.equal([1000n, 1000n]);
         const first = proofRequests(sent);
-        // the holder from the push; the token's account and code first, its
-        // balance and supply only once its code ran, known together
+        // the holder from the push; the token's account and code first, then
+        // its balance and its supply, each as the call reaches it
         const tokenKeys = [
             [systemAccountKey(token), accountCodeKey(token)],
             [
@@ -1486,9 +1531,9 @@ describe("Light client followed channel", function () {
                         ["uint256", "uint256"],
                         [node.senderAddress, TOKEN_BALANCES_SLOT]
                     )
-                ),
-                contractStorageKey(token, toBeHex(TOKEN_SUPPLY_SLOT, 32))
-            ]
+                )
+            ],
+            [contractStorageKey(token, toBeHex(TOKEN_SUPPLY_SLOT, 32))]
         ].map((keys) => keys.map((key) => key.toLowerCase()).sort());
         const sortedKeys = (requests: [string[], string][]) =>
             requests.map(([keys]) =>

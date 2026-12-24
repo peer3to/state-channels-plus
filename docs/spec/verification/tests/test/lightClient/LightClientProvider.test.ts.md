@@ -40,6 +40,7 @@ waits the four block times and rejects it with a `ChainReadFailedError`, and the
 - `sends the node a read at a number other than the block it proves at, an older one or one ahead of it`: REQ-LC-23-SBA62Q.T1.P7
 - `sends the node a read below the block floor without asking the endpoint for its best block`: REQ-LC-23-SBA62Q.T1.P8
 - `leaves to the node a call that reaches the chain's own precompile, one that runs an opcode only Osaka has, and one that reads the blob base fee, and answers with the node's answer`: REQ-LC-23-SBA62Q.T1.P2, REQ-LC-21-6C48MG.T1.P14, REQ-LC-23-SBA62Q.T1.P6
+- `asks the node, logs an error and counts the failure when a call's proof does not come within four block times`: REQ-LC-3-W7RRHM.T1.P4
 - `asks the node, logs an error and counts the failure when a proof is refused`: REQ-LC-3-W7RRHM.T1.P1
 - `asks the node, logs an error and counts the failure when the node gives no block header`: REQ-LC-3-W7RRHM.T1.P2
 - `asks the node for every read and says once that the node lists no light client endpoints`: REQ-LC-4-E29Y46.T1.P1

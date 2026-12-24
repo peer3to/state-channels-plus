@@ -13,7 +13,6 @@ import {
 } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import {
     newestPushedHash,
-    proofKeyCounts,
     readProofAt,
     requestsOf,
     slotKey,
@@ -46,8 +45,8 @@ const PER_HEIGHT_BLOCKS = 8;
 const PER_HEIGHT_FIRST_SLOT = 20;
 /** Enough for the light client probe's deployment. */
 const PROBE_DEPLOY_GAS = 9_000_000n;
-/** Slots one `sumOf` read of the probe's list takes, few enough for one watch. */
-const SLOTS_PER_WATCHED_READ = 1000;
+/** Slots of the probe's list one `sumOf` call reads. */
+const SLOTS_PER_CALL = 8;
 
 describe("Light client watched keys", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -223,14 +222,14 @@ describe("Light client watched keys", function () {
 
         expect(await reader.sumOf([1n, 2n])).to.equal(12n);
 
-        // the repeat asked the node to watch both slots, which took all but one
+        // the repeat asked the node to watch each slot, and it took all but one
         const asks = requestsOf(
             proxy.forwardedRequests.slice(sentRepeat),
             WATCH
         ).map(({ params }) => watchedKeysOf(params));
         const asksUntaken = asks.filter((keys) => keys.includes(untaken));
         expect(asksUntaken).to.have.length(1);
-        expect(asksUntaken[0]).to.have.length(2);
+        expect(asksUntaken[0]).to.have.length(1);
         expect(
             proxy.limitedWatches.map((keys) => watchedKeysOf([0, keys]))
         ).to.deep.equal(
@@ -575,24 +574,26 @@ describe("Light client watched keys", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("proves a repeated read of more keys than one watch takes with a read proof", async function () {
+    it("watches each key of a call that reads them again, one request for each, and reads them from the pushes after", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
         const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
         await fixture.followContract(probe);
-        const slots = Array.from(
-            { length: MAX_WATCHED_KEYS_PER_CALL + 1 },
-            (_, slot) => BigInt(slot)
+        const slots = Array.from({ length: SLOTS_PER_CALL }, (_, slot) =>
+            BigInt(slot)
         );
         const probeReader = new Contract(probe, factory.interface, provider);
         // the first read of the keys, and a later block that makes the next one a repeat
         await probeReader.sumOf(slots);
-        const between = await node.transact(
-            probe,
-            factory.interface.encodeFunctionData("setValue", [1])
-        );
-        await fixture.pushedThrough(between.blockNumber);
+        const nextBlock = async (value: number) => {
+            const moved = await node.transact(
+                probe,
+                factory.interface.encodeFunctionData("setValue", [value])
+            );
+            await fixture!.pushedThrough(moved.blockNumber);
+        };
+        await nextBlock(1);
         const sent = proxy.forwardedRequests.length;
 
         expect(await probeReader.sumOf(slots)).to.equal(
@@ -600,16 +601,36 @@ describe("Light client watched keys", function () {
                 slots
             )
         );
-        const watches = requestsOf(proxy.forwardedRequests.slice(sent), WATCH);
+        const watched = requestsOf(
+            proxy.forwardedRequests.slice(sent),
+            WATCH
+        ).map(({ params }) => watchedKeysOf(params));
+        for (const slot of slots) {
+            const key = contractStorageKey(
+                getAddress(probe) as ChecksumAddress,
+                keccak256(
+                    AbiCoder.defaultAbiCoder().encode(
+                        ["uint256", "uint256"],
+                        [slot, 1]
+                    )
+                )
+            ).toLowerCase();
+            expect(
+                watched.filter((keys) => keys.includes(key)),
+                `watches of slot ${slot}`
+            ).to.deep.equal([[key]]);
+        }
+
+        await nextBlock(2);
+        const sentAfter = proxy.forwardedRequests.length;
+        await probeReader.sumOf(slots);
         expect(
-            watches.filter(
-                ({ params }) =>
-                    watchedKeysOf(params).length > MAX_WATCHED_KEYS_PER_CALL
-            )
+            proxy.forwardedRequests
+                .slice(sentAfter)
+                .filter(({ method }) =>
+                    [WATCH, ...PROOF_REQUESTS].includes(method)
+                )
         ).to.deep.equal([]);
-        expect(Math.max(...proofKeyCounts(fixture, sent))).to.be.greaterThan(
-            MAX_WATCHED_KEYS_PER_CALL
-        );
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -619,29 +640,20 @@ describe("Light client watched keys", function () {
         const factory = await ethers.getContractFactory("LightClientProbe");
         const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
         await fixture.followContract(probe);
-        const reader = new Contract(probe, factory.interface, provider);
-        await reader.sumOf(
-            Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                BigInt(slot)
-            )
-        );
-        await reader.sumOf(
-            Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                BigInt(SLOTS_PER_WATCHED_READ + slot)
-            )
-        );
+        const readSlots = () =>
+            Promise.all(
+                Array.from({ length: MAX_WATCHED_KEYS_PER_CALL + 1 }, (_, n) =>
+                    provider.getStorage(probe, n)
+                )
+            );
+        await readSlots();
         // a later block makes the next reads of the same keys repeats, which are watched
         const between = await node.transact(
             probe,
             factory.interface.encodeFunctionData("setValue", [1])
         );
         await fixture.pushedThrough(between.blockNumber);
-        for (const first of [0, SLOTS_PER_WATCHED_READ])
-            await reader.sumOf(
-                Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                    BigInt(first + slot)
-                )
-            );
+        await readSlots();
         const kept = [
             ...new Set(
                 requestsOf(proxy.forwardedRequests, WATCH).flatMap(

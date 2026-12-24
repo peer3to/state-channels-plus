@@ -16,6 +16,7 @@ the proxy saw: a read the pushed partition answers asks the endpoint nothing. It
 - `takes a sync pushed before the subscription's id reached it and answers reads from it`: REQ-LC-5-MM0BM9.T1.P18
 - `answers reads of a followed channel's partition from the pushed state without a request to the node`: REQ-LC-9-KWXV43.T1.P1
 - `runs a call from the channel's sender over the pushed partition without a request to the node`: REQ-LC-9-KWXV43.T1.P2
+- `runs a call that reads 300 slots the pushed partition holds without a request to the node`: REQ-LC-9-KWXV43.T1.P21
 - `proves a read outside the partition at the pushed block, without asking for the best block`: REQ-LC-9-KWXV43.T1.P3
 - `answers with the value another channel's transaction wrote to a held key`: REQ-LC-9-KWXV43.T1.P4
 - `refuses a push the proof decides otherwise, subscribes again and keeps answering proven reads`: REQ-LC-7-W8WDN3.T1.P3
@@ -49,8 +50,8 @@ the proxy saw: a read the pushed partition answers asks the endpoint nothing. It
 - `asks an endpoint whose connection reopened again whether it serves the light client, and answers from proven state once it does`: REQ-LC-4-E29Y46.T1.P8
 - `opens a refused subscription again when the endpoint fails its unsubscribe, with a warning and no error`: REQ-LC-7-W8WDN3.T1.P7
 - `hands on no push of a refused subscription that arrives before the endpoint ends it, and counts the refusal once`: REQ-LC-7-W8WDN3.T1.P6
-- `reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests`: REQ-LC-9-KWXV43.T1.P11
-- `reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block`: REQ-LC-9-KWXV43.T1.P12
+- `reads the followed contract's slots from the push and proves another contract's account, then each of its slots as the call reaches it`: REQ-LC-9-KWXV43.T1.P11
+- `reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance, then its supply, and proves them again at a later block`: REQ-LC-9-KWXV43.T1.P12
 - `proves a value two reads miss at once at the same block in one request`: REQ-LC-9-KWXV43.T1.P13
 - `proves a value no read at the block has asked for in a request of its own, while another read's proof is awaited`: REQ-LC-9-KWXV43.T1.P14
 - `asks for a proof again after the one a read at the same block asked for failed`: REQ-LC-9-KWXV43.T1.P15

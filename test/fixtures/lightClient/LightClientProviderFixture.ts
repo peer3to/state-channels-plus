@@ -361,9 +361,9 @@ export class LightClientProviderFixture {
 
 /** The gas the chain's prices give the estimate `record` kept; throws when it kept none. */
 export function chainGasOf(record: GasEstimateRecord): number {
-    if (record.local.kind !== "estimate" || !record.local.chain)
+    if (record.local.kind !== "estimate")
         throw new Error(
-            `The simulation gave no estimate with the chain's prices: ${JSON.stringify(record.local)}`
+            `The simulation gave no estimate: ${JSON.stringify(record.local)}`
         );
-    return record.local.chain.gas;
+    return record.local.gas;
 }

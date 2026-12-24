@@ -1,17 +1,9 @@
-import {
-    ChainGasMeter,
-    transactionProofSize,
-    type FeeFields,
-    chainOpcodes,
-    chainPrecompiles,
-    effectiveGas
-} from "./ChainGasModel";
+import { effectiveGas, type ChainGasMeter } from "./ChainGasModel";
 import {
     calldataFloor,
     intrinsicGas,
     type AccessListEntry
 } from "./IntrinsicGas";
-import type { ChainGasPricing } from "./LightClientChain";
 import type { PushedBlockTiming } from "./LightClientCounters";
 import { LightClientState } from "./LightClientState";
 import type {
@@ -22,6 +14,13 @@ import {
     LightClientUnavailableError,
     NotLocalError
 } from "./LightClientUnavailableError";
+import {
+    LocalEvm,
+    registeredAddresses,
+    type CallProofs,
+    type LocalCall,
+    type LocalEvmOptions
+} from "./LocalEvm";
 import type { ProvenAccount } from "./proof/AAccountProofVerifier";
 import type AProvenStateReader from "./proof/AProvenStateReader";
 import type {
@@ -31,40 +30,31 @@ import type {
     ProvenBlock
 } from "./proof/AProvenStateReader";
 import type APushedPartition from "./proof/APushedPartition";
-import type { EvmNativeCustomPrecompile } from "@/evm/EvmCustomPrecompiles";
-import { createEvm } from "@/evm/EvmFactory";
-import type { Logger } from "@/utils/logging/Logger";
-import { Mutex } from "@/utils/Mutex";
-import type { EVM, EVMOpts } from "@ethereumjs/evm";
+import type { PartitionView } from "./proof/APushedPartition";
 import { Address } from "@ethereumjs/util";
 import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
 
 /**
- * Most passes one read makes: each pass runs on what was proven so far and
- * names the state it still lacks.
+ * Most idle EVMs kept for the calls that follow, of each kind: a burst of
+ * calls takes one each, and the rest are dropped after it.
  * The value was chosen, not measured or derived.
  */
-const MAX_DISCOVERY_PASSES = 256;
-
-/** Lets the event loop run its other work before the caller goes on. */
-function yieldToEventLoop(): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-const BLOCKHASH = 0x40;
-/**
- * AUTH and AUTHCALL of EIP-3074, which was withdrawn: this `@ethereumjs/evm`
- * still enables them under Prague, but no chain defines them, Frontier's
- * Osaka included. The local EVMs drop them, so a call that runs one fails as
- * an invalid opcode, as on the chain.
- */
-const WITHDRAWN_OPCODES = [0xf6, 0xf7];
-const BLOCKHASH_GAS = 20;
+const MAX_IDLE_EVMS = 8;
 /**
  * Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each.
  * The value was chosen, not measured or derived.
  */
 const MAX_PROVEN_BLOCK_HASHES = 256;
+/**
+ * Most proofs of missing state one call waits for, one after the other: a node answers a call that needs more in one request, sooner.
+ * The value was chosen, not measured or derived.
+ */
+const MAX_STATE_PROOFS_PER_CALL = 256;
+/**
+ * The longest a call or estimate runs here, in block times: past it the read fails and a node answers it.
+ * As long as a read waits for a root to start (ROOT_START_READ_WAIT_BLOCKS); an engineer decision of 2026-12-25, not measured.
+ */
+const CALL_TIME_LIMIT_BLOCKS = 4;
 
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
@@ -89,7 +79,7 @@ type Subscription = {
 /** A block a subscription pushed, with the block values a call reads at it. */
 type PushedBlock = { block: ProvenBlock; environment: BlockEnvironment };
 
-/** What a node proved for one read, kept so that each pass can fill it again. */
+/** What a node proved for one read, kept so that a plain read can fill it again. */
 type Fetched = { read: AccountStateRead; proven: ProvenAccountState };
 
 /** The hash the node knows a block by ({@link ProvenBlock.hash}). */
@@ -102,18 +92,17 @@ type SlotId = string;
 /** A state and the block it was proven at. */
 type HeldState = { state: LightClientState; block?: ProvenBlock };
 
-/** One pass's way to read: an EVM pass over the block's environment, or a plain read in one synchronous stretch. */
-type Pass<T> =
-    | {
-          kind: "evm";
-          read: (environment: BlockEnvironment) => Promise<T>;
-      }
-    | { kind: "plain"; read: (state: LightClientState) => T };
+/** The block a read is made at, with what the node proves there; `pushed` when a subscription pushed it. */
+type ReadPoint = {
+    block: ProvenBlock;
+    proofs: BlockProofs;
+    pushed?: PushedBlock;
+    /** What the partitions held at the block as the read started: a later push leaves it as it is. */
+    views: PartitionView[];
+};
 
-/** What one pass came to: the answer, or the state it still lacks and the block hashes being proven for it. */
-type PassResult<T> =
-    | { answer: ProvenAnswer<T> }
-    | { undecided: AccountStateRead[]; provingHashes: Promise<string>[] };
+/** The local EVMs of one kind no call runs in now, the last used one last, and how one more is made. */
+type EvmPool<E extends LocalEvm> = { idle: E[]; create: () => Promise<E> };
 
 /**
  * What the node proved, or is proving, at one block on request: every read
@@ -131,8 +120,6 @@ type BlockProofs = {
     slots: Map<SlotId, Promise<string>>;
     /** Each block's Ethereum hash, by number. */
     blockHashes: Map<number, Promise<string>>;
-    /** Each block's Ethereum hash, by number, once its proof above succeeded. */
-    provenBlockHashes: Map<number, string>;
 };
 
 function slotId(
@@ -161,24 +148,36 @@ function shared<K, V>(proofs: Map<K, Promise<V>>, key: K): Promise<V> {
     return proof;
 }
 
+/** Ends the waits of one call `limitMs` after it started; none end with `limitMs` undefined. */
+function startTimeLimit(limitMs: number | undefined) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+        if (limitMs === undefined) return;
+        timer = setTimeout(
+            () =>
+                reject(
+                    new Error(
+                        `The call did not end within ${limitMs} ms: its proofs came too slowly`
+                    )
+                ),
+            limitMs
+        );
+    });
+    // it may end while the call waits for nothing
+    expired.catch(() => undefined);
+    return {
+        /** What `work` comes to, or the error of the limit once that has passed. */
+        within: <T>(work: Promise<T>) => Promise.race([work, expired]),
+        stop: () => clearTimeout(timer)
+    };
+}
+
 /** `value`, which the node's proof decides whenever it was asked. */
 function decided<T>(value: T | undefined): T {
     if (value === undefined)
         throw new Error("The proof left out what was asked of it");
     return value;
 }
-
-/** An `eth_call` the light client can run: a call, not a creation. */
-export type LocalCall = {
-    from?: string;
-    to: string;
-    data: string;
-    value?: bigint;
-    /** The caller's gas limit; the call then runs at the chain's prices. */
-    gas?: bigint;
-    /** The fee fields the request names, all at zero; the runner's proof size counts the transaction's encoding. */
-    fees?: FeeFields;
-};
 
 /** An `eth_estimateGas` the light client can simulate: a call with an access list, not a creation. */
 export type LocalEstimate = LocalCall & {
@@ -187,37 +186,25 @@ export type LocalEstimate = LocalCall & {
 
 /**
  * How a simulated transaction ended, in gas as a node's estimate counts it:
- * the gas the transaction needs before any refund.
+ * the gas the transaction needs before any refund, at the chain's prices.
  */
 export type LocalEstimateOutcome =
     | {
           kind: "estimate";
-          /** The larger of `intrinsic + execution` and `floor`. */
+          /** The most of the gas used, the proof size's gas and the storage growth's gas. */
           gas: number;
           /** The base cost, calldata and access list. */
           intrinsic: number;
-          /** What the EVM used running the call, before the refund. */
-          execution: number;
-          /** The refund the call earned; a node's receipt takes it off. */
-          refund: number;
           /** EIP-7623: the least gas the calldata makes the transaction use. */
           floor: number;
-          /**
-           * The same transaction run with the chain's prices beyond
-           * Ethereum's; absent when that run failed.
-           */
-          chain?: {
-              /** The most of the gas used, the proof size's gas and the storage growth's gas. */
-              gas: number;
-              /** The larger of `intrinsic + execution` and `floor`, with the chain's prices. */
-              execution: number;
-              /** The runner's estimate of the transaction's proof size, in bytes. */
-              proofSize: number;
-              /** The runner's estimate of the storage the transaction grows, in bytes. */
-              storageGrowth: number;
-              /** The run called a precompile the local hardfork prices below the chain's: the gas is short of the chain's. */
-              hasPriceGap: boolean;
-          };
+          /** The larger of `floor` and `intrinsic` with what the EVM used running the call, before the refund. */
+          execution: number;
+          /** The runner's estimate of the transaction's proof size, in bytes. */
+          proofSize: number;
+          /** The runner's estimate of the storage the transaction grows, in bytes. */
+          storageGrowth: number;
+          /** The run called a precompile the local hardfork prices below the chain's: the gas is short of the chain's. */
+          hasPriceGap: boolean;
       }
     | { kind: "revert"; data: string }
     /** The proven balance of the sender is short of the value, which the chain keeps its existential deposit back from. */
@@ -272,25 +259,12 @@ function outcomeOf(result: {
     };
 }
 
-export type LightClientOptions = {
+export type LightClientOptions = LocalEvmOptions & {
     /** Proves the state this light client reads. */
     reader: AProvenStateReader;
     /** A partition of the chain's proof representation, for one subscription. */
     createPartition: () => APushedPartition;
-    /** The code the chain stores at each precompile address it serves itself, as 0x-prefixed hex. */
-    precompileStub: string;
-    /** The application's precompiles, which the local EVM runs at their addresses. */
-    customPrecompiles: EvmNativeCustomPrecompile[];
-    /** What the chain charges beyond Ethereum's prices. */
-    gasPricing: ChainGasPricing;
-    /** How many blocks back the chain holds block hashes ({@link LightClientChain.blockHashWindow}). */
-    blockHashWindow: number;
-    /** The Ethereum hardfork whose rules the chain's EVM runs. */
-    hardfork: string;
-    /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
-    ethereumPrecompiles: readonly string[];
     getChainId: () => Promise<bigint>;
-    logger: Logger;
 };
 
 /**
@@ -307,23 +281,33 @@ export type LightClientOptions = {
  */
 export class LightClient {
     private readonly options: LightClientOptions;
-    /** The state the EVM runs over: its passes are one at a time, under {@link lock}. */
-    private readonly evmHeld: HeldState;
     /**
      * The state the plain reads (storage, balance, nonce, code) read: a pass
      * of theirs is one synchronous stretch, so it needs no lock, and it never
-     * moves {@link evmHeld}'s block, which a call in flight holds.
+     * moves the block of a call in flight, whose EVM has a state of its own.
      */
     private readonly plainHeld: HeldState;
-    /** Ethereum precompile addresses of the local EVM; they have no account on chain. */
-    private readonly precompileAddresses = new Set<string>();
-    /** Lowercase addresses of the application's precompiles; their accounts are the chain's. */
-    private readonly registeredPrecompiles: ReadonlySet<string>;
     /**
-     * One EVM pass at a time: the EVM state and the EVM are one pass's while
-     * it runs. A read waiting for a node's proof does not hold it.
+     * The EVMs at Ethereum's prices, for calls. A running call has one to
+     * itself, so a call that waits for a node's proof holds up no other call.
      */
-    private readonly lock = new Mutex();
+    private readonly ethereumEvms: EvmPool<LocalEvm> = {
+        idle: [],
+        create: async () =>
+            await LocalEvm.create(
+                this.options,
+                (await this.getRules()).common.chainId()
+            )
+    };
+    /** The EVMs at the chain's prices, for estimates and calls that name a gas limit. */
+    private readonly chainEvms: EvmPool<LocalEvm<ChainGasMeter>> = {
+        idle: [],
+        create: async () =>
+            await LocalEvm.createWithChainPrices(
+                this.options,
+                await this.getRules()
+            )
+    };
     private readonly subscriptions = new Map<SubscriptionKey, Subscription>();
     /** Reads waiting for a push of the block floor; each is called after every accepted push. */
     private readonly pushWaiters = new Set<() => void>();
@@ -357,33 +341,20 @@ export class LightClient {
         floor: number | undefined;
         head: Promise<ProvenBlock>;
     };
-    private evm?: Promise<EVM>;
-    /** The block and proofs the EVM pass running now reads at, for BLOCKHASH; the passes run one at a time. */
-    private hashPass?: {
-        block: ProvenBlock;
-        proofs: BlockProofs;
-        /** The proofs of the block hashes the pass ran on placeholders for. */
-        provingHashes: Promise<string>[];
-    };
-    /** The EVM with the chain's prices, and what its runner counts, once a gas estimate needs it. */
-    private chainEvm?: Promise<{ evm: EVM; meter: ChainGasMeter }>;
+    /** The first EVM, which runs no call: the rules and chain id the others are made with. */
+    private rules?: Promise<LocalEvm>;
 
     constructor(options: LightClientOptions) {
         this.options = options;
-        this.registeredPrecompiles = new Set(
-            options.customPrecompiles.map(({ address }) =>
-                address.toString().toLowerCase()
-            )
-        );
-        const stateOptions = {
-            isLocalOnly: (address: string) =>
-                this.precompileAddresses.has(address),
-            isRegistered: (address: string) =>
-                this.registeredPrecompiles.has(address),
-            precompileStub: getBytes(options.precompileStub)
+        const registered = registeredAddresses(options.customPrecompiles);
+        this.plainHeld = {
+            state: new LightClientState({
+                // a plain read of a precompile's address reads the chain's account
+                isLocalOnly: () => false,
+                isRegistered: (address) => registered.has(address),
+                precompileStub: getBytes(options.precompileStub)
+            })
         };
-        this.evmHeld = { state: new LightClientState(stateOptions) };
-        this.plainHeld = { state: new LightClientState(stateOptions) };
     }
 
     /**
@@ -454,109 +425,68 @@ export class LightClient {
     ): Promise<ProvenAnswer<LocalCallOutcome>> {
         if (request.gas !== undefined)
             return await this.callWithLimit(request, request.gas, blockNumber);
-        const evm = await this.getEvm();
-        return await this.run(
-            {
-                kind: "evm",
-                read: async (environment) => {
-                    const result = await this.runCall(
-                        evm,
+        return await this.runInEvm(
+            this.ethereumEvms,
+            async (evm, environment, proofs) =>
+                outcomeOf(
+                    await evm.runCall(
                         request,
                         environment,
+                        proofs,
                         environment.gasLimit
-                    );
-                    return outcomeOf(result.execResult);
-                }
-            },
+                    )
+                ),
             blockNumber
         );
     }
 
     /**
      * The gas the transaction `request` needs at the block it is read at: its
-     * intrinsic gas and what the local EVM uses running it with the block's
-     * gas limit, or the EIP-7623 floor if that is more.
+     * intrinsic gas and what the local EVM uses running it at the chain's
+     * prices with the block's gas limit, or the EIP-7623 floor if that is
+     * more, or the gas of its proof size or storage growth if that is.
      */
     async estimateGas(
         request: LocalEstimate,
         blockNumber?: number
     ): Promise<ProvenAnswer<LocalEstimateOutcome>> {
-        const evm = await this.getEvm();
-        const { evm: chainEvm, meter } = await this.getChainEvm();
+        const { common } = await this.getRules();
         const { gasPricing } = this.options;
         const data = getBytes(request.data);
-        const intrinsic = intrinsicGas(evm.common, data, request.accessList);
-        const floor = calldataFloor(evm.common, data);
-        const larger = (a: bigint, b: bigint) => (a > b ? a : b);
-        return await this.run(
-            {
-                kind: "evm",
-                read: async (environment) => {
-                    const result = await this.runCall(
-                        evm,
-                        request,
-                        environment,
-                        environment.gasLimit - intrinsic,
-                        request.accessList ?? []
-                    );
-                    const error = result.execResult.exceptionError;
-                    if (error?.error === "revert")
-                        return {
-                            kind: "revert",
-                            data: hexlify(result.execResult.returnValue)
-                        };
-                    if (error?.error === "insufficient balance")
-                        return { kind: "balanceShort" };
-                    if (error) return { kind: "failure", message: error.error };
-                    // a pass that found state missing or a block hash unproven is
-                    // discarded: the chain's prices run once, in the pass that ran to its end
-                    if (
-                        this.evmHeld.state.hasMisses() ||
-                        this.hashPass?.provingHashes.length
-                    )
-                        return {
-                            kind: "failure",
-                            message: "The pass ran on placeholders"
-                        };
-                    await yieldToEventLoop();
-                    const execution = result.execResult.executionGasUsed;
-                    // the same call with the chain's prices, counting what its runner counts
-                    await this.startMeter(chainEvm, meter, request);
-                    const chainResult = await this.runCall(
-                        chainEvm,
-                        request,
-                        environment,
-                        environment.gasLimit - intrinsic,
-                        request.accessList ?? []
-                    );
-                    const chainExecution = larger(
-                        intrinsic + chainResult.execResult.executionGasUsed,
-                        floor
-                    );
+        const intrinsic = intrinsicGas(common, data, request.accessList);
+        const floor = calldataFloor(common, data);
+        return await this.runInEvm(
+            this.chainEvms,
+            async (evm, environment, proofs) => {
+                const result = await evm.runCall(
+                    request,
+                    environment,
+                    proofs,
+                    environment.gasLimit - intrinsic,
+                    request.accessList ?? []
+                );
+                const error = result.exceptionError;
+                if (error?.error === "revert")
                     return {
-                        kind: "estimate",
-                        gas: Number(larger(intrinsic + execution, floor)),
-                        intrinsic: Number(intrinsic),
-                        execution: Number(execution),
-                        refund: Number(result.execResult.gasRefund ?? 0n),
-                        floor: Number(floor),
-                        chain: chainResult.execResult.exceptionError
-                            ? undefined
-                            : {
-                                  gas: Number(
-                                      effectiveGas(
-                                          gasPricing,
-                                          chainExecution,
-                                          meter
-                                      )
-                                  ),
-                                  execution: Number(chainExecution),
-                                  proofSize: Number(meter.proofSize),
-                                  storageGrowth: Number(meter.storageGrowth),
-                                  hasPriceGap: meter.hasPriceGap
-                              }
+                        kind: "revert",
+                        data: hexlify(result.returnValue)
                     };
-                }
+                if (error?.error === "insufficient balance")
+                    return { kind: "balanceShort" };
+                if (error) return { kind: "failure", message: error.error };
+                const { meter } = evm;
+                const used = intrinsic + result.executionGasUsed;
+                const execution = used > floor ? used : floor;
+                return {
+                    kind: "estimate",
+                    gas: Number(effectiveGas(gasPricing, execution, meter)),
+                    intrinsic: Number(intrinsic),
+                    floor: Number(floor),
+                    execution: Number(execution),
+                    proofSize: Number(meter.proofSize),
+                    storageGrowth: Number(meter.storageGrowth),
+                    hasPriceGap: meter.hasPriceGap
+                };
             },
             blockNumber
         );
@@ -569,14 +499,9 @@ export class LightClient {
         blockNumber?: number
     ): Promise<ProvenAnswer<string>> {
         const key = getBytes(zeroPadValue(toBeHex(BigInt(slot)), 32));
-        return await this.run(
-            {
-                kind: "plain",
-                read: (state) =>
-                    hexlify(
-                        state.readStorageOf(Address.fromString(address), key)
-                    )
-            },
+        return await this.runPlain(
+            (state) =>
+                hexlify(state.readStorageOf(Address.fromString(address), key)),
             blockNumber
         );
     }
@@ -585,12 +510,8 @@ export class LightClient {
         address: string,
         blockNumber?: number
     ): Promise<ProvenAnswer<bigint>> {
-        return await this.run(
-            {
-                kind: "plain",
-                read: (state) =>
-                    state.readAccountOf(Address.fromString(address)).balance
-            },
+        return await this.runPlain(
+            (state) => state.readAccountOf(Address.fromString(address)).balance,
             blockNumber
         );
     }
@@ -599,12 +520,8 @@ export class LightClient {
         address: string,
         blockNumber?: number
     ): Promise<ProvenAnswer<bigint>> {
-        return await this.run(
-            {
-                kind: "plain",
-                read: (state) =>
-                    state.readAccountOf(Address.fromString(address)).nonce
-            },
+        return await this.runPlain(
+            (state) => state.readAccountOf(Address.fromString(address)).nonce,
             blockNumber
         );
     }
@@ -613,12 +530,8 @@ export class LightClient {
         address: string,
         blockNumber?: number
     ): Promise<ProvenAnswer<string>> {
-        return await this.run(
-            {
-                kind: "plain",
-                read: (state) =>
-                    hexlify(state.readCodeOf(Address.fromString(address)))
-            },
+        return await this.runPlain(
+            (state) => hexlify(state.readCodeOf(Address.fromString(address))),
             blockNumber
         );
     }
@@ -637,88 +550,64 @@ export class LightClient {
         limit: bigint,
         blockNumber?: number
     ): Promise<ProvenAnswer<LocalCallOutcome>> {
-        const evm = await this.getEvm();
-        const { evm: chainEvm, meter } = await this.getChainEvm();
+        const { common } = await this.getRules();
         const { gasPricing } = this.options;
-        const intrinsic = intrinsicGas(evm.common, getBytes(request.data));
-        return await this.run(
-            {
-                kind: "evm",
-                read: async (environment) => {
-                    if (limit > environment.gasLimit || limit < intrinsic)
-                        throw new NotLocalError(
-                            "gasLimitOutOfRange",
-                            "The call's gas limit is above the block's or below its intrinsic gas"
-                        );
-                    await this.startMeter(chainEvm, meter, request);
-                    // the chain runs it as a transaction: its sender, recipient,
-                    // coinbase and precompiles start warm (a call that names an
-                    // access list goes to the node, see parseCall)
-                    const result = await this.runCall(
-                        chainEvm,
-                        request,
-                        environment,
-                        limit - intrinsic,
-                        []
+        const intrinsic = intrinsicGas(common, getBytes(request.data));
+        return await this.runInEvm(
+            this.chainEvms,
+            async (evm, environment, proofs) => {
+                if (limit > environment.gasLimit || limit < intrinsic)
+                    throw new NotLocalError(
+                        "gasLimitOutOfRange",
+                        "The call's gas limit is above the block's or below its intrinsic gas"
                     );
-                    if (meter.hasPriceGap)
-                        throw new NotLocalError(
-                            "precompilePriceGap",
-                            "The call reaches a precompile that the local hardfork prices below the chain's"
-                        );
-                    const needed = effectiveGas(
-                        gasPricing,
-                        intrinsic + result.execResult.executionGasUsed,
-                        meter
+                // the chain runs it as a transaction: its sender, recipient,
+                // coinbase and precompiles start warm (a call that names an
+                // access list goes to the node, see parseCall)
+                const result = await evm.runCall(
+                    request,
+                    environment,
+                    proofs,
+                    limit - intrinsic,
+                    []
+                );
+                const { meter } = evm;
+                if (meter.hasPriceGap)
+                    throw new NotLocalError(
+                        "precompilePriceGap",
+                        "The call reaches a precompile that the local hardfork prices below the chain's"
                     );
-                    if (
-                        result.execResult.exceptionError?.error ===
-                            "out of gas" ||
-                        needed > limit
-                    )
-                        return { kind: "failure", message: "out of gas" };
-                    const { nearLimitPercent } = gasPricing;
-                    if (needed * 100n >= limit * (100n - nearLimitPercent))
-                        throw new NotLocalError(
-                            "gasNearLimit",
-                            `The call needs gas within ${nearLimitPercent}% of its limit`
-                        );
-                    return outcomeOf(result.execResult);
-                }
+                const needed = effectiveGas(
+                    gasPricing,
+                    intrinsic + result.executionGasUsed,
+                    meter
+                );
+                if (
+                    result.exceptionError?.error === "out of gas" ||
+                    needed > limit
+                )
+                    return { kind: "failure", message: "out of gas" };
+                const { nearLimitPercent } = gasPricing;
+                if (needed * 100n >= limit * (100n - nearLimitPercent))
+                    throw new NotLocalError(
+                        "gasNearLimit",
+                        `The call needs gas within ${nearLimitPercent}% of its limit`
+                    );
+                return outcomeOf(result);
             },
             blockNumber
         );
     }
 
-    /** Starts counting what the chain's runner estimates for the transaction `request`. */
-    private async startMeter(
-        chainEvm: EVM,
-        meter: ChainGasMeter,
-        request: LocalCall
-    ): Promise<void> {
-        const to = Address.fromString(request.to);
-        meter.reset();
-        meter.transaction(
-            transactionProofSize(this.options.gasPricing, request, request.fees)
-        );
-        meter.recipientRead(
-            to,
-            BigInt((await chainEvm.stateManager.getContractCode(to)).length)
-        );
-    }
-
     /**
-     * Runs `pass` on state proven at one block, and with that block's
-     * environment when it is an EVM pass. State a pass finds missing is
-     * taken from the partitions pushed at that block, or proven by the node
-     * at that block, and the read runs again from the start, so one read sees
-     * one block. A read of the block numbered `blockNumber` is answered only when that
-     * is the block it would read at; any other is left to the node.
+     * Makes `read` at one block, whose proofs are kept while it runs. A read
+     * of the block numbered `blockNumber` is answered only when that is the
+     * block it would read at; any other is left to the node.
      */
-    private async run<T>(
-        pass: Pass<T>,
+    private async atBlock<T>(
+        read: (point: ReadPoint) => Promise<T>,
         blockNumber?: number
-    ): Promise<ProvenAnswer<T>> {
+    ): Promise<T> {
         // the block read at is never below the floor or the newest push, so an older number cannot match
         if (blockNumber !== undefined) {
             const lowest = Math.max(
@@ -741,153 +630,212 @@ export class LightClient {
         const proofs = this.proofsAt(block);
         proofs.readers++;
         try {
-            return await this.runAt(block, proofs, pushed, pass);
+            return await read({
+                block,
+                proofs,
+                pushed,
+                views: this.servingViewsAt(block)
+            });
         } finally {
             proofs.readers--;
             this.dropUnusedProofs();
         }
     }
 
-    /** {@link run} at `block`, which `pushed` is of when a subscription pushed it. */
-    private async runAt<T>(
-        block: ProvenBlock,
-        proofs: BlockProofs,
-        pushed: PushedBlock | undefined,
-        pass: Pass<T>
+    /**
+     * Runs `read` once in a local EVM of `pool` that is its own, with its
+     * block's environment and the proofs of what it finds missing: that
+     * is taken from the partitions pushed at that block, or proven by the
+     * node at that block, so one read sees one block.
+     */
+    private async runInEvm<T, E extends LocalEvm>(
+        pool: EvmPool<E>,
+        read: (
+            evm: E,
+            environment: BlockEnvironment,
+            proofs: CallProofs
+        ) => Promise<T>,
+        blockNumber?: number
     ): Promise<ProvenAnswer<T>> {
-        let askedNode = pushed === undefined;
-        let environment = pushed?.environment;
-        if (pass.kind === "evm" && !environment) {
-            askedNode = true;
-            if (!proofs.environment) {
-                const proof = this.options.reader.environment(block);
-                proofs.environment = proof;
-                proof.catch(() => {
-                    if (proofs.environment === proof)
-                        proofs.environment = undefined;
-                });
-            }
-            environment = await proofs.environment;
-        }
-        const fetched: Fetched[] = [];
-        for (let attempt = 0; attempt < MAX_DISCOVERY_PASSES; attempt++) {
-            let result: PassResult<T>;
-            if (pass.kind === "evm") {
-                await this.lock.lock();
+        // the first EVM takes long to start: started later, the read's block would be old by then
+        await this.getRules();
+        const blockTimeMs = this.serving?.blockTimeMs;
+        const limit = startTimeLimit(
+            blockTimeMs && blockTimeMs * CALL_TIME_LIMIT_BLOCKS
+        );
+        // each wait for the node ends with the limit too, so that the EVM is free again
+        const answer = this.atBlock(
+            async ({ block, proofs, pushed, views }) => {
+                const environment =
+                    pushed?.environment ??
+                    (await limit.within(this.environmentOf(block, proofs)));
+                const evm = await this.takeEvm(pool, block);
+                const { state } = evm;
+                let stateProofs = 0;
                 try {
-                    result = await this.evmPass(
+                    // a read counts only the state it reads itself
+                    state.takeUsedNodeProof();
+                    const value = await read(evm, environment, {
+                        state: async (missing) => {
+                            const undecided = this.fillFromPartitions(
+                                state,
+                                block,
+                                views,
+                                [missing]
+                            );
+                            if (undecided.length === 0) return;
+                            if (stateProofs >= MAX_STATE_PROOFS_PER_CALL)
+                                throw new NotLocalError(
+                                    "tooManyStateProofs",
+                                    "The call needs more proofs of missing state than one call waits for"
+                                );
+                            stateProofs++;
+                            const proven = await limit.within(
+                                this.prove(block, proofs, undecided)
+                            );
+                            state.fill(undecided, proven, true);
+                        },
+                        blockHash: (number) =>
+                            limit.within(
+                                this.proveBlockHash(block, proofs, number)
+                            )
+                    });
+                    return this.answerOf(
+                        value,
                         block,
-                        proofs,
-                        fetched,
-                        pass,
-                        environment!,
-                        askedNode
+                        pushed === undefined,
+                        state
                     );
                 } finally {
-                    this.lock.unlock();
+                    if (pool.idle.length < MAX_IDLE_EVMS) pool.idle.push(evm);
                 }
-            } else {
-                // no await from the move to the block to the fill: no other pass can run in between
-                result = this.plainPass(block, fetched, pass, askedNode);
-            }
-            if ("answer" in result) return result.answer;
-            // the next pass is a fresh run of the EVM: let the thread's other work run first
-            if (pass.kind === "evm") await yieldToEventLoop();
-            // awaited outside the EVM lock, so that other reads run meanwhile
-            if (result.provingHashes.length > 0) {
-                askedNode = true;
-                await Promise.all(result.provingHashes);
-            }
-            if (result.undecided.length === 0) continue;
-            askedNode = true;
-            const proven = await this.prove(block, proofs, result.undecided);
-            result.undecided.forEach((missing, index) =>
-                fetched.push({ read: missing, proven: proven[index] })
-            );
-        }
-        throw new LightClientUnavailableError(
-            "The read keeps finding state missing"
+            },
+            blockNumber
         );
-    }
-
-    /** One pass of the EVM over the EVM state; the caller holds the lock. */
-    private async evmPass<T>(
-        block: ProvenBlock,
-        proofs: BlockProofs,
-        fetched: Fetched[],
-        pass: Extract<Pass<T>, { kind: "evm" }>,
-        environment: BlockEnvironment,
-        askedNode: boolean
-    ): Promise<PassResult<T>> {
-        const held = this.evmHeld;
-        this.moveTo(held, block, fetched);
-        // a pass counts only the state it reads itself
-        held.state.takeUsedNodeProof();
-        let outcome: { value: T } | { error: unknown };
-        const provingHashes: Promise<string>[] = [];
-        this.hashPass = { block, proofs, provingHashes };
         try {
-            outcome = { value: await pass.read(environment) };
-        } catch (error) {
-            outcome = { error };
+            // the limit also covers the wait for the block to read at
+            return await limit.within(answer);
         } finally {
-            this.hashPass = undefined;
+            limit.stop();
         }
-        return this.concludePass(
-            held,
-            block,
-            outcome,
-            askedNode,
-            provingHashes
-        );
-    }
-
-    /** One pass of a plain read over the plain state, in one synchronous stretch. */
-    private plainPass<T>(
-        block: ProvenBlock,
-        fetched: Fetched[],
-        pass: Extract<Pass<T>, { kind: "plain" }>,
-        askedNode: boolean
-    ): PassResult<T> {
-        const held = this.plainHeld;
-        this.moveTo(held, block, fetched);
-        // a pass counts only the state it reads itself
-        held.state.takeUsedNodeProof();
-        let outcome: { value: T } | { error: unknown };
-        try {
-            outcome = { value: pass.read(held.state) };
-        } catch (error) {
-            outcome = { error };
-        }
-        return this.concludePass(held, block, outcome, askedNode);
     }
 
     /**
-     * The answer a pass came to when it found no state missing; else what to
-     * fill from the partitions and, for what they do not decide, to prove.
+     * Makes the plain read `read` over the plain state, each pass in one
+     * synchronous stretch. State it finds missing is taken from the partitions
+     * pushed at its block, or proven by the node at that block, and the read
+     * is made again.
      */
-    private concludePass<T>(
-        held: HeldState,
+    private async runPlain<T>(
+        read: (state: LightClientState) => T,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<T>> {
+        return await this.atBlock(async ({ block, proofs, pushed, views }) => {
+            const held = this.plainHeld;
+            let askedNode = pushed === undefined;
+            const fetched: Fetched[] = [];
+            for (;;) {
+                // no await from the move to the block to the fill: no other pass can run in between
+                this.moveTo(held, block, fetched);
+                // a pass counts only the state it reads itself
+                held.state.takeUsedNodeProof();
+                const value = read(held.state);
+                const misses = held.state.takeMisses();
+                if (misses.length === 0)
+                    return this.answerOf(value, block, askedNode, held.state);
+                const undecided = this.fillFromPartitions(
+                    held.state,
+                    block,
+                    views,
+                    misses
+                );
+                if (undecided.length === 0) continue;
+                askedNode = true;
+                const proven = await this.prove(block, proofs, undecided);
+                undecided.forEach((missing, index) =>
+                    fetched.push({ read: missing, proven: proven[index] })
+                );
+            }
+        }, blockNumber);
+    }
+
+    /** The answer `value` of a read of `state` at `block`. */
+    private answerOf<T>(
+        value: T,
         block: ProvenBlock,
-        outcome: { value: T } | { error: unknown },
         askedNode: boolean,
-        provingHashes: Promise<string>[] = []
-    ): PassResult<T> {
-        const misses = held.state.takeMisses();
-        if (misses.length === 0 && provingHashes.length === 0) {
-            if ("error" in outcome) throw outcome.error;
-            // state a node proved for an earlier read at this block counts too
-            const source =
-                askedNode || held.state.takeUsedNodeProof()
-                    ? "nodeProof"
-                    : "pushedState";
-            return { answer: { value: outcome.value, block, source } };
+        state: LightClientState
+    ): ProvenAnswer<T> {
+        // state a node proved for an earlier read at this block counts too
+        const source =
+            askedNode || state.takeUsedNodeProof()
+                ? "nodeProof"
+                : "pushedState";
+        return { value, block, source };
+    }
+
+    /** The values a call reads of `block`, which no subscription pushed: asked of the node once for the block. */
+    private environmentOf(
+        block: ProvenBlock,
+        proofs: BlockProofs
+    ): Promise<BlockEnvironment> {
+        if (!proofs.environment) {
+            const proof = this.options.reader.environment(block);
+            proofs.environment = proof;
+            proof.catch(() => {
+                if (proofs.environment === proof)
+                    proofs.environment = undefined;
+            });
         }
-        // the pass ran on placeholders: its outcome is discarded
-        return {
-            undecided: this.fillFromPartitions(held.state, block, misses),
-            provingHashes
-        };
+        return proofs.environment;
+    }
+
+    /** The Ethereum hash of the block numbered `number`, which the node proves at `block`: asked once for the block. */
+    private async proveBlockHash(
+        block: ProvenBlock,
+        { blockHashes }: BlockProofs,
+        number: number
+    ): Promise<string> {
+        const kept = blockHashes.get(number);
+        if (kept) return await kept;
+        if (blockHashes.size >= MAX_PROVEN_BLOCK_HASHES)
+            throw new NotLocalError(
+                "tooManyBlockHashes",
+                "The call reads more block hashes than are proven for one read"
+            );
+        const proof = this.options.reader.blockHash(block, number);
+        share(blockHashes, number, proof);
+        return await proof;
+    }
+
+    /**
+     * An EVM of `pool` for one call at `block`: an idle one that holds state
+     * proven at that block, else the last used one, else a new one. With none
+     * at the block, the idle EVMs of both kinds forget what they hold at the
+     * blocks before it: reads move on to newer blocks.
+     */
+    private async takeEvm<E extends LocalEvm>(
+        { idle, create }: EvmPool<E>,
+        block: ProvenBlock
+    ): Promise<E> {
+        const atBlock = idle.findIndex((evm) => evm.block?.hash === block.hash);
+        if (atBlock === -1)
+            for (const held of [
+                ...this.ethereumEvms.idle,
+                ...this.chainEvms.idle
+            ])
+                if (
+                    held.block &&
+                    held.block.hash !== block.hash &&
+                    held.block.number <= block.number
+                ) {
+                    held.state.forgetProvenState();
+                    held.block = undefined;
+                }
+        // with none at the block, -1 takes the last one
+        const evm = idle.splice(atBlock, 1).at(0) ?? (await create());
+        this.moveTo(evm, block, []);
+        return evm;
     }
 
     /** The proofs kept for `block`, started when it has none. */
@@ -899,8 +847,7 @@ export class LightClient {
                 accounts: new Map(),
                 codes: new Map(),
                 slots: new Map(),
-                blockHashes: new Map(),
-                provenBlockHashes: new Map()
+                blockHashes: new Map()
             };
             this.blockProofs.set(block.hash, proofs);
         }
@@ -909,12 +856,15 @@ export class LightClient {
 
     /** Forgets the proofs of every block no read runs at and the state is not held at. */
     private dropUnusedProofs(): void {
+        const held = new Set(
+            [
+                this.plainHeld,
+                ...this.ethereumEvms.idle,
+                ...this.chainEvms.idle
+            ].map(({ block }) => block?.hash)
+        );
         for (const [hash, proofs] of this.blockProofs)
-            if (
-                proofs.readers === 0 &&
-                hash !== this.evmHeld.block?.hash &&
-                hash !== this.plainHeld.block?.hash
-            )
+            if (proofs.readers === 0 && !held.has(hash))
                 this.blockProofs.delete(hash);
     }
 
@@ -1099,17 +1049,18 @@ export class LightClient {
             );
     }
 
-    /** Fills what the serving node's partitions pushed at `block` decide of `misses`; the rest, for the node. */
+    /** Fills what `views` and the serving node's partitions at `block` decide of `misses`; the rest, for the node. */
     private fillFromPartitions(
         state: LightClientState,
         block: ProvenBlock,
+        views: PartitionView[],
         misses: AccountStateRead[]
     ): AccountStateRead[] {
         let undecided = misses;
-        for (const partition of this.servingPartitions()) {
+        // a partition may also have reached the block since the read started
+        for (const view of new Set([...views, ...this.servingViewsAt(block)])) {
             if (undecided.length === 0) break;
-            if (partition.block?.hash !== block.hash) continue;
-            const decision = partition.decide(undecided);
+            const decision = view.decide(undecided);
             state.fill(
                 decision.decided.map(({ read }) => read),
                 decision.decided.map(({ proven }) => proven),
@@ -1120,6 +1071,13 @@ export class LightClient {
         return undecided;
     }
 
+    /** What the serving node's partitions hold at `block`, where one is at it. */
+    private servingViewsAt(block: ProvenBlock): PartitionView[] {
+        return this.servingPartitions().flatMap(({ view }) =>
+            view?.block.hash === block.hash ? [view] : []
+        );
+    }
+
     /** The partitions of the subscriptions on the node the chain access sends its requests to now. */
     private servingPartitions(): APushedPartition[] {
         const serving = this.serving?.node;
@@ -1128,252 +1086,16 @@ export class LightClient {
             .map(({ partition }) => partition);
     }
 
-    /**
-     * Runs `request` in `evm` as a call of the block `environment` with
-     * `gasLimit`, and clears what the run left in the EVM. With `accessList`,
-     * it runs as a transaction does: the caller, the recipient, the coinbase,
-     * the precompiles and the list start warm.
-     */
-    private async runCall(
-        evm: EVM,
-        request: LocalCall,
-        environment: BlockEnvironment,
-        gasLimit: bigint,
-        accessList?: readonly AccessListEntry[]
-    ) {
-        try {
-            if (accessList) {
-                const warm = [
-                    request.from
-                        ? Address.fromString(request.from)
-                        : Address.zero(),
-                    Address.fromString(request.to),
-                    Address.fromString(environment.coinbase),
-                    ...[...evm.precompiles.keys()].map((address) =>
-                        Address.fromString(`0x${address}`)
-                    )
-                ];
-                for (const address of warm)
-                    evm.journal.addWarmedAddress(address.bytes);
-                for (const entry of accessList) {
-                    const address = Address.fromString(entry.address);
-                    evm.journal.addWarmedAddress(address.bytes);
-                    for (const key of entry.storageKeys)
-                        evm.journal.addWarmedStorage(
-                            address.bytes,
-                            getBytes(key)
-                        );
-                }
-            }
-            const result = await evm.runCall({
-                caller: request.from
-                    ? Address.fromString(request.from)
-                    : undefined,
-                to: Address.fromString(request.to),
-                data: getBytes(request.data),
-                value: request.value,
-                gasLimit,
-                block: this.blockOf(environment)
-            });
-            if (this.evmHeld.state.takeUnprovenCredit())
-                throw new NotLocalError(
-                    "unprovenCredit",
-                    "A transfer to an account that may not exist: the chain keeps its existential deposit back"
-                );
-            return result;
-        } finally {
-            this.evmHeld.state.resetCallWrites();
-            evm.journal.cleanJournal();
-            evm.transientStorage.clear();
-        }
-    }
-
-    private getEvm(): Promise<EVM> {
+    /** The first EVM, started by the first call. */
+    private getRules(): Promise<LocalEvm> {
         // a failed start is not kept: the next call starts the EVM again
-        this.evm ??= this.createLocalEvm().catch((error) => {
-            this.evm = undefined;
-            throw error;
-        });
-        return this.evm;
-    }
-
-    /**
-     * The EVM with the chain's prices, which runs gas estimates and calls
-     * that name a gas limit: the light client's other answers to reads come
-     * from the EVM without them.
-     */
-    private getChainEvm(): Promise<{ evm: EVM; meter: ChainGasMeter }> {
-        // a failed start is not kept: the next estimate starts the EVM again
-        this.chainEvm ??= this.createChainEvm().catch((error) => {
-            this.chainEvm = undefined;
-            throw error;
-        });
-        return this.chainEvm;
-    }
-
-    private async createChainEvm(): Promise<{
-        evm: EVM;
-        meter: ChainGasMeter;
-    }> {
-        const { gasPricing } = this.options;
-        const meter = new ChainGasMeter(gasPricing);
-        const ethereumEvm = await this.getEvm();
-        const evm = await this.createLocalEvm(
-            chainOpcodes(ethereumEvm, gasPricing, meter),
-            chainPrecompiles(ethereumEvm, gasPricing, meter)
-        );
-        // the chain's price of a new slot, which the EVM reads from its Common
-        // as the EIP-2200 price of a slot that holds nothing, and the refund
-        // of a slot set back to nothing, its price less a warm read
-        const param = evm.common.param.bind(evm.common);
-        evm.common.param = (topic, name) => {
-            if (topic !== "gasPrices") return param(topic, name);
-            if (name === "sstoreInitGasEIP2200") return gasPricing.sstoreSet;
-            if (name === "sstoreInitRefundEIP2200")
-                return (
-                    gasPricing.sstoreSet - param("gasPrices", "warmstorageread")
-                );
-            return param(topic, name);
-        };
-        return { evm, meter };
-    }
-
-    private async createLocalEvm(
-        customOpcodes?: EVMOpts["customOpcodes"],
-        chainPrecompiles: EvmNativeCustomPrecompile[] = []
-    ): Promise<EVM> {
-        const evm = await createEvm(
-            {
-                stateManager: this.evmHeld.state,
-                blockchain: this.blockHashes(),
-                customPrecompiles: [
-                    ...this.options.customPrecompiles,
-                    ...chainPrecompiles
-                ],
-                customOpcodes: [
-                    ...(customOpcodes ?? []),
-                    this.blockHashOpcode(),
-                    // an entry with only the opcode deletes it
-                    ...WITHDRAWN_OPCODES.map((opcode) => ({ opcode }))
-                ]
-            },
-            this.options.logger
-        );
-        const chainId = await this.options.getChainId();
-        // the EVM's own Common is a nested package this module cannot
-        // construct a copy of; its chain id is the one CHAINID reads
-        evm.common.chainId = () => chainId;
-        // the chain's rules; the change makes the EVM list its precompiles again
-        evm.common.setHardfork(this.options.hardfork);
-        const served = new Set(this.options.ethereumPrecompiles);
-        for (const address of [...evm.precompiles.keys()]) {
-            // the application's precompiles stay, and their accounts are the chain's
-            if (this.registeredPrecompiles.has(`0x${address}`)) continue;
-            // the hardfork's later precompiles and the console's are plain accounts on the chain
-            if (served.has(`0x${address}`))
-                this.precompileAddresses.add(`0x${address}`);
-            else evm.precompiles.delete(address);
-        }
-        return evm;
-    }
-
-    /**
-     * BLOCKHASH as the chain answers it, in place of Ethereum's: the hash of
-     * any block in the chain's window up to the one whose state the call runs
-     * on, from pallet-ethereum's map, which that state proves (a transaction
-     * of the next block sees the same); zero for any later block and for any
-     * earlier than the window.
-     */
-    private blockHashOpcode(): NonNullable<EVMOpts["customOpcodes"]>[number] {
-        return {
-            opcode: BLOCKHASH,
-            opcodeName: "BLOCKHASH",
-            baseFee: BLOCKHASH_GAS,
-            logicFunction: (runState) => {
-                const number = runState.stack.pop();
-                runState.stack.push(
-                    this.blockHashOf(number, runState.env.block.header.number)
-                );
-            }
-        };
-    }
-
-    /** The hash BLOCKHASH of `number` pushes in a call that runs on the state after block `current`. */
-    private blockHashOf(number: bigint, current: bigint): bigint {
-        const pass = this.hashPass;
-        if (!pass) throw new Error("BLOCKHASH ran outside a pass");
-        const { blockHashWindow } = this.options;
-        // the state read is the one after block `current`, which holds that block's hash: a later block holds none yet; the map prunes the rest, the genesis hash apart
-        if (
-            number > current ||
-            (number !== 0n && number + BigInt(blockHashWindow) < current)
-        )
-            return 0n;
-        const asked = Number(number);
-        const { blockHashes, provenBlockHashes } = pass.proofs;
-        const hash = provenBlockHashes.get(asked);
-        if (hash !== undefined) {
-            // a hash the node proved on request, not a pushed one
-            this.evmHeld.state.markUsedNodeProof();
-            return BigInt(hash);
-        }
-        let proof = blockHashes.get(asked);
-        if (!proof) {
-            if (blockHashes.size >= MAX_PROVEN_BLOCK_HASHES)
-                throw new NotLocalError(
-                    "tooManyBlockHashes",
-                    "The call reads more block hashes than are proven for one read"
-                );
-            proof = this.options.reader.blockHash(pass.block, asked);
-            share(blockHashes, asked, proof);
-            proof.then(
-                (proven) => provenBlockHashes.set(asked, proven),
-                // the pass that awaits it fails with it
-                () => undefined
-            );
-        }
-        // the pass runs on a placeholder and is run again once the hash is proven, outside the EVM lock
-        pass.provingHashes.push(proof);
-        return 0n;
-    }
-
-    /**
-     * The blockchain the EVM asks for block hashes is no source of them: the
-     * BLOCKHASH opcode above is, and a hash asked for otherwise goes to the node.
-     */
-    // the package does not export its Blockchain type, only the option that takes one
-    private blockHashes(): NonNullable<EVMOpts["blockchain"]> {
-        const blockchain: NonNullable<EVMOpts["blockchain"]> = {
-            getBlock: async (number: number) => {
-                throw new NotLocalError(
-                    "unprovenBlockHash",
-                    `The hash of block ${number} is not proven here`
-                );
-            },
-            shallowCopy: () => blockchain
-        };
-        return blockchain;
-    }
-
-    private blockOf(environment: BlockEnvironment) {
-        return {
-            header: {
-                number: environment.number,
-                cliqueSigner: () => Address.zero(),
-                coinbase: Address.fromString(environment.coinbase),
-                timestamp: environment.timestamp,
-                difficulty: environment.difficulty,
-                prevRandao: getBytes(environment.prevRandao),
-                gasLimit: environment.gasLimit,
-                baseFeePerGas: environment.baseFeePerGas,
-                // the chain has no blobs, and its blob base fee is not in the state a read proves
-                getBlobGasPrice: () => {
-                    throw new NotLocalError(
-                        "blobBaseFee",
-                        "The blob base fee is not proven here"
-                    );
-                }
-            }
-        };
+        this.rules ??= this.options
+            .getChainId()
+            .then((chainId) => LocalEvm.create(this.options, chainId))
+            .catch((error) => {
+                this.rules = undefined;
+                throw error;
+            });
+        return this.rules;
     }
 }

@@ -525,11 +525,11 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         | { answer: LocalAnswer }
         | { reason: LeftToNodeReason } {
         // a revert is no answer: the nodes estimate on their pending block, the simulation at the head's timestamp
-        if (local?.kind !== "estimate" || !local.chain)
+        if (local?.kind !== "estimate")
             return { reason: reason ?? "estimateNotRunToItsEnd" };
         // a run with a price below the chain's would answer less than the chain uses
-        if (local.chain.hasPriceGap) return { reason: "precompilePriceGap" };
-        return { answer: { result: toQuantity(local.chain.gas) } };
+        if (local.hasPriceGap) return { reason: "precompilePriceGap" };
+        return { answer: { result: toQuantity(local.gas) } };
     }
 
     /**

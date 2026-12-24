@@ -1,6 +1,6 @@
 /**
  * Light client benchmark: the same calls on the same blocks through the
- * current path and the light client's fallback strategies
+ * current path and the light client
  * (docs/light-client-report.md).
  *
  * One peer3 dev node and one provider per path over it, each behind a proxy
@@ -10,15 +10,15 @@
  *   card's strategy 3, a remote simulation. The card runs it on another node;
  *   the dev node takes no peers, so BENCH_PATHS=current gives it a node of its
  *   own instead;
- * - batchPerPass: the light client as it is, which collects what a pass
- *   finds missing, proves it in one request and runs the call again
- *   (strategy 2);
- * - cold: the light client as batchPerPass, following no channel, so it
+ * - lightClient: the light client as it is: a call runs once and waits at
+ *   each value no push holds until it is proven (strategy 1);
+ * - cold: the light client as lightClient, following no channel, so it
  *   proves every key a call reads. The share of those keys the followed paths
  *   did not have to prove is their hit rate.
- * The batchPerPass path follows one channel of the partition contract.
- * Strategy 1 (proving each miss as the call reaches it) was measured on
- * 2026-11-22 and removed when strategy 2 was chosen (2026-11-26).
+ * The lightClient path follows one channel of the partition contract.
+ * Strategy 2 (collecting what a pass finds missing, proving it in one request
+ * and running the call again) was used from 2026-11-26 and removed on
+ * 2026-12-24; results of that time name this path batchPerPass.
  * A call that reverts answers `revert:<data>`, so reverts compare across paths.
  *
  * Each round writes to the channels, waits until the following light clients
@@ -76,7 +76,7 @@ import {
 type RpcMethod = string;
 /** Requests the node received, per method. */
 type MethodCounts = Record<RpcMethod, number>;
-type PathName = "current" | "batchPerPass" | "cold";
+type PathName = "current" | "lightClient" | "cold";
 type CallKind =
     | "storageInPartition"
     | "callReadInPartition"
@@ -153,7 +153,7 @@ type ReconnectRecord = {
     bytes: number;
 };
 
-const PATHS: readonly PathName[] = ["current", "batchPerPass", "cold"];
+const PATHS: readonly PathName[] = ["current", "lightClient", "cold"];
 const ROUNDS = Number(process.env.BENCH_ROUNDS ?? 30);
 const CHANNELS = Number(process.env.BENCH_CHANNELS ?? 4);
 const IDLE_EVERY = Number(process.env.BENCH_IDLE_EVERY ?? 3);

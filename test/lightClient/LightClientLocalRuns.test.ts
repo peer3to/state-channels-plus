@@ -8,7 +8,8 @@ import { ethers } from "hardhat";
 
 /** Enough for the probe's deployment and for a list of 300 slots. */
 const LARGE_GAS = 9_000_000n;
-const FAILED_READ = "Light client failed a read; asking the nodes";
+/** The length of a list whose every slot names the next, so none can be asked for before the last was proven. */
+const LINKED_SLOTS = 300n;
 /** Slots of the probe's list that `sumOf` reads, none depending on another. */
 const INDEPENDENT_SLOTS = [0n, 1n, 2n, 3n];
 
@@ -156,48 +157,30 @@ describe("Light client local runs", function () {
         });
     });
 
-    it("gives up a read that keeps finding state missing, asks the node and logs it", async function () {
+    it("leaves a call that needs more than 256 proofs of missing state to the node, which answers it, and logs no error", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
-        const long = await node.deploy(factory.bytecode, LARGE_GAS);
-        const short = await node.deploy(factory.bytecode, LARGE_GAS);
-        // each slot of the list names the next: one more pass per slot
+        const address = await node.deploy(factory.bytecode, LARGE_GAS);
         await node.transact(
-            long,
-            factory.interface.encodeFunctionData("link", [300n]),
-            LARGE_GAS
-        );
-        await node.transact(
-            short,
-            factory.interface.encodeFunctionData("link", [10n]),
+            address,
+            factory.interface.encodeFunctionData("link", [LINKED_SLOTS]),
             LARGE_GAS
         );
 
         expect(
-            await new Contract(long, factory.interface, provider).walk()
-        ).to.equal(300n);
+            await new Contract(address, factory.interface, provider).walk()
+        ).to.equal(LINKED_SLOTS);
         expect(provider.lightClientCounters).to.deep.include({
             withFallbackRead: 0,
-            failed: 1
+            leftToNodes: 1,
+            failed: 0
         });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0].reason).to.equal(
-            "read failed"
-        );
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
-
-        expect(
-            await new Contract(short, factory.interface, provider).walk()
-        ).to.equal(10n);
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 1,
-            failed: 1
-        });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
         expect(fixture.forwardedCount("eth_call")).to.equal(1);
     });
 
-    it("proves the slots a call needs, known together, in one request", async function () {
+    it("proves each slot a call needs once, as the call reaches it, and answers as the node does", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
@@ -217,8 +200,9 @@ describe("Light client local runs", function () {
                 INDEPENDENT_SLOTS
             )
         );
-        expect(proofKeyCounts(fixture, sent)).to.include(
-            INDEPENDENT_SLOTS.length
-        );
+        // the slots end the call: each is asked for in a request of its own
+        expect(
+            proofKeyCounts(fixture, sent).slice(-INDEPENDENT_SLOTS.length)
+        ).to.deep.equal(INDEPENDENT_SLOTS.map(() => 1));
     });
 });
