@@ -14,6 +14,8 @@
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
+- [`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../../../../../specification/disputes/disputes.md#req-dis-17-yxp422)
+- [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
 
 ## UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB
 
@@ -36,8 +38,8 @@ Conditional admission
 
 Upload bookkeeping
 
-- Setup: Upload through every gate, boundary, reopen, and threshold-shortcut case
-- Oracle: Transitions exactly per lifecycle; bounds hold; shortcut force-expires and commits the claimed output
+- Setup: Upload through every gate, size limit, boundary, reopen, and threshold-shortcut case
+- Oracle: Transitions exactly per lifecycle; bounds hold; the shortcut force-expires the window, commits the claimed output and neither checks nor starts the throttle; a listed slash that is not on chain is refused
 
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P1` — auditing-flag mismatch revert
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P2` — evidence accepted at period edge
@@ -61,3 +63,26 @@ Upload bookkeeping
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P21` — a noncanonical encoded dispute reverts with `ErrorNonCanonicalEncoding` on the upload with calldata, without mutation
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P22` — an offset-gap encoded dispute reverts with `ErrorNonCanonicalEncoding` on the plain upload, without mutation
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P23` — routed through the deployed diamond, a noncanonical encoded dispute reverts with `ErrorNonCanonicalEncoding` and creates no window
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P24` — a threshold-final upload keeps the earlier commitments and their markers until the cleanup
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P25` — a last milestone of exactly 32 blocks uploads
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P26` — a last milestone of 33 blocks reverts `ErrorMilestoneTooLong` in both upload modes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P27` — an earlier milestone of 33 blocks reverts `ErrorMilestoneTooLong` naming its index
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P28` — a canonical encoded dispute of exactly 50,016 bytes uploads
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P29` — trailing bytes up to the size limit revert `ErrorNonCanonicalEncoding`
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P30` — an encoded dispute one byte above the size limit reverts `ErrorDisputeTooLarge`
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P31` — the next canonical size above the limit reverts `ErrorDisputeTooLarge` in both upload modes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P32` — a threshold-final upload is accepted during the sender's active throttle
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P33` — a threshold-final upload does not start the throttle
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P34` — a non-final upload during the active throttle is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P35` — a threshold-final upload keeps the throttle of an earlier non-final upload
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P36` — a listed slash with no slash on chain reverts `RaceConditionOnChainSlashes`
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P37` — one listed slash that the chain does not hold reverts `RaceConditionOnChainSlashes`
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P38` — listed slashes equal to the chain set are accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P39` — listed slashes that are a strict subset of the chain set are accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P40` — a dispute without listed slashes is accepted when the chain holds slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P41` — a refused slash claim is accepted after the chain records the slash
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P42` — a forced upload that denies the predecessor's post is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P43` — a forced upload that claims a missing predecessor post is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P44` — a forced upload over the writer's post is refused before its minimum timestamp and accepted at it
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P45` — an upload with the honest minimum timestamp is refused in the deadline's second and valid in the next
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P46` — a forced upload into a window created at the deadline is refused

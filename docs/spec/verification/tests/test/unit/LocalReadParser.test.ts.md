@@ -19,7 +19,7 @@ client: the live provider suite does.
 
 - `answers a call at the latest block locally, with or without a sender, value and tag`: UNIT-TEST-LC-1-CNNW3S.P1
 - `answers a call that carries its data as input locally`: UNIT-TEST-LC-1-CNNW3S.P2
-- `runs a call as the sender it names`: UNIT-TEST-LC-1-CNNW3S.P1
+- `runs a call as the sender it names`: none
 - `answers a returned call with its data, and a reverted one with the node's revert error and data`: UNIT-TEST-LC-1-CNNW3S.P15
 - `answers a call that failed locally without reverting with the node's error for it, and leaves one the node has no name for here to the node`: UNIT-TEST-LC-1-CNNW3S.P16
 - `answers storage, balance, code and transaction count at the latest block locally`: UNIT-TEST-LC-1-CNNW3S.P3

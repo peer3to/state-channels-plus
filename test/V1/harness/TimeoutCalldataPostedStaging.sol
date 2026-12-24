@@ -9,17 +9,19 @@ import {TimeoutCalldataPosted} from "../../../contracts/V1/types/DisputeFraudPro
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 import {_getLatestBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
 
 /// A committed timeout dispute on a channel's genesis fork, and the calldata the blamed
 /// participant posted for the block it was blamed for. Everything goes through the diamond's
 /// public entry points: `uploadDispute` (by the disputer, before the calldata exists, so the
 /// upload's race check passes) and `postBlockCalldata` (by the blamed participant, inside its
 /// deadline). The returned proof refutes the timeout with that posted block, so applying it
-/// replays the block's transition on the genesis state.
+/// replays the block's transition on the genesis state. At the genesis the dispute's proof holds
+/// the fork's block zero and the posted block is block one.
 abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
     /// What a posted block claims to build on: the proof's latest snapshot, the state machine
     /// state it names, and the block's `previousBlockHash`. An honest base is the channel's
-    /// genesis snapshot, its state, and the genesis snapshot's hash.
+    /// genesis snapshot, its state, and the hash of the fork's block zero (`_genesisBase`).
     struct PostedBlockBase {
         StateSnapshot latestStateSnapshot;
         bytes encodedLatestState;
@@ -51,23 +53,22 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
             keccak256(encodedGenesisState),
             "the staged state is the channel's genesis state"
         );
-        StateProof memory noBlocks;
         return _stageTimeoutCalldataPostedAfter(
             diamond,
             channelId,
             timedOutPk,
             disputerPk,
-            noBlocks,
-            PostedBlockBase(genesis, encodedGenesisState, keccak256(abi.encode(genesis))),
+            _genesisProof(channelId, genesis),
+            _genesisBase(channelId, genesis, encodedGenesisState),
             transitionData,
             messageBlocks
         );
     }
 
     /// `_stageTimeoutCalldataPosted` with the posted block built on `base` instead of the
-    /// genesis. The block's snapshot hash is what a fully funded replay of the transition on
-    /// `base.encodedLatestState` gives, so a forged base yields a block that is consistent
-    /// with its own made-up pre-state.
+    /// genesis; the dispute's proof is still the channel's block zero. The block's snapshot hash
+    /// is what a fully funded replay of the transition on `base.encodedLatestState` gives, so a
+    /// forged base yields a block that is consistent with its own made-up pre-state.
     function _stageTimeoutCalldataPostedOn(
         StateChannelManagerInterface diamond,
         bytes32 channelId,
@@ -76,9 +77,15 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         PostedBlockBase memory base,
         bytes memory transitionData
     ) internal returns (Dispute memory dispute, DisputeFraudProof[] memory proofs) {
-        StateProof memory noBlocks;
         return _stageTimeoutCalldataPostedAfter(
-            diamond, channelId, timedOutPk, disputerPk, noBlocks, base, transitionData, new MessageBlock[](0)
+            diamond,
+            channelId,
+            timedOutPk,
+            disputerPk,
+            _genesisProof(channelId, diamond.getStateSnapshot(channelId)),
+            base,
+            transitionData,
+            new MessageBlock[](0)
         );
     }
 
@@ -106,6 +113,7 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         postedBlock.messageBlocks = messageBlocks;
         (StateSnapshot memory replayedSnapshot,) = _fundedReplay(diamond, channelId, base, postedBlock);
         postedBlock.stateSnapshotHash = keccak256(abi.encode(replayedSnapshot));
+        postedBlock.inboundHeight = replayedSnapshot.snapshotData.latestInboundMessageBlockHeight;
 
         dispute = _uploadTimeoutDispute(
             diamond, channelId, base.latestStateSnapshot.forkId, stateProof, vm.addr(timedOutPk), disputerPk
@@ -118,7 +126,6 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         diamond.postBlockCalldata(signedBlock, block.timestamp);
 
         TimeoutCalldataPosted memory proof;
-        proof.genesisStateSnapshotData = diamond.getStateSnapshot(channelId).snapshotData;
         proof.latestStateSnapshot = base.latestStateSnapshot;
         proof.latestStateStateMachineState = base.encodedLatestState;
         proof.postedBlock = signedBlock;
@@ -126,24 +133,62 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.TimeoutCalldataPosted,
-            participant: dispute.input.disputer,
+            slashes: _toSet(dispute.input.disputer),
             dispute: dispute,
             encodedProof: abi.encode(proof)
         });
     }
 
-    /// Whether `dispute` is still in its fork's window (a kill removes it).
-    function _isDisputeCommitted(StateChannelManagerInterface diamond, Dispute memory dispute)
+    /// Whether `dispute` is committed in its fork's window and not killed (a kill keeps the
+    /// commitment and marks it killed).
+    function _isDisputeSurviving(StateChannelManagerInterface diamond, Dispute memory dispute)
         internal
         view
         returns (bool)
     {
         bytes32 commitment = keccak256(abi.encode(dispute));
-        bytes32[] memory commitments = diamond.getWindowCommitments(dispute.input.channelId, dispute.input.forkId);
-        for (uint256 i = 0; i < commitments.length; i++) {
-            if (commitments[i] == commitment) return true;
+        bytes32[] memory forkIds = new bytes32[](1);
+        forkIds[0] = dispute.input.forkId;
+        DisputeWindowEvidence memory evidence = diamond.getDisputeWindows(dispute.input.channelId, forkIds)[0].evidence;
+        for (uint256 i = 0; i < evidence.disputeCommitments.length; i++) {
+            if (evidence.disputeCommitments[i] == commitment) return !evidence.isKilled[i];
         }
         return false;
+    }
+
+    /// The fork's block zero for the genesis snapshot `genesis` of `channelId`, encoded.
+    function _encodedGenesisBlock(bytes32 channelId, StateSnapshot memory genesis)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return abi.encode(_getGenesisBlock(channelId, genesis));
+    }
+
+    /// The state proof at the fork genesis: one milestone holding the unsigned block zero.
+    function _genesisProof(bytes32 channelId, StateSnapshot memory genesis)
+        internal
+        pure
+        returns (StateProof memory stateProof)
+    {
+        stateProof.milestones = new MilestoneProof[](1);
+        stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock =
+            _encodedGenesisBlock(channelId, genesis);
+    }
+
+    /// The honest base at the fork genesis: the genesis, its state, and block zero's hash.
+    function _genesisBase(bytes32 channelId, StateSnapshot memory genesis, bytes memory encodedGenesisState)
+        internal
+        pure
+        returns (PostedBlockBase memory)
+    {
+        return PostedBlockBase(genesis, encodedGenesisState, keccak256(_encodedGenesisBlock(channelId, genesis)));
+    }
+
+    function _toSet(address participant) internal pure returns (address[] memory set) {
+        set = new address[](1);
+        set[0] = participant;
     }
 
     /// A dispute on `forkId` with `stateProof`, blaming `timedOut` for the height after the
@@ -175,7 +220,7 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         diamond.uploadDispute(confirmation);
     }
 
-    /// The height after `stateProof`'s latest block (the last block of its last milestone); 0 for the empty proof.
+    /// The height after `stateProof`'s latest block (the last block of its last milestone).
     function _heightAfter(StateProof memory stateProof) private pure returns (uint256) {
         (bool hasBlock, Block memory latestBlock) = _getLatestBlock(stateProof);
         return hasBlock ? latestBlock.transaction.header.transactionCnt + 1 : 0;
@@ -231,22 +276,18 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         uint256 amount,
         bool isTopUp
     ) internal returns (MessageBlock memory inbound) {
-        bytes memory encodedJoin = abi.encode(
+        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(
             JoinChannel({
                 channelId: channelId,
                 participant: vm.addr(joinerPk),
                 deadlineTimestamp: block.timestamp + 1 days,
                 balance: Balance({amount: amount, data: ""})
-            })
+            }),
+            joinerPk,
+            signerPks,
+            keccak256(abi.encode(current))
         );
-        JoinChannelConfirmation memory confirmation;
-        confirmation.signedJoinChannel =
-            SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(joinerPk, encodedJoin)});
-        confirmation.signatures = new bytes[](signerPks.length);
-        for (uint256 i = 0; i < signerPks.length; i++) {
-            confirmation.signatures[i] = _sign(signerPks[i], encodedJoin);
-        }
-        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
         vm.recordLogs();
         vm.prank(vm.addr(joinerPk));
         if (isTopUp) diamond.topUpBalance(confirmation, keccak256(abi.encode(current)), current.forkId);

@@ -77,11 +77,9 @@ describe("Dispute window cleared before handling", function () {
         const spectator = h.getPeer(spectatorIndex);
         const scheduled = await h.rpcStub.recordScheduledTasks(spectatorIndex);
 
-        const failures = [
-            ...(await releaseLogs(DISPUTE_EVENTS)),
-            ...(await releaseLogs())
-        ];
-        expect(failures).to.deep.equal([]);
+        // the snapshot events stay held: a snapshot of a fork the spectator
+        // did not follow aborts it
+        expect(await releaseLogs(DISPUTE_EVENTS)).to.deep.equal([]);
         expect(
             await h
                 .control(spectator)
@@ -162,7 +160,7 @@ describe("Dispute window not yet visible on a lagging read node", function () {
         await h.rpcStub.mineTransferBlock();
         await waitUntilSettled();
         const [submission] = await submissions.submissions();
-        expect(submission.method).to.equal("multicallBestEffortLast");
+        expect(submission.method).to.equal("multicallIndependent");
         expect(submission.revert).to.equal(null);
         // onDisputeStarted fires only for the acknowledgment's first request
         expect(h.event.getEventCallCount(0, "disputeStarted")).to.equal(1);

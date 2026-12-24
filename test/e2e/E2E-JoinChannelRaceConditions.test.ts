@@ -5,10 +5,6 @@ import { Codec, hash, tryDecodeCustomError, Type } from "@/utils";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
-import {
-    encodeMathState,
-    type MathStateDecoded
-} from "@test/utils/mathHarnessAbi";
 import { waitFor } from "@test/utils/waitFor";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -26,22 +22,13 @@ describe("E2E: Join channel race conditions", function () {
             const expectedSnapshotHash =
                 StateSnapshot.from(stateSnapshot_a).hash;
 
-            await h.byzantine.postFraudulentSnapshot({
-                mutate: ({ originalSnapshotData }) => {
-                    const fraudulentEncoded = encodeMathState({
-                        number: 999_999n,
-                        participants: h.peers.map((p) => p.address),
-                        balances: [0n, 0n, 0n],
-                        currentTurnIndex: 7n
-                    } satisfies MathStateDecoded);
-                    return {
-                        snapshotData: {
-                            ...originalSnapshotData,
-                            stateMachineStateHash: hash(fraudulentEncoded)
-                        },
-                        encodedStateMachineStateOverride: fraudulentEncoded
-                    };
-                }
+            // the participants finalize one more block and post it: the
+            // chain's snapshot moves to S' (a forged snapshot would be an
+            // anchor conflict every participant treats as fatal)
+            await h.transition.advanceState({ waitForFinalization: true });
+            await h.transition.postSnapshotWait({
+                peerIndex: 0,
+                forkId: String(expectedForkId)
             });
 
             const stateSnapshot_b = await h.channelManager.getStateSnapshot(
@@ -102,10 +89,6 @@ describe("E2E: Join channel race conditions", function () {
                 .query.getParticipants()
                 .request();
             expect(onChainParticipants).to.not.include(joiner.address);
-
-            // postFraudulentSnapshot marks every signer of the forged balance
-            // invariant as malicious, so their resulting host errors are
-            // intentionally excluded from detached-error attribution.
         });
 
         it("pending inbound unconsumed → postStateSnapshot stands down; on-chain snapshot unchanged", async function () {
@@ -245,7 +228,9 @@ describe("E2E: Join channel race conditions", function () {
                 expectedForkId
             } = await h.scenario.syncSpectatorAndPrepareJoin();
 
-            // Existing peers open a dispute on the latest fork
+            // Existing peers open a dispute on the latest fork; the joiner has
+            // not seen it when it joins (its event aborts a spectator)
+            await h.rpcStub.holdContractLogs(joiner.index);
             await h.tamper.postTamperedDispute(0, async () => {});
 
             expect(
@@ -385,7 +370,7 @@ describe("E2E: Join channel race conditions", function () {
                 await h
                     .control(h.getPeer(joiner.index))
                     .dispute.startSelfRemovalDispute(originalForkId)
-                    .request()
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() })
             ).to.equal(true);
             const dispute = joiner.eventSpies.onInitiatingDispute!.lastCall
                 .args[1] as DisputeStruct;

@@ -8,9 +8,9 @@ import { expect } from "chai";
 describe("E2E: dispute validation / stateProof / milestone block content integrity", function () {
     describe("stateProof.milestones[-1].blockConfirmations[-1].header.transactionCnt", function () {
         // The dispute omits its auditing data, and the broken last block makes
-        // the last milestone no longer final by everyone. The data check runs
-        // before any block check, so it decides the counter.
-        it("transactionCnt += 5 without auditing data → DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
+        // the last milestone no longer final by everyone. The block links are
+        // checked before the data obligation, so they decide the counter.
+        it("transactionCnt += 5 without auditing data → DisputeInvalidBlockStructure", async function () {
             const h = TestSession.getHarness();
             // Auditing and submitting the fraud proof must fit
             // inside the staging's kill period even when the shared chain
@@ -67,7 +67,7 @@ describe("E2E: dispute validation / stateProof / milestone block content integri
             ).to.not.have.length(0);
             await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
                 disputeFraudProofType:
-                    DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData
+                    DisputeFraudProofType.DisputeInvalidBlockStructure
             });
 
             for (const peer of h.getHonestPeers()) {
@@ -91,7 +91,8 @@ describe("E2E: dispute validation / stateProof / milestone block content integri
     });
 
     // preDisputeSetupDisconnectedPeer: peer 2 never signs, so the proof is one
-    // unfinalized genesis block-0 milestone and the dispute posts its data.
+    // unfinalized genesis block-0 milestone; genesis is implicitly final, so
+    // the dispute omits its auditing data.
     describe("stateProof.milestones[-1].blockConfirmations[-1].messageBlocks", function () {
         it("messageBlocks injected with forged inbound message → DisputeInvalidBlockInStateProofApplyFraudProof", async function () {
             const h = TestSession.getHarness();
@@ -138,7 +139,7 @@ describe("E2E: dispute validation / stateProof / milestone block content integri
 
             await h.assert.dispute.initiatedWait({
                 peersIndices: [3],
-                initiatedWithAuditingData: true
+                initiatedWithAuditingData: false
             });
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1);

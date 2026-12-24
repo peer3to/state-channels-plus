@@ -257,7 +257,7 @@ class ClientP2pSigner implements Signer {
             .collectJoinChannelConfirmation(
                 String(Codec.encode(joinChannel, Type.JoinChannel))
             )
-            .request();
+            .request({ timeoutMs: null });
         return {
             confirmation: Codec.decode(
                 result.encodedJoinChannelConfirmation,

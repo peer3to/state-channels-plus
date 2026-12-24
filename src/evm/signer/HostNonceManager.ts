@@ -20,7 +20,6 @@ class HostNonceManager extends AbstractSigner {
 
     private readonly mutex: Mutex;
     private nextNonce: number | null = null;
-    private nonceStateIndeterminate = false;
     // Set by the runtime's disposal cut-off: no transaction leaves after it.
     private isCut = false;
 
@@ -111,10 +110,6 @@ class HostNonceManager extends AbstractSigner {
                 "UNSUPPORTED_OPERATION",
                 { operation: "sendTransaction" }
             );
-            if (this.nonceStateIndeterminate) {
-                this.nextNonce = await this.signer.getNonce("pending");
-                this.nonceStateIndeterminate = false;
-            }
             const nonce =
                 this.nextNonce ?? (await this.signer.getNonce("pending"));
             const request = { ...tx, nonce };
@@ -133,13 +128,11 @@ class HostNonceManager extends AbstractSigner {
             // Sent before the broadcast: the scan only walks forward, so a
             // later read could start past a replacement that already mined.
             // Not awaited, so a send waits no extra round trip; only a failed
-            // broadcast reads it. On a provider with ethers' request cache the
-            // broadcast's own block-number read joins this request. The
-            // runtime's RPC node provider has that cache off, so there the
-            // two are independent reads.
+            // broadcast reads it.
             const replacementScanStartBlock = provider.getBlockNumber();
-            // A successful broadcast never reads it, so its failure must not
-            // surface as an unhandled rejection.
+            // A successful broadcast never reads it: its failure, which the
+            // provider reports, must not surface again as an unhandled
+            // rejection.
             void replacementScanStartBlock.catch(() => undefined);
             try {
                 const response =
@@ -167,39 +160,12 @@ class HostNonceManager extends AbstractSigner {
     ): Promise<TransactionResponse> {
         const provider = this.provider!;
         const transactionHash = keccak256(encodedTransaction);
-        let observedTransaction: TransactionResponse | null;
-        let pendingNonce: number;
-        let scanStartBlock: number;
-        try {
-            // This read can fail even though the node accepted the
-            // transaction: on its own, or, on a provider with ethers' request
-            // cache, because it is the broadcast's own read that failed. Then
-            // read the start block again before getTransaction: a transaction
-            // still pending there had no replacement mined by that block, and
-            // one that mined or was replaced needs no scan. getBlock, not
-            // getBlockNumber: a provider with the request cache answers a
-            // repeated getBlockNumber with the cached failure, while getBlock
-            // is another request and reaches the node.
-            scanStartBlock = await replacementScanStartBlock.catch(async () => {
-                const latestBlock = await provider.getBlock("latest");
-                assert(
-                    latestBlock,
-                    "no latest block to start a replacement scan",
-                    "UNKNOWN_ERROR"
-                );
-                return latestBlock.number;
-            });
-            [observedTransaction, pendingNonce] = await Promise.all([
-                provider.getTransaction(transactionHash),
-                this.signer.getNonce("pending")
-            ]);
-        } catch (reconciliationError) {
-            this.nonceStateIndeterminate = true;
-            throw new Error(
-                "broadcast failed and the account nonce state could not be reconciled: " +
-                    `${String(broadcastError)}; ${String(reconciliationError)}`
-            );
-        }
+        // a failed read here propagates: the provider reports it
+        const scanStartBlock = await replacementScanStartBlock;
+        const [observedTransaction, pendingNonce] = await Promise.all([
+            provider.getTransaction(transactionHash),
+            this.signer.getNonce("pending")
+        ]);
 
         if (observedTransaction) {
             this.nextNonce = Math.max(nonce + 1, pendingNonce);

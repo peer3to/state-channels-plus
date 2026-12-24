@@ -48,11 +48,13 @@ name (`prover` or `main`), with the marker entry's shared context naming the sam
 - `releases a parentless worker's hidden parent and connection when its handle is disposed`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P29, REQ-RUNTIME-3-VQXW59.T1.P66
 - `releases a parentless worker's hidden parent when worker startup fails`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P30, REQ-RUNTIME-3-VQXW59.T1.P67
 - `releases a crashed parentless worker's hidden parent when its handle is disposed`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P33, REQ-RUNTIME-3-VQXW59.T1.P82
+- `reports a crashed parentless worker's exit cause to its handle's error listener`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P35
+- `borrows a caller's logger for a parentless worker and leaves it usable after disposal`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P34
 - `keeps one parentless worker serving after another is disposed`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P31, REQ-RUNTIME-3-VQXW59.T1.P68
 - `keeps a live parentless worker serving when another worker's startup fails`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P32, REQ-RUNTIME-3-VQXW59.T1.P69
 - `passes each inline peer's exact host to its custom RPC before readiness and keeps peers isolated`: UNIT-TEST-P2P-RUNTIME-HOST-34-517JAX.P1, REQ-RUNTIME-3-VQXW59.T1.P70
 - `returns encoded deployment call data through a real SDK worker`: UNIT-TEST-DEPLOY-SIGNER-CALL-1-2B0R11.P2
-- `keeps application setup pending through two independent deployments after client communication is ready`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P12, REQ-RUNTIME-3-VQXW59.T1.P33, UNIT-TEST-DEPLOY-SIGNER-CALL-1-2B0R11.P1
+- `keeps application setup pending through three independent deployments after client communication is ready`: REQ-RUNTIME-3-VQXW59.T1.P33, UNIT-TEST-ROOT-CREATION-1-1NWN3V.P12, UNIT-TEST-DEPLOY-SIGNER-CALL-1-2B0R11.P1
 - `cleans client and child roots when the first deployment fails`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P13, REQ-RUNTIME-3-VQXW59.T1.P34
 - `cleans client and child roots when the second deployment fails`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P14, REQ-RUNTIME-3-VQXW59.T1.P35
 - `rejects worker creation without an entry URL and keeps the SDK usable`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P8
@@ -65,7 +67,3 @@ name (`prover` or `main`), with the marker entry's shared context naming the sam
 - `rejects uncloneable worker startup arguments and releases the waiting worker`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P4, REQ-RUNTIME-3-VQXW59.T1.P28
 - `cleans an inline child when its parent connection closes during startup`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P25
 - `disposes an initialized inline child when its parent connection closes`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P26
-- `reports a crashed parentless worker's exit cause to its handle's error listener`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P35
-- `borrows a caller's logger for a parentless worker and leaves it usable after disposal`: UNIT-TEST-ROOT-CREATION-1-1NWN3V.P34
-
-The creation type fixture rejects direct afterDispose assignment: callers must install cleanup through setAfterDispose. It also compiles `local` for an inline child and for a placement chosen at runtime, and expects a compile error for `local` on a known worker child. These type checks are not executable declarations and are credited to no permutation.

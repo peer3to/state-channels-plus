@@ -12,11 +12,14 @@ import "./UtilityFacetInterface.sol";
 
 contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEvents {
     uint256 internal constant DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
+    /// Cap on `signedDispute.encodedDispute` alone. Provisional: measurement follow-up on Trello card 469.
+    uint256 internal constant MAX_ENCODED_DISPUTE_BYTES = 50_016;
+    /// Blocks per state-proof milestone, its first block included, inclusive; enforced at dispute upload.
+    uint256 internal constant MAX_MILESTONE_BLOCKS = 32;
 
     /// The walk state before a milestone.
     struct WalkCursor {
-        /// the walk starts from the same-fork non-genesis anchor `start`, else from the fork genesis `start`
-        bool useOnChainSnapshot;
+        /// the walk's start: the same-fork anchor, else the fork genesis (block zero's snapshot, at height 0)
         StateSnapshot start;
         bool hasKeptMilestone;
         /// the first height of the last kept milestone
@@ -30,21 +33,39 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         uint256 count;
     }
 
+    /// The slash records up to `timestamp`, inclusive.
     function _getOnChainSlashedParticipantsUpToTimestamp(bytes32 channelId, uint256 timestamp)
         internal
         view
         virtual
         returns (address[] memory)
     {
-        address[] memory slashedParticipants = new address[](disputeData[channelId].onChainSlashes.length);
+        return _getOnChainSlashedParticipantsInTime(channelId, timestamp, true);
+    }
+
+    /// The slash records strictly before `timestamp`: the reduction's cutoff at the kill-period end.
+    function _getOnChainSlashedParticipantsBeforeTimestamp(bytes32 channelId, uint256 timestamp)
+        internal
+        view
+        virtual
+        returns (address[] memory)
+    {
+        return _getOnChainSlashedParticipantsInTime(channelId, timestamp, false);
+    }
+
+    /// The slash records before `timestamp`, and at it when `isInclusive`. Records are kept in time order.
+    function _getOnChainSlashedParticipantsInTime(bytes32 channelId, uint256 timestamp, bool isInclusive)
+        internal
+        view
+        returns (address[] memory)
+    {
+        OnChainSlash[] storage onChainSlashes = disputeData[channelId].onChainSlashes;
+        address[] memory slashedParticipants = new address[](onChainSlashes.length);
         uint256 actualCount = 0;
-        for (
-            uint256 i = 0;
-            i < disputeData[channelId].onChainSlashes.length
-                && disputeData[channelId].onChainSlashes[i].timestamp <= timestamp;
-            i++
-        ) {
-            slashedParticipants[actualCount++] = disputeData[channelId].onChainSlashes[i].participant;
+        for (uint256 i = 0; i < onChainSlashes.length; i++) {
+            uint256 slashTimestamp = onChainSlashes[i].timestamp;
+            if (slashTimestamp > timestamp || (!isInclusive && slashTimestamp == timestamp)) break;
+            slashedParticipants[actualCount++] = onChainSlashes[i].participant;
         }
         return _shrinkAddressArray(slashedParticipants, actualCount);
     }
@@ -55,6 +76,14 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
             slashedParticipants[i] = disputeData[channelId].onChainSlashes[i].participant;
         }
         return slashedParticipants;
+    }
+
+    /// Whether every address of `participants` is slashed on chain: a proof that adds no slash is skipped.
+    function _areAllSlashedOnChain(bytes32 channelId, address[] memory participants) internal view returns (bool) {
+        for (uint256 i = 0; i < participants.length; i++) {
+            if (!_isParticipantSlashedOnChain(channelId, participants[i])) return false;
+        }
+        return true;
     }
 
     function _isParticipantSlashedOnChain(bytes32 channelId, address participant) internal view virtual returns (bool) {
@@ -78,9 +107,10 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     function _getOnChainThresholdSet(bytes32 channelId) internal view virtual returns (address[] memory) {
         return UtilityFacetInterface(utilityFacetAddress)
             .subtractAddressArrays(
-                _concatAddressArraysNoDuplicates(
-                    _getSnapshotParticipants(channelId), _getPendingParticipants(channelId)
-                ),
+                UtilityFacetInterface(utilityFacetAddress)
+                    .concatAddressArraysNoDuplicates(
+                        _getSnapshotParticipants(channelId), _getPendingParticipants(channelId)
+                    ),
                 _getOnChainSlashedParticipants(channelId)
             );
     }
@@ -95,7 +125,11 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         DisputeWindow storage disputeWindow = _disputeData.disputeWindowMap[originForkId];
         if (disputeWindow.evidence.creationTimestamp == 0) {
             StateSnapshot memory currentOnChainSnapshot = stateSnapshots[channelId];
-            if (currentOnChainSnapshot.forkId == forkId && _isGenesisSnapshotWithoutTimeCheck(currentOnChainSnapshot)) {
+            if (
+                currentOnChainSnapshot.forkId == forkId
+                    && StateChannelManagerInterface(address(this))
+                        .isGenesisSnapshotWithoutTimeCheck(currentOnChainSnapshot)
+            ) {
                 return (true, currentOnChainSnapshot.timestamp);
             }
             return (false, 0);
@@ -109,7 +143,11 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
             // Dispute window doesn't exist
             StateSnapshot memory currentOnChainSnapshot = stateSnapshots[channelId];
             // check if current on-chain snapshot.fork == forkId
-            if (currentOnChainSnapshot.forkId == forkId && _isGenesisSnapshotWithoutTimeCheck(currentOnChainSnapshot)) {
+            if (
+                currentOnChainSnapshot.forkId == forkId
+                    && UtilityFacetInterface(utilityFacetAddress)
+                        .isGenesisSnapshotWithoutTimeCheck(currentOnChainSnapshot)
+            ) {
                 return (true, currentOnChainSnapshot.timestamp);
             }
             return (false, 0);
@@ -166,7 +204,8 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
             channelId, latestInboundMessageBlockHash, lowerInboundHash
         );
 
-        address[] memory participants = _concatAddressArraysNoDuplicates(snapshotParticipants, pendingParticipants);
+        address[] memory participants = UtilityFacetInterface(utilityFacetAddress)
+            .concatAddressArraysNoDuplicates(snapshotParticipants, pendingParticipants);
         eligibleParticipants = UtilityFacetInterface(utilityFacetAddress)
             .subtractAddressArrays(participants, _getOnChainSlashedParticipants(channelId));
         return eligibleParticipants;
@@ -294,15 +333,16 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     }
 
     function _resolveTotalDeposits(bytes32 channelId, bytes32 blockHash) internal view returns (Balance memory) {
+        Balance memory zeroBalance = stateMachineImplementation.getZeroBalance();
         if (blockHash == bytes32(0)) {
-            return stateMachineImplementation.getZeroBalance();
+            return zeroBalance;
         }
         if (!_hasInboundMessageBlock(channelId, blockHash)) {
             StateSnapshot storage snapshot = stateSnapshots[channelId];
             if (snapshot.snapshotData.latestInboundMessageBlockHash == blockHash) {
                 return snapshot.snapshotData.totalDeposits;
             }
-            return stateMachineImplementation.getZeroBalance();
+            return zeroBalance;
         }
         return inboundMessageBlockMap[channelId][blockHash].totalBalance;
     }
@@ -322,9 +362,20 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
     }
 
-    function _clearDisputeData(bytes32 channelId) internal {
+    /// Deletes the dispute windows and the slash records of addresses not in `participants`, the installed snapshot's
+    /// set. Kept records stay in time order: the cutoff query stops at the first later record.
+    function _clearDisputeData(bytes32 channelId, address[] memory participants) internal {
         DisputeData storage disputeData = disputeData[channelId];
-        delete disputeData.onChainSlashes; //TODO! Check should we clear this since things happen in 'parallel' now
+        OnChainSlash[] storage onChainSlashes = disputeData.onChainSlashes;
+        uint256 keptCount = 0;
+        for (uint256 i = 0; i < onChainSlashes.length; i++) {
+            if (!_isAddressInArray(participants, onChainSlashes[i].participant)) continue;
+            if (keptCount != i) onChainSlashes[keptCount] = onChainSlashes[i];
+            keptCount++;
+        }
+        while (onChainSlashes.length > keptCount) {
+            onChainSlashes.pop();
+        }
         mapping(bytes32 => DisputeWindow) storage disputeWindowMap = disputeData.disputeWindowMap;
         for (uint256 i = 0; i < disputeData.disputedForks.length; i++) {
             delete disputeWindowMap[disputeData.disputedForks[i]];
@@ -332,14 +383,16 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         delete disputeData.disputedForks;
     }
 
-    // snapshot adoption prunes the canonical inbound chain below its head -> absent above it means never committed
+    // snapshot adoption prunes the canonical inbound chain below its head -> absent above it means never committed.
+    // A closed channel keeps neither: there an absent block proves nothing
     function _isUncommittedInboundMessageBlock(bytes32 channelId, MessageBlock memory messageBlock)
         internal
         view
         virtual
         returns (bool)
     {
-        return messageBlock.blockHeight > stateSnapshots[channelId].snapshotData.latestInboundMessageBlockHeight
+        return stateSnapshots[channelId].forkId != bytes32(0)
+            && messageBlock.blockHeight > stateSnapshots[channelId].snapshotData.latestInboundMessageBlockHeight
             && !_hasInboundMessageBlock(channelId, keccak256(abi.encode(messageBlock)));
     }
 
@@ -359,9 +412,10 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     function _isBlockAuthentic(SignedBlock memory _block) internal view virtual returns (bool) {
         (bool decoded, Block memory decodedBlock) =
-            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), _block.encodedBlock);
+            UtilityFacetInterface(utilityFacetAddress).tryDecodeBlock(_block.encodedBlock);
         if (!decoded) return false;
-        (address signer, bool isValid) = _recoverSigner(_eip191SignedHash(_block.encodedBlock), _block.signature);
+        (address signer, bool isValid) =
+            UtilityFacetInterface(utilityFacetAddress).retrieveSignerAddress(_block.encodedBlock, _block.signature);
         if (signer != decodedBlock.transaction.header.participant || !isValid) {
             return false;
         }
@@ -408,25 +462,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         SnapshotData memory lowerSnapshot,
         SnapshotData memory upperSnapshot
     ) internal view virtual returns (bool) {
-        bytes32 previousBlockHash = lowerSnapshot.latestOutboundMessageBlockHash;
-        uint256 expectedHeight = lowerSnapshot.latestOutboundMessageBlockHeight;
-
-        for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {
-            if (previousBlockHash != outboundMessageBlocks[i].previousBlockHash) {
-                return false;
-            }
-            expectedHeight += 1;
-            if (outboundMessageBlocks[i].blockHeight != expectedHeight) {
-                return false;
-            }
-            previousBlockHash = keccak256(abi.encode(outboundMessageBlocks[i]));
-        }
-        if (expectedHeight != upperSnapshot.latestOutboundMessageBlockHeight) {
-            return false;
-        }
-        if (previousBlockHash != upperSnapshot.latestOutboundMessageBlockHash) {
-            return false;
-        }
+        if (!_isOutboundRunLinked(outboundMessageBlocks, lowerSnapshot, upperSnapshot)) return false;
 
         Balance memory totalOutbound = lowerSnapshot.totalWithdrawals;
         for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {
@@ -445,6 +481,29 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
             }
         }
         return keccak256(abi.encode(totalOutbound)) == keccak256(abi.encode(upperSnapshot.totalWithdrawals));
+    }
+
+    /// The run links `lowerSnapshot`'s outbound head to exactly `upperSnapshot`'s, by hash and height + 1.
+    function _isOutboundRunLinked(
+        MessageBlock[] memory outboundMessageBlocks,
+        SnapshotData memory lowerSnapshot,
+        SnapshotData memory upperSnapshot
+    ) internal pure returns (bool) {
+        bytes32 previousBlockHash = lowerSnapshot.latestOutboundMessageBlockHash;
+        uint256 expectedHeight = lowerSnapshot.latestOutboundMessageBlockHeight;
+
+        for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {
+            if (previousBlockHash != outboundMessageBlocks[i].previousBlockHash) {
+                return false;
+            }
+            expectedHeight += 1;
+            if (outboundMessageBlocks[i].blockHeight != expectedHeight) {
+                return false;
+            }
+            previousBlockHash = keccak256(abi.encode(outboundMessageBlocks[i]));
+        }
+        return expectedHeight == upperSnapshot.latestOutboundMessageBlockHeight
+            && previousBlockHash == upperSnapshot.latestOutboundMessageBlockHash;
     }
 
     /// The part of `run` above the anchor's outbound head, and whether it links that head to the latest state's. The
@@ -504,12 +563,10 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         canUseOnChainSnapshot = _canStartFromOnChainSnapshot(onChainSnapshot, forkId);
     }
 
-    /// `snapshot` is on `forkId` and a block commits to it. The genesis (its data hashes to the fork ID, at height 0)
-    /// is excluded: no block commits to it, block 0 only links back to it through `previousBlockHash`. Block zero's
-    /// resulting snapshot also has height 0, but its data does not hash to the fork ID.
+    /// `snapshot` is on `forkId`, so a block of the fork commits to it: a posted anchor, or the fork genesis that block
+    /// zero commits to.
     function _canStartFromOnChainSnapshot(StateSnapshot memory snapshot, bytes32 forkId) internal pure returns (bool) {
-        return snapshot.forkId == forkId
-            && (snapshot.blockHeight != 0 || keccak256(abi.encode(snapshot.snapshotData)) != forkId);
+        return snapshot.forkId == forkId;
     }
 
     function _isDataLinkedToDisputeInput(
@@ -615,20 +672,6 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         revert ErrorOutboundMessageTypeUnsupported(message.messageType);
     }
 
-    function isDisputeCommitted(Dispute memory dispute) internal view returns (bool) {
-        bytes32 channelId = dispute.input.channelId;
-        DisputeData storage disputeData = disputeData[channelId];
-        DisputeWindow storage disputeWindow = disputeData.disputeWindowMap[_getDisputeFork(dispute)];
-        bytes32 commitment = _disputeCommitmentHash(dispute);
-
-        for (uint256 i = 0; i < disputeWindow.evidence.disputeCommitments.length; i++) {
-            if (disputeWindow.evidence.disputeCommitments[i] == commitment) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     function _canParticipateInDisputesNow(bytes32 channelId, address participant) internal view virtual returns (bool) {
         address[] memory eligibleParticipants = _deriveEligibleParticipantsFromInboundHashAndSnapshotParticipants(
             channelId,
@@ -697,14 +740,14 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     }
 
     /**
-     * The one state-proof walk from `start`: the same-fork non-genesis anchor, else the fork genesis. Milestones
-     * wholly below the anchor are dropped. The run holding the anchor commits it at the anchor height and needs no
-     * threshold. Every other kept milestone proves its first block by the union threshold of the last final point
-     * and its resulting snapshot; only a genesis block 0 of a single-milestone proof may stay unfinalized (then the
-     * whole run is the unfinalized tail). Every kept block decodes, stays on the channel and fork, links by hash and
-     * height + 1 and carries its author's signature. Supplied evidence that does not fit the proof (a snapshot count
-     * other than one per milestone, or a snapshot its block does not commit to) is reported as `snapshotMismatch`.
-     * Each milestone is one step (`_walkMilestone`); a failed walk names the failing step.
+     * The one state-proof walk from `start`: the same-fork anchor, else the fork genesis. A proof is never empty: at
+     * the genesis it holds at least block zero. Milestones wholly below the start are dropped. The run holding the
+     * start commits it at the start height and needs no threshold: at the genesis that block is block zero, exactly as
+     * derived from the genesis. Every other kept milestone proves its first block by the union threshold of the last
+     * final point and its resulting snapshot. Every other kept block decodes, stays on the channel and fork, links by
+     * hash and height + 1 and carries its author's signature. Supplied evidence that does not fit the proof (a
+     * snapshot count other than one per milestone, or a snapshot its block does not commit to) is reported as
+     * `snapshotMismatch`. Each milestone is one step (`_walkMilestone`); a failed walk names the failing step.
      */
     function _walkStateProof(ProofWalkInput memory input, StateSnapshot memory start)
         internal
@@ -718,7 +761,6 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
         WalkCursor memory cursor;
         if (!_openWalk(input, start, cursor)) return result;
-        result.usedNonGenesisStart = cursor.useOnChainSnapshot;
         result.startSnapshot = cursor.start;
         result.finalizedSnapshot = cursor.start;
         for (uint256 i = 0; i < milestones.length; i++) {
@@ -731,11 +773,11 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     /**
      * One step of the walk alone: milestone `milestoneIndex` from the state the walk reaches before it, with the
-     * walk's rules. The step starts from the anchor or the genesis when no earlier milestone is kept, the anchor
-     * after the run holding it, else `previousSnapshot`, which must be the one milestone i-1's first block commits to
-     * (else this is not the failing step). `resultingSnapshot` is milestone i's, read when it proves a threshold hop.
-     * With `hasBlockIndex` only block `blockIndex` and its predecessor are judged by the per-block rules (decoding,
-     * fork and channel, link, signatures). A step can fail only when the full walk fails.
+     * walk's rules. The step starts from the start when no earlier milestone is kept or after the run holding it,
+     * else from `previousSnapshot`, which must be the one milestone i-1's first block commits to (else this is not the
+     * failing step). `resultingSnapshot` is milestone i's, read when it proves a threshold hop. With `hasBlockIndex`
+     * only block `blockIndex` and its predecessor are judged by the per-block rules (decoding, fork and channel,
+     * link, signatures). A step can fail only when the full walk fails.
      */
     function _isStateProofStepFault(
         ProofWalkInput memory input,
@@ -762,24 +804,22 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         return (!isStepValid && !result.snapshotMismatch, result.snapshotMismatch);
     }
 
-    /// The walk's start: the same-fork non-genesis anchor `start`, else the fork genesis. An empty proof is the fork
-    /// genesis.
+    /// The walk's start: `start` when it is on the walk's fork (the anchor, or the genesis block zero commits to),
+    /// else the fork genesis from the input data, dated through its origin fork. An empty proof has no start: every
+    /// proof holds at least the block of its start or a hop above it.
     function _openWalk(ProofWalkInput memory input, StateSnapshot memory start, WalkCursor memory cursor)
         internal
         view
         returns (bool)
     {
-        uint256 milestoneCount = input.stateProof.milestones.length;
-        cursor.useOnChainSnapshot = milestoneCount != 0 && _canStartFromOnChainSnapshot(start, input.forkId);
-        cursor.start = start;
-        if (cursor.useOnChainSnapshot) return true;
-        (bool isGenesisLinked, bool hasGenesisTimestamp, StateSnapshot memory genesis) =
-            _getGenesisSnapshot(input, start);
-        if (!isGenesisLinked) return false;
-        // block zero links to the dated genesis; only an empty proof does not need the date
-        if (!hasGenesisTimestamp && milestoneCount != 0) return false;
-        cursor.start = genesis;
-        return true;
+        if (input.stateProof.milestones.length == 0) return false;
+        if (_canStartFromOnChainSnapshot(start, input.forkId)) {
+            cursor.start = start;
+            return true;
+        }
+        bool isDated;
+        (isDated, cursor.start) = _getGenesisSnapshot(input);
+        return isDated;
     }
 
     /// The walk state before milestone `milestoneIndex`, from milestone i-1 alone. False when milestone i-1 cannot
@@ -793,14 +833,15 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     ) internal view returns (bool) {
         MilestoneProof memory previous = input.stateProof.milestones[milestoneIndex - 1];
         if (previous.blockConfirmations.length == 0) return false;
-        (bool isBelow, bool decoded, Block memory previousFirstBlock) = _openMilestone(previous, cursor);
-        // only a prefix lies below the anchor: a skipped predecessor keeps the walk at its start
-        if (isBelow) return true;
+        // only a prefix lies below the start: a skipped predecessor keeps the walk at its start
+        if (_isMilestoneBelow(previous, cursor.start.blockHeight)) return true;
         cursor.hasKeptMilestone = true;
+        (bool decoded, Block memory previousFirstBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(previous.blockConfirmations[0].signedBlock.encodedBlock);
         if (!decoded) return false;
         cursor.previousFirstHeight = previousFirstBlock.transaction.header.transactionCnt;
-        // the run holding the anchor keeps the walk at the anchor
-        if (cursor.useOnChainSnapshot && cursor.previousFirstHeight <= cursor.start.blockHeight) return true;
+        // the run holding the start keeps the walk at the start
+        if (cursor.previousFirstHeight <= cursor.start.blockHeight) return true;
         if (keccak256(abi.encode(previousSnapshot)) != previousFirstBlock.stateSnapshotHash) return false;
         result.finalizedSnapshot = previousSnapshot;
         return true;
@@ -818,41 +859,43 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         uint256 length = milestone.blockConfirmations.length;
         if (length == 0) return false;
         result.replayBlockIndex = length;
-        (bool isBelow, bool firstDecoded, Block memory firstBlock) = _openMilestone(milestone, cursor);
-        // wholly below the anchor: history before the anchor is not checked, malformed or not. Only a prefix
+        // wholly below the start: history before the anchor is not checked, malformed or not. Only a prefix
         // of the proof can lie below it: the last milestone is the proof's latest state.
-        if (isBelow) return !cursor.hasKeptMilestone;
-        cursor.hasKeptMilestone = true;
-        // only its height is read here: a block before the anchor block is history below the anchor
+        if (_isMilestoneBelow(milestone, cursor.start.blockHeight)) {
+            return !cursor.hasKeptMilestone;
+        }
+        // only its height is read here: a block before the start block is history below the anchor
+        (bool firstDecoded, Block memory firstBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(milestone.blockConfirmations[0].signedBlock.encodedBlock);
         if (!firstDecoded) return _blockFault(result, 0);
 
         uint256 firstHeight = firstBlock.transaction.header.transactionCnt;
-        if (firstHeight < cursor.previousFirstHeight) return false;
+        // every milestone after a kept one starts strictly higher: no block heads two milestones
+        if (cursor.hasKeptMilestone && firstHeight <= cursor.previousFirstHeight) return false;
+        cursor.hasKeptMilestone = true;
         cursor.previousFirstHeight = firstHeight;
 
-        if (cursor.useOnChainSnapshot && firstHeight <= cursor.start.blockHeight) {
-            return _walkAnchorRun(input, milestone, firstBlock, cursor.start, result);
+        if (firstHeight <= cursor.start.blockHeight) {
+            return _walkStartRun(input, milestone, firstHeight, cursor.start, result);
         }
         // a threshold hop is checked from its first block: it must be on the channel and fork
-        if (!_isOnChannelAndFork(input, firstBlock)) return _blockFault(result, 0);
-        // block zero links back to the genesis through previousBlockHash; that alone does not finalize it
-        bool isGenesisZero = !cursor.useOnChainSnapshot && firstHeight == 0;
-        if (isGenesisZero && firstBlock.previousBlockHash != keccak256(abi.encode(cursor.start))) return false;
+        (bool isOnFork,) = _tryDecodeRequiredBlock(input, milestone, 0);
+        if (!isOnFork) return _blockFault(result, 0);
         // the supplied snapshot is judged first: forged evidence never reads as an invalid proof
         if (keccak256(abi.encode(resultingSnapshot)) != firstBlock.stateSnapshotHash) {
             result.snapshotMismatch = true;
             return false;
         }
         (bool isLinked, bool isThresholdReached) =
-            _walkThresholdHop(input, milestone, firstBlock, resultingSnapshot, result);
-        if (!isLinked) return false;
-        return _settleThresholdHop(
-            resultingSnapshot, isThresholdReached, isGenesisZero && input.stateProof.milestones.length == 1, result
-        );
+            _walkThresholdHop(input, milestone, _getBlockInboundHeight(firstBlock), resultingSnapshot, result);
+        if (!isLinked || !isThresholdReached) return false;
+        result.finalizedSnapshot = resultingSnapshot;
+        result.replayBlockIndex = 1;
+        return true;
     }
 
     /// Block `blockIndex` of milestone `milestoneIndex` breaks a per-block rule of the walk from `cursor`. A block
-    /// the walk does not check (a skipped milestone, history before the anchor block) is no fault.
+    /// the walk does not check by them (a skipped milestone, history before the start block, block zero) is no fault.
     function _isPointedBlockFault(
         ProofWalkInput memory input,
         uint256 milestoneIndex,
@@ -861,24 +904,23 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     ) internal view returns (bool) {
         MilestoneProof memory milestone = input.stateProof.milestones[milestoneIndex];
         if (blockIndex >= milestone.blockConfirmations.length) return false;
-        (bool isKept, bool hasHeight, uint256 fromIndex, Block memory firstBlock) = _checkedRunStart(milestone, cursor);
+        (bool isKept, bool hasHeight, uint256 fromIndex) = _checkedRunStart(milestone, cursor);
         if (!isKept) return false;
         // the walk reads the first block's height before any other block
         if (!hasHeight) return blockIndex == 0;
         if (blockIndex < fromIndex) return false;
+        // block zero is judged whole against its derivation by the start run, not by the per-block rules
+        if (blockIndex == fromIndex && _isGenesisStartRun(milestone, cursor)) return false;
         BlockConfirmation memory confirmation = milestone.blockConfirmations[blockIndex];
-        bool decoded = true;
-        Block memory current = firstBlock;
-        if (blockIndex != 0) (decoded, current) = _decodeMilestoneBlock(milestone, blockIndex);
+        (bool decoded, Block memory current) =
+            UtilityFacetInterface(utilityFacetAddress).tryDecodeBlock(confirmation.signedBlock.encodedBlock);
         Block memory previousBlock;
         bytes memory previousEncodedBlock;
         if (blockIndex != fromIndex) {
             previousEncodedBlock = milestone.blockConfirmations[blockIndex - 1].signedBlock.encodedBlock;
-            bool previousDecoded = true;
-            previousBlock = firstBlock;
-            if (blockIndex - 1 != 0) {
-                (previousDecoded, previousBlock) = _decodeMilestoneBlock(milestone, blockIndex - 1);
-            }
+            bool previousDecoded;
+            (previousDecoded, previousBlock) =
+                UtilityFacetInterface(utilityFacetAddress).tryDecodeBlock(previousEncodedBlock);
             // an undecodable predecessor is its own step's fault
             if (!previousDecoded) return false;
         }
@@ -896,23 +938,34 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         );
     }
 
-    /// Where the walk from `cursor` checks `milestone`'s blocks: none when it lies wholly below the anchor
-    /// (`isKept` false); from the anchor block in the run holding the anchor, else from its first block. Without
-    /// `hasHeight` the first block does not decode, so only it is judged.
+    /// Where the walk from `cursor` checks `milestone`'s blocks: none when it lies wholly below the start (`isKept`
+    /// false); from the start block in the run holding the start, else from its first block. Without `hasHeight` the
+    /// first block does not decode, so only it is judged.
     function _checkedRunStart(MilestoneProof memory milestone, WalkCursor memory cursor)
         internal
         view
-        returns (bool isKept, bool hasHeight, uint256 fromIndex, Block memory firstBlock)
+        returns (bool isKept, bool hasHeight, uint256 fromIndex)
     {
-        bool isBelow;
-        (isBelow, hasHeight, firstBlock) = _openMilestone(milestone, cursor);
-        if (isBelow) return (false, false, 0, firstBlock);
-        if (!hasHeight) return (true, false, 0, firstBlock);
+        if (_isMilestoneBelow(milestone, cursor.start.blockHeight)) return (false, false, 0);
+        (bool firstDecoded, Block memory firstBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(milestone.blockConfirmations[0].signedBlock.encodedBlock);
+        if (!firstDecoded) return (true, false, 0);
         uint256 firstHeight = firstBlock.transaction.header.transactionCnt;
-        if (cursor.useOnChainSnapshot && firstHeight <= cursor.start.blockHeight) {
-            fromIndex = cursor.start.blockHeight - firstHeight;
-        }
-        return (true, true, fromIndex, firstBlock);
+        if (firstHeight <= cursor.start.blockHeight) fromIndex = cursor.start.blockHeight - firstHeight;
+        return (true, true, fromIndex);
+    }
+
+    /// `milestone` is the run holding the fork genesis: the walk starts at the genesis and the run starts at block
+    /// zero's height.
+    function _isGenesisStartRun(MilestoneProof memory milestone, WalkCursor memory cursor)
+        internal
+        view
+        returns (bool)
+    {
+        if (cursor.start.blockHeight != 0) return false;
+        (, Block memory firstBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(milestone.blockConfirmations[0].signedBlock.encodedBlock);
+        return firstBlock.transaction.header.transactionCnt == 0;
     }
 
     function _blockFault(ProofWalkResult memory result, uint256 blockIndex) internal pure returns (bool) {
@@ -921,131 +974,115 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         return false;
     }
 
-    /// The run holding the anchor: its block at the anchor height, `anchor.blockHeight - firstHeight` positions into
-    /// the run (the same offset block-specific eligibility uses), commits the anchor, and the blocks from there link.
-    /// Blocks before it are history below the anchor and are not checked.
-    function _walkAnchorRun(
+    /// The run holding the start: its block at the start height, `start.blockHeight - firstHeight` positions into the
+    /// run (the same offset block-specific eligibility uses), is final without a threshold. At the fork genesis (height
+    /// 0) it is block zero, exactly as derived from the genesis; else it is the anchor block, which commits the anchor.
+    /// The blocks from there link. Blocks before it are history below the anchor and are not checked.
+    function _walkStartRun(
         ProofWalkInput memory input,
         MilestoneProof memory milestone,
-        Block memory firstBlock,
-        StateSnapshot memory anchor,
+        uint256 firstHeight,
+        StateSnapshot memory start,
         ProofWalkResult memory result
     ) internal view returns (bool) {
-        uint256 offset = anchor.blockHeight - firstBlock.transaction.header.transactionCnt;
+        uint256 offset = start.blockHeight - firstHeight;
         if (offset >= milestone.blockConfirmations.length) return false;
-        bool decoded = true;
-        Block memory anchorBlock = firstBlock;
-        if (offset != 0) (decoded, anchorBlock) = _decodeMilestoneBlock(milestone, offset);
-        if (!decoded || !_isOnChannelAndFork(input, anchorBlock)) return _blockFault(result, offset);
-        if (
-            anchorBlock.transaction.header.transactionCnt != anchor.blockHeight
-                || anchorBlock.stateSnapshotHash != keccak256(abi.encode(anchor))
-        ) return false;
+        bool isGenesis = start.blockHeight == 0;
+        if (isGenesis) {
+            if (!_isGenesisBlockConfirmation(input.channelId, milestone.blockConfirmations[0], start)) return false;
+        } else {
+            (bool decoded, Block memory anchorBlock) = _tryDecodeRequiredBlock(input, milestone, offset);
+            if (!decoded) return _blockFault(result, offset);
+            if (
+                anchorBlock.transaction.header.transactionCnt != start.blockHeight
+                    || _getBlockInboundHeight(anchorBlock) != start.snapshotData.latestInboundMessageBlockHeight
+                    || anchorBlock.stateSnapshotHash != keccak256(abi.encode(start))
+            ) return false;
+        }
         (bool isLinked,,, uint256 failedIndex) =
-            _walkMilestoneBlocks(input.channelId, input.forkId, milestone, offset, anchorBlock, new address[](0));
+            _walkMilestoneBlocks(input.channelId, input.forkId, milestone, offset, isGenesis, new address[](0));
         if (!isLinked) return _blockFault(result, failedIndex);
         result.replayBlockIndex = offset + 1;
         return true;
     }
 
     /// A milestone proving its first block by the union threshold of the last final point and `resultingSnapshot`,
-    /// which matches its first block. False `isLinked` when the hop cannot be proven.
+    /// which matches its first block (with inbound height `firstInboundHeight`). False `isLinked` when the hop cannot
+    /// be proven.
     function _walkThresholdHop(
         ProofWalkInput memory input,
         MilestoneProof memory milestone,
-        Block memory firstBlock,
+        uint256 firstInboundHeight,
         StateSnapshot memory resultingSnapshot,
         ProofWalkResult memory result
     ) internal view returns (bool isLinked, bool isThresholdReached) {
+        SnapshotData memory previousData = result.finalizedSnapshot.snapshotData;
+        bytes32 resultingInboundHash = resultingSnapshot.snapshotData.latestInboundMessageBlockHash;
         // a hop's consumed joiners are read from stored inbound blocks: a run this storage does not hold (a lagging
         // mirror) cannot prove the hop, so the caller's next tier decides
-        if (!_isInboundRunStored(
-                input.channelId,
-                resultingSnapshot.snapshotData.latestInboundMessageBlockHash,
-                result.finalizedSnapshot.snapshotData.latestInboundMessageBlockHash
-            )) return (false, false);
+        if (!_isInboundRunStored(input.channelId, resultingInboundHash, previousData.latestInboundMessageBlockHash)) {
+            return (false, false);
+        }
+        // the claimed inbound heights must be the verified on-chain height of the resulting inbound hash
+        uint256 inboundHeight = resultingInboundHash == previousData.latestInboundMessageBlockHash
+            ? previousData.latestInboundMessageBlockHeight
+            : inboundMessageBlockMap[input.channelId][resultingInboundHash].blockHeight;
+        if (
+            firstInboundHeight != inboundHeight
+                || resultingSnapshot.snapshotData.latestInboundMessageBlockHeight != inboundHeight
+        ) return (false, false);
         address[] memory expectedParticipants = _deriveMilestoneUnionParticipants(
             input.channelId, result.finalizedSnapshot.snapshotData, resultingSnapshot.snapshotData
         );
         uint256 thresholdCount;
         uint256 failedIndex;
         (isLinked, thresholdCount,, failedIndex) =
-            _walkMilestoneBlocks(input.channelId, input.forkId, milestone, 0, firstBlock, expectedParticipants);
+            _walkMilestoneBlocks(input.channelId, input.forkId, milestone, 0, false, expectedParticipants);
         if (!isLinked) return (_blockFault(result, failedIndex), false);
         return (true, thresholdCount == expectedParticipants.length);
     }
 
-    function _settleThresholdHop(
-        StateSnapshot memory resultingSnapshot,
-        bool isThresholdReached,
-        bool allowUnfinalized,
-        ProofWalkResult memory result
-    ) internal pure returns (bool) {
-        if (isThresholdReached) {
-            result.finalizedSnapshot = resultingSnapshot;
-            result.replayBlockIndex = 1;
-            return true;
-        }
-        if (allowUnfinalized) {
-            // an unfinalized genesis block zero: the only run is the unfinalized tail
-            result.replayBlockIndex = 0;
-            return true;
-        }
-        return false;
+    /// The milestone's last block decodes to a height below `height`.
+    function _isMilestoneBelow(MilestoneProof memory milestone, uint256 height) internal view returns (bool) {
+        if (height == 0) return false;
+        (bool decoded, Block memory lastBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(
+                milestone.blockConfirmations[milestone.blockConfirmations.length - 1].signedBlock.encodedBlock
+            );
+        return decoded && lastBlock.transaction.header.transactionCnt < height;
     }
 
-    /// below = milestone's last block is under the anchor height; else its first block (one decode each).
-    /// `milestone` must not be empty
-    function _openMilestone(MilestoneProof memory milestone, WalkCursor memory cursor)
+    /// Decodes the block at `blockIndex` and checks its channel and fork.
+    function _tryDecodeRequiredBlock(ProofWalkInput memory input, MilestoneProof memory milestone, uint256 blockIndex)
         internal
         view
-        returns (bool isBelow, bool firstDecoded, Block memory firstBlock)
+        returns (bool, Block memory decodedBlock)
     {
-        uint256 last = milestone.blockConfirmations.length - 1;
-        if (cursor.useOnChainSnapshot) {
-            (firstDecoded, firstBlock) = _decodeMilestoneBlock(milestone, last);
-            if (firstDecoded && firstBlock.transaction.header.transactionCnt < cursor.start.blockHeight) {
-                return (true, false, firstBlock);
-            }
-            if (last == 0) return (false, firstDecoded, firstBlock);
-        }
-        (firstDecoded, firstBlock) = _decodeMilestoneBlock(milestone, 0);
-    }
-
-    /// Block `index` of `milestone`, decoded through the one decode owner.
-    function _decodeMilestoneBlock(MilestoneProof memory milestone, uint256 index)
-        internal
-        view
-        returns (bool, Block memory)
-    {
-        return _tryDecodeBlock(
-            UtilityFacetInterface(utilityFacetAddress), milestone.blockConfirmations[index].signedBlock.encodedBlock
+        bool decoded;
+        (decoded, decodedBlock) = UtilityFacetInterface(utilityFacetAddress)
+            .tryDecodeBlock(milestone.blockConfirmations[blockIndex].signedBlock.encodedBlock);
+        return (
+            decoded && decodedBlock.transaction.header.channelId == input.channelId
+                && decodedBlock.transaction.header.forkId == input.forkId,
+            decodedBlock
         );
     }
 
-    /// `b` names the walk's channel and fork.
-    function _isOnChannelAndFork(ProofWalkInput memory input, Block memory b) internal pure returns (bool) {
-        return b.transaction.header.channelId == input.channelId && b.transaction.header.forkId == input.forkId;
-    }
-
-    /// The fork genesis as a snapshot: the start snapshot itself when it is this fork's genesis, else the input genesis
-    /// data (it must hash to the fork ID), dated through its origin fork (also for a reduced fork not adopted on chain).
-    function _getGenesisSnapshot(ProofWalkInput memory input, StateSnapshot memory startSnapshot)
+    /// The fork genesis as a snapshot from the input genesis data (it must hash to the fork ID), dated through its
+    /// origin fork (also for a reduced fork not adopted on chain). False `isDated` when the data is not the fork's or
+    /// the chain cannot date it: block zero carries the genesis timestamp.
+    function _getGenesisSnapshot(ProofWalkInput memory input)
         internal
         view
-        returns (bool isLinked, bool hasTimestamp, StateSnapshot memory genesisSnapshot)
+        returns (bool isDated, StateSnapshot memory genesisSnapshot)
     {
-        if (startSnapshot.forkId == input.forkId && !_canStartFromOnChainSnapshot(startSnapshot, input.forkId)) {
-            return (true, true, startSnapshot);
-        }
         if (!_isGenesisSnapshotDataLinkedToFork(input.forkId, input.genesisStateSnapshotData)) {
-            return (false, false, genesisSnapshot);
+            return (false, genesisSnapshot);
         }
         genesisSnapshot.snapshotData = input.genesisStateSnapshotData;
         genesisSnapshot.forkId = input.forkId;
-        (hasTimestamp, genesisSnapshot.timestamp) =
+        (isDated, genesisSnapshot.timestamp) =
             _getGenesisTimestamp(input.channelId, input.genesisStateSnapshotData.originForkId, input.forkId);
-        return (true, hasTimestamp, genesisSnapshot);
     }
 
     /// The required signers of a hop: the previous and resulting participants, plus every joiner whose JOIN the hop
@@ -1055,29 +1092,30 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         SnapshotData memory previousSnapshotData,
         SnapshotData memory resultingSnapshotData
     ) internal view returns (address[] memory expectedParticipants) {
-        expectedParticipants = _concatAddressArraysNoDuplicates(
-            previousSnapshotData.participants, resultingSnapshotData.participants
-        );
+        expectedParticipants = UtilityFacetInterface(utilityFacetAddress)
+            .concatAddressArraysNoDuplicates(previousSnapshotData.participants, resultingSnapshotData.participants);
         address[] memory pendingParticipants = _derivePendingParticipantsFromInboundHash(
             channelId,
             resultingSnapshotData.latestInboundMessageBlockHash,
             previousSnapshotData.latestInboundMessageBlockHash
         );
-        return _concatAddressArraysNoDuplicates(expectedParticipants, pendingParticipants);
+        return UtilityFacetInterface(utilityFacetAddress)
+            .concatAddressArraysNoDuplicates(expectedParticipants, pendingParticipants);
     }
 
     /**
      * Walks `milestone` from `fromIndex`: every block decodes, stays on `forkId` and the run's channel, links to its
      * predecessor by hash and height + 1, and carries its author's signature. Counts the distinct
-     * `expectedParticipants` among the authors and confirmation signers. `failedIndex` is the first block that
-     * breaks a rule.
+     * `expectedParticipants` among the authors and confirmation signers. With `isFromBlockVerified` the block at
+     * `fromIndex` (block zero, already judged whole) is only the predecessor of the next. `failedIndex` is the first
+     * block that breaks a rule.
      */
     function _walkMilestoneBlocks(
         bytes32 channelId,
         bytes32 forkId,
         MilestoneProof memory milestone,
         uint256 fromIndex,
-        Block memory fromBlock,
+        bool isFromBlockVerified,
         address[] memory expectedParticipants
     )
         internal
@@ -1094,20 +1132,22 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         Block memory previousBlock;
         for (uint256 i = fromIndex; i < milestone.blockConfirmations.length; i++) {
             BlockConfirmation memory currentBlockConfirmation = milestone.blockConfirmations[i];
-            bool decoded = true;
-            Block memory currentBlock = fromBlock;
-            if (i != fromIndex) (decoded, currentBlock) = _decodeMilestoneBlock(milestone, i);
-            if (!_walkBlock(
-                    channelId,
-                    forkId,
-                    currentBlockConfirmation,
-                    decoded,
-                    currentBlock,
-                    i != fromIndex,
-                    previousEncodedBlock,
-                    previousBlock,
-                    tally
-                )) return (false, 0, bytes32(0), i);
+            (bool decoded, Block memory currentBlock) = UtilityFacetInterface(utilityFacetAddress)
+                .tryDecodeBlock(currentBlockConfirmation.signedBlock.encodedBlock);
+            if (
+                !(i == fromIndex && isFromBlockVerified)
+                    && !_walkBlock(
+                        channelId,
+                        forkId,
+                        currentBlockConfirmation,
+                        decoded,
+                        currentBlock,
+                        i != fromIndex,
+                        previousEncodedBlock,
+                        previousBlock,
+                        tally
+                    )
+            ) return (false, 0, bytes32(0), i);
             if (i == fromIndex) fromBlockSnapshotHash = currentBlock.stateSnapshotHash;
             previousEncodedBlock = currentBlockConfirmation.signedBlock.encodedBlock;
             previousBlock = currentBlock;
@@ -1130,7 +1170,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         bytes memory previousEncodedBlock,
         Block memory previousBlock,
         ThresholdTally memory tally
-    ) internal pure returns (bool) {
+    ) internal view returns (bool) {
         if (!decoded || currentBlock.transaction.header.forkId != forkId) return false;
         if (hasPrevious) {
             if (
@@ -1141,13 +1181,15 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         } else if (channelId != bytes32(0) && currentBlock.transaction.header.channelId != channelId) {
             return false;
         }
-        bytes32 signedHash = _eip191SignedHash(confirmation.signedBlock.encodedBlock);
-        (address adr, bool isValid) = _recoverSigner(signedHash, confirmation.signedBlock.signature);
+        bytes memory encodedBlock = confirmation.signedBlock.encodedBlock;
+        (address adr, bool isValid) = UtilityFacetInterface(utilityFacetAddress)
+            .retrieveSignerAddress(encodedBlock, confirmation.signedBlock.signature);
         if (!isValid || adr != currentBlock.transaction.header.participant) return false;
         // This doesn't check if the signer is a participant -> if it's a dishonest block it will fail on the STF and the dispute will be slashed
         _tally(tally, adr);
         for (uint256 j = 0; j < confirmation.signatures.length; j++) {
-            (adr, isValid) = _recoverSigner(signedHash, confirmation.signatures[j]);
+            (adr, isValid) = UtilityFacetInterface(utilityFacetAddress)
+                .retrieveSignerAddress(encodedBlock, confirmation.signatures[j]);
             if (!isValid) return false;
             _tally(tally, adr);
         }

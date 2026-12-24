@@ -24,6 +24,13 @@ describe("E2E: Snapshot update to the finalized target", function () {
         const others = [0, 1, 2].filter((index) => index !== poster.index);
         // The poster misses every confirmation of its next block: in its
         // view that block is an unfinalized tail on its final point.
+        // read now: once the next block is final the others prune this one
+        const othersFinalSnapshotHash = await committedSnapshotHash(
+            h,
+            h.getPeer(others[0]),
+            forkId,
+            await latestHeight(h, h.getPeer(others[0]), forkId)
+        );
         const restoreDrop = await h.rpcStub.dropNetworkConfirmations(
             poster.index
         );
@@ -57,14 +64,7 @@ describe("E2E: Snapshot update to the finalized target", function () {
         expect(posted!.blockHeight).to.equal(tip - 1);
         const onChain = await chainSnapshot(h);
         expect(onChain.hash).to.equal(posted!.hash);
-        expect(onChain.hash).to.equal(
-            await committedSnapshotHash(
-                h,
-                h.getPeer(others[0]),
-                forkId,
-                tip - 1
-            )
-        );
+        expect(onChain.hash).to.equal(othersFinalSnapshotHash);
         await h.transition.advanceState({ count: 1 });
         await h.assert.sync.peersInSyncWait();
     });
@@ -129,6 +129,13 @@ describe("E2E: Snapshot update to the finalized target", function () {
             await stageOverlappingSupport(h, { syncOnlyObserver: false });
         const finalPoint = proof.milestoneConfirmationHeights.at(-1)![0];
         expect(finalPoint).to.be.greaterThan(changeHeight);
+        // read before the post: the adopted anchor prunes the blocks below it
+        const changeSnapshotHash = await committedSnapshotHash(
+            h,
+            responder,
+            forkId,
+            changeHeight
+        );
 
         const posted = await h.transition.postSnapshotWait({
             peerIndex: responder.index,
@@ -139,9 +146,7 @@ describe("E2E: Snapshot update to the finalized target", function () {
         expect(posted!.hash).to.equal(
             await committedSnapshotHash(h, responder, forkId, finalPoint)
         );
-        expect(posted!.hash).to.not.equal(
-            await committedSnapshotHash(h, responder, forkId, changeHeight)
-        );
+        expect(posted!.hash).to.not.equal(changeSnapshotHash);
         expect((await chainSnapshot(h)).hash).to.equal(posted!.hash);
     });
 

@@ -3,14 +3,13 @@ import Clock from "@/Clock";
 
 import { Block, StateSnapshot } from "@/models";
 import { firstBlockGrace } from "@/types";
-import { Bytes, Hash, Timestamp } from "@/types/types";
-import { Codec, Type, hash, Logger } from "@/utils";
+import { Address, Bytes } from "@/types/types";
+import { Codec, Logger, Type } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import {
     BlockConfirmationStruct,
     BlockStruct,
     MessageBlockStruct,
-    SignedBlockStruct,
     TransactionStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers } from "ethers";
@@ -38,25 +37,30 @@ export default class BlockProductionService {
         // set while the VM is advanced past storage; finally restores it
         let stateBeforeAssembly: Bytes | undefined;
         try {
-            const message = await this.logPlayTransaction(tx);
+            const nextToWrite = await sm.diamondStateMachine.getNextToWrite();
+            const message = this.logPlayTransaction(tx, nextToWrite);
             if (!sm.validationService.isChannelOpen(sm.forkId)) {
                 throw new Error("Channel not open");
             }
             if (this.isStaleCoordinate(tx)) return undefined;
-            if (!(await this.isMyTurn())) {
+            if (sm.signerAddress !== nextToWrite) {
                 throw new Error("NOT MY TURN: " + message);
             }
-            if (this.isDisputingCurrentFork()) return undefined;
-            this.adjustTimestampIfNeeded(tx);
+            if (this.isForkFrozen()) return undefined;
+            if (this.isAtMilestoneBound()) return undefined;
 
             const coordinates = {
                 forkId: sm.forkId,
                 height: Number(tx.header.transactionCnt)
             };
-            const previousStateSnapshot =
-                sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
-                    coordinates
+            // the tip this block extends (block one extends block zero)
+            const { block: previousBlock, snapshot: previousStateSnapshot } =
+                sm.stateProof.getPrevious(coordinates);
+            if (!previousBlock || !previousStateSnapshot)
+                throw new Error(
+                    `BlockProduction - block ${coordinates.height} of fork ${coordinates.forkId} has no retained previous block`
                 );
+            this.adjustTimestampIfNeeded(tx, previousBlock);
             const inboundMessageBlocks = this.getPendingInboundMessageBlocks(
                 previousStateSnapshot
             );
@@ -79,7 +83,8 @@ export default class BlockProductionService {
                     tx,
                     previousStateSnapshot,
                     inboundMessageBlocks,
-                    Number(tx.header.timestamp)
+                    Number(tx.header.timestamp),
+                    sm.diamondStateMachine
                 );
 
             if (!assembled.success) {
@@ -88,46 +93,35 @@ export default class BlockProductionService {
                 );
             }
 
-            const {
-                stateSnapshot,
-                stateAfterInbound,
-                successCallback,
-                participantChanges,
-                outboundMessageBlock
-            } = assembled;
-
-            const blockStruct = await this.createBlock(
+            const blockStruct = this.createBlock(
                 tx,
-                stateSnapshot.hash,
-                inboundMessageBlocks
+                assembled.stateSnapshot,
+                inboundMessageBlocks,
+                previousBlock
+            );
+            // every peer refuses it and blacklists us: never signed
+            const sizeViolation = sm.stateProof.findSizeViolation(
+                Codec.encode(blockStruct, Type.Block)
+            );
+            if (sizeViolation)
+                throw new Error(
+                    `CreateAndApplyTransaction - the block is ${sizeViolation}`
+                );
+            const block = await Block.fromBlockStruct(
+                blockStruct,
+                sm.p2pManager.p2pSigner
             );
 
-            const encodedBlock = Codec.encode(blockStruct, Type.Block);
-            const blockHash = hash(encodedBlock);
-            const signedBlock: SignedBlockStruct = {
-                encodedBlock: encodedBlock,
-                signature: await sm.p2pManager.p2pSigner.signMessage(
-                    ethers.getBytes(blockHash)
-                )
-            };
-
-            const block = Block.fromSignedBlock(signedBlock);
-
-            await sm.blockCommitService.success(
-                block,
-                stateSnapshot,
-                stateAfterInbound,
-                successCallback,
-                participantChanges,
-                {
-                    outboundMessageBlock,
-                    onBlockCommitted: () => {
-                        stateBeforeAssembly = undefined;
-                    }
+            await sm.blockCommitService.success(block, assembled, {
+                onBlockCommitted: () => {
+                    stateBeforeAssembly = undefined;
                 }
-            );
+            });
 
-            const blockMeta = LoggerUtils.getBlockMetadata(block, sm.storage);
+            const blockMeta = LoggerUtils.getBlockMetadata(
+                block,
+                sm.stateProof
+            );
             this.logger.info(
                 `playTransaction - success - ${blockMeta.blockHeight}`,
                 {
@@ -159,12 +153,12 @@ export default class BlockProductionService {
         const sm = this.stateManager;
         const forkId = sm.forkId;
         const height = Number(tx.header.transactionCnt);
-        const nextHeight = sm.storage.blocks.getNextBlockHeight(forkId);
+        const nextHeight = sm.stateProof.getNextBlockHeight(forkId);
         if (tx.header.forkId === forkId && height === nextHeight) return false;
 
         const committedBlock =
             tx.header.forkId === forkId && height < nextHeight
-                ? sm.storage.blocks.getBlock(forkId, height)
+                ? sm.stateProof.getBlock(forkId, height)
                 : undefined;
         this.logger.verbose(
             committedBlock?.author === sm.signerAddress
@@ -176,24 +170,32 @@ export default class BlockProductionService {
                 forkId: String(forkId),
                 nextHeight,
                 committedBlock: committedBlock
-                    ? LoggerUtils.getBlockMetadata(committedBlock, sm.storage)
+                    ? LoggerUtils.getBlockMetadata(
+                          committedBlock,
+                          sm.stateProof
+                      )
                     : undefined
             }
         );
         return true;
     }
 
-    private async isMyTurn(): Promise<boolean> {
-        const nextToWrite =
-            await this.stateManager.diamondStateMachine.getNextToWrite();
-        return this.stateManager.signerAddress === nextToWrite;
+    /** No block on a fork we dispute. */
+    private isForkFrozen(): boolean {
+        const sm = this.stateManager;
+        if (!sm.stateProof.isFrozen(sm.forkId)) return false;
+        this.logger.info("playTransaction - no block on a frozen fork", {
+            forkId: sm.forkId
+        });
+        return true;
     }
 
-    private isDisputingCurrentFork(): boolean {
+    /** No block above the chain's bound on the last milestone's blocks. */
+    private isAtMilestoneBound(): boolean {
         const sm = this.stateManager;
-        if (!sm.storage.disputes.didIDispute(sm.forkId)) return false;
+        if (!sm.stateProof.isAtMilestoneBound(sm.forkId)) return false;
         this.logger.info(
-            "playTransaction - no block on a fork we are disputing",
+            "playTransaction - no block: the last milestone is at its block bound",
             { forkId: sm.forkId }
         );
         return true;
@@ -242,14 +244,17 @@ export default class BlockProductionService {
         return run.blocks;
     }
 
-    private async logPlayTransaction(tx: TransactionStruct): Promise<string> {
+    private logPlayTransaction(
+        tx: TransactionStruct,
+        nextToWrite: Address
+    ): string {
         const sm = this.stateManager;
         const forkId = sm.forkId;
         const txHeight = Number(tx.header.transactionCnt);
-        const nextToWrite = await sm.diamondStateMachine.getNextToWrite();
-        const latestBlock = sm.storage.blocks.getLatestBlock(forkId);
-        const latestStoredHeight = latestBlock?.height ?? null;
-        const nextStoredHeight = sm.storage.blocks.getNextBlockHeight(forkId);
+        const nextStoredHeight = sm.stateProof.getNextBlockHeight(forkId);
+        // no stored block: next height 0
+        const latestStoredHeight =
+            nextStoredHeight === 0 ? null : nextStoredHeight - 1;
         const message =
             `playTransaction start: ` +
             ` - myAddress: ${String(sm.signerAddress)}` +
@@ -264,28 +269,17 @@ export default class BlockProductionService {
         return message;
     }
 
-    private adjustTimestampIfNeeded(tx: TransactionStruct): void {
+    /** `previousBlock`: the tip the block extends (block zero carries the genesis timestamp). */
+    private adjustTimestampIfNeeded(
+        tx: TransactionStruct,
+        previousBlock: Block
+    ): void {
         const sm = this.stateManager;
         const forkId = tx.header.forkId;
-        const latestBlock = sm.storage.blocks.getLatestBlock(forkId);
-
-        let previousTimestamp: Timestamp;
-        let previousRelativeTimestamp: Timestamp;
-        if (!latestBlock) {
-            // No blocks yet - check against genesis snapshot timestamp
-            const genesisSnapshot =
-                sm.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
-            if (!genesisSnapshot) {
-                return; // No genesis snapshot yet, nothing to adjust against
-            }
-            previousTimestamp = genesisSnapshot.timestamp;
-            previousRelativeTimestamp = genesisSnapshot.timestamp;
-        } else {
-            previousTimestamp = latestBlock.timestamp;
-            previousRelativeTimestamp = latestBlock.getRelevantTimestamp(
-                tx.header.participant
-            );
-        }
+        const previousTimestamp = previousBlock.timestamp;
+        const previousRelativeTimestamp = previousBlock.getRelevantTimestamp(
+            tx.header.participant
+        );
 
         const latestLocalTimestamp = Clock.getTimeInSeconds() + 1; // allow 1s of execution time
 
@@ -335,35 +329,18 @@ export default class BlockProductionService {
         }
     }
 
-    private async createBlock(
+    private createBlock(
         tx: TransactionStruct,
-        stateSnapshotHash: Hash,
-        messageBlocks: MessageBlockStruct[]
-    ): Promise<BlockStruct> {
-        const forkId = this.stateManager.forkId;
-        const blockHeight = Number(tx.header.transactionCnt);
-
-        let previousHash: Hash;
-
-        const previousBlockOrSnapshot =
-            this.stateManager.storage.getPreviousBlockOrSnapshot({
-                forkId,
-                height: blockHeight
-            });
-
-        if (previousBlockOrSnapshot.block) {
-            previousHash = previousBlockOrSnapshot.block.hash;
-        } else {
-            previousHash = previousBlockOrSnapshot.stateSnapshot!.hash;
-        }
-
-        const blockStruct = {
+        stateSnapshot: StateSnapshot,
+        messageBlocks: MessageBlockStruct[],
+        previousBlock: Block
+    ): BlockStruct {
+        return {
             transaction: tx,
-            stateSnapshotHash: stateSnapshotHash,
-            previousBlockHash: previousHash,
+            stateSnapshotHash: stateSnapshot.hash,
+            previousBlockHash: previousBlock.hash,
+            inboundHeight: stateSnapshot.latestInboundMessageBlockHeight,
             messageBlocks
         } as BlockStruct;
-
-        return blockStruct;
     }
 }

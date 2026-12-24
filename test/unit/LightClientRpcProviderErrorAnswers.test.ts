@@ -5,10 +5,8 @@ import RpcNodeProvider, {
     isExecutionFailure,
     isUnlistedNodeAnswer
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
-import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
-import { rejectionOf } from "@test/utils/rejectionOf";
 import { expect } from "chai";
 import type { JsonRpcError, JsonRpcPayload } from "ethers";
 
@@ -22,8 +20,6 @@ const CALL: JsonRpcPayload = {
     jsonrpc: "2.0"
 };
 
-/** The pause between a read's passes; no read is made here. */
-const PEER3_BLOCK_TIME_MS = 2_000;
 /** The error answer the light client gives a call that ends in `outcome`'s failure. */
 function localErrorAnswer(message: string): JsonRpcError {
     const answer = callAnswer({ kind: "failure", message });
@@ -46,8 +42,7 @@ describe("LightClientRpcProvider's own error answers", function () {
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            // no read is made: only the error answers are marked
-            { blockTimeMs: () => PEER3_BLOCK_TIME_MS }
+            {}
         );
     });
 
@@ -56,7 +51,7 @@ describe("LightClientRpcProvider's own error answers", function () {
         await node.close();
     });
 
-    it("marks a call the light client runs out of gas as the chain's execution failure, which a chain read passes on unchanged", async function () {
+    it("marks a call the light client runs out of gas as the chain's execution failure, an answer the provider passes on", async function () {
         const outOfGas = provider.getRpcError(
             CALL,
             localErrorAnswer("out of gas")
@@ -64,14 +59,9 @@ describe("LightClientRpcProvider's own error answers", function () {
 
         expect(isExecutionFailure(outOfGas)).to.equal(true);
         expect(isUnlistedNodeAnswer(outOfGas)).to.equal(false);
-        const failure = await rejectionOf(
-            readChain(() => Promise.reject(outOfGas))
-        );
-        expect(failure).to.equal(outOfGas);
-        expect(failure).not.to.be.instanceOf(ChainReadFailedError);
     });
 
-    it("gives a call that hits an invalid jump in the light client as a revert, which a chain read passes on unchanged", async function () {
+    it("gives a call that hits an invalid jump in the light client as a revert, an answer the provider passes on", async function () {
         const invalidJump = provider.getRpcError(
             CALL,
             localErrorAnswer("invalid JUMP")
@@ -79,10 +69,6 @@ describe("LightClientRpcProvider's own error answers", function () {
 
         expect(isExecutionFailure(invalidJump)).to.equal(false);
         expect(invalidJump).to.have.property("code", "CALL_EXCEPTION");
-        const failure = await rejectionOf(
-            readChain(() => Promise.reject(invalidJump))
-        );
-        expect(failure).to.equal(invalidJump);
-        expect(failure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isUnlistedNodeAnswer(invalidJump)).to.equal(false);
     });
 });

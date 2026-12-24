@@ -263,42 +263,18 @@ function buildBaseEnv(threadModes) {
     };
 }
 
-// The env every distributed worker gives its test children: the forwarded
-// variables plus the run's fixed choices.
-function buildDistributedBaseEnv(cli, threadModes, source = process.env) {
-    return buildRemoteEnvironment(source, cli.forwardEnv, {
-        LOG_LEVEL: source.LOG_LEVEL || "verbose",
-        // --parachain: the slot nodes and tests run on the parachain dev node
-        PARACHAIN: cli.parachain ? "1" : undefined,
-        // --lc-node: the worker starts its slot nodes with the light client
-        // endpoints; without it a forwarded PEER3_NODE_LIGHT_CLIENT is kept
-        ...(cli.lcNode && { PEER3_NODE_LIGHT_CLIENT: "1" }),
-        CRASH_LOG_UPLOAD_ENDPOINT: "",
-        // on the parachain the worker adds the fee quote preload by its absolute path
-        NODE_OPTIONS: "--enable-source-maps --stack-trace-limit=1000",
-        STREAM_PARALLEL_CHILD_OUTPUT: "0",
-        FORCE_COLOR: "1",
-        TERM: source.TERM || "xterm-256color",
-        RUN_SDK_IN_THREAD: threadModes.sdkThread ? "true" : "false",
-        VM_DEDICATED_THREAD: threadModes.vmThread ? "true" : "false",
-        LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread ? "true" : "false"
-    });
-}
-
-/** What the local slot nodes and test processes of a --parachain run inherit through `env`. */
-function setLocalChainEnv(cli, env = process.env) {
-    if (!cli.parachain) return;
-    env.PARACHAIN = "1";
-    // --lc-node: the local slot nodes serve the light client endpoints
-    if (cli.lcNode) env.PEER3_NODE_LIGHT_CLIENT = "1";
-}
-
 async function main(options = {}) {
     const cli = { ...parseCliArgs(process.argv), ...options };
     // local slot nodes and test processes inherit the chain choice; the fee
     // quote preload adds itself to NODE_OPTIONS, which local children inherit
-    setLocalChainEnv(cli);
-    if (cli.parachain) require("../test/utils/peer3FeeData");
+    if (cli.parachain) {
+        process.env.PARACHAIN = "1";
+        process.env.PEER3_NODE_LIGHT_CLIENT ??= "1";
+        require("../test/utils/peer3FeeData");
+    } else {
+        delete process.env.PARACHAIN;
+        delete process.env.PEER3_NODE_LIGHT_CLIENT;
+    }
     if (cli.help) {
         console.log(getHelpText());
         return;
@@ -590,7 +566,34 @@ async function main(options = {}) {
                     ),
                     keepInfraLogs: cli.keepInfraLogs,
                     signal: distributedCancellation.signal,
-                    baseEnv: buildDistributedBaseEnv(cli, threadModes)
+                    baseEnv: buildRemoteEnvironment(
+                        process.env,
+                        cli.forwardEnv,
+                        {
+                            LOG_LEVEL: process.env.LOG_LEVEL || "verbose",
+                            // --parachain: the slot nodes and tests run on the parachain dev node
+                            PARACHAIN: cli.parachain ? "1" : undefined,
+                            PEER3_NODE_LIGHT_CLIENT: cli.parachain
+                                ? process.env.PEER3_NODE_LIGHT_CLIENT
+                                : undefined,
+                            CRASH_LOG_UPLOAD_ENDPOINT: "",
+                            // on the parachain the worker adds the fee quote preload by its absolute path
+                            NODE_OPTIONS:
+                                "--enable-source-maps --stack-trace-limit=1000",
+                            STREAM_PARALLEL_CHILD_OUTPUT: "0",
+                            FORCE_COLOR: "1",
+                            TERM: process.env.TERM || "xterm-256color",
+                            RUN_SDK_IN_THREAD: threadModes.sdkThread
+                                ? "true"
+                                : "false",
+                            VM_DEDICATED_THREAD: threadModes.vmThread
+                                ? "true"
+                                : "false",
+                            LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread
+                                ? "true"
+                                : "false"
+                        }
+                    )
                 });
                 if (signalExitCode) {
                     console.error(
@@ -722,8 +725,6 @@ if (require.main === module) {
 
 module.exports = {
     buildBaseEnv,
-    buildDistributedBaseEnv,
-    setLocalChainEnv,
     resolveWarmUps,
     orderTasks,
     discoveryFailureMessage,

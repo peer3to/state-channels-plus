@@ -1,9 +1,10 @@
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 describe("E2E: failed chain reads", function () {
-    it("a block whose timestamp read fails once at its only receiver is still applied from the queue and the channel progresses", async function () {
+    it("a block whose timestamp read no RPC provider answers at its only receiver is fatal there through the runtime's error funnel: the receiver does not apply it", async function () {
         const h = TestSession.getHarness();
         // two peers: no third peer can relay a second copy of the block
         await h.lifecycle.start(2, 1);
@@ -12,6 +13,7 @@ describe("E2E: failed chain reads", function () {
             .control(h.getPeer(0))
             .query.getNextToWrite()
             .request();
+        const writer = h.peers.find((peer) => peer.address === nextWriter)!;
         const receiver = h.peers.find((peer) => peer.address !== nextWriter)!;
         const observed = await h.chainReads.observe(
             receiver.index,
@@ -23,43 +25,32 @@ describe("E2E: failed chain reads", function () {
             "transport"
         );
 
-        await h.transition.advanceState();
-        await h.assert.sync.peersInSyncWait();
+        await h.transition.advanceState({ waitForPeers: [writer.index] });
+        await waitFor(
+            async () =>
+                (await observed.observation()).chain.failures.length > 0,
+            h.event.protocolEventTimeoutMs()
+        );
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
 
-        // the receiver's first timestamp read was refused, a later one answered
+        // the receiver's one timestamp read was refused and not made again
         const observation = await observed.observation();
         await observed.restore();
         expect(observation.chain.failureCodes).to.deep.equal(["ECONNREFUSED"]);
-        expect(observation.chain.reads).to.be.greaterThan(1);
-        const heights = await Promise.all(
-            h.peers.map((peer) =>
-                h.control(peer).query.getNextBlockHeight(forkId).request()
-            )
-        );
-        expect(heights).to.deep.equal([2, 2]);
-        // the receiver's own queue applied the block: no peer had to post it as calldata
-        h.assert.calldata.noCalldataPosted();
-
-        // the channel keeps progressing
-        await h.transition.advanceState();
-        await h.assert.sync.peersInSyncWait();
+        expect(observation.chain.reads).to.equal(1);
+        // block zero is the genesis block: the start's block is 1, this one 2
+        expect(
+            await h.control(receiver).query.getNextBlockHeight(forkId).request()
+        ).to.equal(2);
     });
 
-    it("a snapshot update whose read fails once at a peer is still published there and the peer handles the later snapshot update", async function () {
+    it("a snapshot update whose read no RPC provider answers at a peer fails its event there, which is fatal through the runtime's error funnel: the snapshot is not published", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         const peer = h.getPeer(1);
         const control = h.control(peer);
-        const watermark = () =>
-            h.execOnHost(peer, (sm) =>
-                sm.storage.eventSync.getLatestProcessedBlock(sm.channelId)
-            );
-        const latestUpdateBlock = async () =>
-            (
-                await h.channelManager.queryFilter(
-                    h.channelManager.filters.StateSnapshotUpdated(h.channelId)
-                )
-            ).at(-1)!.blockNumber;
         await h.transition.advanceState({
             count: 2,
             waitForFinalization: true
@@ -67,39 +58,33 @@ describe("E2E: failed chain reads", function () {
         await h.assert.sync.peersInSyncWait();
         await h.event.settleContractEvents(peer.index);
         await control.stub.recordPublishedSnapshots().request();
-        // the peer's event read, pinned at the update's block, fails once
-        await control.stub
-            .stubFailChainReads("getStateSnapshot", 1, { pinnedOnly: true })
+        const publishedBefore = await control.stub
+            .getLastPublishedSnapshotHash()
             .request();
-
-        await h.transition.postSnapshotWait();
-        const updateBlock = await latestUpdateBlock();
-        // the first read failed, the read after the wait answered, and the
-        // snapshot the chain holds reached membership
-        await waitFor(
-            async () =>
-                (await control.stub
-                    .getLastPublishedSnapshotHash()
-                    .request()) === (await h.query.getOnChainSnapshotHash())
-        );
-        expect(
-            await control.stub.getChainReadObservation().request()
-        ).to.deep.include({
-            failed: 1
-        });
-
-        // the update's block completed, so a later block passes the watermark
-        await h.transition.advanceState({
-            count: 2,
-            waitForFinalization: true
-        });
-        await h.transition.postSnapshotWait();
-        const nextUpdateBlock = await latestUpdateBlock();
-        expect(nextUpdateBlock).to.be.greaterThan(updateBlock);
-        await waitFor(
-            async () => ((await watermark()) ?? 0) >= nextUpdateBlock
-        );
-        await control.stub.restoreChainReadFailures().request();
-        await control.stub.restorePublishedSnapshots().request();
+        // the peer's next read of the chain's snapshot, its event's, fails once
+        await control.stub.stubFailChainReads("getStateSnapshot", 1).request();
+        try {
+            // the peer never finishes the update's event: no wait for it
+            await h.transition.postSnapshot();
+            await waitFor(
+                async () =>
+                    (await control.stub.getChainReadObservation().request())
+                        .failed > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            await TestSession.settleDetached({
+                expectedErrorIncludes:
+                    "stubbed chain read failure: getStateSnapshot"
+            });
+            expect(
+                await control.stub.getChainReadObservation().request()
+            ).to.deep.equal({ failed: 1, passed: 0 });
+            expect(
+                await control.stub.getLastPublishedSnapshotHash().request()
+            ).to.equal(publishedBefore);
+        } finally {
+            await control.stub.restoreChainReadFailures().request();
+            await control.stub.restorePublishedSnapshots().request();
+        }
     });
 });

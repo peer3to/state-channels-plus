@@ -21,11 +21,10 @@ type ParsedCliArgs = {
     distributed: boolean;
     discoveryTimeoutMs: number;
     forwardEnv: string[];
-    parachain: boolean;
-    lcNode: boolean;
     executionProfile: Record<string, number>;
     slots?: number;
     useSlot?: string;
+    parachain: boolean;
 };
 const argParser: {
     getHelpText: () => string;
@@ -89,30 +88,15 @@ const { accountPartitionFor } =
     };
 const {
     buildBaseEnv,
-    buildDistributedBaseEnv,
     main,
     resolveDistributedOrchestratorKeyPair,
-    resolveLocalSlots,
-    setLocalChainEnv
+    resolveLocalSlots
 } = require("../../scripts/test-e2e-parallel.js") as {
     buildBaseEnv: (threadModes: {
         sdkThread: boolean;
         vmThread: boolean;
         lcThread: boolean;
     }) => NodeJS.ProcessEnv;
-    buildDistributedBaseEnv: (
-        cli: { parachain: boolean; lcNode: boolean; forwardEnv: string[] },
-        threadModes: {
-            sdkThread: boolean;
-            vmThread: boolean;
-            lcThread: boolean;
-        },
-        source: NodeJS.ProcessEnv
-    ) => NodeJS.ProcessEnv;
-    setLocalChainEnv: (
-        cli: { parachain: boolean; lcNode: boolean },
-        env?: NodeJS.ProcessEnv
-    ) => void;
     main: (options?: {
         testPattern?: string;
         dryRun?: boolean;
@@ -206,6 +190,13 @@ describe("e2e-parallel argParser - logDir validation", function () {
         }
     });
 
+    it("uses Peer3 by default and accepts an explicit legacy Hardhat slot", function () {
+        expect(parseCliArgs(argv()).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--distributed")).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--parachain")).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--hardhat")).parachain).to.equal(false);
+    });
+
     it("supports standard help flags and documents every option", function () {
         expect(parseCliArgs(["node", "script", "--help"]).help).to.equal(true);
         expect(parseCliArgs(["node", "script", "-h"]).help).to.equal(true);
@@ -241,7 +232,7 @@ describe("e2e-parallel argParser - logDir validation", function () {
             "--no-forge",
             "--forge-threads",
             "--parachain",
-            "--lc-node"
+            "--hardhat"
         ]) {
             expect(help).to.include(option);
         }
@@ -318,7 +309,10 @@ describe("e2e-parallel argParser - logDir validation", function () {
                 ],
                 { cwd: consumer, encoding: "utf8" }
             );
-            expect(runner.status, runner.stderr || runner.stdout).to.equal(0);
+            expect(
+                runner.status,
+                `signal=${runner.signal} error=${runner.error?.message}\n${runner.stdout}\n${runner.stderr}`
+            ).to.equal(0);
             expect(runner.stdout).to.include("Usage:");
 
             const server = spawnSync(
@@ -358,16 +352,6 @@ describe("e2e-parallel argParser - logDir validation", function () {
         expect(defaults.discoveryTimeoutMs).to.equal(30000);
         expect(() => parseCliArgs(argv("--forward-env", "CI"))).to.throw(
             /require --distributed/
-        );
-    });
-
-    it("parses --lc-node and refuses it without --parachain", function () {
-        expect(parseCliArgs(argv("--parachain")).lcNode).to.equal(false);
-        expect(parseCliArgs(argv("--parachain", "--lc-node")).lcNode).to.equal(
-            true
-        );
-        expect(() => parseCliArgs(argv("--lc-node"))).to.throw(
-            /--lc-node requires --parachain/
         );
     });
 
@@ -928,63 +912,5 @@ describe("e2e-parallel child environment", function () {
             buildBaseEnv({ ...modes, lcThread: false })
                 .LIGHT_CLIENT_DEDICATED_THREAD
         ).to.equal("false");
-    });
-
-    it("starts the light client endpoints on every distributed worker with --lc-node and no --forward-env", function () {
-        const modes = { sdkThread: true, vmThread: true, lcThread: true };
-        const cli = { parachain: true, lcNode: true, forwardEnv: [] };
-
-        expect(
-            buildDistributedBaseEnv(cli, modes, {}).PEER3_NODE_LIGHT_CLIENT
-        ).to.equal("1");
-        expect(
-            buildDistributedBaseEnv(cli, modes, {
-                PEER3_NODE_LIGHT_CLIENT: "0"
-            }).PEER3_NODE_LIGHT_CLIENT
-        ).to.equal("1");
-    });
-
-    it("starts the light client endpoints on the local slot nodes with --parachain and --lc-node, and leaves the variable as it is without either", function () {
-        const envAfter = (cli: { parachain: boolean; lcNode: boolean }) => {
-            const env: NodeJS.ProcessEnv = { PEER3_NODE_LIGHT_CLIENT: "0" };
-            setLocalChainEnv(cli, env);
-            return env;
-        };
-
-        expect(envAfter({ parachain: true, lcNode: true })).to.deep.equal({
-            PARACHAIN: "1",
-            PEER3_NODE_LIGHT_CLIENT: "1"
-        });
-        expect(envAfter({ parachain: true, lcNode: false })).to.deep.equal({
-            PARACHAIN: "1",
-            PEER3_NODE_LIGHT_CLIENT: "0"
-        });
-        expect(envAfter({ parachain: false, lcNode: false })).to.deep.equal({
-            PEER3_NODE_LIGHT_CLIENT: "0"
-        });
-    });
-
-    it("leaves the light client endpoints off without --lc-node unless the variable is forwarded", function () {
-        const modes = { sdkThread: true, vmThread: true, lcThread: true };
-        const source = { PEER3_NODE_LIGHT_CLIENT: "1" };
-
-        expect(
-            buildDistributedBaseEnv(
-                { parachain: true, lcNode: false, forwardEnv: [] },
-                modes,
-                source
-            )
-        ).to.not.have.property("PEER3_NODE_LIGHT_CLIENT");
-        expect(
-            buildDistributedBaseEnv(
-                {
-                    parachain: true,
-                    lcNode: false,
-                    forwardEnv: ["PEER3_NODE_LIGHT_CLIENT"]
-                },
-                modes,
-                source
-            ).PEER3_NODE_LIGHT_CLIENT
-        ).to.equal("1");
     });
 });

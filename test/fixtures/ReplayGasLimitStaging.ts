@@ -12,12 +12,11 @@ import type {
     RecordedGasEstimate,
     RecordedReplayGasRead
 } from "./customRpc/harnessControl/services/stub/StubService";
-import { replayMinedRevert } from "./customRpc/harnessControl/services/stub/StubService";
 import { killAndDisputeStoredDispute } from "./EvidenceComparisonStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { killStoredDispute } from "./StoredDisputeKillStaging";
 import type { ForkId } from "@/types/types";
-import { Codec, Type, hash, sleep } from "@/utils";
-import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
+import { Codec, Type, hash, sleep, tryDecodeCustomError } from "@/utils";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -48,21 +47,15 @@ export async function disputeOnHost(
     );
 }
 
-/** Run `killDispute` on a peer's host for its first stored dispute fraud proof. */
+/** A peer kills the dispute of its first stored dispute fraud proof, alone: its own dispute counts as accepted. */
 export async function killStoredDisputeOnHost(
     h: MathPeerTestHarness,
     peerIndex: number
 ): Promise<void> {
-    await h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm) => {
-            const [proof] =
-                sm.storage.disputeFraudProofs.getDisputeFraudProofs();
-            await sm.disputeManager.killDispute(proof.dispute);
-        },
-        {},
-        { timeoutMs: h.event.hostExecTimeoutMs() }
-    );
+    const { rejected } = await killStoredDispute(h, peerIndex, {
+        isOwnDisputeAccepted: true
+    });
+    if (rejected) throw new Error(rejected);
 }
 
 /**
@@ -87,7 +80,7 @@ export async function disputeWithScaledEstimate(
     await h.byzantine.storeInvalidTransitionFraudProof(peer.index);
     const recorded = await h.rpcStub.recordDisputeSubmissions(peer.index);
     const estimates = await h.rpcStub.scaleReplayGasEstimates(peer.index, {
-        methods: ["multicall"],
+        methods: ["multicallIndependent"],
         ...scale
     });
     const stub = h.control(peer).stub;
@@ -125,7 +118,7 @@ export async function disputeWithDoubleSignProof(
     const recorded = await h.rpcStub.recordDisputeSubmissions(peer.index);
     await h.rpcStub.recordDisputeSubmissions(2);
     const estimates = await h.rpcStub.scaleReplayGasEstimates(peer.index, {
-        methods: ["multicall"],
+        methods: ["multicallIndependent"],
         numerator: 1,
         denominator: 1
     });
@@ -147,7 +140,7 @@ export async function disputeWithDoubleSignProof(
 
 /**
  * A committed spam dispute the killer holds a dispute fraud proof against,
- * whose check replays no transition; the killer's `killDispute` sends the
+ * whose check replays no transition; the killer's kill request sends the
  * real `applyDisputeFraudProofs`, with the chain's estimate for it answered
  * scaled by `scale`. `sends` counts the mined kill sends, resends included.
  * The kill's replay requirement and latest-block reads are recorded; with
@@ -201,7 +194,7 @@ export async function killWithScaledEstimate(
 /**
  * The killer of a committed spam dispute (see killWithScaledEstimate) has not
  * disputed yet, so its `dispute(forkId, { kill })` sends the kill and its own
- * dispute in one best-effort multicall, forwarded to the chain and recorded.
+ * dispute in one transaction of independent calls, forwarded to the chain and recorded.
  * The kill replays no transition; with `storeTransitionProof`, the killer
  * also holds an invalid-transition fraud proof (stored before the spam
  * dispute), which the multicall bundles and which replays. The chain's
@@ -248,7 +241,7 @@ export async function killAndDisputeWithScaledEstimate(
         forward: true
     });
     const estimates = await h.rpcStub.scaleReplayGasEstimates(killer.index, {
-        methods: ["multicall"],
+        methods: ["multicallIndependent"],
         ...scale
     });
     const reads = await h.rpcStub.recordReplayGasReads(killer.index);
@@ -303,11 +296,11 @@ export type SendOutcomes = {
  * Mined outcomes of the fraud-proof sends a peer's chain signer broadcast,
  * resends included, per manager function.
  */
-export async function fraudProofSendOutcomes(
+async function fraudProofSendOutcomes(
     h: MathPeerTestHarness,
     peerIndex: number
 ): Promise<
-    Record<"applyDisputeFraudProofs" | "multicallBestEffortLast", SendOutcomes>
+    Record<"applyDisputeFraudProofs" | "multicallIndependent", SendOutcomes>
 > {
     const { gasUsage } = await h
         .control(h.getPeer(peerIndex))
@@ -324,56 +317,8 @@ export async function fraudProofSendOutcomes(
     };
     return {
         applyDisputeFraudProofs: outcomes("applyDisputeFraudProofs"),
-        multicallBestEffortLast: outcomes("multicallBestEffortLast")
+        multicallIndependent: outcomes("multicallIndependent")
     };
-}
-
-/**
- * custom error of each reverted fraud-proof send mined from `fromBlock`, by replay at its gas limit;
- * no custom error -> "outOfGas" if it used its whole limit, else null; a passing replay -> "replayPassed"
- */
-export async function revertedFraudProofSendErrors(
-    h: MathPeerTestHarness,
-    peerIndex: number,
-    fromBlock: number
-): Promise<(string | null)[]> {
-    const sender = h.getPeer(peerIndex).address;
-    const manager = h.channelManager.interface;
-    const latest = await h.provider.getBlockNumber();
-    const errors: (string | null)[] = [];
-    for (let number = fromBlock; number <= latest; number++) {
-        const block = await h.provider.getBlock(number, true);
-        for (const tx of block?.prefetchedTransactions ?? []) {
-            if (tx.from !== sender) continue;
-            const name = manager.parseTransaction({ data: tx.data })?.name;
-            if (
-                name !== "applyDisputeFraudProofs" &&
-                name !== "multicallBestEffortLast"
-            )
-                continue;
-            const receipt = await h.provider.getTransactionReceipt(tx.hash);
-            if (receipt?.status !== 0) continue;
-            const replayError = await replayMinedRevert(
-                h.provider,
-                {
-                    from: tx.from,
-                    to: tx.to,
-                    data: tx.data,
-                    gasLimit: tx.gasLimit
-                },
-                number
-            );
-            if (replayError === null) {
-                errors.push("replayPassed");
-                continue;
-            }
-            errors.push(
-                tryDecodeCustomError(replayError)?.name ??
-                    (receipt.gasUsed === tx.gasLimit ? "outOfGas" : null)
-            );
-        }
-    }
-    return errors;
 }
 
 /** The sends mined between two reads of a peer's send outcomes. */
@@ -386,25 +331,101 @@ function sendDelta(before: SendOutcomes, after: SendOutcomes): SendOutcomes {
     };
 }
 
-/** Whether `dispute` is still committed in its fork's on-chain window. */
+/** One mined `applyDisputeFraudProofs` send: its gas limit and why it failed. */
+export type MinedFraudProofSend = {
+    gasLimit: bigint;
+    /**
+     * Null when it landed; else the custom error of its replay as a call
+     * with the same gas on the state it was mined on, or "outOfGas" when
+     * that replay carries no error and the send used its whole limit.
+     */
+    failure: string | null;
+};
+
+/**
+ * The `applyDisputeFraudProofs` sends of `sender` mined after `fromBlock`,
+ * resends included, in mined order, read from the chain.
+ */
+async function minedFraudProofSends(
+    h: MathPeerTestHarness,
+    sender: string,
+    fromBlock: number
+): Promise<MinedFraudProofSend[]> {
+    const provider = h.provider;
+    const manager = await h.channelManager.getAddress();
+    const selector = h.channelManager.interface.getFunction(
+        "applyDisputeFraudProofs"
+    ).selector;
+    const latest = await provider.getBlockNumber();
+    const sends: MinedFraudProofSend[] = [];
+    for (let number = fromBlock + 1; number <= latest; number++) {
+        const block = await provider.getBlock(number, true);
+        for (const tx of block!.prefetchedTransactions) {
+            if (
+                tx.from !== sender ||
+                tx.to !== manager ||
+                !tx.data.startsWith(selector)
+            )
+                continue;
+            const receipt = (await provider.getTransactionReceipt(tx.hash))!;
+            if (receipt.status === 1) {
+                sends.push({ gasLimit: tx.gasLimit, failure: null });
+                continue;
+            }
+            let replayed: unknown;
+            try {
+                await provider.call({
+                    from: tx.from,
+                    to: tx.to,
+                    data: tx.data,
+                    gasLimit: tx.gasLimit,
+                    blockTag: receipt.blockNumber - 1
+                });
+            } catch (error) {
+                replayed = error;
+            }
+            const decoded = replayed ? tryDecodeCustomError(replayed) : null;
+            sends.push({
+                gasLimit: tx.gasLimit,
+                failure: decoded
+                    ? decoded.name
+                    : receipt.gasUsed === tx.gasLimit
+                      ? "outOfGas"
+                      : "undecoded"
+            });
+        }
+    }
+    return sends;
+}
+
+/**
+ * Whether `dispute` is a surviving commitment of its fork's on-chain window:
+ * committed and not killed. A killed commitment stays in the window, marked
+ * killed in its parallel `isKilled` flag. Read with one call, not
+ * from logs: the provider answers an identical log query from its request
+ * cache, so a query repeated right after the kill could miss its log.
+ */
 async function isDisputeCommittedOnChain(
     h: MathPeerTestHarness,
     dispute: DisputeStruct
 ): Promise<boolean> {
-    const commitments = await h.channelManager.getWindowCommitments(
-        h.channelId,
+    const commitment = hash(Codec.encode(dispute, Type.Dispute));
+    const [window] = await h.channelManager.getDisputeWindows(h.channelId, [
         dispute.input.forkId
+    ]);
+    const { disputeCommitments, isKilled } = window.evidence;
+    return disputeCommitments.some(
+        (committed, index) => committed === commitment && !isKilled[index]
     );
-    return commitments.includes(hash(Codec.encode(dispute, Type.Dispute)));
 }
 
 /**
- * A committed forced timeout dispute by peer 3 blaming the author of height 2,
+ * A committed forced timeout dispute by peer 3 blaming the author of height 3,
  * who posted that block's calldata on-chain because peer 3 could not confirm
  * it. The killer (peer 0) refutes it with a TimeoutCalldataPosted dispute
  * fraud proof, whose check replays the posted block's transition on-chain.
  * Every peer's automatic kill is suppressed until the killer stored its proof,
- * then the killer's `killDispute` is restored so a test can drive the kill.
+ * then the killer's kill is restored so a test can drive it.
  * `beforeDispute` runs on the healthy fork, before the timeout dispute.
  */
 export async function stageUnkilledTimeoutCalldataDispute(
@@ -424,10 +445,10 @@ export async function stageUnkilledTimeoutCalldataDispute(
         timeConfig: { evidenceTime: 12 },
         stateMachineGasLimit: options.stateMachineGasLimit
     });
-    // height 1 exists, so the posted block gets no first-block grace
+    // blocks 1 and 2 exist, so the posted block (3) gets no first-block grace
     await h.transition.advanceState({ count: 2 });
     const calldataAuthor = await h.query.getNextPeerToWrite();
-    // peer 3 cannot confirm height 2, so its author posts it as calldata
+    // peer 3 cannot confirm height 3, so its author posts it as calldata
     await h
         .control(h.getPeer(disputerIndex))
         .stub.stubRejectIngestedConfirmations()
@@ -466,7 +487,7 @@ export async function stageUnkilledTimeoutCalldataDispute(
             tampered.input.timeout.isForced = true;
         }
     );
-    expect(Number(dispute.input.timeout.blockHeight)).to.equal(2);
+    expect(Number(dispute.input.timeout.blockHeight)).to.equal(3);
     expect(dispute.input.timeout.participant).to.equal(calldataAuthor.address);
     // the skipped kill is the moment the killer stored its fraud proof
     await kills[killerIndex].waitUntilSkipped();
@@ -479,7 +500,7 @@ export async function stageUnkilledTimeoutCalldataDispute(
 }
 
 /**
- * The killer's `killDispute` of the staged timeout dispute (see
+ * The killer's kill alone of the staged timeout dispute (see
  * stageUnkilledTimeoutCalldataDispute) sends the real
  * `applyDisputeFraudProofs`, with the chain's estimate for it answered scaled
  * by `scale`. The kill's latest-block read fails (`"fail"`), answers
@@ -508,7 +529,8 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
     stubbedBlockReads: number;
     rejected: string;
     sends: SendOutcomes;
-    revertErrors: (string | null)[];
+    /** The kill's mined sends, read from the chain. */
+    minedSends: MinedFraudProofSend[];
     passedPreflights: number;
 }> {
     const { killerIndex, disputerIndex, dispute } =
@@ -539,7 +561,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
             .request();
     if (options.passPreflight) await killer.stubPassReplayPreflight().request();
     const before = await fraudProofSendOutcomes(h, killerIndex);
-    const fromBlock = (await h.provider.getBlockNumber()) + 1;
+    const fromBlock = await h.provider.getBlockNumber();
     let rejected = "";
     try {
         await killStoredDisputeOnHost(h, killerIndex);
@@ -563,9 +585,9 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
             before.applyDisputeFraudProofs,
             after.applyDisputeFraudProofs
         ),
-        revertErrors: await revertedFraudProofSendErrors(
+        minedSends: await minedFraudProofSends(
             h,
-            killerIndex,
+            h.getPeer(killerIndex).address,
             fromBlock
         ),
         passedPreflights: await killer.getPassedReplayPreflights().request()
@@ -576,7 +598,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
  * The killer of the staged timeout dispute (see
  * stageUnkilledTimeoutCalldataDispute) has not disputed yet, so its
  * `dispute(forkId, { kill })` sends the replaying refutation and its own
- * dispute in one best-effort multicall, forwarded to the chain and recorded,
+ * dispute in one transaction of independent calls, forwarded to the chain and recorded,
  * with the chain's estimate for it answered scaled by `scale`. A kill sent
  * alone after a failed multicall is recorded too. With `blockRead:
  * "replayGas"`, the multicall's latest-block read (the first one) answers
@@ -607,7 +629,7 @@ export async function killAndDisputeTimeoutCalldataRefutationWithScaledEstimate(
     });
     const applies = await h.rpcStub.recordDisputeFraudProofApplies(killerIndex);
     const estimates = await h.rpcStub.scaleReplayGasEstimates(killerIndex, {
-        methods: ["multicall"],
+        methods: ["multicallIndependent"],
         ...scale
     });
     const replayGas = await h.channelManager.getStateTransitionReplayGas();
@@ -635,8 +657,8 @@ export async function killAndDisputeTimeoutCalldataRefutationWithScaledEstimate(
         disputer,
         committedAfterKill: await isDisputeCommittedOnChain(h, dispute),
         multicallSends: sendDelta(
-            before.multicallBestEffortLast,
-            after.multicallBestEffortLast
+            before.multicallIndependent,
+            after.multicallIndependent
         ),
         killSends: sendDelta(
             before.applyDisputeFraudProofs,
@@ -650,7 +672,7 @@ export async function killAndDisputeTimeoutCalldataRefutationWithScaledEstimate(
  * invalid transition after the anchor (stageAnchorBeforeUnfinalizedTail).
  * Every auditor's automatic kill is suppressed until peer 0 stored its
  * DisputeInvalidBlockInStateProofApplyFraudProof, then peer 0's
- * `killDispute` sends the real `applyDisputeFraudProofs`, with the chain's
+ * kill alone sends the real `applyDisputeFraudProofs`, with the chain's
  * estimate for it answered scaled by `scale`.
  */
 export async function killStateProofChallengeWithScaledEstimate(
@@ -676,7 +698,7 @@ export async function killStateProofChallengeWithScaledEstimate(
         h,
         submitterIndex,
         async (dispute) => {
-            await prependStoredBlocks(h, dispute, [0, 1]);
+            await prependStoredBlocks(h, dispute, [1, 2]);
             await appendInvalidTransition(h, dispute, submitterIndex);
         },
         { markMalicious: true }
@@ -723,7 +745,11 @@ export async function disputeThenKillRecordingReads(
         beforeDispute: async () => {
             await h.rpcStub.recordReplayGasReads(killerIndex);
             await h.rpcStub.recordDisputeSubmissions(killerIndex);
-            await h.byzantine.storeInvalidTransitionFraudProof(killerIndex);
+            const offender =
+                await h.byzantine.storeInvalidTransitionFraudProof(killerIndex);
+            // the killer slashes it once the dispute is accepted: its own
+            // node must not dispute as a slashed signer
+            await h.dispute.suppressDisputeInitiation([offender.index]);
         }
     });
     const killer = h.getPeer(killerIndex);
@@ -740,85 +766,4 @@ export async function disputeThenKillRecordingReads(
         applies: await applies.applies(),
         replayGas: await h.channelManager.getStateTransitionReplayGas()
     };
-}
-
-/**
- * One peer's dispute (the fraud-proof multicall, recorded instead of sent)
- * and its kill of the staged timeout dispute (sent for real), both replaying,
- * run concurrently while the manager's replay-requirement read is held. `whileHeld` is taken
- * once both sends have asked for their gas limit (each send's estimate is
- * taken beside the requirement read, so a recorded estimate means its send
- * waits on the requirement) and before the read is released. Estimates are
- * the chain's real ones, recorded.
- */
-export async function disputeAndKillSharingHeldRead(
-    h: MathPeerTestHarness
-): Promise<{
-    whileHeld: {
-        reads: RecordedReplayGasRead[];
-        submissions: RecordedDisputeSubmission[];
-        applies: RecordedFraudProofApply[];
-    };
-    reads: RecordedReplayGasRead[];
-    submissions: RecordedDisputeSubmission[];
-    applies: RecordedFraudProofApply[];
-    estimates: RecordedGasEstimate[];
-    replayGas: bigint;
-}> {
-    const killerIndex = 0;
-    await stageUnkilledTimeoutCalldataDispute(h, {
-        beforeDispute: async () => {
-            await h.rpcStub.recordReplayGasReads(killerIndex, { hold: true });
-            await h.rpcStub.recordDisputeSubmissions(killerIndex);
-            await h.rpcStub.scaleReplayGasEstimates(killerIndex, {
-                methods: ["multicall", "applyDisputeFraudProofs"],
-                numerator: 1,
-                denominator: 1
-            });
-            await h.byzantine.storeInvalidTransitionFraudProof(killerIndex);
-        }
-    });
-    const killer = h.getPeer(killerIndex);
-    const applies = await h.rpcStub.recordDisputeFraudProofApplies(
-        killer.index
-    );
-    const stub = h.control(killer).stub;
-    const submissions = async () =>
-        (await stub.getRecordedDisputeSubmissions().request()).submissions;
-    try {
-        const sends = Promise.all([
-            disputeOnHost(h, killer.index),
-            killStoredDisputeOnHost(h, killer.index)
-        ]);
-        // a failed send surfaces at `await sends`, not as an unhandled rejection
-        sends.catch(() => undefined);
-        await waitFor(async () => {
-            const methods = (
-                await stub.getRecordedReplayGasEstimates().request()
-            ).map((estimate) => estimate.method);
-            return (
-                (await stub.getHeldReplayGasReadCount().request()) > 0 &&
-                methods.includes("multicall") &&
-                methods.includes("applyDisputeFraudProofs")
-            );
-        }, h.event.protocolEventTimeoutMs());
-        const whileHeld = {
-            reads: await stub.getRecordedReplayGasReads().request(),
-            submissions: await submissions(),
-            applies: await applies.applies()
-        };
-        await stub.releaseReplayGasReads().request();
-        await sends;
-        return {
-            whileHeld,
-            reads: await stub.getRecordedReplayGasReads().request(),
-            submissions: await submissions(),
-            applies: await applies.applies(),
-            estimates: await stub.getRecordedReplayGasEstimates().request(),
-            replayGas: await h.channelManager.getStateTransitionReplayGas()
-        };
-    } finally {
-        // a parked read must not outlive the test
-        await stub.releaseReplayGasReads().request();
-    }
 }

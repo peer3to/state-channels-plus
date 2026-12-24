@@ -77,12 +77,13 @@ const notRoutedByFacet: Record<
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         isDisputeInboundAnchorBehindLatestState:
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
+        isProgressAbove:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         retrieveSignerAddress: "stateless helper called on the facet directly",
         retrieveSignerAddresses:
             "stateless helper called on the facet directly",
         subtractAddressArrays: "stateless helper called on the facet directly",
-        tryDecodeBlock:
-            "public try-decode for off-chain callers; contracts use `_tryDecodeBlock`",
+        tryDecodeBlock: "stateless helper called on the facet directly",
         verifyThresholdSigned: "stateless helper called on the facet directly"
     }
 };

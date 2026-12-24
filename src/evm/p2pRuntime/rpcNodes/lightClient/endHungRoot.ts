@@ -1,3 +1,4 @@
+import Clock from "@/Clock";
 import { RootHungError, type RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import type { Logger } from "@/utils/logging/Logger";
@@ -34,11 +35,9 @@ export async function endHungRoot(
     root: RemoteRoot<LightClientRoot>,
     request: Promise<unknown>,
     {
-        blockTimeMs,
         logger,
         isOver = () => false
     }: {
-        blockTimeMs: () => number;
         logger: Logger;
         isOver?: () => boolean;
     }
@@ -52,11 +51,11 @@ export async function endHungRoot(
     while (
         !(await settleBy(
             settled,
-            Date.now() + ROOT_ANSWER_WAIT_BLOCKS * blockTimeMs()
+            Date.now() + Clock.getBlockSpanMs(ROOT_ANSWER_WAIT_BLOCKS)
         ))
     ) {
         if (isDone()) return undefined;
-        if (await answersPing(root, blockTimeMs, isDone)) continue;
+        if (await answersPing(root, isDone)) continue;
         if (isDone()) return undefined;
         logger.error(
             "Light client root did not answer a ping; the nodes answer until a new one starts",
@@ -78,7 +77,6 @@ export async function endHungRoot(
 /** Whether `root` answers one of {@link ROOT_MISSED_PINGS} pings, each in {@link ROOT_PING_WAIT_BLOCKS} block times. */
 async function answersPing(
     root: RemoteRoot<LightClientRoot>,
-    blockTimeMs: () => number,
     isDone: () => boolean
 ): Promise<boolean> {
     for (let ping = 0; ping < ROOT_MISSED_PINGS; ping++) {
@@ -90,7 +88,7 @@ async function answersPing(
         if (
             await settleBy(
                 answered,
-                Date.now() + ROOT_PING_WAIT_BLOCKS * blockTimeMs()
+                Date.now() + Clock.getBlockSpanMs(ROOT_PING_WAIT_BLOCKS)
             )
         )
             return true;

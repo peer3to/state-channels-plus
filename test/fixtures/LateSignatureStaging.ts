@@ -10,9 +10,10 @@ import { expect } from "chai";
  * participant-timeout check, so staging is not cut short by a timeout
  * dispute. One non-writer's broadcast is suppressed while the writer authors
  * the block; the writer's block is read once the other non-writer's
- * signature merged, and the silenced peer's own signed copy is read before
- * its broadcast is restored. Returns the writer, the block as the writer stored it, the
- * silenced peer's signatures on it and the ones the writer lacks.
+ * signature merged. The silenced peer stays silenced: it broadcasts its
+ * confirmation after it reports the block as processed. Returns the writer,
+ * the block as the writer stored it, the silenced peer's signatures on it and
+ * the ones the writer lacks.
  */
 export async function stageMissingParticipantSignature(h: MathPeerTestHarness) {
     await h.lifecycle.start(3, 1);
@@ -65,7 +66,6 @@ export async function stageMissingParticipantSignature(h: MathPeerTestHarness) {
         .control(silenced)
         .query.getLatestBlockBundle(forkId)
         .request())!;
-    await h.control(silenced).stub.restoreBroadcast().request();
 
     expect(silencedBundle.hash).to.equal(writerBundle.hash);
     const missingSignatures = silencedBundle.confirmationSignatures.filter(

@@ -210,22 +210,28 @@ export async function setupP2pRuntime<
             remote,
             resolvedSignerAddress
         );
-        // Deploy two independent local state machine instances:
+        // Deploy three independent local state machine instances:
         //  - one drives the replicated channel state (EvmDiamondStateMachine)
         //  - one is embedded in the LocalDisputeExecutor for dispute execution
-        // They must be separate so dispute replay never clobbers live state.
+        //  - one runs the dry run of a sync's tail
+        // They must be separate so neither dispute execution nor a dry run
+        // ever clobbers the live state the app reads.
         const localStateMachineAddress =
             await deployStateMachine(deployBridgeSigner);
         steps.mark("localStateMachineDeploy");
         const diamondStateMachineAddress =
             await deployStateMachine(deployBridgeSigner);
         steps.mark("diamondStateMachineDeploy");
+        const dryRunStateMachineAddress =
+            await deployStateMachine(deployBridgeSigner);
+        steps.mark("dryRunStateMachineDeploy");
         // Each deploy step's time against its transactions' round trips to the runtime.
         logger.debug("Local state machine deploys", deployBridgeSigner.sent);
         await remote.sdkSetup
             .deployComplete(
                 localStateMachineAddress.toString(),
-                diamondStateMachineAddress.toString()
+                diamondStateMachineAddress.toString(),
+                dryRunStateMachineAddress.toString()
             )
             .request();
         steps.mark("runtimeBuild");

@@ -8,12 +8,6 @@ import { Status, timeoutWaitTime } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, DetachedPromises, Logger, Type } from "@/utils";
-import {
-    chainReadRecheckMaxDelayMs,
-    ChainReadFailedError,
-    readChain,
-    chainReadRecheckDelayMs
-} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import {
     type CustomEvmError,
@@ -28,10 +22,13 @@ import type {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { ContractTransactionResponse } from "ethers";
 
+/** The recheck delay of a join the chain lists but whose inbound batch is not handled yet: four blocks. */
+const JOIN_READ_RECHECK_BLOCKS = 4;
+
 /**
  * A join or top-up submission the chain proved failed (see
  * `isProvenSubmissionFailure`). `hasReplayPassed`: it was mined and reverted
- * with no data, and its replay at the block that mined it passes, so the reason is
+ * with no data, and its replay on the latest state passes, so the reason is
  * unknown (another submission raced it) and the same submission can go again.
  */
 type SubmissionRefusal = {
@@ -46,7 +43,7 @@ type SubmissionOutcome = "submitted" | "uncertain" | SubmissionRefusal;
 /**
  * Owns this runtime's join and top-ups; the join record lives in
  * `storage.forceJoin`. A submitted join is pending until
- * the chain's pending set at the pin lists it; a join whose authorization expires first ends.
+ * the chain's pending set lists it and its inbound batch is handled; a join whose authorization expires first ends.
  * An observed join that peers do not include within N turns (counted in
  * committed blocks, bounded by a deadline) is forced in by a dispute. The
  * join ends once the status leaves PENDING_PARTICIPANT; a join that ends
@@ -59,8 +56,9 @@ export default class ChannelJoinService {
     private toppingUp?: Promise<boolean>;
     // the authorization expiry before the join is observed, the force-join deadline after
     private timer?: ReturnType<typeof setTimeout>;
-    // the recheck after a failed chain read: apart from `timer`, so it never
-    // replaces the authorization expiry or the force-join deadline
+    // the recheck of a join the chain lists but whose inbound batch is not
+    // handled yet: apart from `timer`, so it never replaces the authorization
+    // expiry or the force-join deadline
     private readRecheckTimer?: ReturnType<typeof setTimeout>;
     // the time bound of a join whose inbound event was lost: apart from
     // `timer`, so it never replaces the authorization expiry
@@ -68,8 +66,9 @@ export default class ChannelJoinService {
     // one join check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
-    // consecutive join checks that ended in a failed chain read; sets the recheck delay
-    private failedReads = 0;
+    // a running check refreshes the chain membership and reads again itself:
+    // the checks its refresh requests are dropped
+    private isRefreshing = false;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -81,6 +80,7 @@ export default class ChannelJoinService {
         events.on("p2pEventHooks", "onStatusChanged", (_, status) => {
             if (status !== Status.PENDING_PARTICIPANT) this.endJoin();
         });
+        events.on("p2pEventHooks", "onSetState", check);
         events.on("eventHandler", "onInboundMessagesProcessed", check);
         events.on("eventHandler", "onStateSnapshotUpdated", check);
     }
@@ -113,7 +113,7 @@ export default class ChannelJoinService {
      * `joinChannel`. A channel already full is neither collected for nor
      * submitted to. A full channel, found here or refused by the chain,
      * aborts the runtime, or leaves it SYNCED with `shouldSpectateWhenFull`.
-     * A confirmation the network does not give (`JoinCollectionError`)
+     * A first confirmation the network does not give (`JoinCollectionError`)
      * aborts the runtime with nothing submitted; any other failure rejects.
      * A call while a join runs gets that join's promise.
      */
@@ -172,21 +172,29 @@ export default class ChannelJoinService {
         return this.stateManager.storage.forceJoin.getJoin() !== undefined;
     }
 
-    /** A committed block that does not seat this pending joiner counts toward the force-join bound. */
-    public onBlockCommitted(height: BlockHeight): void {
+    /**
+     * The committed blocks `fromHeight` to `toHeight`, none of which seats
+     * this pending joiner, count toward the force-join bound: the bound is
+     * kept by height, so a range costs one update.
+     */
+    public onBlocksCommitted(
+        fromHeight: BlockHeight,
+        toHeight: BlockHeight
+    ): void {
         const join = this.stateManager.storage.forceJoin.getJoin();
         // A fast table authors N turns before its writers even observe the
         // join: count only blocks committed once this Clock is agreementTime
         // past observing it.
         if (
+            fromHeight > toHeight ||
             join?.countingStartsAt === undefined ||
             Clock.getTimeInSeconds() < join.countingStartsAt
         )
             return;
         if (
             this.updateActiveJoin(join, {
-                countingFromHeight: join.countingFromHeight ?? height,
-                latestCountedHeight: height
+                countingFromHeight: join.countingFromHeight ?? fromHeight,
+                latestCountedHeight: toHeight
             })
         )
             this.requestCheck();
@@ -208,7 +216,12 @@ export default class ChannelJoinService {
             throw new Error(
                 `joinChannel requires SYNCED status, got ${Status[sm.status]}`
             );
-        let attempt = prepared;
+        const first = await this.withHeldPin(prepared);
+        // the runtime left the state it joins from meanwhile
+        if (sm.status !== Status.SYNCED) return false;
+        if (!first || first === "behindChain")
+            return this.endUnsubmittedJoin(first === "behindChain");
+        let attempt = first;
         let outcome = await this.submitJoin(attempt);
         // each round retries a refusal that a fresh confirmation can win.
         // The cap is the channel's maximum participant count: each threshold
@@ -227,27 +240,96 @@ export default class ChannelJoinService {
             const refused = this.markJoinRetrying();
             if (
                 !outcome.hasReplayPassed &&
-                !(await this.shouldRetryWithFreshConfirmation(attempt, outcome))
+                !(await this.shouldRetryWithFreshConfirmation(
+                    attempt,
+                    outcome,
+                    true
+                ))
             )
                 break;
-            // a refusal whose replay passes is submitted again as it is
-            const fresh = outcome.hasReplayPassed
-                ? attempt
-                : await this.prepareConfirmationAgain(attempt.confirmation);
+            // a refusal whose replay passes is submitted again as it is,
+            // while its pin is held
+            const fresh = await this.withHeldPin(
+                outcome.hasReplayPassed
+                    ? attempt
+                    : await this.prepareConfirmationAgain(attempt.confirmation)
+            );
             // the join ended meanwhile: no further funded submission
             if (!refused || !this.isCurrent(refused)) return false;
-            // a retry that cannot be collected ends the join with no further
-            // submission; the race refusal itself is no abort
-            if (!fresh) {
-                sm.setStatus(Status.SYNCED);
-                return false;
-            }
+            if (!fresh || fresh === "behindChain")
+                return this.endUnsubmittedJoin(fresh === "behindChain");
             attempt = fresh;
             outcome = await this.submitJoin(attempt);
         }
         if (typeof outcome === "object")
             this.onJoinRefused(outcome, shouldSpectateWhenFull);
         return outcome === "submitted";
+    }
+
+    /**
+     * `prepared` when this node holds its pinned on-chain snapshot, else a
+     * fresh confirmation whose pin it holds: while a confirmation is
+     * collected the chain can replace the pin by another snapshot this node
+     * holds, which prunes the pin. Undefined when a confirmation cannot be
+     * collected; "behindChain" when this node holds neither the pin nor the
+     * chain's current snapshot, when the confirmation is not this signer's
+     * for this channel, or past the channel's maximum participant count of fresh
+     * collections.
+     */
+    private async withHeldPin(
+        prepared: PreparedJoinChannelConfirmation | undefined
+    ): Promise<PreparedJoinChannelConfirmation | "behindChain" | undefined> {
+        const { channelId, membershipService, storage } = this.stateManager;
+        let held = prepared;
+        for (
+            let collections = 0;
+            held && !this.isPinHeld(held);
+            collections++
+        ) {
+            const join = Codec.decode(
+                String(held.confirmation.signedJoinChannel.encodedJoinChannel),
+                Type.JoinChannel
+            );
+            const isReplaced =
+                join.channelId === channelId &&
+                membershipService.includesSigner([join.participant]) &&
+                collections < storage.queues.maxChannelParticipants &&
+                (await this.hasSnapshotMovedToStoredOne(
+                    held.expectedSnapshotHash
+                ));
+            // the pinned snapshot can arrive during the read
+            if (this.isPinHeld(held)) return held;
+            if (!isReplaced) {
+                this.logger.warn(
+                    "joinChannel - the pinned on-chain snapshot is not held",
+                    { pinnedHash: held.expectedSnapshotHash }
+                );
+                return "behindChain";
+            }
+            held = await this.collectConfirmation(join.balance);
+        }
+        return held;
+    }
+
+    /**
+     * Ends a join with no further submission. A node behind the chain cannot
+     * join on its stale view: the runtime aborts, as a spectator does for an
+     * anchor ahead of it. A confirmation that cannot be collected is no
+     * abort.
+     */
+    private endUnsubmittedJoin(isBehindChain: boolean): false {
+        const sm = this.stateManager;
+        sm.setStatus(Status.SYNCED);
+        if (isBehindChain) sm.abort();
+        return false;
+    }
+
+    private isPinHeld(prepared: PreparedJoinChannelConfirmation): boolean {
+        return (
+            this.stateManager.stateProof.getSnapshot(
+                prepared.expectedSnapshotHash
+            ) !== undefined
+        );
     }
 
     private async runTopUp(
@@ -259,6 +341,8 @@ export default class ChannelJoinService {
                 `topUpBalance requires PARTICIPATING or PENDING_PARTICIPANT status, got ${Status[sm.status]}`
             );
         let attempt = prepared;
+        // read before the submission: a snapshot move prunes the pinned one
+        let wasPinHeld = this.isPinHeld(attempt);
         let outcome = await this.submitTopUp(attempt);
         for (
             let retries = 0;
@@ -267,7 +351,8 @@ export default class ChannelJoinService {
             (outcome.hasReplayPassed ||
                 (await this.shouldRetryWithFreshConfirmation(
                     attempt,
-                    outcome
+                    outcome,
+                    wasPinHeld
                 )));
             retries++
         ) {
@@ -276,6 +361,7 @@ export default class ChannelJoinService {
                 : await this.prepareConfirmationAgain(attempt.confirmation);
             if (!fresh) return false;
             attempt = fresh;
+            wasPinHeld = this.isPinHeld(attempt);
             outcome = await this.submitTopUp(attempt);
         }
         if (typeof outcome === "object")
@@ -297,10 +383,9 @@ export default class ChannelJoinService {
             Type.JoinChannel
         );
         const join = sm.storage.forceJoin.startJoin(
-            sm.storage.blocks.getLatestBlockHeight(sm.forkId),
+            sm.stateProof.getNextBlockHeight(sm.forkId) - 1,
             Number(deadlineTimestamp)
         );
-        this.failedReads = 0;
         sm.setStatus(Status.PENDING_PARTICIPANT);
         this.armUntilJoinExpiry(join);
         this.logger.info("Submitting the join", {
@@ -365,20 +450,21 @@ export default class ChannelJoinService {
 
     /**
      * A failed join or top-up. One mined after another join landed reverts with
-     * no revert data: a replay at the block that mined it names the refusal, or
-     * passes. Nothing is sent here; the caller's retry loop decides.
+     * no revert data: a replay at the latest block names the refusal, or
+     * passes. Nothing is sent here; the caller's retry loop decides. Any
+     * other failure is "uncertain": the submission may still land.
      */
     private async readOutcome(
         error: unknown,
         tx: ContractTransactionResponse | undefined
-    ): Promise<SubmissionOutcome> {
+    ): Promise<SubmissionRefusal | "uncertain"> {
         const decoded = tryDecodeCustomError(error);
         // Replay only a mined failure; an unmined one may still land.
         if (!isProvenSubmissionFailure(error, decoded)) return "uncertain";
         if (decoded || !tx)
             return { error, custom: decoded, hasReplayPassed: false };
         try {
-            await replayMinedCall(tx, error);
+            await replayMinedCall(tx);
         } catch (replayError) {
             return {
                 error,
@@ -452,11 +538,13 @@ export default class ChannelJoinService {
     /**
      * Whether a refusal is a race that a fresh confirmation can win: another
      * join landed first and widened the threshold set past the confirmation's
-     * signers, or the channel's on-chain snapshot moved to a stored one.
+     * signers, or the channel's on-chain snapshot moved from a pin held at the
+     * submission to a stored one.
      */
     private async shouldRetryWithFreshConfirmation(
         prepared: PreparedJoinChannelConfirmation,
-        { custom }: SubmissionRefusal
+        { custom }: SubmissionRefusal,
+        wasPinHeld: boolean
     ): Promise<boolean> {
         // a full channel is final, even when the snapshot moved after the refusal
         if (custom?.name === "ErrorTooManyParticipants") return false;
@@ -466,14 +554,17 @@ export default class ChannelJoinService {
             );
             return true;
         }
-        return this.hasSnapshotMovedToStoredOne(prepared.expectedSnapshotHash);
+        return (
+            wasPinHeld &&
+            this.hasSnapshotMovedToStoredOne(prepared.expectedSnapshotHash)
+        );
     }
 
     /**
      * Whether the channel's on-chain snapshot moved from `pinnedHash` to
-     * another one, with both stored by this runtime: the pin was a real
-     * earlier snapshot and the new one is known, so the refusal is the
-     * snapshot-update race and a fresh confirmation can be prepared.
+     * another one this runtime stores: a submission with that pin loses the
+     * snapshot-update race, and a fresh confirmation can be collected. The
+     * move itself can prune the pinned one.
      */
     private async hasSnapshotMovedToStoredOne(
         pinnedHash: Hash
@@ -482,14 +573,12 @@ export default class ChannelJoinService {
         const current = StateSnapshot.from(
             await sm.stateChannelManagerContract.getStateSnapshot(sm.channelId)
         );
-        const snapshots = sm.storage.stateSnapshots;
         const hasMoved =
             current.hash !== pinnedHash &&
-            snapshots.getStateSnapshotByHash(pinnedHash) !== undefined &&
-            snapshots.getStateSnapshotByHash(current.hash) !== undefined;
+            sm.stateProof.getSnapshot(current.hash) !== undefined;
         if (hasMoved)
             this.logger.info(
-                "The channel snapshot moved to a stored one before the submission landed; a fresh confirmation is submitted again",
+                "The channel snapshot moved from the pinned one to a stored one; a fresh confirmation is collected",
                 { pinnedHash, currentHash: current.hash }
             );
         return hasMoved;
@@ -532,20 +621,23 @@ export default class ChannelJoinService {
     }
 
     private requestCheck(): void {
-        if (this.isCheckQueued) return;
+        if (this.isCheckQueued || this.isRefreshing) return;
         this.isCheckQueued = true;
+        // a failed check is fatal (reported once, here), unless this
+        // runtime's own disposal caused it: every later check fails with it
+        // unrun, so no force-join dispute follows it
         const check = this.checks.then(() => {
             this.isCheckQueued = false;
-            return this.checkJoin();
+            return this.checkJoin().catch((error) => {
+                throw this.stateManager.toFatal(error);
+            });
         });
-        this.checks = check.catch(() => undefined);
-        DetachedPromises.observe(check, (error) => {
-            throw error;
-        });
+        this.checks = check;
+        DetachedPromises.observe(check, () => undefined);
     }
 
     /**
-     * Moves the join on: observed once the chain's pending set at the pin lists it,
+     * Moves the join on: observed once the chain's pending set lists it and its inbound batch is handled,
      * ended once its authorization expired unlanded, forced in once its
      * block bound or deadline passed.
      */
@@ -553,30 +645,17 @@ export default class ChannelJoinService {
         const join = this.stateManager.storage.forceJoin.getJoin();
         // a retry being collected is one logical join with the refused attempt
         if (!join || join.isRetrying) return;
-        const failedReadsBefore = this.failedReads;
-        try {
-            await this.runCheck(join);
-        } catch (error) {
-            if (!(error instanceof ChainReadFailedError)) throw error;
-            // a failed chain read is no verdict on the join: check again
-            this.logger.warn(
-                "The join check got no answer from the chain; checking again",
-                { error: errorMessage(error) }
-            );
-            this.armReadRecheck(join);
-            return;
-        }
-        // a check that read successfully starts the delay over, unless it
-        // armed a recheck for a failed pinned read
-        if (this.failedReads === failedReadsBefore) this.failedReads = 0;
-    }
-
-    private async runCheck(join: JoinRecord): Promise<void> {
         if (join.countingStartsAt === undefined)
             return this.checkJoinLanded(join);
         // after its own force-join dispute (which can carry a self-removal)
-        // the join is settled by its seat or by the chain dropping it
-        if (join.isDisputeStarted) return this.checkJoinDropped(join);
+        // the join is settled by its seat or by the chain dropping it; one
+        // whose dispute came too late waits the same way for the successor
+        // fork, where it is due at once
+        if (
+            join.isDisputeStarted ||
+            join.missedForkId === this.stateManager.forkId
+        )
+            return this.checkJoinDropped(join);
         const trigger = await this.getForceJoinTrigger(join);
         if (trigger) await this.startForceJoinDispute(join, trigger);
     }
@@ -590,7 +669,7 @@ export default class ChannelJoinService {
     private async checkJoinDropped(join: JoinRecord): Promise<void> {
         const membership = this.stateManager.membershipService;
         if (await membership.isSignerInLocalState()) return;
-        if (await readChain(() => membership.isSignerOnChain())) return;
+        if (await membership.isSignerOnChain()) return;
         if (!this.isActive(join)) return;
         this.logger.info("The chain dropped the observed join");
         membership.dropMembership();
@@ -598,25 +677,20 @@ export default class ChannelJoinService {
 
     private async checkJoinLanded(join: JoinRecord): Promise<void> {
         const sm = this.stateManager;
-        const isPendingAtPin =
-            await sm.membershipService.isSignerPendingAtLastPendingSetChange();
-        if (isPendingAtPin) return this.onJoinObserved(join);
+        if (await sm.membershipService.isSignerPendingInHandledInbound())
+            return this.onJoinObserved(join);
         // a timer that fires early (or a check run before the deadline)
         // waits for the deadline again rather than ending the check
         if (Clock.getTimeInSeconds() <= join.authorizationDeadline)
             return this.armUntilJoinExpiry(join);
-        const { timestamp } = await readChain(() => Clock.getBlockchainTime());
+        const { timestamp } = await Clock.getBlockchainTime();
         if (timestamp <= join.authorizationDeadline)
             return this.armUntilJoinExpiry(join);
         // listed on chain: the last handled inbound event shows the join next
-        if (await readChain(() => sm.membershipService.isSignerOnChain())) {
-            // a failed pinned read shows no later event to wait for: read again, bounded
-            if (isPendingAtPin === undefined)
-                return this.observeAtBoundOrWait(join, timestamp, true);
-            // the pinned read answered false: the inbound event that moves
-            // the pin may be lost, so recover it from the chain at once
+        // the read answered false: the inbound event this peer did not
+        // handle may be lost, so recover it from the chain at once
+        if (await sm.membershipService.isSignerOnChain())
             return this.checkJoinWithLostEvent(join, timestamp);
-        }
         if (!this.isActive(join)) return;
         this.logger.info(
             "The join authorization expired before the join landed"
@@ -627,8 +701,8 @@ export default class ChannelJoinService {
     }
 
     /**
-     * The chain lists the signer but the pinned read says the join is not
-     * pending: the inbound event that moves the pin may never come. Runs the
+     * The chain lists the signer but the read says the join is not
+     * observed: the inbound event this peer misses may never come. Runs the
      * chain membership sync, which recovers the lost inbound block, and reads
      * again. A join still not observed is read again later, and observed at
      * the time bound: the chain lists the signer, so no node holds the event.
@@ -638,30 +712,28 @@ export default class ChannelJoinService {
         chainTime: number
     ): Promise<void> {
         const membership = this.stateManager.membershipService;
-        await membership.refreshOnChainEligibility();
+        // the refresh hands the chain's snapshot to the event handler, whose
+        // event requests a check: this one reads again below. A queued one
+        // would refresh again at once, with no delay between the two
+        this.isRefreshing = true;
+        try {
+            await membership.refreshOnChainEligibility();
+        } finally {
+            this.isRefreshing = false;
+        }
         if (!this.isActive(join)) return;
-        const isPending =
-            await membership.isSignerPendingAtLastPendingSetChange();
+        const isPending = await membership.isSignerPendingInHandledInbound();
         if (isPending) return this.onJoinObserved(join);
-        // a failed read (undefined) counts as one: it is no answer of "not pending"
-        return this.observeAtBoundOrWait(
-            join,
-            chainTime,
-            isPending === undefined
-        );
+        return this.observeAtBoundOrWait(join, chainTime);
     }
 
     /**
      * The join is not observed while the chain lists the signer: observed at
-     * the time bound, else the bound and the read recheck are armed. A failed
-     * pinned read (`isReadFailed`) rechecks with the doubling delay; an
-     * answered check waits a fixed `chainReadRecheckMaxDelayMs()` and
-     * counts no failed read.
+     * the time bound, else the bound and the read recheck are armed.
      */
     private async observeAtBoundOrWait(
         join: JoinRecord,
-        chainTime: number,
-        isReadFailed: boolean
+        chainTime: number
     ): Promise<void> {
         // the bound is the force-join deadline duration after the authorization deadline
         const boundTime =
@@ -675,10 +747,7 @@ export default class ChannelJoinService {
             return this.onJoinObserved(join);
         }
         this.armJoinBound(Math.max(boundTime - chainTime, 1));
-        this.armReadRecheck(
-            join,
-            isReadFailed ? undefined : chainReadRecheckMaxDelayMs()
-        );
+        this.armReadRecheck(join);
     }
 
     /**
@@ -712,16 +781,21 @@ export default class ChannelJoinService {
         return `block ${latestCountedHeight}`;
     }
 
-    /** Requests the force-join dispute; a deferred one waits another deadline. */
+    /**
+     * Forces the join in with our dispute. An evidence period found closed
+     * before the attempt defers it another deadline. The dispute manager
+     * retries a recognized race and ends an attempt that no rule explains
+     * fatally. An attempt it ended without an accepted dispute came too late
+     * for the fork: a join still pending stays due and is forced in as soon
+     * as the successor fork is installed without its seat.
+     */
     private async startForceJoinDispute(
         join: JoinRecord,
         trigger: string
     ): Promise<void> {
         const sm = this.stateManager;
         const forkId = sm.forkId;
-        const isSignerOnChain = await readChain(() =>
-            sm.membershipService.isSignerOnChain()
-        );
+        const isSignerOnChain = await sm.membershipService.isSignerOnChain();
         // an observed join the chain no longer lists was dropped unseated:
         // the drop to SYNCED ends it, and the leave service reports it
         if (!this.isActive(join)) return;
@@ -733,16 +807,14 @@ export default class ChannelJoinService {
             return sm.membershipService.dropMembership();
         }
         const disputeWindowCreationTimestamp = Number(
-            await readChain(() =>
-                sm.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
-                    sm.channelId,
-                    forkId
-                )
+            await sm.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
+                sm.channelId,
+                forkId
             )
         );
         if (
             disputeWindowCreationTimestamp !== 0 &&
-            (await readChain(() => Clock.getBlockchainTime())).timestamp >=
+            (await Clock.getBlockchainTime()).timestamp >=
                 disputeWindowCreationTimestamp + sm.timeConfig.evidenceTime
         ) {
             this.logger.info(
@@ -751,22 +823,38 @@ export default class ChannelJoinService {
             );
             return this.armUntilForceJoinDeadline(join);
         }
-        if (!this.updateActiveJoin(join, { isDisputeStarted: true })) return;
+        // due until a dispute lands or is deferred: a fork change or blocks
+        // committed meanwhile do not take the trigger back
+        if (!this.updateActiveJoin(join, { isForceJoinDeadlinePassed: true }))
+            return;
         this.cancelTimer();
         this.logger.info(
             "Force join dispute triggered: the join was not included in time",
             { forkId, trigger }
         );
-        sm.disputeManager.requestDispute(forkId);
+        await sm.disputeManager.dispute(forkId, { isForceJoin: true });
+        if (await sm.disputeManager.hasAcceptedDispute(forkId)) {
+            this.updateActiveJoin(join, { isDisputeStarted: true });
+            return;
+        }
+        if (!this.isActive(join)) return;
+        if (
+            (await sm.membershipService.isSignerOnChain()) &&
+            sm.isActiveFork(forkId) &&
+            this.updateActiveJoin(join, { missedForkId: forkId })
+        )
+            this.logger.warn(
+                "Force join dispute missed the evidence period; the join is forced in on the successor fork",
+                { forkId, trigger, disputeWindowCreationTimestamp }
+            );
+        this.requestCheck();
     }
 
     /**
-     * Checks the join again after a failed chain read, with a doubling delay.
-     * A pinned read that no step answered (watermark move, chain membership
-     * synchronization at the head) is one of them. `fixedDelayMs` is a wait
-     * after a check that read successfully: it counts no failed read.
+     * Checks the join again after `JOIN_READ_RECHECK_BLOCKS` block times: the
+     * chain lists the signer, the read does not show the join yet.
      */
-    private armReadRecheck(join: JoinRecord, fixedDelayMs?: number): void {
+    private armReadRecheck(join: JoinRecord): void {
         if (!this.isActive(join)) return;
         this.cancelReadRecheck();
         this.readRecheckTimer = this.stateManager.timeoutManager.scheduleTask(
@@ -774,7 +862,7 @@ export default class ChannelJoinService {
                 this.readRecheckTimer = undefined;
                 this.requestCheck();
             },
-            fixedDelayMs ?? chainReadRecheckDelayMs(this.failedReads++),
+            Clock.getBlockSpanMs(JOIN_READ_RECHECK_BLOCKS),
             "join read recheck"
         );
     }
@@ -795,12 +883,18 @@ export default class ChannelJoinService {
      * The block bound needs blocks; a table whose writers author none would
      * hold the join forever. The deadline gives the join the same N turns,
      * each the full window a writer gets before it can be timed out, so an
-     * honest table that is merely slow still includes the join first.
+     * honest table that is merely slow still includes the join first. The
+     * block bound starts again with it: blocks counted before a deferred
+     * attempt do not cut its wait short.
      */
     private async armUntilForceJoinDeadline(join: JoinRecord): Promise<void> {
         const seconds = await this.getForceJoinDeadlineSeconds(join);
-        if (!this.updateActiveJoin(join, { isForceJoinDeadlinePassed: false }))
-            return;
+        const isUpdated = this.updateActiveJoin(join, {
+            isForceJoinDeadlinePassed: false,
+            countingFromHeight: undefined,
+            latestCountedHeight: undefined
+        });
+        if (!isUpdated) return;
         this.armTimer(seconds * 1000, "force join deadline", () => {
             if (
                 this.updateActiveJoin(join, {

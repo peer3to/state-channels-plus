@@ -1,11 +1,16 @@
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
-import {
-    SyncResult,
-    type SyncRequest
-} from "@/rpc/network/services/spectate/SpectateService";
+import type { SyncRequest } from "@/rpc/network/services/spectate/syncMessages";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { Status } from "@/types";
-import { Codec, Type } from "@/utils";
+import { Codec, hash, Type } from "@/utils";
+import { connectJoinerBehindServedHead } from "@test/fixtures/ChainHeadStaging";
+import {
+    applyConflictingSyncProof,
+    applyConflictingSyncProofOnSpectator,
+    assertOnlySlashed,
+    DOUBLE_SIGN_PROOF
+} from "@test/fixtures/ConflictingSyncProofStaging";
 import {
     appendForgedInboundSuccessor,
     applyDisputeWindowInboundSyncPayload,
@@ -19,7 +24,7 @@ import {
     applyForgedGenesisPastChainGenesis,
     applyGenesisCaseWindowSyncPayload,
     applyGenesisOnlySyncPayload,
-    applySyncPayloadOverBlockZeroSnapshot,
+    applySyncPayloadOverFirstBlockSnapshot,
     forgeWindowGenesisTimestamp
 } from "@test/fixtures/GenesisTimestampSyncStaging";
 import {
@@ -28,62 +33,179 @@ import {
     stageAnchoredSyncPayload
 } from "@test/fixtures/HistoricSyncStaging";
 import { applySyncFromChainAheadResponder } from "@test/fixtures/LaggingChainViewSyncStaging";
-import { shareSyncingAnswerAcrossCallers } from "@test/fixtures/MilestoneSyncStaging";
+import { askSyncingParticipantOpenEndedAndPinned } from "@test/fixtures/MilestoneSyncStaging";
 import {
+    probeOldForkBlockSentAfterForkChange,
+    syncLeftForkAfterWindowCleared,
+    syncLeftForkFromStillSyncingResponder
+} from "@test/fixtures/OldForkSyncStaging";
+import {
+    answerSyncOnAllKilledWindow,
     applyDisputedSyncPayload,
     applyServedSyncPayload,
     applySyncPayload,
     applySyncPayloadServedBeforeAdoption,
-    assertConcurrentPinnedRequests,
     assertBatchedSyncFinality,
     assertComputedSuccessorSync,
+    assertConcurrentPinnedRequests,
+    assertDelayedAnswerForDeletedForkNotReinstalled,
     assertFailedSyncInstallPersistsNothing,
     assertPinnedHeight,
     assertQueuedSuccessorBlockSurvivesSyncInstall,
+    assertServedWindowTurnedFinalDuringComputation,
+    assertSourceForkBlockArrivingDuringSuccessorInstallDroppedSilently,
     fetchServedSyncPayload,
     openSelfRemovalDispute,
-    reduceWindowOnChain
+    proveQueuedSuccessorBlockBySources,
+    reduceWindowOnChain,
+    stageWindowWithKilledDispute,
+    syncAcrossServedWindowClearedDuringComputation
 } from "@test/fixtures/PinnedSyncStaging";
-import { TargetedChannelJoinFixture } from "@test/fixtures/TargetedChannelJoinFixture";
+import {
+    syncPinnedToLeftFork,
+    syncStaleResponderAtStaleAndTipHeight
+} from "@test/fixtures/SharedSyncAttemptStaging";
+import {
+    applyReshapedSyncPayload,
+    assertOverLimitResponderAnswersStillSyncing,
+    assertOverLimitResponderFailsPinnedTarget,
+    assertResponderAboveAnswerLimitAnswersStillSyncing,
+    assertResponderAboveWindowLimitAdoptsFork,
+    assertSpectatorAboveWindowLimitPostsNothing,
+    withDisputeWindows,
+    withExcessMilestoneSnapshot,
+    withProofBytes,
+    withStartSnapshotBytes,
+    withLastMilestoneBlocks,
+    withAnswerBytes
+} from "@test/fixtures/SyncAdmissionStaging";
+import { applyOnFreshRequester } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
 describe("Unit: SpectateService", function () {
-    it("concurrent identical sync requests share the completed result", async () => {
+    it("two identical sync requests at once → each gets its own answer and both succeed", async () => {
         await assertConcurrentPinnedRequests(TestSession.getHarness(), "same");
     });
-    it("a higher in-flight sync satisfies a lower requested height", async () => {
+    it("a sync request at once with one for a lower height → each gets its own answer and both succeed", async () => {
         await assertConcurrentPinnedRequests(TestSession.getHarness(), "lower");
     });
-    it("a higher requested height waits then runs its own pinned sync", async () => {
-        await assertConcurrentPinnedRequests(
-            TestSession.getHarness(),
-            "higher"
-        );
-    });
-    it("concurrent sync callers both receive a completed proof failure", async () => {
+    it("two sync requests at once that the responder refuses → both fail without a verdict on its proof, and their one connection is struck once", async () => {
         await assertConcurrentPinnedRequests(
             TestSession.getHarness(),
             "failure"
         );
     });
+    it("two sync requests at once whose connection is lost before the answers → both fail without a verdict on a proof, and the one lost connection is struck once", async () => {
+        await assertConcurrentPinnedRequests(TestSession.getHarness(), "lost");
+    });
 
     it("sync batches finality reads for two supplied windows before rejection", async function () {
         await assertBatchedSyncFinality(TestSession.getHarness());
     });
-    it("old-fork sync succeeds while successor installation is held without either blacklist", async function () {
-        await assertComputedSuccessorSync(TestSession.getHarness(), false);
+    it("old-fork sync requested while the responder's successor installation is held → the answer computes the successor from the disputed fork's window without waiting: synced without either blacklist", async function () {
+        await assertComputedSuccessorSync(TestSession.getHarness(), "held");
     });
     it("successor sync succeeds before its genesis is installed without either blacklist", async function () {
-        await assertComputedSuccessorSync(TestSession.getHarness(), true);
+        await assertComputedSuccessorSync(TestSession.getHarness(), "computed");
     });
-    it("a successor sync whose install read fails after the VM write → throws, the VM is restored, nothing of the payload is stored, the fork stays", async function () {
+    it("a successor sync whose install read fails after the VM write → throws, the VM is restored, nothing of the payload is stored, the fork, its proof and the status stay and the successor is not held", async function () {
         await assertFailedSyncInstallPersistsNothing(TestSession.getHarness());
     });
-    it("a successor block's queue timeout running while the sync install is held → the fork is unknown, not known stale: the block is probed, then stored on the successor", async function () {
+    it("a successor block's queue timeout running while the sync install is held → no successor history is visible before the install; then the block is stored on the installed successor, no sender blacklisted", async function () {
         await assertQueuedSuccessorBlockSurvivesSyncInstall(
+            TestSession.getHarness()
+        );
+    });
+    it("a source-fork block reaching the intake of an observer still on the source fork while its successor install is held, the install then committing the successor → the block arrived before the fork change: dropped with no verdict, the sender neither blacklisted nor struck, the block not queued", async function () {
+        await assertSourceForkBlockArrivingDuringSuccessorInstallDroppedSilently(
+            TestSession.getHarness()
+        );
+    });
+    it("a successor block's queue timeout on an observer still on the source fork (the block's fork unknown to it at arrival) → each sender is asked once for that exact fork at the block's height and proves it: both syncs succeed; no blacklist or strike, the observer moves to the successor and stores the block", async function () {
+        const proven = await proveQueuedSuccessorBlockBySources(
+            TestSession.getHarness()
+        );
+        expect(proven).to.deep.equal({
+            observerForkId: proven.successor,
+            successor: proven.successor,
+            blacklisted: [],
+            strikes: 0,
+            requests: proven.sources.map((peer) => ({
+                peer,
+                forkId: proven.successor,
+                height: 1,
+                result: {
+                    verdict: SyncVerdict.Verified,
+                    provenForkId: proven.successor
+                }
+            })),
+            sources: proven.sources
+        });
+    });
+    it("a served window turning final on chain between the answer's finality read and its window computation, its inputs deleted at the cleanup boundary → the answer follows the final result: synced onto the successor without either blacklist", async function () {
+        await assertServedWindowTurnedFinalDuringComputation(
+            TestSession.getHarness()
+        );
+    });
+    it("a served window cleared on chain by a same-fork snapshot post on its successor between the answer's disputed read and its commitment read → the answer starts again from the chain's fresh snapshot and serves without a revert: synced onto the successor, no strike and neither blacklist", async function () {
+        const observed = await syncAcrossServedWindowClearedDuringComputation(
+            TestSession.getHarness()
+        );
+        expect(
+            {
+                isWindowOnChainAtHold: observed.isWindowOnChainAtHold,
+                isWindowOnChainAfterPost: observed.isWindowOnChainAfterPost,
+                isForkDisputedAfterPost: observed.isForkDisputedAfterPost
+            },
+            "premise - the window was on chain at the hold and cleared before the release"
+        ).to.deep.equal({
+            isWindowOnChainAtHold: true,
+            isWindowOnChainAfterPost: false,
+            isForkDisputedAfterPost: false
+        });
+        expect({
+            verdict: observed.result.verdict,
+            observerForkId: observed.observerForkId,
+            observerStrikesOnSource: observed.observerStrikesOnSource,
+            isSourceBlacklisted: observed.isSourceBlacklisted,
+            isObserverBlacklisted: observed.isObserverBlacklisted
+        }).to.deep.equal({
+            verdict: SyncVerdict.Verified,
+            observerForkId: observed.successor,
+            observerStrikesOnSource: 0,
+            isSourceBlacklisted: false,
+            isObserverBlacklisted: false
+        });
+    });
+    it("a served window the chain retains with every commitment killed → the answer reads the window once and fails as it cannot prove the tip: no restart", async function () {
+        const observed = await answerSyncOnAllKilledWindow(
+            TestSession.getHarness()
+        );
+        expect(
+            {
+                isWindowRetained: observed.isWindowRetained,
+                isEveryCommitmentKilled: observed.isEveryCommitmentKilled,
+                isForkDisputed: observed.isForkDisputed
+            },
+            "premise - the killed window stays on chain and the fork disputed"
+        ).to.deep.equal({
+            isWindowRetained: true,
+            isEveryCommitmentKilled: true,
+            isForkDisputed: true
+        });
+        expect({
+            threw: observed.threw,
+            windowReads: observed.windowReads
+        }).to.deep.equal({
+            threw: `generateSyncPayload - reduce data unavailable for disputed fork ${observed.forkId}`,
+            windowReads: 1
+        });
+    });
+    it("a verified answer for the active fork held before its merge while that fork is disputed, reduced final on chain and deleted at its cleanup boundary → not installed again: the sync abstains, the requester stays on the successor and holds nothing of the deleted fork, neither side blacklisted", async function () {
+        await assertDelayedAnswerForDeletedForkNotReinstalled(
             TestSession.getHarness()
         );
     });
@@ -104,7 +226,7 @@ describe("Unit: SpectateService", function () {
             waitForPeers: [0, 1, 2],
             waitForFinalization: true
         });
-        const accepted = await h.execOnHost(
+        const result = await h.execOnHost(
             h.getPeer(2),
             async (sm, { source }) => {
                 const request = { channelId: sm.channelId, forkId: sm.forkId };
@@ -114,98 +236,156 @@ describe("Unit: SpectateService", function () {
                 if (!("encodedSyncPayload" in response)) {
                     throw new Error("responder still syncing");
                 }
-                return sm.p2pManager.localRpc.spectateService
-                    .applySyncResponse(
+                return sm.p2pManager.localRpc.spectate
+                    .spectateAnsweredWith(String(response.encodedSyncPayload))
+                    .requestSync(
                         source,
-                        {
-                            ...request,
-                            blockHeight:
-                                sm.storage.blocks.getNextBlockHeight(
-                                    sm.forkId
-                                ) + 1
-                        },
-                        response.encodedSyncPayload
-                    )
-                    .then(({ synced }) => synced);
+                        sm.channelId,
+                        sm.forkId,
+                        sm.stateProof.getNextBlockHeight(sm.forkId) + 1
+                    );
             },
             { source: h.getPeer(0).address }
         );
-        expect(accepted).to.equal(false);
+        expect(result).to.deep.equal({
+            verdict: SyncVerdict.Rejected,
+            reason: "proved height is below request"
+        });
     });
 
     it("plain pinned sync accepts a proved successor of the requested fork", async function () {
-        const h = TestSession.getHarness();
-        const { sourceForkId } = await h.scenario.stageReducibleDisputedFork();
-        const source = h.getPeer(0);
-        const observer = h.getPeer(2);
-        const submit = await h.rpcStub.holdReductionAttempt(
-            source.index,
-            "submit"
+        const pinned = await syncPinnedToLeftFork(
+            TestSession.getHarness(),
+            "zero"
         );
-        try {
-            await h.control(source).stub.startTryReduce(sourceForkId).request();
-            await waitFor(async () => (await submit.entered()) === 1);
-            const successor = await h
-                .control(source)
-                .query.getForkId()
-                .request();
-            expect(successor).not.to.equal(sourceForkId);
-            const accepted = await h.execOnHost(
-                observer,
-                async (sm, args) =>
-                    sm.p2pManager.localRpc.spectateService.requestSync(
-                        args.source,
-                        sm.channelId,
-                        args.forkId,
-                        0
-                    ),
-                { source: source.address, forkId: sourceForkId }
-            );
-            expect(accepted).to.equal(SyncResult.Synced);
-            expect(
-                await h.control(observer).query.getForkId().request()
-            ).to.equal(successor);
-            expect(
-                await h
-                    .control(observer)
-                    .query.isBlacklisted(source.address)
-                    .request()
-            ).to.equal(false);
-        } finally {
-            await submit.release();
-        }
+        expect(
+            pinned.isSuccessor,
+            "premise - the source left the fork"
+        ).to.equal(true);
+        expect(pinned.result).to.deep.equal({
+            verdict: SyncVerdict.Verified,
+            provenForkId: pinned.successor
+        });
+        expect(pinned.observerForkId).to.equal(pinned.successor);
+        expect(pinned.isSourceBlacklisted).to.equal(false);
     });
-    it("plain pinned sync refuses an unknown fork", async function () {
+    it("a sync pinned to a disputed fork at a height above its responder's successor tip (the successor restarted the numbering) → the responder serves the proven successor and the requester accepts it: synced onto the successor, the source not blacklisted", async function () {
+        const pinned = await syncPinnedToLeftFork(
+            TestSession.getHarness(),
+            "aboveSuccessorTip"
+        );
+        expect(
+            pinned.isSuccessor,
+            "premise - the source left the fork"
+        ).to.equal(true);
+        expect(
+            pinned.pinnedHeight,
+            "premise - the height is above the successor's tip"
+        ).to.be.greaterThan(pinned.successorTipHeight);
+        expect(pinned.result).to.deep.equal({
+            verdict: SyncVerdict.Verified,
+            provenForkId: pinned.successor
+        });
+        expect(pinned.observerForkId).to.equal(pinned.successor);
+        expect(pinned.isSourceBlacklisted).to.equal(false);
+    });
+    it("a spectator receives an unknown-fork block sent after its current fork was in place: the sender serves a valid latest-fork proof, not the block's fork, so it is blacklisted and the spectator aborts", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
-        const observer = h.getPeer(2);
-        const source = h.getPeer(0);
-        const before = h.activeForkId!;
-        const accepted = await h.execOnHost(
-            observer,
-            async (sm, args) =>
-                sm.p2pManager.localRpc.spectateService.requestSync(
-                    args.source,
-                    sm.channelId,
-                    args.forkId,
-                    0
-                ),
-            { source: source.address, forkId: ethers.id("unknown-pinned-fork") }
+        const spectator = h.getPeer((await h.join.addSpectatorWait()).index);
+        const probed = await probeOldForkBlockSentAfterForkChange(
+            h,
+            {
+                requester: spectator,
+                sender: h.getPeer(1),
+                author: h.getPeer(0)
+            },
+            { waitForAbort: true }
         );
-        expect(accepted).not.to.equal(SyncResult.Synced);
-        expect(await h.control(observer).query.getForkId().request()).to.equal(
-            before
-        );
-    });
-    it("one still-syncing answer shared by a plain sync and three block-source syncs gives one counted close and no blacklist", async function () {
-        const h = TestSession.getHarness();
-        const shared = await shareSyncingAnswerAcrossCallers(h);
-        expect(shared).to.deep.equal({
-            results: [SyncResult.ResponderSyncing, false, false, false],
-            answeredRequests: 1,
-            strikes: 1,
-            isBlacklisted: false
+        expect(probed).to.deep.equal({
+            // the proof itself is valid: the sender is judged by its block
+            rejections: [],
+            provenSources: 0,
+            isSenderBlacklisted: true,
+            senderStrikes: 0,
+            authorStrikes: 0,
+            isRequesterBlacklistedBySender: false,
+            isRequesterAborted: true
         });
+    });
+    describe("a sync pinned to a left fork the chain no longer links", function () {
+        it("a left fork whose window the successor's snapshot post cleared → the responder serves the verified successor and the requester accepts it: synced, neither side blacklists or strikes the other", async function () {
+            const { isLeftWindowCleared, sync, successor } =
+                await syncLeftForkAfterWindowCleared(TestSession.getHarness());
+            expect(
+                isLeftWindowCleared,
+                "premise - the left fork's window is cleared"
+            ).to.equal(true);
+            expect(sync.result).to.deep.equal({
+                verdict: SyncVerdict.Verified,
+                provenForkId: successor
+            });
+            expect(sync.rejections).to.deep.equal([]);
+            expect(sync.isResponderBlacklisted).to.equal(false);
+            expect(sync.strikes).to.equal(0);
+            expect(sync.isRequesterBlacklisted).to.equal(false);
+            expect(sync.requesterForkId).to.equal(successor);
+        });
+        it("right after the fork's start, a responder that cannot prove a block on the latest fork (still syncing) → rejected and blacklisted at once, no grace; it does not blacklist the requester", async function () {
+            const sync = await syncLeftForkFromStillSyncingResponder(
+                TestSession.getHarness()
+            );
+            expect(sync.result.verdict).to.equal(SyncVerdict.Rejected);
+            expect(sync.rejections).to.deep.equal([
+                "still syncing against the requested height"
+            ]);
+            expect(sync.isResponderBlacklisted).to.equal(true);
+            expect(sync.isRequesterBlacklisted).to.equal(false);
+        });
+    });
+    it("a still-syncing responder asked at once open-ended and for the requester's tip height → each request is judged by itself: the open-ended one has no consequence, the pinned one is rejected and blacklists the responder once with no strike; the participant requester does not abort", async function () {
+        const h = TestSession.getHarness();
+        const { tipHeight, ...asked } =
+            await askSyncingParticipantOpenEndedAndPinned(h);
+        expect(asked).to.deep.equal({
+            results: [
+                { verdict: SyncVerdict.ResponderSyncing },
+                {
+                    verdict: SyncVerdict.Rejected,
+                    reason: "still syncing against the requested height"
+                }
+            ],
+            requestedHeights: [null, tipHeight],
+            blacklistCount: 1,
+            strikes: 0,
+            isConnected: false,
+            isBlacklisted: true,
+            requesterStatus: Status.PARTICIPATING,
+            isRequesterAborted: false
+        });
+    });
+    it("a valid proof below the chain's anchor asked for at once at its own height and at the requester's higher tip → no verdict for the first request; the second is rejected and blacklists the responder once with no strike", async function () {
+        const asked = await syncStaleResponderAtStaleAndTipHeight(
+            TestSession.getHarness()
+        );
+        expect(
+            asked.tipHeight,
+            "premise - the tip is above the served proof"
+        ).to.be.greaterThan(asked.staleHeight);
+        expect(asked.requestedHeights).to.deep.equal([
+            asked.staleHeight,
+            asked.tipHeight
+        ]);
+        expect(asked.results).to.deep.equal([
+            { verdict: SyncVerdict.Abstained },
+            {
+                verdict: SyncVerdict.Rejected,
+                reason: "proved height is below request"
+            }
+        ]);
+        expect(asked.blacklistCount).to.equal(1);
+        expect(asked.isBlacklisted).to.equal(true);
+        expect(asked.strikes).to.equal(0);
     });
     describe("sync request policy", function () {
         const channelId = ethers.id("spectate-policy-channel");
@@ -223,10 +403,14 @@ describe("Unit: SpectateService", function () {
             expect(initial).not.to.have.any.keys("timeoutMs", "sentAt");
         });
 
-        it("exact recovery failure preserves a synced observer runtime", async function () {
+        it("a synced spectator that gets an undecodable payload from a participant → the participant blacklisted, the spectator aborts", async function () {
             const h = TestSession.getHarness();
             const prepared = await h.scenario.syncSpectatorAndPrepareJoin(0);
             const responder = h.getPeer(0);
+            // an abort's disposal is held: the spectator is still read after it
+            const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+                prepared.joiner.index
+            );
             const restore = await h.rpcStub.stubSpectateJunkPayload([
                 responder.index
             ]);
@@ -247,23 +431,47 @@ describe("Unit: SpectateService", function () {
                             .request(),
                     h.event.protocolEventTimeoutMs()
                 );
-                expect(
-                    await h.control(prepared.joiner).query.getStatus().request()
-                ).to.equal(Status.SYNCED);
-                expect(
-                    await new TargetedChannelJoinFixture(h).isDisposed(
-                        prepared.joiner
-                    )
-                ).to.equal(false);
+                await h.event.waitForPeers(
+                    "onAbort",
+                    [prepared.joiner.index],
+                    1
+                );
             } finally {
                 await restore();
+                await releaseDisposal();
+            }
+        });
+
+        it("a participant whose responder answers with an empty payload and no still-syncing note → rejected, answer without a payload, responder blacklisted, the requester's view unchanged", async function () {
+            const h = TestSession.getHarness();
+            await h.scenario.preDisputeSetup();
+            const forkId = h.activeForkId!;
+            const requester = h.getPeer(2);
+            const responder = h.getPeer(0);
+            const responderStub = h.control(responder).stub;
+            await responderStub.stubSpectatePayload("").request();
+            try {
+                const observed = await h
+                    .control(requester)
+                    .stub.observeSync(responder.address, forkId, null)
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+                expect(observed.result).to.deep.equal({
+                    verdict: SyncVerdict.Rejected,
+                    reason: "answer without a payload"
+                });
+                expect(observed.rejections).to.deep.equal([
+                    "answer without a payload"
+                ]);
+                expect(observed.blacklisted).to.equal(true);
+                expect(observed.after).to.deep.equal(observed.before);
+            } finally {
+                await responderStub.restoreSpectateStaleProof().request();
             }
         });
     });
 
     describe("applySyncResponse", function () {
-        // verification is historic: a dispute landing after the proof was served does not change what it proves
-        it("a dispute opens on the pinned fork after the proof was served → accepted, responder neither rejected nor blacklisted", async function () {
+        it("a dispute opens on the pinned fork after the proof was served → a participant takes nothing, responder neither rejected nor blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
@@ -317,7 +525,7 @@ describe("Unit: SpectateService", function () {
                         payload!.encodedSyncPayload
                     )
                     .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-                expect(accepted).to.equal(true);
+                expect(accepted).to.equal(false);
                 expect(
                     await stub.restoreRecordedSyncRejections().request()
                 ).to.deep.equal([]);
@@ -393,7 +601,10 @@ describe("Unit: SpectateService", function () {
                 .control(responder)
                 .stub.restorePostStateSnapshot()
                 .request();
-            const postedSnapshot = await h.transition.postSnapshotWait({
+            // the requester's sync meets the snapshot before its event does: a
+            // spectator whose event finds it ahead of its state aborts
+            await h.rpcStub.holdContractLogs(requester.index);
+            const postedSnapshot = await h.transition.postSnapshot({
                 peerIndex: responder.index,
                 forkId: String(forkId)
             });
@@ -423,7 +634,7 @@ describe("Unit: SpectateService", function () {
                     latestHeight!,
                     payload!.encodedSyncPayload
                 )
-                .request();
+                .request({ timeoutMs: h.event.hostExecTimeoutMs() });
             expect(
                 await h.control(requester).query.getStatus().request()
             ).to.equal(Status.SYNCED);
@@ -481,6 +692,355 @@ describe("Unit: SpectateService", function () {
             } finally {
                 await stub.restoreRecordedSyncRejections().request();
             }
+        });
+    });
+
+    describe("sync admission", function () {
+        // the chain's milestone block bound (getMaxMilestoneBlocks)
+        const MAX_MILESTONE_BLOCKS = 32;
+        // the 16,000-byte snapshot posting threshold plus 50 percent, on the
+        // whole encoded proof
+        const SYNC_PROOF_BYTES = 24_000;
+        // one ABI word: the next encoded size (ABI encoding pads to words)
+        const WORD = 32;
+
+        it("a served last milestone of 33 blocks → rejected before the on-chain snapshot read and any state-proof walk (chain tier or trusted start), responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withLastMilestoneBlocks(MAX_MILESTONE_BLOCKS + 1)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `milestone ${outcome.lastMilestoneIndex} has ${MAX_MILESTONE_BLOCKS + 1} blocks, above the bound of ${MAX_MILESTONE_BLOCKS}`
+            ]);
+            expect(outcome.snapshotReads, "no on-chain snapshot read").to.equal(
+                0
+            );
+            expect(outcome.walkReads, "no state-proof walk").to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a served last milestone of exactly 32 blocks → not refused by the block bound; the whole-proof byte admission judges it next (32 served blocks exceed 24,000 bytes)", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withLastMilestoneBlocks(MAX_MILESTONE_BLOCKS)
+            );
+            expect(outcome.rejections).to.have.length(1);
+            expect(outcome.rejections[0]).to.match(
+                new RegExp(
+                    `^the proof is \\d+ bytes, above ${SYNC_PROOF_BYTES}$`
+                )
+            );
+        });
+
+        it("a served whole proof of exactly 24,000 encoded bytes → admitted: the sync goes on to its chain reads", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withProofBytes(SYNC_PROOF_BYTES)
+            );
+            expect(outcome.rejections.join()).to.not.include("the proof is");
+            expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        // the default MAX_SYNC_DISPUTE_WINDOWS
+        const MAX_DISPUTE_WINDOWS = 6;
+
+        it("a served answer with 6 dispute windows → not refused for their count: the sync goes on to its chain reads", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withDisputeWindows(MAX_DISPUTE_WINDOWS)
+            );
+            expect(outcome.rejections.join()).to.not.include(
+                `above ${MAX_DISPUTE_WINDOWS}`
+            );
+            expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        it("a served answer with 7 dispute windows → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withDisputeWindows(MAX_DISPUTE_WINDOWS + 1)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `${MAX_DISPUTE_WINDOWS + 1} dispute windows, above ${MAX_DISPUTE_WINDOWS}`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window", async function () {
+            await assertResponderAboveWindowLimitAdoptsFork(
+                TestSession.getHarness()
+            );
+        });
+
+        it("a synced spectator with more dispute windows above the chain's snapshot than its limit → answers still syncing and posts nothing: the chain's snapshot stays and the spectator stays SYNCED", async function () {
+            await assertSpectatorAboveWindowLimitPostsNothing(
+                TestSession.getHarness()
+            );
+        });
+
+        it("a served answer with one milestone snapshot more than milestones → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withExcessMilestoneSnapshot
+            );
+            const milestones = outcome.lastMilestoneIndex + 1;
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones + 1} milestone snapshots for ${milestones} milestones`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        // the default MAX_SYNC_ANSWER_BYTES
+        const MAX_ANSWER_BYTES = 524_288;
+        // an answer of the default maximum blocks the thread while it is
+        // decoded: the case at the limit uses a smaller one
+        const CONFIGURED_ANSWER_BYTES = 65_536;
+
+        it("a served whole answer of exactly the configured maximum of 65,536 encoded bytes → not refused for its size: the sync goes on to its chain reads", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withAnswerBytes(CONFIGURED_ANSWER_BYTES),
+                { MAX_SYNC_ANSWER_BYTES: CONFIGURED_ANSWER_BYTES }
+            );
+            expect(outcome.rejections.join()).to.not.include("the answer is");
+            expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        it("a served whole answer one word above 524,288 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withAnswerBytes(MAX_ANSWER_BYTES + WORD)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `the answer is ${MAX_ANSWER_BYTES + WORD} bytes, above ${MAX_ANSWER_BYTES}`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a responder whose own encoded answer is one byte above the limit → answers still syncing; at exactly the limit it serves the answer", async function () {
+            await assertResponderAboveAnswerLimitAnswersStillSyncing(
+                TestSession.getHarness()
+            );
+        });
+
+        // the chain's cap on an encoded dispute, which the default follows
+        const MAX_BLOCK_BYTES = 50_016;
+
+        it("a served start snapshot of exactly 50,016 encoded bytes → not refused for its size", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withStartSnapshotBytes(MAX_BLOCK_BYTES)
+            );
+            expect(outcome.rejections.join()).to.not.include(
+                "the start snapshot is"
+            );
+        });
+
+        it("a served start snapshot one word above 50,016 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withStartSnapshotBytes(MAX_BLOCK_BYTES + WORD)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `the start snapshot is ${MAX_BLOCK_BYTES + WORD} bytes, above ${MAX_BLOCK_BYTES}`
+            ]);
+            expect(outcome.snapshotReads, "no on-chain snapshot read").to.equal(
+                0
+            );
+            expect(outcome.walkReads, "no state-proof walk").to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a served block above 50,016 encoded bytes in a proof that a raised proof limit admits → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            // the sync admits 1.5 times the threshold: 60,000 bytes
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withProofBytes(60_000),
+                { SNAPSHOT_POST_PROOF_BYTES: 40_000 }
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.have.length(1);
+            expect(outcome.rejections[0]).to.match(
+                new RegExp(
+                    `^a block of the proof is \\d+ bytes, above ${MAX_BLOCK_BYTES}$`
+                )
+            );
+            expect(outcome.snapshotReads, "no on-chain snapshot read").to.equal(
+                0
+            );
+            expect(outcome.walkReads, "no state-proof walk").to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a responder whose own proof is above the sync admission limits → answers still syncing with no proof; the requester gives it no verdict and keeps its view, and syncs from another responder; back within the limits the responder serves again", async function () {
+            await assertOverLimitResponderAnswersStillSyncing(
+                TestSession.getHarness()
+            );
+        });
+
+        it("a responder whose own proof is above the sync admission limits, asked for a pinned height → its still-syncing answer fails that height: the responder is rejected and blacklisted with no strike, the participant requester keeps its view and does not abort", async function () {
+            await assertOverLimitResponderFailsPinnedTarget(
+                TestSession.getHarness()
+            );
+        });
+        it("a served whole proof one word above 24,000 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk (chain tier or trusted start), responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withProofBytes(SYNC_PROOF_BYTES + WORD)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `the proof is ${SYNC_PROOF_BYTES + WORD} bytes, above ${SYNC_PROOF_BYTES}`
+            ]);
+            expect(outcome.snapshotReads, "no on-chain snapshot read").to.equal(
+                0
+            );
+            expect(outcome.walkReads, "no state-proof walk").to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+    });
+
+    describe("two different blocks at one height within a proof", function () {
+        const REJECTIONS = ["the proof holds different blocks at one height"];
+
+        it("a milestone holds both, authored by one participant → rejected before anything is stored, the responder blacklisted; the author alone is slashed, by its double-sign proof, and the requester goes on", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProof(
+                h,
+                "sameMilestone",
+                "sharedAuthor"
+            );
+            expect(r.verdict).to.equal(SyncVerdict.Rejected);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.isResponderBlacklisted).to.equal(true);
+            expect(r.isHeadKept).to.equal(true);
+            expect(r.isConflictStored).to.equal(false);
+            expect(r.fraudProofTypes).to.deep.equal([
+                null,
+                DOUBLE_SIGN_PROOF,
+                null
+            ]);
+            await assertOnlySlashed(h, r.doubleSigner.address);
+            expect(r.requester.eventSpies.onAbort?.called ?? false).to.equal(
+                false
+            );
+        });
+
+        it("two milestones hold one each, confirmed by one participant and authored by others → rejected before anything is stored, the responder blacklisted; the confirmer alone is slashed, by its double-sign proof", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProof(
+                h,
+                "otherMilestone",
+                "sharedConfirmer"
+            );
+            expect(r.verdict).to.equal(SyncVerdict.Rejected);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.isResponderBlacklisted).to.equal(true);
+            expect(r.isHeadKept).to.equal(true);
+            expect(r.isConflictStored).to.equal(false);
+            expect(r.fraudProofTypes).to.deep.equal([
+                null,
+                DOUBLE_SIGN_PROOF,
+                null
+            ]);
+            await assertOnlySlashed(h, r.doubleSigner.address);
+        });
+
+        it("no signer signed both → rejected and the responder blacklisted, nobody is slashed or disputed; then the requester syncs from an honest participant", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProof(
+                h,
+                "sameMilestone",
+                "outsider"
+            );
+            expect(r.verdict).to.equal(SyncVerdict.Rejected);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.isResponderBlacklisted).to.equal(true);
+            expect(r.isHeadKept).to.equal(true);
+            expect(r.isConflictStored).to.equal(false);
+            expect(r.fraudProofTypes).to.deep.equal([null, null, null]);
+            const honest = r.doubleSigner;
+            const { accepted } = await applyServedSyncPayload(
+                h,
+                r.requester,
+                honest,
+                r.forkId,
+                await fetchServedSyncPayload(h, r.requester, honest, r.forkId)
+            );
+            expect(accepted).to.equal(true);
+            await h.assert.dispute.slashedOnChainExactly([]);
+            h.assert.dispute.noDisputes();
+        });
+
+        it("a milestone wholly below the chain's anchor holds both, signed by one key outside the channel → rejected and the responder blacklisted, that key is no double signer of the channel: no proof, no slash, no dispute", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProof(
+                h,
+                "skippedPrefix",
+                "outsider"
+            );
+            expect(r.verdict).to.equal(SyncVerdict.Rejected);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.isResponderBlacklisted).to.equal(true);
+            expect(r.isHeadKept).to.equal(true);
+            expect(r.fraudProofTypes).to.deep.equal([null, null, null]);
+            await h.assert.dispute.slashedOnChainExactly([]);
+            h.assert.dispute.noDisputes();
+        });
+
+        it("a skipped milestone holds two blocks one participant signed at the heights 2^53 and 2^53 + 1 → different heights are no conflict: the sync is verified, the responder is not blacklisted, no proof, no slash, no dispute", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProof(
+                h,
+                "skippedUnsafeHeights",
+                "sharedAuthor"
+            );
+            expect(r.fraudProofTypes).to.deep.equal([null, null, null]);
+            expect(r.rejections).to.deep.equal([]);
+            expect(r.verdict).to.equal(SyncVerdict.Verified);
+            expect(r.isResponderBlacklisted).to.equal(false);
+            expect(r.isHeadKept).to.equal(true);
+            await h.assert.dispute.slashedOnChainExactly([]);
+            h.assert.dispute.noDisputes();
+        });
+
+        it("a spectator is served both by a peer outside the channel, signed by participants → the spectator aborts on the double signing, the responder is blacklisted, nothing of the proof is stored, no fraud proof, no slash, no dispute", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProofOnSpectator(h);
+            expect(r.verdicts).to.deep.equal([SyncVerdict.Rejected]);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.blacklisted).to.equal(true);
+            expect(r.head).to.equal(-1);
+            expect(r.blocks).to.deep.equal([null, null, null]);
+            expect(r.fraudProofTypes).to.deep.equal([null, null, null]);
+            await h.assert.dispute.slashedOnChainExactly([]);
+            h.assert.dispute.noDisputes();
+        });
+
+        it("a spectator is served both by a peer outside the channel, the second one signed by a key outside the channel alone → the responder is blacklisted and nothing is stored; the spectator does not abort", async function () {
+            const h = TestSession.getHarness();
+            const r = await applyConflictingSyncProofOnSpectator(h, {
+                isMemberDoubleSigner: false
+            });
+            expect(r.verdicts).to.deep.equal([SyncVerdict.Rejected]);
+            expect(r.rejections).to.deep.equal(REJECTIONS);
+            expect(r.blacklisted).to.equal(true);
+            expect(r.head).to.equal(-1);
+            expect(r.isAborted).to.equal(false);
+            expect(r.fraudProofTypes).to.deep.equal([null, null, null]);
+            await h.assert.dispute.slashedOnChainExactly([]);
+            h.assert.dispute.noDisputes();
         });
     });
 
@@ -569,7 +1129,7 @@ describe("Unit: SpectateService", function () {
             expect(latestHeight).to.not.equal(null);
             const reads = await h.chainReads.observe(
                 responder.index,
-                "getStateSnapshot"
+                "getStateSnapshotAndForkDispute"
             );
             const payload = await h
                 .control(responder)
@@ -611,7 +1171,7 @@ describe("Unit: SpectateService", function () {
             expect(r.requesterSnapshotHash).to.equal(r.chainSnapshotHash);
         });
 
-        it("requester's provider stays behind the payload's chain block for one agreement window → not synced with no verdict: no rejection, responder neither blacklisted nor cut", async function () {
+        it("requester's provider stays behind the payload's chain block for one agreement window → not synced, no verdict on the responder: no rejection, no strike, still connected, not blacklisted", async function () {
             const r = await applySyncFromChainAheadResponder(
                 TestSession.getHarness(),
                 { release: "never" }
@@ -619,6 +1179,7 @@ describe("Unit: SpectateService", function () {
             expect(r.accepted).to.equal(false);
             expect(r.rejections).to.deep.equal([]);
             expect(r.responderBlacklisted).to.equal(false);
+            expect(r.responderStrikes).to.equal(0);
             expect(r.connected).to.equal(true);
             expect(r.requesterSnapshotHash).to.equal(r.anchorHash);
             // the wait ran out its agreement window, no earlier exit
@@ -655,6 +1216,57 @@ describe("Unit: SpectateService", function () {
             expect(r.rejections).to.deep.equal([]);
             expect(r.responderBlacklisted).to.equal(false);
             expect(r.waitEndedMs).to.be.lessThan(r.agreementTimeMs / 2);
+        });
+    });
+
+    describe("an initial sync's chain view behind the server's", function () {
+        it("the joiner's next chain block reaches the block the answer names → the proof is verified and the joiner syncs from that answer: one request, no abort", async function () {
+            const h = TestSession.getHarness();
+            const staged = await connectJoinerBehindServedHead(h, true);
+            try {
+                expect(staged.settledBefore, "the sync waited").to.equal(0);
+                await h.event.waitUntilPeerStatus(
+                    staged.joiner.index,
+                    Status.SYNCED
+                );
+                await waitFor(async () => (await staged.syncs()).length > 0);
+                expect(
+                    (await staged.syncs()).map(({ result }) => result.verdict)
+                ).to.deep.equal([SyncVerdict.Verified]);
+                expect((await staged.requestCounts()).sort()).to.deep.equal([
+                    0, 0, 1
+                ]);
+                expect(staged.aborts()).to.equal(0);
+            } finally {
+                await staged.release();
+            }
+        });
+
+        it("the joiner's next chain block is still below the block the answer names → nothing is taken and the joiner aborts at once: no further block is waited for and no other participant is asked", async function () {
+            const h = TestSession.getHarness();
+            const staged = await connectJoinerBehindServedHead(h, false);
+            try {
+                expect(staged.settledBefore, "the sync waited").to.equal(0);
+                await h.event.waitForPeers("onAbort", [staged.joiner.index], 1);
+                await waitFor(async () => (await staged.syncs()).length > 0);
+                const [sync] = await staged.syncs();
+                expect(
+                    sync.settledAt - sync.startedAt,
+                    "the wait ended with the block, not at its time limit"
+                ).to.be.lessThan(staged.waitLimitMs);
+                expect((await staged.requestCounts()).sort()).to.deep.equal([
+                    0, 0, 1
+                ]);
+                expect(
+                    h.event.getEventCallCount(staged.joiner.index, "onSetState")
+                ).to.equal(0);
+                expect(staged.aborts()).to.equal(1);
+            } finally {
+                await staged.release();
+            }
+            await TestSession.settleDetached({
+                expectedErrorIncludes: `connectToChannel failed for ${h.channelId}`
+            });
         });
     });
 
@@ -710,18 +1322,15 @@ describe("Unit: SpectateService", function () {
                             (_, height) => height
                         ).filter(
                             (height) =>
-                                !!sm.storage.blocks.getBlock(a.forkId, height)
+                                !!sm.stateProof.getBlock(a.forkId, height)
                         ),
                         firstVerifiedBlockHash:
-                            sm.storage.blocks.getBlock(a.forkId, a.firstHeight)
+                            sm.stateProof.getBlock(a.forkId, a.firstHeight)
                                 ?.hash ?? null,
-                        plantedStored: !!sm.storage.blocks.getBlock(
-                            a.plantedHash
-                        ),
-                        plantedSnapshotStored:
-                            !!sm.storage.stateSnapshots.getStateSnapshotByHash(
-                                a.plantedSnapshotHash
-                            )
+                        plantedStored: !!sm.stateProof.getBlock(a.plantedHash),
+                        plantedSnapshotStored: !!sm.stateProof.getSnapshot(
+                            a.plantedSnapshotHash
+                        )
                     }),
                     {
                         forkId,
@@ -768,10 +1377,7 @@ describe("Unit: SpectateService", function () {
             expect(
                 await h.execOnHost(
                     h.getPeer(2),
-                    (sm, a) =>
-                        !!sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            a.alteredHash
-                        ),
+                    (sm, a) => !!sm.stateProof.getSnapshot(a.alteredHash),
                     { alteredHash }
                 ),
                 "altered snapshot stored"
@@ -829,10 +1435,7 @@ describe("Unit: SpectateService", function () {
             expect(
                 await h.execOnHost(
                     h.getPeer(2),
-                    (sm, a) =>
-                        !!sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            a.forgedHash
-                        ),
+                    (sm, a) => !!sm.stateProof.getSnapshot(a.forgedHash),
                     { forgedHash }
                 ),
                 "forged snapshot installed"
@@ -842,23 +1445,26 @@ describe("Unit: SpectateService", function () {
         });
 
         it("outbound block above the on-chain anchor forged → rejected, latest-fork outbound blocks invalid", async function () {
-            const { accepted, rejections } = await applyAnchoredSyncPayload(
-                TestSession.getHarness(),
-                (payload) => {
-                    payload.outboundMessageBlocksOfTheLatestFork.push(
-                        forgedOutboundBlock(payload)
-                    );
-                }
+            const h = TestSession.getHarness();
+            const { forkId, payload } = await stageAnchoredSyncPayload(h);
+            payload.outboundMessageBlocksOfTheLatestFork.push(
+                forgedOutboundBlock(payload)
             );
-            expect(accepted).to.equal(false);
+            // a requester whose own final point is not the proof's needs the run
+            const { outcomes, rejections, blacklisted } =
+                await applyOnFreshRequester(h, String(forkId), [payload]);
+            expect(outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: -1 }
+            ]);
             expect(rejections).to.deep.equal([
                 "latest-fork outbound blocks invalid"
             ]);
+            expect(blacklisted).to.equal(true);
         });
     });
 
     describe("dispute window not yet reduced", function () {
-        it("served window still in its kill period → not accepted, no verdict naming the window, responder not blacklisted", async function () {
+        it("served window still in its kill period → not accepted, no verdict, responder not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
@@ -866,7 +1472,7 @@ describe("Unit: SpectateService", function () {
             const {
                 payload,
                 accepted,
-                unsettledForkId,
+                result,
                 rejections,
                 responderBlacklisted
             } = await applySyncPayload(h, {});
@@ -878,8 +1484,7 @@ describe("Unit: SpectateService", function () {
                 false
             );
             expect(accepted).to.equal(false);
-            // no verdict names the window the chain has not reduced
-            expect(unsettledForkId).to.equal(forkId);
+            expect(result).to.deep.equal({ verdict: SyncVerdict.Abstained });
             expect(rejections).to.deep.equal([]);
             expect(responderBlacklisted).to.equal(false);
         });
@@ -888,43 +1493,46 @@ describe("Unit: SpectateService", function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
-            const {
-                accepted,
-                unsettledForkId,
-                rejections,
-                responderBlacklisted
-            } = await applySyncPayload(h, {
-                // a window for the undisputed on-chain fork
-                mutate: (payload) => {
-                    payload.disputeWindows.push({
-                        disputeConfirmations: [],
-                        forkId,
-                        latestStateSnapshot: payload.latestForkGenesisSnapshot,
-                        latestEncodedStateMachineState:
-                            payload.latestForkGenesisEncodedState,
-                        inboundMessageBlocksAppliedInReduce: [],
-                        reducedForkId: ethers.hexlify(ethers.randomBytes(32))
-                    });
-                }
-            });
+            const { accepted, result, rejections, responderBlacklisted } =
+                await applySyncPayload(h, {
+                    // a window for the undisputed on-chain fork
+                    mutate: (payload) => {
+                        payload.disputeWindows.push({
+                            forkId,
+                            reducedForkId: ethers.hexlify(
+                                ethers.randomBytes(32)
+                            ),
+                            reduction: [
+                                {
+                                    disputeConfirmations: [],
+                                    latestStateSnapshot:
+                                        payload.latestForkGenesisSnapshot,
+                                    latestEncodedStateMachineState:
+                                        payload.latestFinalizedEncodedState,
+                                    inboundMessageBlocksAppliedInReduce: []
+                                }
+                            ]
+                        });
+                    }
+                });
             // premise: the chain holds no window for the served fork
             expect((await h.query.killPeriod(forkId, 2)).windowExists).to.equal(
                 false
             );
             expect(accepted).to.equal(false);
-            expect(unsettledForkId).to.equal(undefined);
+            expect(result.verdict).to.equal(SyncVerdict.Rejected);
             expect(rejections).to.deep.equal(["dispute window not on chain"]);
             expect(responderBlacklisted).to.equal(true);
         });
 
-        it("dispute opens on the latest fork after the payload was served → not accepted, no verdict naming the window, responder not blacklisted", async function () {
+        it("dispute opens on the latest fork after the payload was served → not accepted, no verdict, responder not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
             const {
                 payload,
                 accepted,
-                unsettledForkId,
+                result,
                 rejections,
                 responderBlacklisted
             } = await applySyncPayload(h, {
@@ -937,13 +1545,50 @@ describe("Unit: SpectateService", function () {
             expect(killPeriod.windowExists).to.equal(true);
             expect(killPeriod.isExpired).to.equal(false);
             expect(accepted).to.equal(false);
-            // no verdict names the window the chain has not reduced
-            expect(unsettledForkId).to.equal(forkId);
+            expect(result).to.deep.equal({ verdict: SyncVerdict.Abstained });
             expect(rejections).to.deep.equal([]);
             expect(responderBlacklisted).to.equal(false);
         });
 
-        it("payload older than the latest fork's reduction, its reduced window missing → rejected, latest fork is disputed", async function () {
+        it("window past its kill period served with a dispute the chain killed next to the surviving ones → not rejected: only the survivors are reduced, the requester syncs and the responder is not blacklisted", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, killed } = await stageWindowWithKilledDispute(h);
+            const {
+                payload,
+                accepted,
+                result,
+                rejections,
+                responderBlacklisted
+            } = await applySyncPayload(h, {
+                mutate: ({ disputeWindows: [window] }) => {
+                    // premise: an honest responder serves survivors alone
+                    expect(
+                        window.reduction[0].disputeConfirmations.map(
+                            (confirmation) =>
+                                hash(confirmation.signedDispute.encodedDispute)
+                        )
+                    ).to.not.include(killed.commitment);
+                    window.reduction[0].disputeConfirmations.unshift(
+                        killed.confirmation
+                    );
+                }
+            });
+            expect(
+                payload.disputeWindows.map((window) => window.forkId)
+            ).to.deep.equal([forkId]);
+            expect(rejections).to.deep.equal([]);
+            expect(result).to.deep.equal({
+                verdict: SyncVerdict.Verified,
+                provenForkId: payload.disputeWindows[0].reducedForkId
+            });
+            expect(accepted).to.equal(true);
+            expect(responderBlacklisted).to.equal(false);
+            expect(
+                await h.control(h.getPeer(2)).query.getForkId().request()
+            ).to.equal(payload.disputeWindows[0].reducedForkId);
+        });
+
+        it("payload older than the latest fork's reduction, its reduced window missing → not accepted, no verdict, responder not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
@@ -951,29 +1596,25 @@ describe("Unit: SpectateService", function () {
             for (const peer of h.peers) {
                 await h.rpcStub.holdReductionRace(peer.index);
             }
-            const {
-                accepted,
-                unsettledForkId,
-                rejections,
-                responderBlacklisted
-            } = await applySyncPayload(h, {
-                afterServe: async () => {
-                    await openSelfRemovalDispute(h);
-                    await waitFor(
-                        async () =>
-                            (await h.query.killPeriod(forkId, 2)).isExpired,
-                        h.event.protocolEventTimeoutMs()
-                    );
-                    await reduceWindowOnChain(h, 0, forkId);
-                }
-            });
+            const { accepted, result, rejections, responderBlacklisted } =
+                await applySyncPayload(h, {
+                    afterServe: async () => {
+                        await openSelfRemovalDispute(h);
+                        await waitFor(
+                            async () =>
+                                (await h.query.killPeriod(forkId, 2)).isExpired,
+                            h.event.protocolEventTimeoutMs()
+                        );
+                        await reduceWindowOnChain(h, 0, forkId);
+                    }
+                });
             expect(accepted).to.equal(false);
-            expect(unsettledForkId).to.equal(undefined);
-            expect(rejections).to.deep.equal(["latest fork is disputed"]);
-            expect(responderBlacklisted).to.equal(true);
+            expect(result).to.deep.equal({ verdict: SyncVerdict.Abstained });
+            expect(rejections).to.deep.equal([]);
+            expect(responderBlacklisted).to.equal(false);
         });
 
-        it("dispute opens on the latest fork after the payload was served, its kill period over but the chain has not reduced it → not accepted, no verdict naming the window, responder not blacklisted", async function () {
+        it("dispute opens on the latest fork after the payload was served, its kill period over but the chain has not reduced it → not accepted, no verdict, responder not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
@@ -981,41 +1622,36 @@ describe("Unit: SpectateService", function () {
             for (const peer of h.peers) {
                 await h.rpcStub.holdReductionRace(peer.index);
             }
-            const {
-                accepted,
-                unsettledForkId,
-                rejections,
-                responderBlacklisted
-            } = await applySyncPayload(h, {
-                afterServe: async () => {
-                    await openSelfRemovalDispute(h);
-                    await waitFor(
-                        async () =>
-                            (await h.query.killPeriod(forkId, 2)).isExpired,
-                        h.event.protocolEventTimeoutMs()
-                    );
-                }
-            });
+            const { accepted, result, rejections, responderBlacklisted } =
+                await applySyncPayload(h, {
+                    afterServe: async () => {
+                        await openSelfRemovalDispute(h);
+                        await waitFor(
+                            async () =>
+                                (await h.query.killPeriod(forkId, 2)).isExpired,
+                            h.event.protocolEventTimeoutMs()
+                        );
+                    }
+                });
             // premise: still unreduced on chain after the apply
             expect(await h.query.reducedForkOnChain(forkId)).to.equal(
                 ethers.ZeroHash
             );
             expect(accepted).to.equal(false);
-            expect(unsettledForkId).to.equal(forkId);
+            expect(result).to.deep.equal({ verdict: SyncVerdict.Abstained });
             expect(rejections).to.deep.equal([]);
             expect(responderBlacklisted).to.equal(false);
         });
     });
 
-    describe("dispute window not yet reduced: chain judgement and wait", function () {
-        // reduceAndFinalize makes a window final at once: the chain holds a
-        // reduced, non-final window only between the sync's finality read and
-        // its window fetch
-        it("the chain reduces the served window between the finality read and the window fetch, the payload claiming another successor → local reduction reverts on the reduced window, rejected, served reduction reverts", async function () {
+    describe("dispute window not yet reduced: chain judgement", function () {
+        // the chain reduces the window after the sync read it as unreduced:
+        // only the reduction call sees the reduced window
+        it("the chain reduces the served window after the sync read the window, the payload claiming another successor → the reduction call reverts on the reduced window: the responder is suspected (one strike), not rejected or blacklisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
-                    reduction: "chainAfterFinalityRead",
+                    reduction: "chainAfterViewRead",
                     mutate: (payload) => {
                         payload.disputeWindows[0].reducedForkId =
                             ethers.hexlify(ethers.randomBytes(32));
@@ -1023,16 +1659,19 @@ describe("Unit: SpectateService", function () {
                 }
             );
             expect(r.accepted).to.equal(false);
-            expect(r.unsettledForkId).to.equal(undefined);
-            expect(r.rejections).to.deep.equal(["served reduction reverts"]);
-            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.result).to.deep.equal({
+                verdict: SyncVerdict.Suspected,
+                reason: "served reduction reverts"
+            });
+            expect(r.rejections).to.deep.equal([]);
+            expect(r.responderBlacklisted).to.equal(false);
         });
 
-        it("the chain reduces the served window between the finality read and the window fetch, then the requester's node fails the reduction call internally → the sync throws, no verdict, responder not blacklisted", async function () {
+        it("the chain reduces the served window after the sync read the window, then the requester's node fails the reduction call internally → the sync throws, no verdict, responder not blacklisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
-                    reduction: "chainAfterFinalityRead",
+                    reduction: "chainAfterViewRead",
                     mutate: () => undefined,
                     nodeFailureOnReduction: "internalError"
                 }
@@ -1045,11 +1684,11 @@ describe("Unit: SpectateService", function () {
             expect(r.responderBlacklisted).to.equal(false);
         });
 
-        it("the chain reduces the served window between the finality read and the window fetch, then the requester's node runs the reduction call out of gas → the sync throws, no verdict, responder not blacklisted", async function () {
+        it("the chain reduces the served window after the sync read the window, then the requester's node runs the reduction call out of gas → the sync throws, no verdict, responder not blacklisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
-                    reduction: "chainAfterFinalityRead",
+                    reduction: "chainAfterViewRead",
                     mutate: () => undefined,
                     nodeFailureOnReduction: "outOfGas"
                 }
@@ -1060,237 +1699,6 @@ describe("Unit: SpectateService", function () {
             expect(r.accepted).to.equal(undefined);
             expect(r.rejections).to.deep.equal([]);
             expect(r.responderBlacklisted).to.equal(false);
-        });
-
-        it("the chain reduces the window after the sync read it but before the sync waits → the wait ends on its chain read, the same peer is asked again and the sync succeeds", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.preDisputeSetup();
-            const forkId = h.activeForkId!;
-            const requester = h.control(h.getPeer(2));
-            const responder = h.getPeer(0);
-            await h
-                .control(responder)
-                .stub.stubCountSpectateRequests()
-                .request();
-            await openSelfRemovalDispute(h);
-            // the applied outcome is held before the sync acts on it
-            await requester.stub
-                .stubHoldSpectateSyncApplication(responder.address, false, true)
-                .request();
-            const syncing = h.execOnHost(
-                h.getPeer(2),
-                (sm, { source }) =>
-                    sm.p2pManager.localRpc.spectateService.requestSync(
-                        source,
-                        sm.channelId
-                    ),
-                { source: responder.address },
-                { timeoutMs: h.event.hostExecTimeoutMs() }
-            );
-            await waitFor(
-                async () =>
-                    (await requester.stub
-                        .getHeldSpectateSyncApplicationCount()
-                        .request()) === 1
-            );
-            // the reduction event lands while nothing listens for it
-            await waitFor(
-                async () => (await h.query.killPeriod(forkId, 2)).isExpired,
-                h.event.protocolEventTimeoutMs() * 2
-            );
-            await reduceWindowOnChain(h, 0, forkId);
-            // premise: the requester handled the reduction event before
-            // the sync starts to wait, so only the wait's own chain read can
-            // see it
-            await h.event.waitForPeers(
-                "onDisputeReducedResultCommitted",
-                [2],
-                1,
-                { mode: "atLeast" }
-            );
-            await requester.stub.restoreHoldSpectateSyncApplication().request();
-            expect(await syncing).to.equal(SyncResult.Synced);
-            expect(
-                await h
-                    .control(responder)
-                    .stub.getSpectateRequestCount()
-                    .request()
-            ).to.equal(2);
-            const reducedForkId = await h.query.reducedForkOnChain(forkId);
-            await waitFor(
-                async () =>
-                    (await requester.query.getForkId().request()) ===
-                    reducedForkId
-            );
-            expect(
-                await requester.query.isBlacklisted(responder.address).request()
-            ).to.equal(false);
-        });
-
-        it("the wait's chain read fails → the sync rejects with the read's error, the responder is neither blacklisted nor asked again, disposal resolves", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.preDisputeSetup();
-            const requester = h.control(h.getPeer(2));
-            const responder = h.getPeer(0);
-            await h
-                .control(responder)
-                .stub.stubCountSpectateRequests()
-                .request();
-            await openSelfRemovalDispute(h);
-            // the requester's next reduced-result read is the wait's own
-            await requester.stub
-                .stubFailChainReads("getReducedResult", 1)
-                .request();
-            try {
-                await expect(
-                    h.execOnHost(
-                        h.getPeer(2),
-                        (sm, { source }) =>
-                            sm.p2pManager.localRpc.spectateService.requestSync(
-                                source,
-                                sm.channelId
-                            ),
-                        { source: responder.address }
-                    )
-                ).to.be.rejectedWith(
-                    "stubbed chain read failure: getReducedResult"
-                );
-                expect(
-                    await requester.stub.getChainReadObservation().request()
-                ).to.deep.equal({ failed: 1, passed: 0 });
-            } finally {
-                await requester.stub.restoreChainReadFailures().request();
-            }
-            expect(
-                await h
-                    .control(responder)
-                    .stub.getSpectateRequestCount()
-                    .request()
-            ).to.equal(1);
-            expect(
-                await requester.query.isBlacklisted(responder.address).request()
-            ).to.equal(false);
-            await h.getPeer(2).p2pInstance.dispose();
-        });
-
-        it("the service is disposed after the sync applied its answer but before it waits → the sync returns false without waiting, the responder is asked once and not blacklisted", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.preDisputeSetup();
-            const forkId = h.activeForkId!;
-            const requester = h.control(h.getPeer(2));
-            const responder = h.getPeer(0);
-            await h
-                .control(responder)
-                .stub.stubCountSpectateRequests()
-                .request();
-            await openSelfRemovalDispute(h);
-            // the applied outcome names the unreduced window and is held
-            // before the sync acts on it
-            await requester.stub
-                .stubHoldSpectateSyncApplication(responder.address, false, true)
-                .request();
-            const syncing = h.execOnHost(
-                h.getPeer(2),
-                (sm, { source }) =>
-                    sm.p2pManager.localRpc.spectateService.requestSync(
-                        source,
-                        sm.channelId
-                    ),
-                { source: responder.address },
-                { timeoutMs: h.event.hostExecTimeoutMs() }
-            );
-            await waitFor(
-                async () =>
-                    (await requester.stub
-                        .getHeldSpectateSyncApplicationCount()
-                        .request()) === 1
-            );
-            await h.execOnHost(h.getPeer(2), (sm) => {
-                sm.p2pManager.localRpc.spectateService.dispose();
-            });
-            await requester.stub.restoreHoldSpectateSyncApplication().request();
-            expect(await syncing).not.to.equal(SyncResult.Synced);
-            expect(await h.query.reducedForkOnChain(forkId)).to.equal(
-                ethers.ZeroHash
-            );
-            expect(
-                await h
-                    .control(responder)
-                    .stub.getSpectateRequestCount()
-                    .request()
-            ).to.equal(1);
-            expect(
-                await requester.query.isBlacklisted(responder.address).request()
-            ).to.equal(false);
-        });
-
-        it("reductions of another window and of another channel while the sync waits → ignored: the responder is asked again only after the chain reduces the served window", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.preDisputeSetup();
-            const forkId = h.activeForkId!;
-            const requester = h.control(h.getPeer(2));
-            const responder = h.getPeer(0);
-            await h
-                .control(responder)
-                .stub.stubCountSpectateRequests()
-                .request();
-            await openSelfRemovalDispute(h);
-            const syncing = h.execOnHost(
-                h.getPeer(2),
-                (sm, { source }) =>
-                    sm.p2pManager.localRpc.spectateService.requestSync(
-                        source,
-                        sm.channelId
-                    ),
-                { source: responder.address },
-                { timeoutMs: h.event.hostExecTimeoutMs() }
-            );
-            // well after the first answer the sync is waiting
-            await waitFor(
-                async () =>
-                    (await h
-                        .control(responder)
-                        .stub.getSpectateRequestCount()
-                        .request()) === 1
-            );
-            await waitFor(
-                async () => (await h.query.killPeriod(forkId, 2)).isExpired,
-                h.event.protocolEventTimeoutMs() * 2
-            );
-            // the requester's bus reports the reduction of another fork's
-            // window, then of this fork's window in another channel
-            await h.execOnHost(
-                h.getPeer(2),
-                (sm, { forkId, otherId }) => {
-                    for (const [channelId, reducedForkId] of [
-                        [sm.channelId, otherId],
-                        [otherId, forkId]
-                    ])
-                        sm.events.emit(
-                            "eventHandler",
-                            "onDisputeReducedResultCommitted",
-                            [channelId, reducedForkId]
-                        );
-                },
-                { forkId, otherId: ethers.id("another window") }
-            );
-            expect(await h.query.reducedForkOnChain(forkId)).to.equal(
-                ethers.ZeroHash
-            );
-            expect(
-                await h
-                    .control(responder)
-                    .stub.getSpectateRequestCount()
-                    .request()
-            ).to.equal(1);
-            await reduceWindowOnChain(h, 0, forkId);
-            expect(await syncing).to.equal(SyncResult.Synced);
-            expect(
-                await h
-                    .control(responder)
-                    .stub.getSpectateRequestCount()
-                    .request()
-            ).to.equal(2);
         });
     });
 
@@ -1384,13 +1792,16 @@ describe("Unit: SpectateService", function () {
 
         // the same forged payload once the chain reduced the window is the
         // "reduction lands on chain ... fabricated inbound successor" cases
-        it("window the chain has not reduced, reduced locally during sync with a fabricated inbound successor → local reduction reverts, no verdict naming the window, no window inbound block stored, inbound head unchanged", async function () {
+        it("window the chain has not reduced, its kill period over, served with a fabricated inbound successor → the reduction call reverts: the responder is suspected, not rejected; no window inbound block stored, inbound head unchanged", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 { reduction: "local", mutate: appendForgedInboundSuccessor }
             );
             expect(r.accepted).to.equal(false);
-            expect(r.unsettledForkId).to.equal(r.sourceForkId);
+            expect(r.result).to.deep.equal({
+                verdict: SyncVerdict.Suspected,
+                reason: "served reduction reverts"
+            });
             expect(r.rejections).to.deep.equal([]);
             expect(r.responderBlacklisted).to.equal(false);
             expect(r.appliedInboundHashes.length).to.equal(
@@ -1400,7 +1811,7 @@ describe("Unit: SpectateService", function () {
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
         });
 
-        it("unreduced window whose disputes name a fork without a window, claiming a fabricated self-consistent reduced fork → rejected as a dispute window mismatch, responder blacklisted, nothing persisted", async function () {
+        it("unreduced window whose disputes name a fork without a window, claiming a fabricated self-consistent reduced fork → rejected as disputes the chain does not commit, responder blacklisted, nothing persisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
@@ -1409,14 +1820,16 @@ describe("Unit: SpectateService", function () {
                 }
             );
             expect(r.accepted).to.equal(false);
-            expect(r.rejections).to.deep.equal(["dispute window mismatch"]);
+            expect(r.rejections).to.deep.equal([
+                "served dispute not committed on chain"
+            ]);
             expect(r.responderBlacklisted).to.equal(true);
             expect(r.requesterForkId).to.equal(r.sourceForkId);
             expect(r.storedInboundHashes).to.deep.equal([]);
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
         });
 
-        it("unreduced window whose disputes name the window's fork under another channel, claiming a fabricated self-consistent reduced fork → rejected as a dispute window mismatch, responder blacklisted, nothing persisted", async function () {
+        it("unreduced window whose disputes name the window's fork under another channel, claiming a fabricated self-consistent reduced fork → rejected as disputes the chain does not commit, responder blacklisted, nothing persisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
@@ -1425,18 +1838,20 @@ describe("Unit: SpectateService", function () {
                 }
             );
             expect(r.accepted).to.equal(false);
-            expect(r.rejections).to.deep.equal(["dispute window mismatch"]);
+            expect(r.rejections).to.deep.equal([
+                "served dispute not committed on chain"
+            ]);
             expect(r.responderBlacklisted).to.equal(true);
             expect(r.requesterForkId).to.equal(r.sourceForkId);
             expect(r.storedInboundHashes).to.deep.equal([]);
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
         });
 
-        it("reduction lands on chain after the finality read and before the window fetch, with a fabricated inbound successor → accepted, no window inbound block stored, inbound head unchanged", async function () {
+        it("reduction lands on chain after the sync read the window, with a fabricated inbound successor → accepted, no window inbound block stored, inbound head unchanged", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
-                    reduction: "chainAfterFinalityRead",
+                    reduction: "chainAfterViewRead",
                     mutate: appendForgedInboundSuccessor
                 }
             );
@@ -1465,7 +1880,7 @@ describe("Unit: SpectateService", function () {
             expect(r.storedUnservedSignatures).to.deep.equal([]);
         });
 
-        it("chain-final unadopted window with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → accepted, none of them stored", async function () {
+        it("chain-final unadopted window with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → rejected for the uncommitted dispute, none of them stored", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
@@ -1473,8 +1888,10 @@ describe("Unit: SpectateService", function () {
                     mutate: forgeWindowReductionInputs
                 }
             );
-            expect(r.rejections).to.deep.equal([]);
-            expect(r.accepted).to.equal(true);
+            expect(r.rejections).to.deep.equal([
+                "served dispute not committed on chain"
+            ]);
+            expect(r.accepted).to.equal(false);
             expect(r.unservedSignatures.length).to.be.greaterThan(0);
             expect(r.storedUnservedSignatures).to.deep.equal([]);
             expect(r.storedUnservedDisputeHashes).to.deep.equal([]);
@@ -1484,16 +1901,18 @@ describe("Unit: SpectateService", function () {
             expect(r.appliedWindowSnapshotStored).to.equal(false);
         });
 
-        it("reduction lands on chain after the finality read and before the window fetch, with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → accepted, none of them stored", async function () {
+        it("reduction lands on chain after the sync read the window, with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → rejected for the uncommitted dispute, none of them stored", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
                 {
-                    reduction: "chainAfterFinalityRead",
+                    reduction: "chainAfterViewRead",
                     mutate: forgeWindowReductionInputs
                 }
             );
-            expect(r.rejections).to.deep.equal([]);
-            expect(r.accepted).to.equal(true);
+            expect(r.rejections).to.deep.equal([
+                "served dispute not committed on chain"
+            ]);
+            expect(r.accepted).to.equal(false);
             expect(r.unservedSignatures.length).to.be.greaterThan(0);
             expect(r.storedUnservedSignatures).to.deep.equal([]);
             expect(r.storedUnservedDisputeHashes).to.deep.equal([]);
@@ -1503,7 +1922,7 @@ describe("Unit: SpectateService", function () {
             expect(r.appliedWindowSnapshotStored).to.equal(false);
         });
 
-        it("chain-final unadopted window synced by a requester that handled none of its dispute logs → the sync stores no confirmation, and the requester, now on the reduced fork, recovers every window dispute from chain logs without auditing", async function () {
+        it("chain-final unadopted window synced by a requester that handled none of its dispute logs → the sync stores no confirmation and deletes the left fork: a later read of the window keeps none of its disputes and audits nothing", async function () {
             const r = await recoverWindowDisputesAfterSyncPastFork(
                 TestSession.getHarness()
             );
@@ -1512,23 +1931,315 @@ describe("Unit: SpectateService", function () {
             expect(r.disputeLogsHandledDuringSync).to.equal(0);
             expect(r.requesterForkId).to.equal(r.reducedForkId);
             expect(r.storedServedDisputeHashesAfterSync).to.deep.equal([]);
-            expect(r.recoveredCommitments).to.not.equal(null);
-            expect(
-                r.recoveredCommitments!.map((commitment) =>
-                    commitment.toLowerCase()
-                )
-            ).to.have.members(
-                r.servedDisputeHashes.map((disputeHash) =>
-                    String(disputeHash).toLowerCase()
-                )
-            );
-            expect(r.heldDisputeHashes).to.have.members(r.servedDisputeHashes);
+            expect(r.servedDisputeHashes.length).to.be.greaterThan(0);
+            expect(r.recoveredCommitments).to.equal(null);
+            expect(r.heldDisputeHashes).to.deep.equal([]);
             expect(r.auditReads).to.equal(0);
+        });
+
+        it("unreduced window served with its reduce input twice → rejected, more than one reduce input in a window, responder blacklisted, the requester stays on the source fork without the successor genesis", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    const [window] = served.disputeWindows;
+                    window.reduction.push(window.reduction[0]);
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "more than one reduce input in a window"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            const requester = h.control(h.getPeer(2));
+            expect(await requester.query.getForkId().request()).to.equal(
+                sourceForkId
+            );
+            expect(
+                await requester.dispute
+                    .getGenesisSnapshotStruct(
+                        String(payload.disputeWindows[0].reducedForkId)
+                    )
+                    .request()
+            ).to.equal(null);
+        });
+
+        it("unreduced window whose reduce input lists its dispute twice → rejected, a dispute listed twice in a window, responder blacklisted, the requester stays on the source fork", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    const { disputeConfirmations } =
+                        served.disputeWindows[0].reduction[0];
+                    disputeConfirmations.push(disputeConfirmations[0]);
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "a dispute listed twice in a window"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            expect(
+                await h.control(h.getPeer(2)).query.getForkId().request()
+            ).to.equal(sourceForkId);
+        });
+
+        it("unreduced window served without a reduce input → rejected, unresolved window without its reduce input, responder blacklisted, the requester stays on the source fork without the successor genesis", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    served.disputeWindows[0].reduction = [];
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "unresolved window without its reduce input"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            const requester = h.control(h.getPeer(2));
+            expect(await requester.query.getForkId().request()).to.equal(
+                sourceForkId
+            );
+            expect(
+                await requester.dispute
+                    .getGenesisSnapshotStruct(
+                        String(payload.disputeWindows[0].reducedForkId)
+                    )
+                    .request()
+            ).to.equal(null);
+        });
+
+        it("unreduced window served with a reduce input that carries no dispute → rejected, reduce input without disputes, responder blacklisted, the requester stays on the source fork without the successor genesis", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    served.disputeWindows[0].reduction[0].disputeConfirmations =
+                        [];
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal(["reduce input without disputes"]);
+            expect(responderBlacklisted).to.equal(true);
+            const requester = h.control(h.getPeer(2));
+            expect(await requester.query.getForkId().request()).to.equal(
+                sourceForkId
+            );
+            expect(
+                await requester.dispute
+                    .getGenesisSnapshotStruct(
+                        String(payload.disputeWindows[0].reducedForkId)
+                    )
+                    .request()
+            ).to.equal(null);
+        });
+
+        it("chain-final unadopted window served with another reduced fork than the chain recorded → rejected, reduced fork mismatch, responder blacklisted, nothing persisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                {
+                    reduction: "chainBeforeSync",
+                    mutate: (payload) => {
+                        payload.disputeWindows[0].reducedForkId =
+                            ethers.hexlify(ethers.randomBytes(32));
+                    }
+                }
+            );
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal(["reduced fork mismatch"]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.requesterForkId).to.equal(r.sourceForkId);
+            expect(r.storedInboundHashes).to.deep.equal([]);
+            expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
+        });
+
+        it("window past its kill period served with only the dispute the chain killed → nothing is left to reduce: the responder is suspected (one strike), not rejected or blacklisted, the requester stays on the fork", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, killed } = await stageWindowWithKilledDispute(h);
+            const {
+                payload,
+                accepted,
+                result,
+                rejections,
+                responderBlacklisted
+            } = await applySyncPayload(h, {
+                mutate: ({ disputeWindows: [window] }) => {
+                    window.reduction[0].disputeConfirmations = [
+                        killed.confirmation
+                    ];
+                }
+            });
+            expect(
+                payload.disputeWindows.map((window) => window.forkId)
+            ).to.deep.equal([forkId]);
+            expect(accepted).to.equal(false);
+            expect(result).to.deep.equal({
+                verdict: SyncVerdict.Suspected,
+                reason: "served reduction reverts"
+            });
+            expect(rejections).to.deep.equal([]);
+            expect(responderBlacklisted).to.equal(false);
+            const requester = h.control(h.getPeer(2));
+            expect(
+                await requester.query.getStrikes(h.getPeer(0).address).request()
+            ).to.equal(1);
+            expect(await requester.query.getForkId().request()).to.equal(
+                forkId
+            );
+        });
+
+        it("payload for the successor of a disputed fork served without the window that leads to it → the windows end at the on-chain fork: rejected, genesis snapshot invalid, responder blacklisted, the successor genesis not stored", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    served.disputeWindows = [];
+                });
+            const servedGenesis = StateSnapshot.from(
+                payload.latestForkGenesisSnapshot
+            );
+            // premise: the served genesis is the genuine successor genesis,
+            // so only the missing window is wrong
+            expect(servedGenesis.forkID).to.not.equal(sourceForkId);
+            expect(servedGenesis.snapshotDataHash).to.equal(
+                servedGenesis.forkID
+            );
+            expect(servedGenesis.blockHeight).to.equal(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal(["genesis snapshot invalid"]);
+            expect(responderBlacklisted).to.equal(true);
+            const requester = h.control(h.getPeer(2));
+            expect(await requester.query.getForkId().request()).to.equal(
+                sourceForkId
+            );
+            expect(
+                await requester.dispute
+                    .getGenesisSnapshotStruct(String(servedGenesis.forkID))
+                    .request()
+            ).to.equal(null);
+        });
+    });
+
+    describe("genesis and pre-genesis outbound run", function () {
+        it("genesis of the on-chain fork served with altered snapshot data under the same fork id → rejected, genesis snapshot invalid, responder blacklisted, the held genesis is kept", async function () {
+            const h = TestSession.getHarness();
+            await h.scenario.preDisputeSetup();
+            const forkId = h.activeForkId!;
+            const requester = h.control(h.getPeer(2));
+            const heldGenesis = await requester.dispute
+                .getGenesisSnapshotStruct(forkId)
+                .request();
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applySyncPayload(h, {
+                    mutate: (served) => {
+                        const genesis = served.latestForkGenesisSnapshot;
+                        served.latestForkGenesisSnapshot = {
+                            ...genesis,
+                            snapshotData: {
+                                ...genesis.snapshotData,
+                                stateMachineStateHash: ethers.id(
+                                    "not the genesis state"
+                                )
+                            }
+                        };
+                    }
+                });
+            const servedGenesis = StateSnapshot.from(
+                payload.latestForkGenesisSnapshot
+            );
+            // premise: no window is served and the fork id is the on-chain
+            // fork, so the windows end at it; only its data hash is wrong
+            expect(payload.disputeWindows).to.deep.equal([]);
+            expect(servedGenesis.forkID).to.equal(forkId);
+            expect(servedGenesis.snapshotDataHash).to.not.equal(forkId);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal(["genesis snapshot invalid"]);
+            expect(responderBlacklisted).to.equal(true);
+            expect(heldGenesis).to.not.equal(null);
+            expect(
+                await requester.dispute
+                    .getGenesisSnapshotStruct(forkId)
+                    .request()
+            ).to.deep.equal(heldGenesis);
+        });
+
+        it("same-fork payload with an outbound block before its genesis → rejected, pre-genesis outbound blocks invalid, responder blacklisted, the block not stored", async function () {
+            const h = TestSession.getHarness();
+            await h.scenario.preDisputeSetup();
+            let forgedHash = "";
+            const { payload, accepted, rejections, responderBlacklisted } =
+                await applySyncPayload(h, {
+                    mutate: (served) => {
+                        const forged = forgedOutboundBlock(served);
+                        forgedHash = hash(
+                            Codec.encode(forged, Type.MessageBlock)
+                        );
+                        served.outboundMessageBlocksUpToLatestGenesis.push(
+                            forged
+                        );
+                    }
+                });
+            // premise: the payload is of the on-chain fork, so no outbound
+            // block can lie before its genesis
+            expect(payload.latestForkGenesisSnapshot.forkId).to.equal(
+                h.activeForkId
+            );
+            expect(
+                payload.outboundMessageBlocksUpToLatestGenesis
+            ).to.have.length(1);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "pre-genesis outbound blocks invalid"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            expect(
+                await h.execOnHost(
+                    h.getPeer(2),
+                    (sm, a) =>
+                        !!sm.storage.outboundMessages.getMessageBlock(
+                            a.forgedHash
+                        ),
+                    { forgedHash }
+                )
+            ).to.equal(false);
+        });
+
+        it("successor payload whose outbound run up to its genesis ends with a block that does not link → rejected, pre-genesis outbound blocks invalid, responder blacklisted, the requester stays on the source fork without the block", async function () {
+            const h = TestSession.getHarness();
+            let sourceForkId = "";
+            let forgedHash = "";
+            const { accepted, rejections, responderBlacklisted } =
+                await applyDisputedSyncPayload(h, (served, forkId) => {
+                    sourceForkId = String(forkId);
+                    const forged = forgedOutboundBlock(served);
+                    forgedHash = hash(Codec.encode(forged, Type.MessageBlock));
+                    served.outboundMessageBlocksUpToLatestGenesis.push(forged);
+                });
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "pre-genesis outbound blocks invalid"
+            ]);
+            expect(responderBlacklisted).to.equal(true);
+            expect(
+                await h.control(h.getPeer(2)).query.getForkId().request()
+            ).to.equal(sourceForkId);
+            expect(
+                await h.execOnHost(
+                    h.getPeer(2),
+                    (sm, a) =>
+                        !!sm.storage.outboundMessages.getMessageBlock(
+                            a.forgedHash
+                        ),
+                    { forgedHash }
+                )
+            ).to.equal(false);
         });
     });
 
     describe("genesis timestamp binding", function () {
-        it("genesis-only payload before block zero with only the timestamp changed → rejected, genesis timestamp mismatch, responder blacklisted, altered genesis not stored", async function () {
+        it("genesis-only payload (block zero alone) with only the timestamp changed → rejected, genesis timestamp mismatch, responder blacklisted, altered genesis not stored", async function () {
             const result = await applyGenesisOnlySyncPayload(
                 TestSession.getHarness(),
                 (payload) => {
@@ -1549,7 +2260,7 @@ describe("Unit: SpectateService", function () {
             );
         });
 
-        it("genesis-only payload before block zero matching the on-chain genesis → accepted, responder not blacklisted", async function () {
+        it("genesis-only payload (block zero alone) matching the on-chain genesis → accepted, responder not blacklisted", async function () {
             const result = await applyGenesisOnlySyncPayload(
                 TestSession.getHarness(),
                 () => {}
@@ -1562,8 +2273,8 @@ describe("Unit: SpectateService", function () {
             );
         });
 
-        it("block 0's snapshot on chain, height 0 but not a genesis, unaltered payload → accepted, no rejection, responder not blacklisted", async function () {
-            const result = await applySyncPayloadOverBlockZeroSnapshot(
+        it("the first produced block's snapshot on chain (block one, not a genesis), unaltered payload → accepted, no rejection, responder not blacklisted", async function () {
+            const result = await applySyncPayloadOverFirstBlockSnapshot(
                 TestSession.getHarness()
             );
             expect(result.rejections).to.deep.equal([]);
@@ -1604,7 +2315,7 @@ describe("Unit: SpectateService", function () {
             expect(result.storedGenesisHash).to.equal(result.heldGenesisHash);
         });
 
-        it("successor genesis applied while the chain has not yet expired its origin window → not synced with no verdict, the origin window named unsettled, responder not blacklisted, not stored", async function () {
+        it("successor genesis applied while the chain has not yet expired its origin window → not synced, no verdict, responder not blacklisted, not stored", async function () {
             const h = TestSession.getHarness();
             // a long evidence time keeps the chain window open while the requester applies;
             // an inline VM reads the clock per call -> the offset below reaches the requester's clock;
@@ -1639,7 +2350,9 @@ describe("Unit: SpectateService", function () {
                 payload
             ).finally(() => stub.releaseClockOffset().request());
             expect(result.accepted).to.equal(false);
-            expect(result.unsettledForkId).to.equal(sourceForkId);
+            expect(result.result).to.deep.equal({
+                verdict: SyncVerdict.Abstained
+            });
             expect(result.rejections).to.deep.equal([]);
             expect(
                 await h
@@ -1682,14 +2395,16 @@ describe("Unit: SpectateService", function () {
             );
         });
 
-        it("genesis-case window applied while the chain has not yet expired its kill period → not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis is kept", async function () {
+        it("genesis-case window applied while the chain has not yet expired its kill period → not synced, no verdict, responder not blacklisted, the held genesis is kept", async function () {
             // the requester's clock is ahead of the chain; only the chain's kill period counts
             const result = await applyGenesisCaseWindowSyncPayload(
                 TestSession.getHarness(),
                 { mutate: forgeWindowGenesisTimestamp, clockAhead: true }
             );
             expect(result.accepted).to.equal(false);
-            expect(result.unsettledForkId).to.equal(result.sourceForkId);
+            expect(result.result).to.deep.equal({
+                verdict: SyncVerdict.Abstained
+            });
             expect(result.rejections).to.deep.equal([]);
             expect(result.responderBlacklisted).to.equal(false);
             expect(result.storedGenesisHash).to.equal(
@@ -1697,7 +2412,7 @@ describe("Unit: SpectateService", function () {
             );
         });
 
-        it("served window in its kill period the requester has not applied → not accepted, no verdict naming the window, responder not blacklisted", async function () {
+        it("served window in its kill period the requester has not applied → not accepted, no verdict, responder not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             const forkId = h.activeForkId!;
@@ -1712,7 +2427,7 @@ describe("Unit: SpectateService", function () {
                 const {
                     payload,
                     accepted,
-                    unsettledForkId,
+                    result,
                     rejections,
                     responderBlacklisted
                 } = await applySyncPayload(h, {
@@ -1742,8 +2457,9 @@ describe("Unit: SpectateService", function () {
                     (await h.query.killPeriod(forkId, 2)).isExpired
                 ).to.equal(false);
                 expect(accepted).to.equal(false);
-                // no verdict names the window the chain has not reduced
-                expect(unsettledForkId).to.equal(forkId);
+                expect(result).to.deep.equal({
+                    verdict: SyncVerdict.Abstained
+                });
                 expect(rejections).to.deep.equal([]);
                 expect(responderBlacklisted).to.equal(false);
             } finally {
@@ -1757,7 +2473,7 @@ describe("Unit: SpectateService", function () {
         // onDisputeCommitted handler stores the struct locally.
         // generateSyncPayload used to hit the throwing local lookup
         // directly and abort the sync; it now loads the window through the
-        // same EventSyncService.loadSynchronizedWindowCommitments owner
+        // same EventSyncService.loadSynchronizedWindow owner
         // reduction uses, which recovers first.
         it("committed dispute missing locally → recovers before generating the payload", async function () {
             const h = TestSession.getHarness();

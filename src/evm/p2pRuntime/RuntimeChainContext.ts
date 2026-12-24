@@ -124,7 +124,6 @@ export async function createRpcNodesProvider(
         );
     }
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
-        blockTimeMs: () => Clock.getBlockSpanMs(1),
         comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
         dedicatedThread: config.LIGHT_CLIENT_DEDICATED_THREAD,
         owner,

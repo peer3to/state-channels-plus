@@ -3,6 +3,7 @@
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
+import { withGasHeadroom } from "@/utils/gas";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import { hash, hexString } from "@test/factory";
 import type { MathPeerTestHarness } from "@test/harness";
@@ -11,84 +12,115 @@ import type { StateChannelManagerInterface } from "@typechain-types";
 import type { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
 
-/** Peers 0..2 author blocks 0 and 1 of a live channel. */
-async function startChannelWithTwoBlocks(h: MathPeerTestHarness) {
-    await h.lifecycle.start(3, 2);
-    return h.activeForkId!;
+/** A block as peer 0 held it while it was the tip, with its snapshot and that snapshot's state. */
+type TipRecord = {
+    author: string;
+    encodedSignedBlock: string;
+    encodedSnapshot: string;
+    state: string;
+};
+
+/**
+ * Peer 0's tips by height. Pruning keeps blocks, snapshots and states only
+ * from the final point on, so each tip is recorded while it is the tip: a
+ * proof against block N needs block N - 1 and its state as well.
+ */
+type TipRecords = Map<number, TipRecord>;
+
+async function recordTip(h: MathPeerTestHarness, records: TipRecords) {
+    const forkId = h.activeForkId!;
+    const observer = h.control(h.getPeer(0));
+    const bundle = await observer.query.getLatestBlockBundle(forkId).request();
+    expect(bundle, "a tip stored").to.not.equal(null);
+    const stored = await observer.query
+        .getStateSnapshotStructByHash(bundle!.stateSnapshotHash as Hash)
+        .request();
+    expect(stored, `snapshot of block ${bundle!.height} stored`).to.not.equal(
+        null
+    );
+    const state = await observer.query
+        .getStateMachineState(
+            Codec.decode(stored!.encodedSnapshot, Type.StateSnapshot)
+                .snapshotData.stateMachineStateHash as Hash
+        )
+        .request();
+    expect(state, `state of block ${bundle!.height} stored`).to.not.equal(null);
+    records.set(bundle!.height, {
+        author: bundle!.author,
+        encodedSignedBlock: bundle!.encodedSignedBlock,
+        encodedSnapshot: stored!.encodedSnapshot,
+        state: state!
+    });
+}
+
+/** Authors `count` blocks one by one, recording each tip. */
+async function advanceRecording(
+    h: MathPeerTestHarness,
+    records: TipRecords,
+    count: number
+) {
+    for (let i = 0; i < count; i++) {
+        await h.transition.advanceState();
+        await recordTip(h, records);
+    }
+}
+
+/** Peers 0..2 author blocks 1 and 2 after the genesis block zero; every tip is recorded. */
+async function startChannelWithTwoBlocks(
+    h: MathPeerTestHarness
+): Promise<TipRecords> {
+    await h.lifecycle.start(3, 0);
+    const records: TipRecords = new Map();
+    await recordTip(h, records);
+    await advanceRecording(h, records, 2);
+    return records;
 }
 
 /**
- * Invalid-transition proof against the honest signed block at `height`, built
- * from peer 0's stored data: the real predecessor block, the snapshot it
- * commits to (the genesis snapshot at height 0) and that snapshot's state.
+ * Invalid-transition proof against the honest signed block at `height`
+ * (>= 1), built from peer 0's recorded tips: the real predecessor block (block
+ * zero for block one), the snapshot it commits to and that snapshot's state.
  * `forged` moves the snapshot to another fork and swaps in a made-up state, so
  * nothing links it to the block.
  */
-async function invalidTransitionProof(
-    h: MathPeerTestHarness,
+function invalidTransitionProof(
+    records: TipRecords,
     height: number,
     forged: boolean
 ) {
-    const forkId = h.activeForkId!;
-    const observer = h.control(h.getPeer(0));
-    const bundle = await observer.query
-        .getBlockByHeight(forkId, height)
-        .request();
-    expect(bundle, `block ${height} stored`).to.not.equal(null);
-    const previous =
-        height === 0
-            ? null
-            : await observer.query
-                  .getBlockByHeight(forkId, height - 1)
-                  .request();
-    const previousSnapshotHash = previous
-        ? (previous.stateSnapshotHash as Hash)
-        : await observer.query.getGenesisSnapshotHash(forkId).request();
-    const stored = await observer.query
-        .getStateSnapshotStructByHash(previousSnapshotHash!)
-        .request();
-    expect(
-        stored,
-        `predecessor snapshot of block ${height} stored`
-    ).to.not.equal(null);
+    const block = records.get(height);
+    const previous = records.get(height - 1);
+    expect(block, `block ${height} recorded`).to.not.equal(undefined);
+    expect(previous, `predecessor of block ${height} recorded`).to.not.equal(
+        undefined
+    );
     const previousSnapshot = Codec.decode(
-        stored!.encodedSnapshot,
+        previous!.encodedSnapshot,
         Type.StateSnapshot
     );
-    const previousState = await observer.query
-        .getStateMachineState(
-            previousSnapshot.snapshotData.stateMachineStateHash as Hash
-        )
-        .request();
-    expect(
-        previousState,
-        `predecessor state of block ${height} stored`
-    ).to.not.equal(null);
     if (forged) previousSnapshot.forkId = hash();
 
     return {
-        author: bundle!.author,
+        author: block!.author,
         fraudProof: {
             proofType: toSolidityFraudProofType(
                 FraudProofType.BlockInvalidStateTransition
             ),
-            participant: bundle!.author,
+            slashes: [block!.author],
             encodedProof: Codec.encode(
                 {
                     invalidBlock: Codec.decode(
-                        bundle!.encodedSignedBlock,
+                        block!.encodedSignedBlock,
                         Type.SignedBlock
                     ),
-                    previousBlock: previous
-                        ? Codec.decode(
-                              previous.encodedSignedBlock,
-                              Type.SignedBlock
-                          )
-                        : { encodedBlock: "0x", signature: "0x" },
+                    previousBlock: Codec.decode(
+                        previous!.encodedSignedBlock,
+                        Type.SignedBlock
+                    ),
                     previousBlockStateSnapshot: previousSnapshot,
                     previousStateStateMachineState: forged
                         ? hexString(64)
-                        : previousState!
+                        : previous!.state
                 },
                 FraudProofType.BlockInvalidStateTransition
             )
@@ -96,13 +128,17 @@ async function invalidTransitionProof(
     };
 }
 
+/** Sends the proof with the SDK signers' gas headroom: a leave's snapshot can land first and raise the cost. */
 async function applyFraudProof(
     h: MathPeerTestHarness,
     submitter: StateChannelManagerInterface,
     fraudProof: FraudProofStruct
 ) {
-    const tx = await submitter.applyFraudProofs([fraudProof], {
-        channelId: h.channelId
+    const context = { channelId: h.channelId };
+    const tx = await submitter.applyFraudProofs([fraudProof], context, {
+        gasLimit: withGasHeadroom(
+            await submitter.applyFraudProofs.estimateGas([fraudProof], context)
+        )
     });
     await tx.wait();
 }
@@ -134,10 +170,10 @@ async function assertParticipantSubmitterSlashed(
 export async function assertOutsiderUnlinkedSnapshotSlashesNobody(
     h: MathPeerTestHarness
 ): Promise<void> {
-    await startChannelWithTwoBlocks(h);
+    const records = await startChannelWithTwoBlocks(h);
     const outsider = await outsiderManager(h);
-    for (const height of [0, 1]) {
-        const { fraudProof } = await invalidTransitionProof(h, height, true);
+    for (const height of [1, 2]) {
+        const { fraudProof } = invalidTransitionProof(records, height, true);
         await applyFraudProof(h, outsider, fraudProof);
     }
     await h.assert.dispute.slashedOnChainExactly([]);
@@ -147,8 +183,8 @@ export async function assertOutsiderUnlinkedSnapshotSlashesNobody(
 export async function assertParticipantUnlinkedSnapshotSlashesSubmitter(
     h: MathPeerTestHarness
 ): Promise<void> {
-    await startChannelWithTwoBlocks(h);
-    const { author, fraudProof } = await invalidTransitionProof(h, 1, true);
+    const records = await startChannelWithTwoBlocks(h);
+    const { author, fraudProof } = invalidTransitionProof(records, 2, true);
     await assertParticipantSubmitterSlashed(h, author, fraudProof);
 }
 
@@ -159,39 +195,33 @@ export async function assertParticipantUnlinkedSnapshotSlashesSubmitter(
 export async function assertGenuinePredecessorProofsKeepHonestSigners(
     h: MathPeerTestHarness
 ): Promise<void> {
-    await startChannelWithTwoBlocks(h);
+    const records = await startChannelWithTwoBlocks(h);
     const outsider = await outsiderManager(h);
-    for (const height of [0, 1]) {
-        const { fraudProof } = await invalidTransitionProof(h, height, false);
+    for (const height of [1, 2]) {
+        const { fraudProof } = invalidTransitionProof(records, height, false);
         await applyFraudProof(h, outsider, fraudProof);
     }
     await h.assert.dispute.slashedOnChainExactly([]);
 
-    const { author, fraudProof } = await invalidTransitionProof(h, 1, false);
+    const { author, fraudProof } = invalidTransitionProof(records, 2, false);
     await assertParticipantSubmitterSlashed(h, author, fraudProof);
 }
 
-/** Heights of stored blocks that consume an inbound block, and that emit an outbound block. */
-async function messageBlockHeights(h: MathPeerTestHarness) {
-    const forkId = h.activeForkId!;
-    const query = h.control(h.getPeer(0)).query;
-    const latest = await query.getLatestBlockBundle(forkId).request();
+/** Heights of recorded blocks that consume an inbound block, and that emit an outbound block. */
+function messageBlockHeights(records: TipRecords) {
     const inbound: number[] = [];
     const outbound: number[] = [];
     let previousOutboundHeight = -1n;
-    for (let height = 0; height <= latest!.height; height++) {
-        const bundle = await query.getBlockByHeight(forkId, height).request();
+    for (const height of [...records.keys()].sort((a, b) => a - b)) {
+        const record = records.get(height)!;
         const block = Codec.decode(
-            Codec.decode(bundle!.encodedSignedBlock, Type.SignedBlock)
+            Codec.decode(record.encodedSignedBlock, Type.SignedBlock)
                 .encodedBlock as string,
             Type.Block
         );
         if (block.messageBlocks.length > 0) inbound.push(height);
-        const stored = await query
-            .getStateSnapshotStructByHash(bundle!.stateSnapshotHash as Hash)
-            .request();
         const outboundHeight = BigInt(
-            Codec.decode(stored!.encodedSnapshot, Type.StateSnapshot)
+            Codec.decode(record.encodedSnapshot, Type.StateSnapshot)
                 .snapshotData.latestOutboundMessageBlockHeight
         );
         if (
@@ -214,23 +244,24 @@ async function messageBlockHeights(h: MathPeerTestHarness) {
 export async function assertGenuinePredecessorProofsOverMessageBlocksKeepSigners(
     h: MathPeerTestHarness
 ): Promise<void> {
-    await startChannelWithTwoBlocks(h);
+    const records = await startChannelWithTwoBlocks(h);
     await h.join.forceInboundJoinWait({ participant: h.getPeer(0).address });
-    await h.transition.advanceState({ count: 3 });
+    await advanceRecording(h, records, 3);
     const leaverIndex = await h.transition.participantLeaveStateTransition();
-    const { inbound, outbound } = await messageBlockHeights(h);
+    await recordTip(h, records);
+    const { inbound, outbound } = messageBlockHeights(records);
     expect(inbound, "a block consumed the deposit").to.not.be.empty;
     expect(outbound, "a block emitted the exit").to.not.be.empty;
 
     const outsider = await outsiderManager(h);
     for (const height of inbound) {
-        const { fraudProof } = await invalidTransitionProof(h, height, false);
+        const { fraudProof } = invalidTransitionProof(records, height, false);
         await applyFraudProof(h, outsider, fraudProof);
     }
     await h.assert.dispute.slashedOnChainExactly([]);
 
-    const { author, fraudProof } = await invalidTransitionProof(
-        h,
+    const { author, fraudProof } = invalidTransitionProof(
+        records,
         outbound[0],
         false
     );

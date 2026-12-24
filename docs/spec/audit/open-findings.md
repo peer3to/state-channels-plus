@@ -68,32 +68,16 @@ the relay node unannounces without them) or a Hyperswarm change; engineer decisi
 
 ### FIND-SYNC-OBSERVER-1-YF6CJA
 
-**Current defect:** _Resolved (2026-10-12; fix replaced 2026-10-26)._ An observer whose first completed handshake on a
-channel topic is a participant that is still syncing itself aborts:
-`P2PManager.onHandshakeCompleted` starts the initial sync with the first peer that the chain lists
-as a participant, that peer's `SpectateService` answers "No genesis snapshot found for fork", and
-`syncConnectedParticipant` aborts the runtime. Seen in the local-relay browser gate with three peers
-connecting at once. Relates to
-[`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed).
-Fix: a responder whose own initial sync is in flight answers at once that it is not synced yet, and
-the requester does not count that as a failed sync (block intake excepted since 2026-10-29: a block's source that
-answers so takes one counted close per answer, see the implementation assessment): it syncs from another participant instead, asks
-the syncing one again, and aborts only when no participant serves before its initial-sync deadline. A
-real sync failure still aborts at once
-([`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1),
-[`REQ-AUTH-5-BQG9AG` (Post-authentication engagement follows the local lifecycle)](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag));
-tested by
-[`REQ-SPC-3-AZBKR1.T1.P4`](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1.t1.p4),
-[`REQ-SPC-3-AZBKR1.T1.P5`](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1.t1.p5),
-[`REQ-SPC-3-AZBKR1.T1.P6`](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1.t1.p6),
-[`REQ-AUTH-5-BQG9AG.T3.P5`](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag.t3.p5)
-and
-[`REQ-AUTH-5-BQG9AG.T3.P6`](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag.t3.p6).
+**Current defect:** _Resolved (2026-10-12; fix replaced 2026-10-26)._ An observer that first met a participant
+still in its own initial sync aborted, because that peer had no state to serve. Relates to [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed).
 
-**Disposition:** Resolved by the engineer's decision (2026-10-26, option a): a peer still in its own
-initial sync answers a sync request at once with "not synced yet" and does not wait; the requester
-syncs from another table member. This replaces the 2026-10-12 decision that a responder delays its
-answer until it is synced itself: a requester that asked such a responder timed out and aborted.
+**Fix:** a responder that is still in its own initial sync answers at once that it is not synced yet
+([`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)). That answer is no failed sync: the requester asks the next participant, asks the same
+peer again after one agreement window, and aborts at its initial-sync deadline ([`REQ-SYNC-10-J8A5X2` (Initial sync)](../specification/peer-communication/synchronization.md#req-sync-10-j8a5x2),
+[`REQ-AUTH-5-BQG9AG` (Post-authentication engagement follows the local lifecycle)](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag)). A peer that sent a block and answers so to the request for that block is rejected
+([`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)).
+
+**Disposition:** Resolved by the engineer's decision (2026-10-26): the responder does not wait until it is synced itself.
 
 ## WebRTC link loss after upgrade
 
@@ -248,14 +232,10 @@ restore the real handler on harness disposal.
 
 ### FIND-SYNC-TURN-1-770M18
 
-**Current defect:** `onTurn` can fire for heights replayed during a sync: the installed base and
-each replayed tail block go through the commit path, which notifies the turn. With in-memory storage
-a resync replays history, so a runtime can be told of a turn it already played or that the replay
-fills; its submission then gets a stale coordinate and is dropped quietly. Relates to
-[`REQ-SYNC-3-1P5ZHT` (Suffix through the standard pipeline)](../specification/peer-communication/synchronization.md#req-sync-3-1p5zht).
-Engineer decision (Luka, 2026-10-12): left as is. With persisted storage a resync finishes early,
-and a turn notification means this runtime is next and has not produced that block yet; revisit when
-persistence is implemented.
+**Current defect:** `onTurn` can repeat a turn this runtime already played. A sync's replay notifies no turn; the install
+notifies once, for the installed tip. With in-memory storage a runtime that restarted syncs from a peer that may not hold
+its latest block, so the installed tip can precede a block it already wrote. Relates to [`REQ-SYNC-3-1P5ZHT` (Tail through the standard pipeline)](../specification/peer-communication/synchronization.md#req-sync-3-1p5zht). Engineer decision
+(Luka, 2026-10-12): left as is; revisit when persistence is implemented.
 
 **Status:** Open; low.
 
@@ -291,11 +271,22 @@ six FR1 is implemented separately (`checkJoinDropped`).
 
 ### FIND-REDUCTION-2-VR8R8H
 
-**Current defect:** The reduce transaction carries every dispute of the window in full, and nothing
-bounds its size. A chain node refuses a transaction above its size limit (Besu
+**Follow-up:** The chain refuses an upload whose `signedDispute.encodedDispute` is larger than 50,016 bytes
+([`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../specification/disputes/disputes.md#req-dis-17-yxp422)). Auditing data and transaction overhead are outside this limit. The cap is provisional, and it
+is no aggregate bound: six disputes at the cap exceed the 128 KiB transaction limit before
+overhead. Measure poker disputes in the current proof format, including last-milestone-only and
+auditing-data cases, and all complete upload, fraud-proof-plus-upload and reduction transaction shapes.
+Revisit the cap, the participant-count divisor, the hop threshold, the tail and block sizes and the
+actual deployment limit in [Measure poker dispute sizes and revisit the provisional
+cap](https://trello.com/c/8XRR9qo0/469-measure-poker-dispute-sizes-and-revisit-provisional-50-kb-cap).
+The recorded incident sizes are not an average for the current proof. Neither a larger chain limit nor
+a new transaction format has been selected.
+
+**Current defect:** The reduce transaction carries every surviving dispute of the window in full. Each
+dispute is bounded, but nothing bounds their sum. A chain node refuses a transaction above its size limit (Besu
 `--tx-pool-max-tx-bytes`, default 131,072 bytes; Ethereum clients use the same 128 KiB), so the
 window cannot be reduced and the fork stays disputed. Relates to
-[`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../specification/disputes/disputes.md#req-dis-4-6j6yyg).
+[`REQ-DIS-4-6J6YYG` (Reduction runs only from the kill-period end on and consumes exactly the…)](../specification/disputes/disputes.md#req-dis-4-6j6yyg).
 
 Observed 2026-11-02 on peer3-testnet, poker table `game1`
 (`0xd016dfa328a2eb2c94537d1fc92db2b4bdba9998666f7655036ff009f5ec281a`, three bot participants):
@@ -316,105 +307,117 @@ size exceeds the maximum allowed size`.
   initial sync, so the table stayed dead.
 
 The size grows with the number of disputes in the window (up to one per participant for the same
-fault), with the milestones per state proof, and with the application's block size. The local
+fault) and with the size of each dispute, up to the cap. The local
 Hardhat chain has no size limit, so no test reaches this.
 
 **Status:** Open; high. Engineer decision pending on the direction.
 
 ## State proof size and finality liveness
 
+<a id="find-payload-size-1-7mfhn2"></a>
+
+### FIND-PAYLOAD-SIZE-1-7MFHN2
+
+**Defect:** Open (2026-12-23). The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe)
+bounds one received block and the start snapshot of a sync answer, and the
+[answer size limit](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9) bounds a whole sync answer (default
+524,288 bytes) before it is decoded. Decoding first checks every offset and count of the answer, so
+an answer that names the same bytes many times, or claims entries it does not hold, is refused before any of its values is decoded. These peer inputs are bounded only by the 16 MiB RPC frame:
+
+- a block posted on chain, which every peer processes and which has no network sender to exclude;
+- the block frames a peer retains until its initial sync ends;
+- the confirmation signatures of a block, which are normalized before their count is cut.
+
+An answer within the size limit still blocks the requester's thread while it is decoded, and the decoding time grows
+faster than the size. Measured on the test servers: 0.31 to 0.39 MB take 1.5 to 1.9 seconds and 0.61 MB takes 4 seconds, so
+an answer at the limit (0.52 MB) takes about 3 seconds (estimated). One cause is ethers: it copies the whole input each time it
+reads a value. Any
+peer that sends a block can be asked for such an answer, an outsider included. An honest responder whose answer is above the limit answers "still syncing"; for a requested height the
+requester rejects and blacklists it.
+
+Pending inbound blocks also have no limit in an authored block: when they alone exceed the block size limit, no
+participant can write, and their joins stay pending. This comes from reading the code and is not reproduced.
+
+**Proposed direction:** Decode a sync answer in time proportional to its size, bound the retained frames per peer, and let an author take only the pending inbound blocks that fit.
+
+**Follow-up:** [decode time and the remaining bounds](https://trello.com/c/HeaXQnMP), [pending inbound blocks](https://trello.com/c/tnUE8qvj).
+
+<a id="find-proof-size-2-mnb0th"></a>
+
+### FIND-PROOF-SIZE-2-MNB0TH
+
+**Defect:** Open (2026-12-23); it must be solved before a poker release. The size limits do not fit together:
+
+- One honest poker block can be larger than a dispute may be. After an eviction with five players left, a block with
+  four batched card proofs has 60,864 bytes, and the chain refuses an encoded dispute above 50,016 bytes
+  ([`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../specification/disputes/disputes.md#req-dis-17-yxp422)). With four players left, one such
+  block already passes the 40,000-byte threshold of the poker tests, so all honest players start their exit before its
+  signatures arrive, and the dispute that follows is refused.
+- The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe) is by default the
+  whole dispute limit, but a dispute also carries the rest of its proof. A block just below the limit is accepted, and
+  an honest dispute that contains it is refused. A participant can write such a block on purpose and then stop: the
+  others can neither dispute the timeout nor leave by force.
+- A block between 24,001 and 50,016 bytes does not fit in a sync answer at the default settings: the
+  responder answers that it is still syncing until that block has left its proof. A peer that asked for a
+  specific height treats this answer as a failure, so honest peers blacklist each other.
+- `MAX_BLOCK_BYTES` can be set above the dispute limit. The poker clients set it to 65,536 bytes for now.
+
+**Proposed direction:** Make the poker proofs smaller, then derive the block limit from the dispute limit minus the
+room for the rest of a dispute.
+
+**Follow-up:** [dispute size](https://trello.com/c/CBpXJ6Ec) in the SDK and [proof size](https://trello.com/c/wtDacd5V) in poker.
+
 <a id="find-proof-size-1-hmvk6n"></a>
 
 ### FIND-PROOF-SIZE-1-HMVK6N
 
-**Current defect:** Nothing bounds the size of a state proof. `AgreementManager.tryBuildStateProof`
-([AgreementManager.ts](../implementation/source/src/agreementManager/AgreementManager.ts.md)) falls
-back to one run of every block from the anchor (block 0 at the fork genesis) when it finds no later
-final point. The run grows with each block. No rule posts a snapshot to move the anchor up when the
-proof gets too big. The local check `verifyMilestonesFromTrustedStart` then runs out of gas, and no
-peer can sync. The dispute upload cap `maxDisputeUploadBytes` of PR #627 covers dispute uploads
-only, not the sync proof.
+**Current defect:** _Size part resolved (2026-12-22); the root cause of the incident is open._ Nothing bounded the size of a state proof. Observed 2026-11-27/29 on
+peer3-testnet, poker table `game2` (`0x85f0759eb971229e10aaffd03eafefb1dcaa25f486b943c2ae772d0f24077626`): a lone
+participant wrote about 13,000 blocks, the proof carried every one from the fork genesis, its local check ran
+out of gas, and no peer could sync.
 
-Observed 2026-11-27/29 on peer3-testnet, poker table `game2`
-(`0x85f0759eb971229e10aaffd03eafefb1dcaa25f486b943c2ae772d0f24077626`):
+**Fix:** [StateProofModule](../implementation/source/src/stateProof/StateProofModule.ts.md) maintains one compacted proof and bounds it
+([`REQ-SP-8-FBJVPV` (Each peer maintains one minimal proof per fork while the fork progresses)](../specification/disputes/state-proofs.md#req-sp-8-fbjvpv), [`REQ-SP-13-HDX4ZE` (A milestone holds at most 32 blocks, its first block included)](../specification/disputes/state-proofs.md#req-sp-13-hdx4ze)):
 
-- A timeout reduction at 21:03 UTC made fork `0xde8c524a…`. Its genesis lists one participant
-  (`0x7Bb4E29C…`), and its inbound head is the JOIN block (`0x1c51…`, height 10) of the joiner that
-  timed out (`0x48aEF9c9…`). The genesis was posted on-chain at height 0, and no later snapshot was
-  posted.
-- The lone participant wrote about 13,000 blocks with no chain event and no inbound message. Each
-  block logged `didntSign: []`.
-- Every spectate request from 06:38 on failed with "Local EVM execution failed: out of gas" in
-  `completeStateProof`. The first failure came at about 4,000 blocks (about 3 MB of input against
-  the `0xffffff` gas cap), and each later failure took longer. So the proof carried every block.
-- Root cause unknown. With one signer, the fallback needs a required signer that the lone
-  participant's signatures never match. `didntSign` uses the checksum-normalized snapshot union,
-  so the extra address must come from `getMilestoneThresholdSigners`: a consumed joiner, or its raw
-  (not normalized) address comparison. Neither is proven.
-- Not reproduced: four scenarios built a one-block proof on the deployed and the current SDK: a
-  lone survivor of a timeout, a lone participant whose joiner times out before its first block, a
-  timeout after a consumed JOIN and a snapshot post, and "a lone survivor of a timeout keeps
-  writing" in poker-contracts `timeout-eviction.spec.ts`.
-- Diagnostic: "No final point in a long block run", once per fork, with the required, collected
-  and missing signers. The bots deployed on 2026-11-29 log it at 100 or more blocks; the SDK in
-  this tree logs it at 32 or more (`UNPROVEN_RUN_WARNING_LENGTH`). It has no test: no known
-  scenario leaves a required signer unsigned while the others write, so it stays a diagnostic
-  until the root cause is found.
+- At 16,000 bytes the node posts its final snapshot, so the anchor moves up and the history below is pruned.
+  With no final point to post, it starts its forced exit.
+- A milestone holds at most 32 blocks. At that bound the node takes no further block and starts its forced exit.
+- A requester rejects a larger incoming proof before any other check ([`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)), and the chain refuses
+  an oversized upload ([`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../specification/disputes/disputes.md#req-dis-17-yxp422)).
 
-**Proposed direction (Luka, 2026-11-29):** give a state proof a maximum size. When the next proof
-would pass it, post a state snapshot so the anchor moves up and the history below is pruned.
-
-**Status:** Open; root cause unknown, direction to confirm against the pruning work in PR #627.
+**Open:** the root cause of the `game2` incident is unknown: with one signer every block should have been
+final, so a required signer did not match. A recurrence cannot grow the proof without end; it ends in the forced
+exit. [Follow-up](https://trello.com/c/yIKXkyM7).
 
 <a id="find-finality-stall-1-f8rkbb"></a>
 
 ### FIND-FINALITY-STALL-1-F8RKBB
 
-**Current defect:** No rule acts when finality stops advancing. A timeout
-(`ParticipantTimeoutService`, [ParticipantTimeoutService.ts](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md))
-fires only when the next writer writes no block in time. A participant that writes no block but is
-never the next writer, or a required signer that never signs (for example a consumed joiner that
-left), is never disputed. Blocks keep coming, none becomes final, and the proof grows without end
-([`FIND-PROOF-SIZE-1-HMVK6N`](open-findings.md#find-proof-size-1-hmvk6n)).
+**Current defect:** _Resolved (2026-12-22)._ No rule acted when finality stopped advancing. A timeout covers only a
+next writer that writes no block in time; a required signer that is never the next writer and never signs was
+never disputed, and the proof grew without end ([`FIND-PROOF-SIZE-1-HMVK6N`](open-findings.md#find-proof-size-1-hmvk6n)).
 
-In the `game2` case such a rule would not have fired even if it had existed in its likely form:
-the per-block check (`didEveryoneSignBlock`, logged as `didntSign`) said every block was signed by
-all. The rule has to use the same required-signer set as the proof builder, or the two disagree.
+**Fix:** the growth bounds of the maintained proof act on lagging finality, with the required signers of the proof
+itself ([`REQ-SP-13-HDX4ZE` (A milestone holds at most 32 blocks, its first block included)](../specification/disputes/state-proofs.md#req-sp-13-hdx4ze)). At the block bound of the last milestone, or at the byte threshold with no final point to
+post, `forceExit` of [LeaveChannelService](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md) starts the member's own
+self-removal dispute.
 
-**Proposed direction (Luka, 2026-11-29):** when no block becomes final within K blocks, with K the
-maximum number of participants, start an exit on-chain (a dispute that removes the non-signers).
-
-**Status:** Open; engineer decision needed on the trigger and on which signers the exit removes.
+**Residual:** the exit removes the member that observes the lag; each honest member leaves on its own. Nothing
+removes the silent signer itself.
 
 <a id="find-sync-outbound-1-h5nk7j"></a>
 
 ### FIND-SYNC-OUTBOUND-1-H5NK7J
 
-**Current defect:** Step 2.10 of `SpectateService.applySyncResponse`
-([SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md))
-checks the served latest-fork outbound run up to the replay base. `getReplayBase` can return the
-requester's own finalized state. The server serves the run only up to its own final point. When the
-requester's own final point is above the server's with an exit between them, the honest run is
-"too short". The requester rejects it as "latest-fork outbound blocks invalid" and blacklists the
-server.
+**Current defect:** _Resolved (2026-12-22)._ The requester required the served latest-fork outbound run up to
+its own final point. An honest server with a lower final point serves the run only up to that lower point, so with an exit
+between the two the requester rejected the run and blacklisted the server. Observed 2026-11-20 on peer3-testnet, poker
+table `game3`: the requester's final point was block 6 with one exit, the servers' was block 4 with none, and
+both servers were blacklisted.
 
-Observed 2026-11-20 on peer3-testnet, poker table `game3` (fork `0xf2e6eb79…`):
-
-- A temporary opener (`0x4CDa…`) and `0x2b33…` reopened the channel. The bot's real key
-  (`0x2cDC…`) joined as a pending participant and synced once without problems.
-- Block 6 was the temporary opener's exit. The real key applied it with every required signature,
-  so its own final point was h6 with one exit. The servers' final point was h4, with no exit.
-- Blocks from its sources then made the real key check them through `syncBlockSource` (the intake
-  path for a source no longer seated, or `probeSource`). Both honest answers (proof to h4, empty
-  run) were rejected in the same second, and both servers were blacklisted.
-
-The blacklist itself stays (Luka, 2026-11-29); only the check is wrong.
-
-**Proposed direction:** plan `temp/plan/40-sync-outbound-check-to-proven-point`. Judge the served
-run only up to its own top block, and reach an own-state base through the requester's stored
-outbound blocks.
-
-**Status:** Open; plan written, not implemented.
+**Fix:** a replay that starts at the requester's own final point needs no served run, because the
+requester holds its own ([SyncPayloadVerifier](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md)).
+Regressions: [SpectateSyncProofStart](../verification/tests/test/unit/SpectateSyncProofStart.test.ts.md).
 
 ## Transaction size limit
 
@@ -422,14 +425,24 @@ outbound blocks.
 
 ### FIND-CALLDATA-1-SZ02TK
 
+**Open question within this finding:** How does auditing data affect calldata posting and the
+size of complete upload and combined transactions? The upload cap ([`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../specification/disputes/disputes.md#req-dis-17-yxp422)) is 50,016 bytes of
+`signedDispute.encodedDispute` alone; it excludes the separate auditing data and transaction overhead.
+Measure the auditing contribution and determine any required bound or posting change in the poker
+sizing follow-up. No additional bound or posting change is decided.
+
+**Follow-up:** The provisional cap bounds one dispute, not a transaction. The measurements and the
+decisions to revisit are those of [`FIND-REDUCTION-2-VR8R8H`](open-findings.md#find-reduction-2-vr8r8h), tracked in [Measure poker dispute sizes and revisit the
+provisional cap](https://trello.com/c/8XRR9qo0/469-measure-poker-dispute-sizes-and-revisit-provisional-50-kb-cap).
+
 **Current defect:** The SDK does not keep its chain transactions under the size Ethereum execution
 clients accept. Geth and Besu refuse a transaction above 128 KiB (131,072 bytes) into their
 transaction pool (Besu `--tx-pool-max-tx-bytes`), so an oversized transaction is never mined.
-Nothing in the protocol or the SDK bounds the calldata of the transactions it sends to the channel
-manager: block calldata posts, snapshot posts, dispute uploads (with or without block calldata),
-fraud-proof applications, the kill and dispute multicalls, and the reduce multicall. Their size
-grows with application block size, state proof length, the number of disputes and the number of
-participants. The local Hardhat chain accepts any size, so the test suite never checks this limit.
+The encoded dispute of one upload is bounded. Nothing bounds the complete calldata of the transactions
+the SDK sends to the channel manager: block calldata posts, snapshot posts, dispute uploads with
+auditing data, fraud-proof applications, the bundles of proofs, a kill and an upload, and the reduce
+multicall. Their size grows with application block size, auditing data, the number of disputes and
+the number of participants. The local Hardhat chain accepts any size, so the test suite never checks this limit.
 A first observed failure is
 [`FIND-REDUCTION-2-VR8R8H`](open-findings.md#find-reduction-2-vr8r8h).
 
@@ -449,7 +462,7 @@ that holds for the worst case it can reach, and a test chain that enforces the l
 [`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22)
 is implemented:
 [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)
-owns `isSignerPendingAtLastPendingSetChange` (the pending observation for the force-join counters, pinned at the last handled pending-set event; formerly the mirror-only `isSignerPendingInMirror`),
+owns `isSignerPendingInHandledInbound` (the pending observation for the force-join counters: the chain's pending set lists the signer and this node handled every inbound batch up to the chain's head),
 `isSignerPendingOnChain` (chain pending-set lookup; a failed read rejects the caller) and
 `isSignerOnChain` (direct-chain seated-plus-pending lookup).
 [ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md)
@@ -492,35 +505,24 @@ mapped to the refused and fatal exit-post cases, which passed in the recorded fu
 ### FIND-SYNC-REDUCTION-GAS-1-AJE985
 
 **Current defect:** The spectator reduces through a chain `eth_call`, which passes no gas limit, so the
-endpoint's call gas cap decides whether a valid reduction on an already reduced window succeeds. If such a
-failure reaches ethers as a `CALL_EXCEPTION`, an honest responder is rejected; end-to-end reduction gas
-sufficiency is not established.
+endpoint's call gas cap decides whether a valid reduction succeeds. If that cap makes a valid reduction fail,
+the requester's sync fails internally, or an honest responder takes a counted close when the failure reads as a
+revert. End-to-end reduction gas sufficiency is not established.
 
 **Disposition:** Open; high. Luka explicitly deferred all remediation and related coverage outside
 PR #520 on 2026-10-07.
 
-**Confirmed by code inspection.** [`simulateReduceAndFinalize`](../../../src/rpc/network/services/spectate/SpectateService.ts#L1280)
-is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L660)
-rethrows any error that is not a `CALL_EXCEPTION`, a read the node could not answer (after the provider's passes, the typed chain-read failure) and an execution failure without revert data (`isExecutionFailure`), with no verdict; on a window the chain has
-not reduced a revert returns `unsettledForkId`; only a revert on an already reduced window calls `rejectSync`.
-The remaining question is whether a valid reduction on a reduced window can fail under the endpoint's call gas cap
-and reach ethers as a `CALL_EXCEPTION`; this cannot be settled from the source.
-A local failure on a window the chain has not reduced is no verdict since
-[`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa); the verdict on a reduced window
-and the gas bound stay open.
-The local-mirror failure rule ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)) forbids turning local resource failures into verdicts.
-The sync failure rule ([`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)) separates invalid evidence from internal failures.
+**Confirmed by code inspection.** [SyncWindowLineage](../implementation/source/src/rpc/network/services/spectate/SyncWindowLineage.ts.md) runs the
+served reduction as one `eth_call` with no gas limit. Its outcome:
 
-**Update (2026-12-03).** The peer3 node reports a call that runs out of gas as the internal error (-32603) with the
-message "out of gas" and no revert data, and the SDK recognizes the chain's listed failed-execution messages as the
-chain's answer ([`REQ-CHAINOBS-2-2NCSQ3.T1.P26`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p26)).
-The engineer decided that in `applySyncResponse` such an execution failure without revert data (out of gas at the
-endpoint's own call gas cap) is no verdict on the served reduction, like a read no node answered: the sync ends without one
-and the responder is not rejected ([`REQ-MIRROR-7-W4ADP7.T1.P54`](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7.t1.p54)).
-Only a revert that carries revert data stays a verdict. Out of gas without revert data was also no verdict before this
-change, so the outcome on an unreduced window equals the earlier one. The remaining question is back in its earlier state:
-whether a valid reduction on a reduced window can exhaust the endpoint's call gas cap, and the end-to-end gas bound; no valid
-served reduction was reproduced exhausting it.
+- a revert while the window's kill period is open: no verdict ([`REQ-SYNC-4-AWHFPA` (No rejection for a dispute window the chain has not resolved)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa));
+- a revert after the kill period: a failed request with one counted close, no rejection and no blacklist;
+- a failure that is no revert, out of gas without revert data included: an internal failure of the requester, no
+  verdict on the responder ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g), [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)).
+
+The peer3 node reports out of gas as the internal error (-32603) with the message "out of gas" and no revert data
+([`REQ-CHAINOBS-2-2NCSQ3.T1.P26`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p26)). Whether a valid reduction can exhaust the endpoint's call gas cap, and the
+end-to-end gas bound, cannot be settled from the source.
 
 **Evidence limit.** No valid served reduction was reproduced exhausting its local grant in this assessment,
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
@@ -540,7 +542,7 @@ served evidence; verify failure without blaming an honest responder and recovery
 Demonstrate successful submission and settlement on-chain for the supported worst-case reduction, including
 proof verification and state restoration. If supported inputs cannot fit, have the engineer decide the
 protocol/admission remedy. Keep genuine invalid-evidence and executor/transport failure oracles distinct.
-The [SpectateService report](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)
+The [SyncWindowLineage report](../implementation/source/src/rpc/network/services/spectate/SyncWindowLineage.ts.md)
 remains subject to this finding; the gas/liveness evidence is outstanding.
 
 ## Retained proof evidence and installed history
@@ -549,101 +551,52 @@ remains subject to this finding; the gas/liveness evidence is outstanding.
 
 ### FIND-PROOF-PERSISTENCE-1-HYC9DS
 
-**Current defect:** Unexecuted retained support can contaminate installed history and produce
-unsupported replay accusations.
+**Defect:** _Resolved._ A served proof that held two different blocks at one height passed verification and then
+stopped the requester with an internal failure: the milestone walk does not compare blocks of different milestones, and storing the second block at
+a height throws. A peer whose sync answer the node judged could stop that node without a verdict.
 
-**Disposition:** Open; high. Deferred by Luka to a follow-up PR; details and missing regressions
-below.
+**Fix:** the requester compares all blocks of a served proof before it reads the chain for the proof or stores anything
+([IncomingProofs](../implementation/source/src/stateProof/IncomingProofs.ts.md), `findConflictingBlocks`). Two different blocks at one
+height of one fork reject the whole proof and blacklist the responder once
+([SyncPayloadVerifier](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md)). A participant or pending participant that signed both is
+handled as a double signer; the responder is not one because it relayed the proof. A participant or pending participant continues and disputes. A spectator
+aborts only when such a double signer is proven
+([`REQ-SYNC-13-REKZQ3` (Conflict inside one proof)](../specification/peer-communication/synchronization.md#req-sync-13-rekzq3)).
 
-**Open; high, with a potential honest-auditor slash. Engineer disposition (2026-10-06): defer the
-implementation and regression tests to a follow-up PR.** Luka requested that PR #519's SR1
-finding and its TO1/TO2 coverage gaps remain recorded here. This deferral does not resolve the
-finding, select a remedy, approve the remaining risk, or establish that the slash was executed.
+**Verification:** the tests in the [SpectateService](../verification/tests/test/unit/SpectateService.test.ts.md) and
+[SyncReconstruction](../verification/tests/test/unit/SyncReconstruction.test.ts.md) reports cover a common author, a common confirmer in two milestones, no common
+signer, a milestone below the chain anchor, a changed copy of a shared block, and a spectator with and without a member that signed both blocks. They use real served proofs. The case without a common signer then
+syncs from an honest participant. Copies of one block with different signatures are accepted. No test sends such a proof as the answer
+to a block-source probe; that path uses the same verifier.
 
-**Scope decision: all SR1 work is outside PR #519.** This includes the proposed replay-conflict
-guard, block-counter preflight, installed-head bound, evidence storage, proof rejection rules,
-and every related unit/E2E regression. Atomic sync persistence is resolved separately under
-[`FIND-STATE-1-0K7XMY`](open-findings.md#find-state-1-0k7xmy). Suggestions described as independent
-corrections are also deferred. The acceptance-rule decision belongs to the follow-up PR; it is
-not a pending question for this PR. See the [renewed SR1 review](https://github.com/peer3to/state-channels-plus/pull/519#discussion_r4192952809).
+**Residual, code reading only.** A retained supporting block that was never executed can sit at a height between two
+final points. A later honest proof with the real block at that height then conflicts with it. Without a proof of
+fraud the requester abstains and penalizes nobody ([`REQ-SYNC-11-79QHQY` (Conflict with retained history)](../specification/peer-communication/synchronization.md#req-sync-11-79qhqy)), so it cannot use that honest proof until
+compaction prunes the unexecuted block. No test covers this case.
 
-Sources: [SR1](https://github.com/peer3to/state-channels-plus/pull/519#discussion_r4192733246),
-[audit coverage TO1](https://github.com/peer3to/state-channels-plus/pull/519#issuecomment-6011676218),
-and [sync coverage TO2](https://github.com/peer3to/state-channels-plus/pull/519#discussion_r4192733261).
-Static inspection of commit `fd35d7b983af52874c751bdd39079a67ea0b4ebd` supports the storage and
-counter path below. The complete adversarial audit, slash and responder-blacklist workflows
-have not been executed for this finding.
+**Disposition:** Resolved by the engineer's decision: rejection before storage, one blacklisting of the responder, double-sign proofs against proven double signers, and a spectator abort only for a proven member double signer.
 
-**Mechanism.** A milestone's supporting blocks are checked for decoding, channel/fork, linkage,
-height and signatures; they are not executed by that walk. Only its first point is proven final,
-and only the last milestone's tail is replayed. Milestone first heights are ordered, but the
-runs do not have a cross-milestone identity check. An earlier anchored run can contain honest
-blocks 60–70 plus author-signed 71′, while a later milestone begins at the real final block 71.
-Both identities can therefore occur in a proof accepted by the current walk.
+## Evidence deadline found before the upload
 
-[AgreementManager persistence](../../../src/agreementManager/AgreementManager.ts#L422) puts
-retained support into the coordinate block store. It compares candidates with existing storage,
-not with each other. Tail exclusion is by hash, so it covers identical repeated blocks only.
-[BlockStorage](../../../src/storage/BlockStorage.ts#L59) keeps the first different block at a
-coordinate and refuses the second. This can preserve 71′ while losing the real final 71.
+<a id="find-dispute-evidence-deadline-1-mrsg1n"></a>
 
-**Audit path.** Auditor A's view ends at v. Dispute X carries an earlier retained run with
-v+1′, signed by participant E rather than submitter D, and a later final point at or below v.
-X must otherwise satisfy admission and auditing checks, for example by contributing to an
-existing window. After X persists, honest Y replays the real v+1 by a different author W.
-[Conflict validation](../../../src/stateManager/ingest/ValidationService.ts#L449) can treat the
-stored, unexecuted v+1′ as proof that W's linked block is an invalid transition.
-[DisputeValidationStrategy](../../../src/stateManager/validationStrategy/DisputeValidationStrategy.ts#L95)
-then stores a wrapped block counter without preflighting its validity on chain.
-[The apply handler](../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L33-L34)
-can slash the eligible sender when that counter fails. Reproduce all prerequisites and the
-actual chain verdict before claiming a demonstrated slash.
+### FIND-DISPUTE-EVIDENCE-DEADLINE-1-MRSG1N
 
-**Sync path.** [Sync persistence precedes tail replay](../../../src/rpc/network/services/spectate/SpectateService.ts#L894).
-Retained support may advance the installed view, including when an earlier run extends beyond
-the last run. A later rejection does not roll back prior persistence. A subsequent honest
-response can collide with the stored support, producing `payload persistence aborted` and
-blacklisting its responder. The pending-participant path also reaches live conflict handling.
+**Defect:** _Resolved._ A node that found the evidence period already closed before it sent its own view ended quietly, also when no surviving
+dispute covered that view. A reduction could then drop a higher state that this node held, and the node did not report it.
 
-**Owning requirements and implementation.** This affects
-[`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb),
-[AgreementManager](../implementation/source/src/agreementManager/AgreementManager.ts.md),
-[dispute validation](../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md),
-and [spectating](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md).
-Retaining reconstruction evidence must not by itself establish executed history or an invalid
-transition. The current reports and passing suite do not certify that separation.
+**Fix:** when an audit ends after the evidence period, `addEvidence` in
+[DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md) builds the node's own dispute and makes the same check as after a refused upload.
+A missing view is fatal before any upload; it ends quietly when the surviving disputes carry the view
+([`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)).
 
-**Follow-up direction, not an accepted design.** Keep retained evidence separate from executed
-history, preserve signatures needed for reconstruction, bound the installed head by the proven
-endpoint, and verify block counters before an auditor can submit them. Decide whether a
-contract-valid proof with different signed identities at one height is rejected by sync or
-accepted with separate evidence storage; the current plan does not select that extra rejection
-rule. Sync now detects proof conflicts before any write and stores its history in the same synchronous
-step as its install ([`FIND-STATE-1-0K7XMY`](open-findings.md#find-state-1-0k7xmy)); a later tail-replay failure
-still keeps that history, so all-or-nothing persistence across replay stays a proposal. Evaluate it
-against incremental replay and existing evidence retention before choosing the implementation. No contract validity change or rollback policy is selected here.
+**Verification:** two tests in the [DisputeKillAndDispute](../verification/tests/test/unit/DisputeKillAndDispute.test.ts.md) report hold the audit until the
+evidence period closed, one for each end.
 
-**Required follow-up regressions (not implemented or credited):**
+**Residual:** the check still ends quietly in two undecided cases: the node's own reduction installs the successor during the check, or the comparison
+evidence is unavailable. [`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../specification/open-questions.md#oq-spec-evidence-race-1-tknwbj) owns both. No test covers them.
 
-- Through `validateDispute`, audit X then honest Y at the chain tier with a view ending at v.
-  Require Y to remain valid, no unsupported counter for Y, and no unexecuted conflicting block
-  occupying Y's executed-history coordinate. Include both audit persistence orders where relevant.
-- In one real dispute window with a lagging auditor, require no false kill against Y and no
-  auditor slash. Verify actual submitted counters and chain outcomes.
-- Supply one walk-valid proof containing different, validly signed blocks at one height.
-  Apply the chosen acceptance rule without first-wins history poisoning; if rejecting, write neither.
-- Sync an earlier support run extending beyond the last run; the installed head must equal the
-  proven endpoint. Retained evidence must still allow required reconstruction.
-- Apply a poisoned sync response, then an honest response from a different responder. The
-  honest response must succeed without blacklisting that responder because of poisoned storage.
-- Keep controls for identical overlapping blocks with complementary signatures, virtual finality,
-  membership-change reconstruction, genuine invalid transitions and existing finalized conflicts.
-
-[U63](../../../test/unit/DisputeReplayPersistence.test.ts#L323) repeats an identical failing tail;
-[U123](../../../test/unit/SyncReconstruction.test.ts#L573) tampers bytes under the same author's
-signature; [FR1](../../../test/unit/DisputeAuditTiers.test.ts#L47) tests conflicting final points.
-These do not cover the distinct authenticated, unexecuted-support cases above. Closing this
-finding requires the source fix, exact unit/E2E evidence, and updated specification and mappings.
+**Disposition:** Resolved by the engineer's decision for the decided rule; the residual cases stay open in the question.
 
 ## Atomic state updates across the VM and storage
 
@@ -656,27 +609,20 @@ state mutex can read the new VM state together with the old fork.
 
 **Disposition:** Open (2026-10-08). Luka deferred the design; no remedy is selected.
 
-**Confirmed by code inspection.** [StateApplicationService.prepare](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L128)
-writes the new state into the VM ([L132](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L132)) and then awaits
-VM reads and two chain reads ([L134](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L134),
-[L136](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L136)). Storage, `forkId` and status change only later, in the
-synchronous [commit](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L151). The state mutex orders the writers,
-and the synchronous commit makes storage, fork and status change together. Neither covers the VM. In that window, readers that do not hold
-the mutex check the old fork and then read the new VM state:
-[ParticipantTimeoutService](../../../src/stateManager/chainFallback/ParticipantTimeoutService.ts#L61-L66),
-[EventHandler.onChainSlashed](../../../src/eventHandlers/EventHandler.ts#L207-L226),
-[LeaveChannelService.startCommittedLeave](../../../src/stateManager/membership/LeaveChannelService.ts#L232) and
-[MembershipService.armForceJoinDeadline](../../../src/stateManager/membership/MembershipService.ts#L435-L436).
-When `persistHistory` refuses the install, the VM is restored, but those readers may already have acted on a state that was never installed.
-Block commit has the same order: the VM holds the block's result before
-[BlockCommitService](../../../src/stateManager/block/BlockCommitService.ts#L49-L87) stores its snapshot and block.
-The [doc comment of unsafeSetLatestState](../../../src/stateManager/snapshotUpdate/StateApplicationService.ts#L40-L50) now says
-that the VM already holds the new state during prepare, while storage, fork and status do not change yet.
+**Confirmed by code inspection.** `prepare` of
+[StateApplicationService](../implementation/source/src/stateManager/snapshotUpdate/StateApplicationService.ts.md) writes the new state into the VM and then
+awaits VM reads and, when the state does not list this signer, a chain read. The proof, `forkId` and status change only
+later, in the synchronous commit. The state mutex orders the writers. It does not cover readers outside it, which can take the old fork
+and then the new VM state: `EventHandler.disputeIfSlashedParticipant`, `LeaveChannelService.checkLeft` and
+`MembershipService.isSignerInLocalState`. When the install no longer applies at the commit, the VM is restored, but those
+readers may already have acted on a state that was never installed. Block commit has the same order: the VM holds the
+block's result before [BlockCommitService](../implementation/source/src/stateManager/block/BlockCommitService.ts.md) appends the block to the proof.
+A sync's replay does not have this gap: it runs on a detached proof and state machine.
 
 **Relation to [`FIND-STATE-1-0K7XMY`](open-findings.md#find-state-1-0k7xmy).** Its resolved sync part makes storage, fork and status
 change together. It does not make the VM change together with them.
 
-**Async storage.** The current atomicity of storage, fork and status depends on synchronous storage: `persistHistory()` and `commit()` run
+**Async storage.** The current atomicity of storage, fork and status depends on synchronous storage: the install check and the commit run
 with no await between them. Once storage becomes async, that step can interleave with other tasks, and a crash can leave part of the
 writes persisted.
 
@@ -754,9 +700,7 @@ authorize channel creation.
 **Proposed direction and handoff:** [Evidence and fix](./codex-security-triage.md#open-deadline).
 Done: `open` rejects terms past their deadline (valid up to and including it, the join boundary)
 with `RaceConditionOpenChannelExpired`, before any deposit or state change, per the engineer
-decision on
-[`OQ-SPEC-OPEN-1-12RH7A` (On-chain enforcement of the opening deadline)](../specification/open-questions.md#oq-spec-open-1-12rh7a)
-and requirement
+decision (2026-10-04) and requirement
 [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f).
 Regressions:
 [`REQ-ENFADM-4-2NN96F.T1.P1`](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f.t1.p1)–[`REQ-ENFADM-4-2NN96F.T1.P3`](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f.t1.p3)
@@ -772,7 +716,7 @@ retained signatures after SDK expiry. Engineer review pending.
 fabricated inbound data.
 
 **Proposed direction and handoff:** [Evidence and fix](./codex-security-triage.md#sync-inbound).
-Done: `applySyncResponse` persists a dispute window's inbound blocks only when that sync's own local
+Done: the sync persists a dispute window's inbound blocks only when that sync's own local
 `reduceAndFinalize` call executed the reduction. No other window persists the list: one final on
 chain at the finality read persists none of its reduction inputs, and one reduced on chain between
 that read and the window fetch, or one a concurrent sync already reduced locally, persists an empty
@@ -789,8 +733,8 @@ pending. Mapped regressions:
 
 ### FIND-SECURITY-6-884TAJ
 
-**Current defect:** **Resolved (2026-10-03, window path 2026-10-30); high.** `applySyncResponse` binds the
-genesis timestamp before persistence, to the step-1 chain genesis on the same fork and to the
+**Current defect:** **Resolved (2026-10-03, window path 2026-10-30); high.** the sync binds the
+genesis timestamp before it stores anything, to the step-1 chain genesis on the same fork and to the
 origin window's chain-expired kill-period end for a successor fork; a mismatch rejects as "genesis
 timestamp mismatch". Past genesis on chain no value authenticates it: sync keeps a held genesis, and the chain no
 longer judges that fork's block 0 ([`FIND-FRAUD-1-TRWDPS`](open-findings.md#find-fraud-1-trwdps)). The same timestamp could also arrive as
@@ -859,33 +803,28 @@ backoff). Gaps seen in the code:
 
 ### FIND-SYNC-BLACKLIST-1-63NAMV
 
-**Defect:** _Open (2026-10-31, engineer reassessment requested; not implemented)._ Every rejected
-sync payload blacklists its responder for the rest of the runtime's life.
-`SpectateService.rejectSync`
-([SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md))
-calls `P2PManager.disconnectAndBlacklistPeerByEvmAddress` for each rejection reason, and nothing
-outside tests calls `ProfileManager.unblacklistPeer`
-([ProfileManager.ts](../implementation/source/src/ProfileManager.ts.md)). Every later handshake
-from that address fails with "response signer is blacklisted", including the handshakes of a new
-runtime of the same identity that joins again. So one false rejection of an honest responder locks
-it out until the rejecting runtime is disposed.
+**Defect:** _Open (2026-10-31, engineer reassessment requested; not implemented)._ A rejected sync proof
+blacklists its responder for the rest of the runtime's life
+(`onRejected` in [SpectateService](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md), [`REQ-SYNC-8-6GN10G` (Verdict consequences)](../specification/peer-communication/synchronization.md#req-sync-8-6gn10g)). Nothing outside tests calls
+`ProfileManager.unblacklistPeer` ([ProfileManager](../implementation/source/src/ProfileManager.ts.md)). Every later handshake from that address
+fails with "response signer is blacklisted", also for a new runtime of the same identity that joins again. So one
+false rejection of an honest responder locks it out until the rejecting runtime is disposed.
 
 **Observed (2026-10-31, liquidity table game1):** a runtime that joined right after the table was
 reopened rejected a seated peer's payload as "latest-fork outbound blocks invalid" in the same
 second the temporary opener posted a state snapshot. The responder went bust later, and every
 rejoin of the same identity failed for about 3 hours (about 400 attempts, "the join confirmation
-could not be collected") until the rejecting bot was restarted. The rejection itself is most likely
-the outbound-run anchor race (the responder trims the latest fork's outbound blocks at its own
-anchor while the requester checks them from its older chain anchor); that defect is tracked and
-fixed separately.
+could not be collected") until the rejecting bot was restarted.
 
 **Engineer note (Luka, 2026-10-31):** a permanent blacklist is probably too harsh; take it easier
 and reassess whether blacklisting on a rejected sync is a good idea at all. No change now.
 
-**Open design point:** which rejections prove misbehavior (a payload that cannot be honest from any
-point of view) and which can follow from a timing difference between two honest views (anchors,
-snapshot posts, RPC node lag); whether a timing-dependent rejection should only disconnect, or
-blacklist for a bounded time; and whether a new runtime of the same identity should start clean.
+**Narrowed:** a timing difference between two honest views is no rejection. Such a proof ends as an abstention with no
+consequence, or as a failed request with a counted close, and a failed check is judged again when the chain's
+snapshot moved meanwhile ([`REQ-SYNC-4-AWHFPA` (No rejection for a dispute window the chain has not resolved)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa), [`REQ-SYNC-5-YRPESM` (Detached verification with one verdict)](../specification/peer-communication/synchronization.md#req-sync-5-yrpesm)).
+
+**Open design point:** whether a rejection should blacklist for a bounded time, and whether a new runtime of the
+same identity should start clean.
 
 **Disposition:** Open; engineer decision needed before implementation.
 
@@ -899,7 +838,7 @@ Each should become a normal fix + test once confirmed.
 
 ### FIND-FRAUD-1-TRWDPS
 
-**Defect:** _Resolved (2026-10-30)._ An honest peer filed a WrongGenesis proof that cannot succeed, and is slashed for it, when a block 0 is judged on a fork whose on-chain snapshot is already past genesis. `_handleWrongGenesis` returns invalid for that fork (contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol:295-297) and `applyFraudProofs` slashes the submitter of an invalid proof (FraudProofFacet.sol:19-25). A block 0 still reaches validation after a sync that persisted only history above the anchor: the queue lets stored heights through for double-sign detection, and `isLinked` then compares it with the stored genesis (src/stateManager/ingest/ValidationService.ts:412-418). Triggers: a genuinely wrong late block 0, or an honest block 0 judged against a genesis whose timestamp a sync responder altered while the chain was past genesis (the residual of [`FIND-SECURITY-6-884TAJ`](open-findings.md#find-security-6-884taj)). Code-traced, not executed. The unverified block-timestamp floor in `BlockProductionService.adjustTimestampIfNeeded` is tracked separately as [`FIND-BLOCK-TIMESTAMP-1-5NNFAZ`](open-findings.md#find-block-timestamp-1-5nnfaz).
+**Defect:** _Resolved (2026-10-30)._ An honest peer filed a WrongGenesis proof that cannot succeed, and is slashed for it, when a block 0 is judged on a fork whose on-chain snapshot is already past genesis. `_handleWrongGenesis` returns invalid for that fork (contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol:295-297) and `applyFraudProofs` slashes the submitter of an invalid proof (FraudProofFacet.sol:19-25). A block 0 still reaches validation after a sync that persisted only history above the anchor: the queue lets stored heights through for double-sign detection, and `isLinked` then compares it with the stored genesis (`ValidationService`). Triggers: a genuinely wrong late block 0, or an honest block 0 judged against a genesis whose timestamp a sync responder altered while the chain was past genesis (the residual of [`FIND-SECURITY-6-884TAJ`](open-findings.md#find-security-6-884taj)). Code-traced, not executed. The unverified block-timestamp floor in `BlockProductionService.adjustTimestampIfNeeded` is tracked separately as [`FIND-BLOCK-TIMESTAMP-1-5NNFAZ`](open-findings.md#find-block-timestamp-1-5nnfaz).
 
 **Fix:** Engineer decision (Luke, 2026-10-30): the chain is the source of truth, and a proof the chain can no longer judge reverts and never slashes the prover. `_handleWrongGenesis` reverts `RaceConditionBlockHeightTooOld(snapshotHeight, 0)` once the fork's on-chain snapshot is past its genesis, so neither the prover nor the author is slashed. `BlockValidationStrategy.wrongGenesisDetected` reads the chain snapshot (not the local diamond, which can lag) and files no proof there: another author's block 0 against the stored one disconnects its sources and author, an unlinked block 0 with none stored is dropped with no verdict (the node's own genesis may be the wrong one). `DisputeBuilder.constructDispute` leaves out a stored WrongGenesis proof the chain no longer judges, read from the chain, next to the forged-inbound skip, so a stale proof cannot revert the dispute multicall; a refusal that still lands makes `dispute()` rebuild, and the rebuild reads the chain with the contract's own genesis predicate and leaves the proof out, and `killDispute` treats it as a no-op. A third "no verdict" outcome that lets the batch continue was rejected: the dispute counts a bundled proof's slash in its `onChainSlashes`, so an ignored proof would leave an honest dispute that auditors kill. Regressions: [`INV-ENFFP-1-BGVZN4.T1.P21`](../specification/enforcement/fraud-slashing.md#inv-enffp-1-bgvzn4.t1.p21), [`INV-ENFFP-1-BGVZN4.T1.P22`](../specification/enforcement/fraud-slashing.md#inv-enffp-1-bgvzn4.t1.p22).
 
@@ -919,12 +858,12 @@ read the floor from a value the chain authenticates.
 
 ### FIND-CONTRACT-DEVLOG-1-S97S2H
 
-**Defect:** `DisputeVerificationFacet` (eight calls in `verifyBalanceInvariantCheckSnapshot`) and
+**Defect:** `DisputeVerificationFacet` (eight calls in `_isBalanceInvariantValid`) and
 the `MathStateMachine` example (`leaveChannel`) import the development console library and keep live
 logging calls, so a production build carries a precompile interaction the equivalence rules forbid
 and dead bytecode against the module size limit
 ([`REQ-CONTRACT-SIZE-1-881Q6E` (Deployment size enforcement)](../specification/enforcement/contracts.md#req-contract-size-1-881q6e)).
-`LocalDiamond` is local-only and exempt; `DoubleLinkedList` has its import and call commented out.
+`DoubleLinkedList` has its import and call commented out.
 
 **Proposed direction:** Remove the imports and calls; have the production build reject the
 development console import.
@@ -933,137 +872,15 @@ development console import.
 
 ### FIND-ROOT-DISPOSAL-1-1ZDQAW
 
-**Defect:** _Resolved (2026-10-31)._ Disposal is now one host root dispose: a synchronous cut, one flat release list, then the children ([`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59), permutations T1.P87 to T1.P96). What follows describes the state before that change. Root disposal, the cascade to child roots, and
-the races around them are handled piecemeal in each component instead of in one place, so every
-component that owns or uses child roots has to reason about lifecycle ordering itself. Current
-instances:
-[`AInternalRpcRoot.disposeRoot`](../implementation/source/src/rpc/internal/AInternalRpcRoot.ts.md)
-orders an optional `prepare` step, child disposal and local cleanup.
-[`ContractExecutorService`](../implementation/source/src/rpc/internal/services/contractExecutor/ContractExecutorService.ts.md)
-adds its own admission gate, a per-caller settle-once latch and a bounded drain (`ADMISSION_DRAIN_MS`), plugged in through `prepare`, because its in-flight EVM work can call into its own
-children (custom precompile roots).
-[`createRoot`](../implementation/source/src/rpc/internal/createRoot.ts.md) chains hidden-parent
-cleanup after child cleanup for parentless workers. `StateManager.stop` orders custom-RPC disposal,
-the event-listener stop, the block-queue drain and the timeout-manager drain by hand
-([StateManager.ts](../../../src/stateManager/StateManager.ts#L362-L378)); the sync timeout bounds
-only a probe's request.
-[`BlockQueueManager.dispose`](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md)
-drains its own work
-([BlockQueueManager.ts](../../../src/stateManager/ingest/BlockQueueManager.ts#L632-L644)): it waits
-for every in-flight probe and recovery with `Promise.allSettled`, clears the queues and the recovery
-state only after all settle, and rethrows the first rejection, so a probe failure rejects `stop()`;
-a fork recovery scheduled after stop never runs.
-[`SpectateService`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)
-returns early once disposed: `applySyncResponse` returns false
-([L173](../../../src/rpc/network/services/spectate/SpectateService.ts#L173)), a persistence abort
-while disposed returns false without `rejectSync`
-([L576](../../../src/rpc/network/services/spectate/SpectateService.ts#L576)), `persistSyncPayload`
-aborts at mutex entry
-([L1042](../../../src/rpc/network/services/spectate/SpectateService.ts#L1042)), and the
-`persistHistory` commit callback returns false so the VM is restored
-([L1056](../../../src/rpc/network/services/spectate/SpectateService.ts#L1056)). `ReductionExecutor`
-checks disposal once before the reduce send and only skips the adoption after it; a reduce send
-released after a full host teardown never settles (the destroyed ethers `WebSocketProvider` hangs at
-populate or estimate), so its detached promise stays pending until
-`DetachedPromises.awaitAllAndClear` times out (open, no code change). Also,
-[`InitHandshakeService`](../implementation/source/src/rpc/network/services/initHandshake/InitHandshakeService.ts.md)
-settles its own waits at shutdown. Consumers repeat the same pattern: poker's `PokerAutomation`,
-`PokerProofService` and `HardhatVerifierOwner` each memoize a disposal promise, await an in-flight
-child creation, catch its failure and dispose the handle. Each piece is correct and tested, but the
-rules (stop new work, drain what uses children, bound the wait, dispose children, share one
-completion, tolerate a creation still in flight) are spread across components and re-implemented per
-owner.
+**Defect:** _Resolved (2026-10-31)._ Root disposal, the cascade to child roots and the races around them were handled in each
+component, so every component that owns or uses child roots had to order its own lifecycle.
 
-**Proposed direction:** Centralize root lifecycle in the root infrastructure so components do not
-coordinate it themselves. A root or service declares which work may use its children, and the
-infrastructure alone owns: admission closing, draining admitted work before child disposal with one
-bound, rejecting callers still waiting at the bound, creations still in flight during disposal, the
-cascade and its error propagation, and shared repeated-disposal completion. Remove the per-component
-copies (the executor admission latch, the consumer creation and disposal promises) once the central
-mechanism covers them. Needs its own plan; no behavior change is intended, so the existing lifecycle
-tests are the regression suite.
+**Fix:** disposal is one host root dispose: a synchronous cut, one flat release list, then the children
+([`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59), permutations T1.P87 to T1.P96).
 
-**Update (2026-10-30, dispose cut-off):** host disposal now starts with one synchronous cut-off in
-[`P2pRuntimeHostRoot`](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md):
-the network (`P2PManager.dispose` closes every transport in the call, a later transport neither
-sends nor hears), chain sends ([`HostNonceManager`](../implementation/source/src/evm/signer/HostNonceManager.ts.md)
-`cut()`: a later or queued send never settles) and the parent event bus. `BlockQueueManager.dispose`
-and its drain, the `TimeoutManager` running-task wait and the `StateChannelEventListener` stop drain
-are deleted, so `StateManager.stop` no longer drains the block queue or running timer tasks, and a
-reduce send frozen at the cut no longer holds disposal.
-
-**Update (2026-10-31, dispose cut-off slice 2):** the per-component disposal guards behind the cut are
-deleted (block queue, reduction manager and executor, channel join, dispute manager, spectate, the
-P2P manager's handshake and initial-sync terms, the handshake guards, the negotiation and lobby status
-writes); `ReductionManager`, `ReductionExecutor`, `ChannelJoinService` and `LeaveChannelService` lose
-their `dispose`, and `StateManager.stop` is the one memoized producer stop. Their tests now dispose
-through the root and assert what leaves the runtime (no frame, no transaction). Still open: the
-executor admission latch and the consumer creation and disposal promises stay.
-
-**Update (2026-10-31, dispose during setup, Luke: a dispose at any time ends disposed):** a runtime
-build that completes after the cut cuts and disposes the runtime it built and fails the setup
-([`REQ-RUNTIME-3-VQXW59.T1.P90`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p90),
-[`REQ-RUNTIME-3-VQXW59.T1.P91`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p91)). A
-host still starting is never disposed during its start: its parent's disposal ends it once the start
-returns ([`REQ-RUNTIME-3-VQXW59.T1.P88`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p88),
-[`REQ-RUNTIME-3-VQXW59.T1.P89`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p89)), so
-that disposal is bounded by the start's own chain reads. A disposing runtime's warnings and errors are
-logged at info ([`REQ-LOG-1-H2VQ8X` (Logging cleanup preserves surviving owners)](../specification/runtime/log-collection.md#req-log-1-h2vq8x)).
-
-**Update (2026-10-31, late transports, Luke):** a wire transport that connects after the cut closes at
-registration ([`ProfileManager`](../implementation/source/src/ProfileManager.ts.md) `setBannablePeerInfo`
-for Holepunch and local discovery links, the `WebRTCTransport` constructor for a late channel), so its
-socket closes and it sends and hears nothing ([`UNIT-TEST-PROFILE-DISPOSAL-1-HPXAWA.P3`](../implementation/source/src/ProfileManager.ts.md#unit-test-profile-disposal-1-hpxawa)). The per-send cut
-predicate, its loopback exemption and the local discovery checks that only guarded transport creation
-are deleted.
-
-**Update (2026-10-31, dispose cut-off slice 3, Luke: one dispose that makes the runtime implode):**
-[`P2pRuntimeHostRoot`](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md)
-`dispose` is the one disposal: the cut, then each edge of the runtime that outlives it released
-once from the root (the custom RPC hook, the negotiation and lobby answers, the handshake barrier,
-the spectate chain-head waits, the timeout manager, the event listener's node subscriptions, the
-abort flush before the children; the gas report, the provider and the network close after them).
-`StateManager.stop`/`dispose`, `StateChannelEventListener.stop`, `EventSyncService.stop`, the
-gas recorder's and diamond's `dispose`, the executor service's `dispose` and the base
-`MainRpcService.dispose` body are deleted, and the SDK services are no longer reached through the
-consumer hook.
-
-**Update (2026-10-31, dispose cut-off slices 4-5, Luke: as few sites as possible know about disposal):**
-the custom RPC hook, the negotiation and lobby answers, P2PManager's network-cut promise and the
-connect race are deleted; the application's pending channel calls reject with the runtime-disposed
-error when the connection closes and no longer hold the parent reply drain. An abort ends in the same
-root dispose. The root's release now also leaves every local discovery session of the manager, closes
-watched peer connections (one still negotiating included) and removes the listeners left on a provider
-the Clock keeps. The block-production, block-ingest and block-queue stop guards and the discovery
-handshake-result check are deleted.
-Still open: a request already parked on the state mutex at an abort can finish in memory after the cut
-and answer the application before the connection closes, and a peer connection created after the
-release closes only when its data channel arrives or ICE fails.
-
-**Update (2026-11-02, late discovery joins, Luke: one line at admission):** a discovery join that
-starts after the cut used to open a session that nobody released: the root's release had already left
-every local discovery session, so a connect handler still running after the cut opened a new listener
-and registry socket, and the worker did not drain within its bound (a 1-in-6 flake of the observer
-dispose test). The joins are now refused where they register: `connectToPeers` in the Node and browser
-[`LocalDiscoveryServer`](../implementation/source/src/utils/node/LocalDiscoveryServer.ts.md)
-([browser](../implementation/source/src/utils/browser/LocalDiscoveryServer.ts.md)) and
-[`Holepunch`](../implementation/source/src/Holepunch.ts.md) `join`, which also checks again after it loads
-the swarm module, so a cut during the load creates no swarm. Evidence: [`REQ-RUNTIME-3-VQXW59.T1.P97`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p97), [`REQ-RUNTIME-3-VQXW59.T1.P98`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p98),
-[`REQ-RUNTIME-3-VQXW59.T1.P99`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p99), [`REQ-RUNTIME-3-VQXW59.T1.P100`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p100), [`REQ-RUNTIME-3-VQXW59.T1.P101`](../specification/runtime/execution.md#req-runtime-3-vqxw59.t1.p101).
-
-**Update (2026-10-31, dispose cut-off slice 6, Luke):** the parent reply drain is deleted for every
-root: a request whose handler has not answered when the connection closes rejects with the
-runtime-disposed error, and only the disposal's own acknowledgement still leaves. The root flushes its
-logs before the connection closes, so the disposal-time gas report reaches the upload in worker mode.
-Inline mode is marked deprecated; the disposal tests deleted as inline-only run in worker mode, except
-the three that need inline mode's shared realm.
-
-**Update (2026-10-31, executor admission drain, Luke: deleted):** the contract executor no longer waits
-for admitted work. `ContractExecutorService.closeAdmission` closes admission and rejects every admitted
-caller at once with the disposal rejection; each operation's later outcome is dropped, and
-`ADMISSION_DRAIN_MS` and the settle-once latch are deleted.
-
-**Update (2026-11-01, nothing left open, Luke):** each earlier "Still open" item is settled. The executor admission latch is deleted (the update above), and so is the consumer disposal hook (`MainRpcService.dispose`, slice 4). A request already parked on the state mutex may still answer the application between the cut and the connection close; [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59) allows that answer. Luke accepted the peer connection that the factory creates after the release: it closes on its own when its data channel arrives or ICE fails, so it is not tracked as a separate finding.
+**Accepted residuals (Luke, 2026-11-01):** a request already parked on the state mutex may still answer the application
+between the cut and the connection close, which [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59) allows. The peer connection that the factory
+creates after the release closes on its own when its data channel arrives or ICE fails.
 
 <a id="find-join-2-ek5dww"></a>
 
@@ -1077,9 +894,14 @@ caller at once with the disposal rejection; each operation's later outcome is dr
 
 ### FIND-BQM-2-4B5B7Q
 
-**Defect:** _Open (2026-10-15, engineer: deferred)._ A confirmation of a block the node already stored can still get its honest sender blacklisted. [`BlockQueueManager.ingestBlockConfirmation`](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md) runs the network-source eligibility gate (`resolveSourceEligibility`; on `ABSENT`, `spectateService.sync` from the sender, then `disconnectAndBlacklistPeerByEvmAddress` when the cached eligibility is still not `ELIGIBLE`) before the stored-block check (`isPastBlock` / `isBlockStored`), and it judges eligibility by current membership, not by the block's own participant set. [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df) requires this order ("Apply this gate to stored duplicates too"), so the code conforms and the gap is in the requirement. Scenario: Alice leaves with block N; Bob gets N from Charlie and commits it, so the off-chain eligibility published after N ([`BlockCommitService`](../implementation/source/src/stateManager/block/BlockCommitService.ts.md), `publishOffChainEligibility`) excludes Alice; Alice posts the exit snapshot and Bob observes it, so the on-chain eligibility excludes her too; Alice's own late copy of N then reaches Bob, resolves `ABSENT`, and Bob syncs from Alice and blacklists her, although N is already stored and her signature on it was valid. Luka judges it highly theoretical: posting the snapshot and observing it both take time, so N is normally gossiped from Alice first.
+**Defect:** _Resolved (2026-12-22)._ A late confirmation of a block the node already stored could blacklist its honest sender:
+intake checked the sender's current membership, and the synchronization that follows an absent sender, before it looked
+for the stored block. Example: Alice leaves with block N, her exit reaches the chain, and her own late copy of N
+then arrives.
 
-**Proposed direction:** Settle a confirmation of an already-stored block before the eligibility gate (a cheap hash lookup), or judge eligibility against the block's own participant set; either way amend [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df) first. Deferred by Luka on 2026-10-15.
+**Fix:** [BlockQueueManager](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md) settles a block at or below its local height before
+an absent sender must prove anything. A stored block merges, and its relay is judged by the participants of that block, which
+include Alice ([`REQ-BLOCK-PIPE-17-TY6VV2` (Relay admission per block)](../specification/block-progression/block-processing.md#req-block-pipe-17-ty6vv2)). A block that compaction pruned is dropped without a penalty.
 
 <a id="find-runtime-2-4b0d0q"></a>
 
@@ -1101,6 +923,12 @@ its own. The swallow remains a recorded divergence from
 [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)'s
 refresh-is-fatal rule, recorded on the
 [`BlockQueueManager` report](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md).
+
+**Update (2026-12-22): the loose policy is replaced.** The engineer decided that every unexpected intake failure is
+fatal, so it is observed and fixed, and that a malformed block must not break a peer. The intake catch now reports
+the failure as fatal and gives no verdict on the sender
+([`REQ-GOSSIP-2-9PMMNH` (Verdict-mapped consequences)](../specification/peer-communication/block-gossip.md#req-gossip-2-9pmmnh)). A failure that the
+runtime's own disposal causes is not reported.
 
 **Update (2026-10-30, dispose cut-off):** `BlockQueueManager.dispose`, `track` and the `inFlight`
 drain this entry cites are deleted; host disposal begins with a synchronous cut of the network,
@@ -1126,43 +954,25 @@ until rate limiting; a crafted payload that throws there is not demonstrated.
 
 ### FIND-RUNTIME-4-5ZZD5T
 
-**Defect:** _Open (2026-10-30, engineer: deferred)._ A seated peer whose runtime was paused, with
-no event handling, cannot catch up with a whole dispute cycle it missed and fails fatally. Example:
-a background tab or a frozen process. Sequence, while the peer is away:
+**Defect:** _Open (2026-10-30, engineer: deferred)._ A seated participant whose runtime was paused, with no event
+handling, cannot catch up with a whole dispute cycle it missed and fails fatally. Example: a background tab or a frozen
+process. Sequence, while the participant is away:
 
-1. Other peers dispute the current fork (for example a timeout of another participant), reduce it,
-   and post the state snapshot update of the new fork.
-2. That update deletes the dispute windows and prunes the old inbound message blocks
-   (`_clearStorage` in `StateSnapshotFacet.sol`).
-3. On return, [`EventHandler`](../implementation/source/src/eventHandlers/EventHandler.ts.md)
-   handles the missed events in order:
-    - the old disputes are ignored, because their windows are gone (`getRelevantWindow`);
-    - the reduction event's challenge period reads as not expired, because the window is gone. Its
-      validation passes, and `tryReduce` stands down on the missing window;
-    - `onStateSnapshotUpdated` then meets a snapshot it does not know. The peer is still listed
-      (`signerRemoved` is false), so it throws "unknown snapshot while participant/pending, fatal".
+1. Other participants dispute the current fork, reduce it, and post the snapshot of the new fork.
+2. That post deletes the dispute windows and prunes the old inbound message blocks (`StateSnapshotFacet`).
+3. On return, [EventHandler](../implementation/source/src/eventHandlers/EventHandler.ts.md) handles the missed events in order:
+    - the old disputes, a final one included, are ignored, because their windows are gone (`getRelevantWindow`);
+    - the reduction of the current fork ends with nothing installed, because its window is gone;
+    - the new snapshot is unknown. The chain still lists the participant, so it fails with "unknown snapshot while
+      participant/pending, fatal" ([`REQ-LIF-17-9A230C` (Following chain snapshots)](../specification/settlement/lifecycle.md#req-lif-17-9a230c)).
 
-The same holds for a missed final dispute. Before `getRelevantWindow`, its event still ran
-`completeWithGenesis`, which could rebuild the new fork from the event's auditing data. It is now
-ignored like the others (engineer decision 2026-10-30: same deferral).
+The failure is derived from the code, not observed. A participant that the update removed leaves instead
+(`LeaveChannelService.dropIfRemovedWhileAway`). The resume hook of
+[`OQ-AUDIT-RUNTIME-2-BC6Q5G` (Resume after a frozen page or process)](open-questions.md#oq-audit-runtime-2-bc6q5g) does not solve this alone: a participant that missed
+the cycle has no local data for the new fork.
 
-This failure of a seated peer is derived from the code, not observed. A peer that the update
-removed leaves: `LeaveChannelService.dropIfRemovedWhileAway` ends its membership when a snapshot
-update it never installed removed it and the chain no longer lists it. `checkLeft` alone cannot,
-because it reads the participants of the stale local fork, which still lists the peer (fixed
-2026-10-30). After that drop the stale fork still runs locally: the participant-timeout check reads
-the local participants, not the status, and a committed block of that fork can set the status back
-to participating. Deferred with this finding. Seen 2026-10-30 on the poker web app:
-the phone was the removed peer, on channel
-`0xba7b073a1a062661814979c9968eb4bf2cdc07033bce1ac06ebf29e0b4bb7675`. Before
-`getRelevantWindow`, it failed earlier: it audited the old disputes against the pruned chain, tried
-to kill them, and failed to build its own state proof. The resume hook of
-[`OQ-AUDIT-RUNTIME-2-BC6Q5G` (Resume after a frozen page or process)](open-questions.md#oq-audit-runtime-2-bc6q5g) does not solve this
-alone: a peer that missed the cycle has no local data for the new fork.
-
-**Proposed direction:** Luka (2026-10-30): solve it later with persistence. The peer rebuilds the
-new fork from the state it already has and the on-chain snapshot, instead of failing. Deferred until
-then.
+**Proposed direction:** Luka (2026-10-30): solve it later with persistence. The participant rebuilds the new fork from the state it
+has and the on-chain snapshot, instead of failing. Deferred until then.
 
 <a id="find-inbound-gas-1-2bz8de"></a>
 
@@ -1305,8 +1115,7 @@ guard-rejection send failure, including one attempt, one disconnect, and no unha
 ### DEF-9-724SXP
 
 **Defect:** _Resolved (2026-10-16) for block ingest._ Block ingest wrapped everything in try/catch →
-`false` → disconnect+blacklist the sender, so a _local_ chain-provider failure (kill-period read in
-`maybeScheduleForkRecovery`) blacklisted an honest gossiper for our own infrastructure fault
+`false` → disconnect+blacklist the sender, so a _local_ chain-provider failure (the disputed-fork check) blacklisted an honest gossiper for our own infrastructure fault
 ([peer-communication/block-gossip.md](../specification/peer-communication/block-gossip.md)). _Scope
 note (2026-09-02):_ the lobby accepted-lease exclusion approved under
 [`REQ-SEC-3-NPPJN5` (The review MUST separate objective slashable violations from non-Byzantine…)](security-assessment.md#req-sec-3-nppjn5)
@@ -1318,6 +1127,9 @@ opening receipt that fails on this node's own chain provider no longer blacklist
 it closes with reconnect allowed and no strike. _Scope note (2026-09-18):_ a sync request that fails
 and a dispute acknowledgement that never arrives now take a counted close rather than a verdict, so
 a local outage during those requests costs the peer one retry, not its identity.
+
+**Update (2026-12-22):** An unexpected ingest failure is now fatal for the receiver and still never blacklists the
+sender; see [`FIND-RUNTIME-2-4B0D0Q`](open-findings.md#find-runtime-2-4b0d0q). The text below describes the earlier fix.
 
 **Resolution:** `BlockQueueManager.ingestBlockConfirmation` now logs an ingest exception and
 returns the accepting verdict instead of the rejecting one, so a local fault drops the copy and
@@ -1443,8 +1255,7 @@ value through the public service boundary and checks the full cleanup result.
 [StateApplicationService](../implementation/source/src/stateManager/snapshotUpdate/StateApplicationService.ts.md)
 installs in one staged path: prepare (VM write and derived reads, restored on failure) then a commit
 with no await.
-[SpectateService](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)
-checks proof conflicts before the VM write and stores all its verified history inside that commit,
+A sync verifies and replays on a detached proof, checks conflicts before the VM write and installs its verified history inside that commit,
 so a queue timeout can no longer see the new fork's history under the old fork and drop its block as
 known stale. Reduction preparation retains its abort/cancellation policy. **Peek part resolved:**
 [EvmDiamondStateMachine.peekNextToWrite](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md)
@@ -1462,12 +1273,12 @@ supplied state installed. The timeout audit needs no lock and runs concurrently 
 (a replay holds the state mutex with the predecessor state installed while the timeout audit peeks)
 fails on the four-call peek (`TimeoutParticipantNotNext` stored) and passes with the simulated call,
 which settles while the hold is active.
-[`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P102`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md#unit-test-spectate-service-1-sjbyct)
+[`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P102`](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md#unit-test-spectate-service-1-sjbyct)
 (a failed install read stores nothing) and
 [`.P103`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md#unit-test-spectate-service-1-sjbyct.p103)
 (a queue timeout inside a held install probes instead of dropping) fail on the previous code and
-pass now. They do not establish rollback of tail replay or retract views served during temporary VM
-preparation.
+pass now. They do not retract views served during temporary VM preparation
+([`FIND-STATE-2-4BH3Y1`](open-findings.md#find-state-2-4bh3y1)).
 
 <a id="find-leave-3-xzbajq"></a>
 
@@ -1501,28 +1312,14 @@ a live chain.
 
 ### FIND-LEAVE-5-7071C7
 
-**Defect:** _Resolved (2026-10-26)._ A leave watchdog that expired after the remaining
-participants' snapshot with the exit landed, but before the leaver's membership check observed it,
-started the self-removal dispute anyway. The snapshot event moves the local diamond's anchor first;
-the check that drops the leaver runs after the handler and reads the chain. A leaver behind that
-snapshot then failed to build its proof (`AgreementManager.buildStateProof`: below its anchor), and
-the dispute error was fatal for the runtime although the leave settled, against the watchdog bound
-of [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay).
-`LeaveChannelService.onWatchdog` now runs the membership check before it disputes: a settled exit
-ends there and starts no dispute
-([`REQ-LIF-10-QR8NQ9.T1.P37`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p37),
-[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P53`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9)).
-An exit snapshot that lands after that check, while the dispute is built, leaves the leaver's latest
-block below its anchor: `AgreementManager.tryBuildStateProof`, which only dispute construction uses,
-returns no proof for a view behind the chain, and `DisputeManager.dispute` treats that as it treats `ErrorCantParticipateInDispute` (marker
-rolled back, no upload), while the check the snapshot requested settles the leave
-([`REQ-LIF-10-QR8NQ9.T1.P38`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p38),
-[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9),
-[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd),
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d)).
+**Defect:** _Resolved (2026-10-26)._ A leave watchdog that expired after the remaining participants' exit snapshot landed, but
+before the leaver observed it, started the self-removal dispute anyway. The leaver's view was then behind the chain's
+anchor, and the failed construction was fatal although the leave had settled ([`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay)).
 
-**Proposed direction:** None — fixed. With dispute construction switched back to the throwing
-`buildStateProof`, the build-race and behind-view cases fail with "below its anchor".
+**Fix:** `LeaveChannelService.onWatchdog` runs the membership check before it disputes, so a settled exit starts no dispute
+([`REQ-LIF-10-QR8NQ9.T1.P37`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p37)). When the exit snapshot lands after that check, dispute construction finds the view behind the
+anchor and uploads nothing ([`REQ-LIF-10-QR8NQ9.T1.P38`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p38), [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9),
+[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd)).
 
 <a id="find-leave-4-wdh0xc"></a>
 
@@ -1549,23 +1346,13 @@ reduction and `onLeftChannel`. No test stages the refusal on a live chain for th
 
 ### FIND-LEAVE-5-A1XAA4
 
-**Defect:** _Open (2026-10-26), low priority (Luka's decision: record only)._ The leave watchdog can
-start a self-removal dispute after the exit already landed. When the remaining participants post
-the exit snapshot (it drops the leaver) at about the time the watchdog fires,
-`LeaveChannelService.onWatchdog` (src/stateManager/membership/LeaveChannelService.ts) starts the
-dispute before the membership check queued by that snapshot finished. The dispute builds a proof at
-the leaver's tip, which is now below the local diamond anchor the snapshot moved, so
-`AgreementManager.buildStateProof` throws "Cannot build a state proof … below its anchor". The
-watchdog's detached promise makes that a fatal error, although the leave then settles normally
-("Left the channel"). Seen twice in the unit test "U72: a leaver whose exit the remaining
-participants post while it sees no further block settles the leave, and the leave watchdog starts
-no self-removal dispute" (2026-10-10 and 2026-10-26; it passed in the other recorded runs). That
-test also measures the 15 s watchdog budget from after its staging, while the watchdog is armed
-inside staging at `leaveChannel()`.
+**Defect:** _Resolved (2026-12-22)._ The leave watchdog could start a self-removal dispute after the exit landed, and the failed
+construction was fatal. `LeaveChannelService.onWatchdog` waits for the pending membership checks and stops when they
+ended the exit, and `DisputeBuilder` returns no dispute for a view behind the chain's anchor
+([`FIND-LEAVE-5-7071C7`](open-findings.md#find-leave-5-7071c7)).
 
-**Proposed direction:** `onWatchdog` first waits for the pending membership checks and re-reads the
-exit; a landed exit returns with no dispute. Fix the test budget to start at `leaveChannel()`, or
-hold the watchdog and assert it does nothing once the leave settled. Until then the test runs with a 30 s watchdog (Luka's decision, 2026-10-27), so it does not fire as the exit lands.
+**Residual:** the test of an exit posted by the remaining participants still uses a 30 s watchdog, so it does not exercise a
+watchdog that fires as the exit lands; the cases of [`FIND-LEAVE-5-7071C7`](open-findings.md#find-leave-5-7071c7) do.
 
 <a id="find-leave-2-yvr0tt"></a>
 
@@ -1628,7 +1415,7 @@ hygiene.
 **Defect:** _Withdrawn (2026-09-03)._ Not a production defect and the proposed one-read-under-mutex
 fix does not apply: the two reads were consistent. In the observed run the killed dispute was the
 one
-[`EventHandler.canConstructMoreEvidence`](../implementation/source/src/eventHandlers/EventHandler.ts.md)
+[`EventHandler`](../implementation/source/src/eventHandlers/EventHandler.ts.md)
 built on the tampering peer in answer to the other auditor's committed timeout dispute, before that
 peer's own participant timeout was recorded.
 [`DisputeManager.constructDispute`](../implementation/source/src/disputeManager/DisputeManager.ts.md)
@@ -1720,7 +1507,7 @@ transport closes.
 
 **Defect:** _Resolved (2026-10-13): specification corrected._ `MessageBlockStorage.store` moves the
 tip on height (`>=`), so the tip can sit above a gap and an equal-height block replaces it;
-`storeVerifiedRun` moves it only when the run extends the current head exactly. That is now what
+a verified run moves it only when the run extends the current head exactly. That is now what
 [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
 requires
 ([MessageBlockStorage.ts.md](../implementation/source/src/storage/MessageBlockStorage.ts.md)). The
@@ -1751,7 +1538,7 @@ missed delivery; they take the same tip-moving `StateManager.onInboundMessage` p
 a check because the base-layer feed is a trust boundary (a wrong block there means a reorg or forged
 log: [`FIND-EVENTS-1-3JF8FM`](open-findings.md#find-events-1-3jf8fm),
 [`FIND-RPC-1-E5ZHAR`](open-findings.md#find-rpc-1-e5zhar)), a chain-verified run carried by a
-committed block (`BlockIngestService` → `storeVerifiedRun`), and the inbound list of a window this
+committed block (`BlockIngestService`), and the inbound list of a window this
 node reduced itself during sync (`SpectateService`) — the last two are checked before they are
 stored; no `src/` code reads the outbound tip. The equal-height (`>=`) case matters only on a reorg
 and is pending on the chain-finality assumption under
@@ -1784,21 +1571,9 @@ deposit; the live SDK collector test proves the collected signer set excludes th
 
 ### FIND-STORAGE-3-GYR34M
 
-**Defect:** _Resolved (2026-10-27)._ `Storage.getPreviousBlockOrSnapshot` returns explicit absence:
-its non-null assertions are compile-time only, so an absent predecessor comes back with neither
-`block` nor `stateSnapshot` set, and its timeout and dispute-audit callers check for that
-([`ParticipantTimeoutService`](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md),
-[`DisputeValidationService`](../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md)).
-`getPreviousRelevantTimestamp` and
-[`BlockProductionService.createBlock`](../implementation/source/src/stateManager/block/BlockProductionService.ts.md)
-presume the predecessor exists, as
-[`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
-allows for a read whose join links the pipeline maintains: the timestamp read's one caller,
-[`CalldataPostingService`](../implementation/source/src/stateManager/chainFallback/CalldataPostingService.ts.md),
-reads it for a stored block, the producer builds on its own stored head, and participants commit
-history contiguously. Was: both reads were
-taken to throw an unclassified error on an absent predecessor
-([Storage.ts.md](../implementation/source/src/storage/Storage.ts.md)).
+**Defect:** _Resolved (2026-10-27)._ Reads of an absent predecessor were taken to throw an unclassified error. The timeout check
+reads the predecessor from the state proof, which answers undefined for a block it does not hold, and the check then stands down
+([ParticipantTimeoutService](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md), [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)).
 
 **Proposed direction:** No change.
 
@@ -1821,45 +1596,23 @@ and left a stale participant index entry.
 
 ### FIND-STORAGE-5-T301Z1
 
-**Defect:** `StateSnapshotStorage` never refuses a conflicting genesis registration, violating
-[`REQ-SNAPSTORE-1-AJW0HJ` (Genesis index consistency)](../specification/storage/snapshots-and-states.md#req-snapstore-1-ajw0hj):
+**Defect:** `StateSnapshotStorage` never refuses a conflicting genesis registration, violating [`REQ-SNAPSTORE-1-AJW0HJ` (Genesis index consistency)](../specification/storage/snapshots-and-states.md#req-snapstore-1-ajw0hj):
 `storeStateSnapshot` sets the genesis-by-fork index unconditionally
-(src/storage/StateSnapshotStorage.ts:30-34). The audited persistence path is safe — snapshots that
-pass `verifyStateProof` are pinned by signed-block full-struct hashes, outer fields included. The
-live vector is the expired-dispute persistence path (EventHandler.ts:508 ->
-`persistDisputeDataWithoutAudit`), which stores a byzantine dispute's posted auditing data
-unverified: a genesis-shaped snapshot (real `snapshotData`, so `forkId == hash(snapshotData)` holds,
-with attacker-chosen `timestamp`/`blockHeight` — outer fields sit outside `snapshotData`,
-DataTypes.sol:133-140) silently replaces the stored genesis. Impact is local-only (the chain re-pins
-via the first-block full-snapshot hash, FraudProofFacet.sol:231-237) but poisons local timing
-verdicts: `getPreviousRelevantTimestamp`, timeout scheduling, and local `InvalidTimestamp`
-judgments.
+([StateSnapshotStorage](../implementation/source/src/storage/StateSnapshotStorage.ts.md)). A genesis-shaped snapshot with real `snapshotData` has a valid
+`forkId`, but its `timestamp` is outside `snapshotData`, so a second registration with another timestamp would replace the stored
+genesis and poison local timing verdicts. No current caller is known to register an unverified one: disputes are
+stored only after their audit or at a threshold-final result, and a sync keeps a genesis it already holds.
 
-**Proposed direction:** Decided (engineer review): the spec is the intent — refuse a registration
-for an existing fork id whose outer fields differ (compare-and-refuse). Closes when that lands.
+**Proposed direction:** Decided (engineer review): the spec is the intent. Refuse a registration for an existing fork ID whose
+outer fields differ. Closes when that lands.
 
 <a id="find-storage-6-mt9z2d"></a>
 
 ### FIND-STORAGE-6-MT9Z2D
 
-**Defect:** _Resolved (2026-10-14)._ `deepCopyProxy` now wraps a generator result in a generator
-that deep-copies each value as it is yielded (src/utils/DeepCopyProxy.ts, `copyYieldedValues`), so
-`BlockStorage.getIterator` behind the `Storage` facade hands out copies, stays lazy, and closes the
-wrapped generator when the caller stops early, satisfying
-[`REQ-STOR-6-SKP0KM` (Value semantics at the store boundary)](../specification/storage/durability.md#req-stor-6-skp0km).
-`MessageBlockStorage` no longer has a generator read; `BlockStorage.getIterator` was the only
-generator behind the proxy. No consumer mutated a yielded block or compared it by identity with
-stored state (`AgreementManager.getLatestSignedBlockByParticipant` and test fixtures only read it),
-so no consumer needed repointing. Was: the proxy returned generator results unwrapped, so a caller
-that mutated a block yielded by `blocks.getIterator` changed what `blocks.getBlock` read back.
-
-**Proposed direction:** Covered by
-[`REQ-STOR-6-SKP0KM.T1.P4`](../specification/storage/durability.md#req-stor-6-skp0km.t1.p4),
-[`UNIT-TEST-DEEP-COPY-PROXY-1-WWX3NZ.P5`](../implementation/source/src/utils/DeepCopyProxy.ts.md#unit-test-deep-copy-proxy-1-wwx3nz),
-[`UNIT-TEST-DEEP-COPY-PROXY-1-WWX3NZ.P6`](../implementation/source/src/utils/DeepCopyProxy.ts.md#unit-test-deep-copy-proxy-1-wwx3nz),
-[`UNIT-TEST-DEEP-COPY-PROXY-1-WWX3NZ.P7`](../implementation/source/src/utils/DeepCopyProxy.ts.md#unit-test-deep-copy-proxy-1-wwx3nz)
-and
-[`UNIT-TEST-DEEP-COPY-PROXY-1-WWX3NZ.P8`](../implementation/source/src/utils/DeepCopyProxy.ts.md#unit-test-deep-copy-proxy-1-wwx3nz).
+**Defect:** _Resolved (2026-10-14)._ `deepCopyProxy` returned generator results unwrapped, so a caller could change stored blocks
+through yielded values. No store behind the proxy has a generator read, so every value that leaves a store is a
+copy ([`REQ-STOR-6-SKP0KM` (Value semantics at the store boundary)](../specification/storage/durability.md#req-stor-6-skp0km)).
 
 <a id="find-storage-7-gk913e"></a>
 
@@ -1878,8 +1631,7 @@ a future production caller would have read a silently truncated run.
 **Proposed direction:** Decided (Ljuba, 2026-10-14): remove the method. `getLatestMessageBlocks` is
 deleted; its only test caller that observed a stored run now reads `tryGetMessageBlocksInRange`,
 which reports `missingBlockHash`, and the tests of the method itself are deleted. Rejected: changing
-it to return a `MessageBlockRun`, which would keep a second walk-from-tip read with no production
-caller.
+its result type, which would keep a second walk-from-tip read with no production caller.
 
 <a id="find-runtime-1-gapy72"></a>
 
@@ -2041,8 +1793,7 @@ resolved there, and the sibling previous-producer refusal, resolved in
 
 **Defect:** _Resolved (2026-10-12)._ **Linkage fixed:** `_validateTimeoutCalldataPostedProof`
 ([DisputeFraudProofFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol.md)
-decision 6,
-[L652-L660](../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L652-L660))
+decision 6)
 now requires, before the replay, that the proof's latest state snapshot is linked to the dispute's
 latest proved block (or the fork's genesis) through `_isSnapshotLinkedToLatestBlock`, that the
 snapshot's `stateMachineStateHash` equals the hash of the presented machine state, and that the
@@ -2146,7 +1897,7 @@ adopts the incoming candidate
 drop of a refused candidate is unchanged
 ([`REQ-TOSTORE-2-WX7VMH` (Drop a refused candidate by identity)](../specification/storage/calldata-and-timeouts.md#req-tostore-2-wx7vmh)).
 The on-chain lowest-timed-out-height precedence
-([`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout, targeting the participant at the lowest…)](../specification/disputes/disputes.md#inv-dis-8-1gy6q5))
+([`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout)](../specification/disputes/disputes.md#inv-dis-8-1gy6q5))
 still holds: the chain applies it across committed disputes, and the node attaches a claim only at
 its proof's latest height + 1, the lowest height its own state has not filled. Evidence: the
 newest-store cases in [TimeoutStorage](../verification/tests/test/unit/TimeoutStorage.test.ts.md),
@@ -2176,25 +1927,22 @@ a dispute anchored behind it is refused by the contract. The SDK loads an advanc
 and retries without a fixed cap; missing load, repeated head or head equal to its own anchor is
 fatal. Both adoption rules are
 [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f).
-The disputer commits the slash list, over-listing is provable as `DisputeOnChainSlashesNotSubset`,
+The disputer commits the slash list, the upload refuses over-listing (`RaceConditionOnChainSlashes`),
 and an unlisted slash only makes the threshold stricter. Original finding: the omission read
 evaluated a dispute's last-milestone finality against the chain's live snapshot participant set at
 call time (the omission read is now `_isAuditingDataOmissionAllowed`,
-[DisputeFraudProofFacet.sol L845-L857](../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L850-L862)),
+[DisputeFraudProofFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol.md)),
 contradicting
 [`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../specification/protocol-model/finality.md#req-fin-7-rtzwqz),
 which bounds the milestone expected set by the two snapshots and their committed inbound interval,
 not the live set. A JOIN above the disputer's inbound anchor, consumed by
 `updateStateSnapshotSameFork`
-([StateSnapshotFacet.sol L54-L91](../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol#L54-L91),
+([StateSnapshotFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md),
 which then had no dispute-window guard) inside the kill period, adds a member the milestone signers
 could not have included and flips the read from final to not final. The disputer set
-`postedAuditingData = false` from the same predicate at construction
-([DisputeManager.ts L904-L915](../../../src/disputeManager/DisputeManager.ts#L904-L915)), so
+`postedAuditingData = false` from the same predicate at construction, so
 `_handleDisputeLastMilestoneNotFinalAndNoAuditingData`
-([DisputeFraudProofFacet.sol L234-L244](../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L234-L244))
-slashes an honest disputer, and honest validators build that proof on their own
-([DisputeValidationService.ts L88-L92](../../../src/stateManager/dispute/DisputeValidationService.ts#L88-L92)).
+slashed an honest disputer, and honest validators built that proof on their own.
 Foundry probes drive the real `applyDisputeFraudProofs` entry and show the slash; a slash landing
 after construction only shrinks the set and cannot flip it. The full snapshot-post ordering is
 asserted from code, not yet executed end to end.
@@ -2237,7 +1985,7 @@ disputed fork reduces
 a forged newer adoption without authenticating its claimed snapshot. The current walk may succeed
 when the anchor is beyond every supplied block, but returns the trusted final start. Adoption must
 equal the walk's finalized snapshot and be strictly newer; a stale dispute is separately countered
-by the below-anchor predicate. Empty proof still claims genesis only.
+by the below-anchor predicate. A proof is never empty: at the fork genesis it holds block zero ([`REQ-SP-4-NCSEX4` (Every fork has one deterministic genesis block at height zero)](../specification/disputes/state-proofs.md#req-sp-4-ncsex4)).
 
 **Proposed direction:** Snapshot target cases are mapped under
 [`INV-ENFSNAP-1-9VZ2HE.T2`](../specification/enforcement/snapshot-adoption.md#inv-enfsnap-1-9vz2he.t2).
@@ -2247,68 +1995,35 @@ All-skipped walk success alone is not evidence of a valid newer adoption.
 
 ### FIND-SYNC-2-VV16K8
 
-**Defect:** _Resolved (2026-10-16)._ A spectating sync cut an honest responder when a dispute
-landed on the tip fork mid-sync: `generateSyncPayload` stopped its walk at a fork the chain then
-reported undisputed, the requester re-read the final fork's window in step 2.8.1 of
-`applySyncResponse` and rejected with "latest fork is disputed", and `rejectSync` blacklisted the
-responder for a chain change it did not cause.
+**Defect:** _Resolved (2026-10-16)._ A dispute that landed on the latest fork after a payload was served made the requester
+reject and blacklist an honest responder.
 
-**Fix:** step 2.8.1 reads the final fork's window from the chain. A window the chain has not reduced
-fails the sync with no verdict, and the sync waits for the reduction and asks the same peer again;
-served, it would fail step 2.2 the same way, so omitting it gains a responder nothing. A reduced
-window missing from the payload stays a verification failure ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)).
-That verdict does not separate omission from staleness: an honest payload served before the dispute
-and verified after the reduction is still blacklisted, the stale-response case left open in
-[`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s).
-Regressions: [`REQ-SYNC-4-AWHFPA.T1.P3`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p3),
-[`REQ-SYNC-4-AWHFPA.T1.P4`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p4), [`REQ-SYNC-4-AWHFPA.T1.P17`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p17).
+**Fix:** a latest fork that is disputed on chain gives no verdict on the responder ([`REQ-SYNC-4-AWHFPA` (No rejection for a dispute window the chain has not resolved)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). A spectator aborts
+([`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../specification/peer-communication/synchronization.md#req-sync-9-ngj447)); a participant abstains. A payload older than the fork's reduction gives no verdict either.
+Regressions: [`REQ-SYNC-4-AWHFPA.T1.P3`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p3), [`REQ-SYNC-4-AWHFPA.T1.P4`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p4), [`REQ-SYNC-4-AWHFPA.T1.P17`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p17).
 
 <a id="find-sync-3-hpyce2"></a>
 
 ### FIND-SYNC-3-HPYCE2
 
-**Defect:** _Resolved (2026-10-16)._ For the whole kill period of a dispute, every honest requester
-cut an honest responder: `generateSyncPayload` walks every disputed fork without a kill-period
-check, and step 2.2 of `applySyncResponse` rejected an unexpired window with "kill period not
-expired" and blacklisted the responder through `rejectSync`. Reproduced end to end with a
-participant's source probe inside an open kill period.
+**Defect:** _Resolved (2026-10-16)._ For the whole kill period of a dispute, every honest requester blacklisted an honest
+responder that served the open window.
 
-**Fix:** step 2.2 splits the two cases. A window the chain has not reduced that the requester
-cannot recompute locally fails the sync with no verdict and no close. A served window the requester's own chain view does not hold stays a
-verification failure, now "dispute window not on chain": the requester fetches the served windows
-from its chain view into its local diamond before the check, so only a lagging provider can make an
-honest window absent, and the requester now waits for its view to reach the payload's chain block
-first ([`FIND-SYNC-5-7W9TWW`](open-findings.md#find-sync-5-7w9tww)). The responder keeps serving open windows: a refusal makes `onSpectateRequest`
-blacklist the requester instead
-([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)).
-`SpectateService.sync` then waits for the chain to record the window's reduction and asks the same
-peer again, so the initial load does not abort and a queue probe still judges a junk supplier that
-answers through the unreduced window; the runtime's stop ends the wait. Regressions:
-[`REQ-SYNC-4-AWHFPA.T1.P1`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p1),
-[`REQ-SYNC-4-AWHFPA.T1.P2`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p2),
-[`REQ-SYNC-4-AWHFPA.T1.P6`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p6),
-[`REQ-SYNC-4-AWHFPA.T1.P5`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p5),
-[`REQ-SYNC-4-AWHFPA.T1.P7`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p7),
-[`REQ-SYNC-4-AWHFPA.T1.P8`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p8), [`REQ-SYNC-4-AWHFPA.T1.P10`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p10), [`REQ-SYNC-4-AWHFPA.T1.P11`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p11), [`REQ-SYNC-4-AWHFPA.T1.P12`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p12), [`REQ-SYNC-4-AWHFPA.T1.P13`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p13), [`REQ-SYNC-4-AWHFPA.T1.P14`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p14), [`REQ-SYNC-4-AWHFPA.T1.P18`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p18), [`REQ-SYNC-4-AWHFPA.T1.P19`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p19), [`REQ-SYNC-4-AWHFPA.T1.P20`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p20), [`REQ-SYNC-4-AWHFPA.T1.P21`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p21), [`REQ-SYNC-4-AWHFPA.T1.P22`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p22).
+**Fix:** a served window whose kill period is open gives no verdict. A served window the chain does not hold is rejected; the requester
+first waits until its chain view reaches the payload's chain block ([`FIND-SYNC-5-7W9TWW`](open-findings.md#find-sync-5-7w9tww)), so a lagging node cannot make
+an honest window look absent ([`REQ-SYNC-4-AWHFPA` (No rejection for a dispute window the chain has not resolved)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Regressions: [`REQ-SYNC-4-AWHFPA.T1.P1`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p1), [`REQ-SYNC-4-AWHFPA.T1.P2`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p2),
+[`REQ-SYNC-4-AWHFPA.T1.P6`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p6).
 
 <a id="find-sync-6-89ratm"></a>
 
 ### FIND-SYNC-6-89RATM
 
-**Defect:** _Resolved (2026-10-16)._ A fresh joiner blacklisted an honest responder and aborted when
-it synced across a dispute window whose kill period was over but which the chain had not reduced
-yet. The local diamond seeds the channel's inbound head only from the live `ChannelOpened` and
-`InboundMessagesProcessed` logs, so a runtime that subscribed later holds a zero inbound head. Its
-local recomputation of the served window then derived a zero inbound head, the served inbound list
-failed `ErrorDisputeInboundMessageBlocksInvalid`, and `applySyncResponse` rejected the payload as
-"served reduction reverts". The chain's own reduction usually lands within seconds of the kill
-period's end, which hid it; the PR's earlier retry at that moment reproduced it in most runs.
-Seeding the local channel balance from the chain was not chosen: the late-subscriber seed family
-was rejected before ([`FIND-STORAGE-2-NK2XBF`](open-findings.md#find-storage-2-nk2xbf)).
+**Defect:** _Resolved (2026-10-16)._ A fresh joiner blacklisted an honest responder when it synced across a dispute window past its
+kill period that the chain had not reduced: its local recomputation had no inbound head and reverted.
 
-**Fix:** a local recomputation that reverts on a window the chain has not reduced is no verdict; the
-sync waits for the chain's reduction, after which the recomputation returns the chain's result and
-nothing depends on the local inbound head ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Since the mirror removal ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)) the recomputation is an `eth_call` of the chain's `reduceAndFinalize`, which reads the chain's inbound head, so a joiner past the kill period no longer waits; P9 now checks that it syncs at once. Regressions: [`REQ-SYNC-4-AWHFPA.T1.P23`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p23), [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16).
+**Fix:** the recomputation is an `eth_call` of the chain's own `reduceAndFinalize`, which reads the chain's inbound head, so the
+joiner syncs with one request ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). A revert past the kill period is one counted close and no blacklist
+([`REQ-SYNC-4-AWHFPA` (No rejection for a dispute window the chain has not resolved)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Regressions: [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16), [`REQ-SYNC-4-AWHFPA.T1.P23`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p23).
 
 <a id="find-sync-4-kgp4kf"></a>
 
@@ -2326,7 +2041,7 @@ unverified timestamp). The requester treated a stored confirmation as present an
 the genuine one from the chain, and it served the forged signatures to its own sync requesters. No
 signature or penalty consequence was shown.
 
-**Fix:** `persistSyncPayload` never stores a window's dispute confirmations, since no reduction
+**Fix:** a sync never stores a window's dispute confirmations, since no reduction
 checks their signatures, and stores a window's latest snapshot, state and inbound blocks only for a
 window this sync reduced itself. Disputes are recovered from the chain's dispute logs when a reader
 needs them (`loadSynchronizedWindowCommitments`); the recovery stores the chain's copy of any
@@ -2346,10 +2061,7 @@ Regressions:
 ### FIND-SYNC-5-7W9TWW
 
 **Defect:** _Resolved (2026-10-21)._ The sync server cut the latest-fork outbound run at its own
-local-diamond anchor (`generateSyncPayload` in
-[SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)),
-while the requester verified the run from the anchor its own provider returned
-(`applySyncResponse`). A requester whose provider lagged the server's (for example one block behind
+chain anchor, while the requester verified the run from the anchor its own provider returned. A requester whose provider lagged the server's (for example one block behind
 just after a snapshot post) held an older anchor, no served block linked to it, and the requester
 rejected the honest server with "latest-fork outbound blocks invalid" and blacklisted it. The same
 lag hit served dispute windows: a requester whose provider had not yet seen the responder's dispute
@@ -2358,18 +2070,13 @@ and end to end; the window case passes through the same wait, which precedes eve
 
 **Engineer decision (Luke, 2026-10-21).** One pattern for this race class instead of a fix per check:
 the payload names the chain block it was built against, and the requester judges only once its own
-chain view has reached that block. Rejected: the requester sending its anchor in the request (the
-server's local diamond keeps no history, so serving as of an older anchor needs server-side chain
-reads, and a requester that has not seen a dispute has nothing to send for the window case). The
+chain view has reached that block. Rejected: the requester sending its anchor in the request (serving as of an older anchor needs historical chain reads, and a requester that has not seen a dispute has nothing to send for the window case). The
 wait is bounded by one `agreementTime`; a view still behind then is no verdict and no blacklist,
 because a lagging provider and a server naming a future block look the same.
 
-**Fix:** `generateSyncPayload` sets `chainBlock` to its chain head read after its last chain read,
-or a later block whose logs another RPC node already streamed into its local diamond.
-`applySyncResponse` first waits (`EventSyncService.waitForChainHead`) until its own chain head
-reaches `chainBlock`, for at most one agreement window, then runs every chain-derived check; a view
-that does not get there returns not synced with no verdict. A server behind the requester was
-already handled by the existing paths. Regressions:
+**Fix:** the payload names its `chainBlock`. The requester first waits (`EventSyncService.waitForChainHead`) until its own chain head
+reaches it, for at most one agreement window, then runs every chain-derived check. A view
+that does not get there gives no rejection; the responder takes one counted close. Regressions:
 [`INV-SYNC-2-AT3RXE.T1.P4`](../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe.t1.p4),
 [`INV-SYNC-2-AT3RXE.T1.P6`](../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe.t1.p6),
 [`INV-SYNC-3-A7A2ED.T1.P34`](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed.t1.p34).
@@ -2383,127 +2090,46 @@ exists outside sync and is not addressed here.
 
 ### FIND-SYNC-7-SHT5K7
 
-**Defect:** Open (2026-10-26), revisit later (Luka). The sync requester can blacklist an honest
-responder whose proof met the requested height when it was served. `applySyncResponse` in
-[SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)
-rejects a valid proof that ends below the requester's own finalized point ("proof ends below the
-finalized state", step 2.9) and blacklists the responder through `rejectSync`. That point is read when
-the answer is verified, not when the request was sent. When the requester's own finalized point moves
-past the proof while the answer travels and is verified, the honest responder is cut. The check runs
-before `persistSyncPayload` reaches the path that keeps the local state with no verdict because the
-local state already holds the installed point or a later one. The two-agreement-window default of
-`SpectateService.sync` gives a late answer more time to arrive, so this case is reached more often.
-Same class as the stale-response case of
-[`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s);
-related: [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed).
-Code-traced, not executed.
+**Defect:** _Resolved (2026-12-22)._ The requester blacklisted an honest responder when its own final point moved past the proof while the
+answer travelled.
 
-**Disposition:** Recorded as an open finding; not addressed now. No fix is selected.
+**Fix:** a proof older than the requester's own view is no fault. The merge keeps the stronger local final point
+([`REQ-SYNC-6-0SX5EG` (Canonical merge)](../specification/peer-communication/synchronization.md#req-sync-6-0sx5eg)), and a proof below the chain's anchor is an abstention ([`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../specification/peer-communication/synchronization.md#req-sync-9-ngj447)). Only a proof below the
+requested height is rejected ([SyncPayloadVerifier](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md)).
 
 <a id="find-sync-8-e9k3yp"></a>
 
 ### FIND-SYNC-8-E9K3YP
 
-**Defect:** Open (2026-10-28). A spectator can blacklist an honest sync sender when the chain moves
-during verification. `applySyncResponse` in
-[SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md)
-reads the on-chain snapshot in step 1 (`fetchAndPersistOnChainSnapshot`), and its later chain reads
-(window finality, dispute windows, the chain proof tier, and the balance invariant check
-`verifyBalanceInvariantCheckSnapshot` in step 2.11) read at `latest`. A block can land between these
-reads. When it closes the channel (`StateSnapshotFacet._updateStateSnapshot` deletes the snapshot
-and the inbound blocks once no participant is left) or posts a newer exit snapshot, an honest
-payload fails "balance invariant failed", or "proof ends below the finalized state" through the
-local-mirror tiers, and `rejectSync` blacklists the sender. Seen in poker bot E2E runs when
-background spectators sync while the seated members' exit posts close the channel. Block intake adds
-to this: `queueBlock` in
-[BlockQueueManager.ts](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md)
-blacklists an `ABSENT` sender after any sync that does not make it eligible, whatever the sync's
-outcome. Related:
-[`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed),
-[`FIND-SYNC-7-SHT5K7`](open-findings.md#find-sync-7-sht5k7), open question
-[`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s).
+**Defect:** _Resolved (2026-12-22)._ A block that landed between the requester's chain reads made it reject and blacklist an honest
+responder: an exit post failed the balance invariant, a closed channel had no snapshot, or a lagging node returned an older anchor.
 
-**Fixed variant (2026-10-31):** a lagging RPC node moved the requester's local anchor back. Chain
-logs reach a peer from every node, but a read goes to one node, which can be behind a snapshot log
-already applied. `fetchAndPersistOnChainSnapshot` and `StateManager.refreshOpenedStatusFromChain`
-wrote their reads to the local diamond as `(0, 0)`, which `LocalDiamond` applies without ordering, so
-the older answer replaced the newer anchor. The responder had served the latest-fork outbound run
-above that newer anchor, the check from the older one failed "latest-fork outbound blocks invalid",
-and the honest responder was blacklisted (seen on liquidity table game1; the lockout itself is
-[`FIND-SYNC-BLACKLIST-1-63NAMV`](open-findings.md#find-sync-blacklist-1-63namv)). Both reads now go
-through `EventSyncService.readAtHead`, pinned to one chain block, and are applied as that block's last
-log (`END_OF_BLOCK_LOG_INDEX`), so an older answer loses the event ordering and the local diamond
-never moves back. The sync still checks from the fetched onChainSnapshot, after it waits until its
-node reaches the responder's `chainBlock`
-([`FIND-SYNC-5-7W9TWW`](open-findings.md#find-sync-5-7w9tww)): a lagging node ends the sync with no
-verdict. `LocalDiamond` no longer applies a `(0, 0)` coordinate unconditionally: no caller is left.
-Tests (retired 2026-11-27 with the mirror): the lagging-node sync test
-(the sync) and its opened-status variant (the opened-status refresh).
+**Fix:** [SyncPayloadVerifier](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md) reads the chain's snapshot and the
+dispute windows in one call. After a failed check it reads the snapshot again: when it moved, the checks run again from the
+new snapshot, so a rejection always names the snapshot it was judged against. The balance check after a replay follows the same rule
+and abstains when the snapshot moved. A closed channel gives no verdict ([`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../specification/peer-communication/synchronization.md#req-sync-9-ngj447)). Block intake drops a block without a penalty when
+the sync of its absent sender ends without a verdict ([`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)).
 
-**Remaining variants (code-traced, not executed):**
-
-1. A pinned read whose node fails over between the block-number read and the read reaches a node
-   behind that block, and the read fails: the sync throws, and the opened-status refresh keeps its
-   status (its catch). `readPinnedChainMembership` already takes the same risk.
-2. The ordering is per event family: a `ChannelStorageCleared` log does not move the snapshot family's
-   coordinate, so a pinned read from a node behind the clear block, but after the last snapshot log,
-   writes back the cleared snapshot. Not new: the old `(0, 0)` write did the same.
-
-**Candidate directions (not chosen; the fix must stay simple):**
-
-1. Read the whole verification at one chain block. Tried and reverted (2026-10-28): it threaded a
-   block parameter through many layers and needed a multi-provider rule for nodes that lag the
-   pinned block.
-2. Re-read the on-chain snapshot before a verdict, and end the sync with no verdict when it changed
-   or the channel closed.
-
-**Disposition:** Recorded as an open finding; not addressed now. No fix is selected.
+**Residual:** reads at the latest block have no order across nodes ([`FIND-RPC-11-D0JDDD`](open-findings.md#find-rpc-11-d0jddd)).
 
 <a id="find-sync-9-364jc0"></a>
 
 ### FIND-SYNC-9-364JC0
 
-**Defect:** Open (2026-10-28). A stale `SYNCED` spectator has no resync path, and its failed reduction
-can still end its runtime fatally. Seen on the testnet: a phone browser spectated a lobby table, the
-tab was suspended for about 43 minutes, and in that time a participant timed out and the fork was
-disputed and reduced. On wake, the chain catch-up delivered the dispute, the reduction-final event
-and the new fork's snapshots in one burst. The spectator had none of the blocks it missed. The local
-reduction needs the dispute's latest state snapshot, and `AgreementManager.getReduceData`
-([AgreementManager.ts](../implementation/source/src/agreementManager/AgreementManager.ts.md)) threw
-an untyped `Missing latestStateSnapshot for reducedOutput in storage for syncing`.
-`ReductionManager.failCompletion`
-([ReductionManager.ts](../implementation/source/src/stateManager/reduction/ReductionManager.ts.md))
-aborted the runtime, which the poker client reported as a planned table abort. But the same error
-also reached the reduction's awaiters: the reduction-final branch of `EventHandler`
-([EventHandler.ts](../implementation/source/src/eventHandlers/EventHandler.ts.md)) awaits
-`reductionManager.tryReduce` without the non-participant catch-and-abort that the dispute-genesis and
-reduction-validation branches have. The rejection failed the contract event pipeline, surfaced as an
-unhandled rejection, and the poker client failed fatally.
+**Defect:** _Resolved (2026-12-22)._ A spectator that missed a dispute cycle failed fatally instead of ending its session. Seen on the testnet:
+a suspended phone browser woke after a dispute and its reduction, its local reduction lacked the reduced state, and the error reached the
+contract event pipeline as an unhandled rejection.
 
-An unknown on-chain snapshot is not a staleness signal. A stopgap that aborted a `SYNCED` runtime
-on an unknown snapshot in `processStateSnapshotUpdated` (the TODO there) was tried and reverted
-(2026-10-28): healthy spectators that are up to date receive such snapshots, and six gate tests
-aborted a healthy spectator or sync-only observer (E2E-Spectate, E2E-MilestoneSyncReconstruction
-E09, E2E-JoinChannelRaceConditions U115, E2E-DisputeConflictsWithFinalState control,
-SpectateService same-fork target, SpectateSyncProofStart U28). The handler still only logs a
-warning, so the observed failure is unchanged.
+**Fix:** a spectator that cannot follow the chain aborts, which is a planned end and no failure:
 
-**Proposed direction:**
+- an active dispute of the fork aborts it when its event arrives ([`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../specification/peer-communication/synchronization.md#req-sync-9-ngj447));
+- a reduction whose inputs it does not hold aborts it, and the reduction settles with nothing installed
+  ([ReductionExecutor](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md), [`REQ-DVP-2-RG8QR3` (Reducer reads event-synchronized windows)](../specification/disputes/dispute-processing.md#req-dvp-2-rg8qr3));
+- a chain snapshot it cannot account for aborts it ([`REQ-LIF-17-9A230C` (Following chain snapshots)](../specification/settlement/lifecycle.md#req-lif-17-9a230c)).
 
-1. A spectator whose reduction or validation lacks local inputs (state snapshot, state machine state,
-   inbound blocks) is stale, not broken. Report this with a typed error that the reduction owner
-   turns into a planned abort for a non-participant, and keep it fatal for a participant.
-2. Give the reduction-final branch of `EventHandler` the same non-participant rule as its two
-   sibling branches, so no rejection reaches the event pipeline after a planned abort.
-3. Replace the planned abort of point 1 with a resync: a stale `SYNCED` spectator drops its runtime state and syncs
-   again from a responder (initial-sync rules apply: a failed resync aborts, see
-   [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)).
-   Staleness is decided where the inputs are missing (point 1), not from an unknown snapshot.
-4. Verification: an e2e case that suspends a spectator's chain events and transport across a
-   dispute and its reduction, then resumes them in both event orders. The spectator ends with a
-   planned abort (or a resync, after 3) and never with a fatal runtime error.
+The application starts a new runtime to follow the channel again; there is no resync inside the aborted one.
 
-**Disposition:** Open; not started. No stopgap in tree.
+**Residual:** no end-to-end case suspends a spectator's chain events and transport across a dispute and its reduction.
 
 <a id="find-stipend-1-9ysnwb"></a>
 
@@ -2527,8 +2153,8 @@ transition can catch an inner out-of-gas and still succeed or fail with its own 
 `getStateTransitionReplayGas` adds the 1/64 kept at each of five enclosing calls (multicall, facet delegatecall, `FraudProofFacet` delegatecall, `executeStateTransition`, state machine);
 [StateChannelManagerProxy.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md)
 routes it, re-raises the refusal and rejects empty-returndata machine frames;
-[DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md) sends the
-fraud-proof multicall and `applyDisputeFraudProofs`, when a proof replays a transition, with the
+[DisputeBundleSender.ts](../implementation/source/src/disputeManager/DisputeBundleSender.ts.md) sends every
+transaction whose proof replays a transition with the
 estimate without headroom plus that requirement, capped at `MAX_TRANSACTION_GAS` and the block gas
 limit (Luke, 2026-11-21, superseding the 2026-09-27 decision to add the requirement to the signer
 estimate with its headroom: an estimator that reports gas spent misses the
@@ -2559,8 +2185,8 @@ P5–P10. Assessment:
 estimates gas. On the runner's hardhat that costs about 11.5 replays of the disputed transition per
 send (bisection after a failed exact-gas probe; the chain time of the re-mined pending block
 advances meanwhile), which exceeded the 5 s kill period in the poker consumer's fixtures and
-surfaced as `RaceConditionDisputeKillPeriodExpired` from `eth_estimateGas`
-([`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)).
+surfaced as a kill-period refusal from `eth_estimateGas`
+([`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied before the kill-period end marks the…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)).
 `uploadDispute` already pins a gas limit and took under a second on the same node.
 
 **Proposed direction:** Chosen resolution: the runner's node was fixed, not the send path. The peer3
@@ -2603,13 +2229,11 @@ follow one rule. Specification:
 [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 gains the pure-check carve-out and block-processing stage 1 names the contracts' acceptance rule.
 Code: [SignerRecoveryCache.ts](../implementation/source/src/cache/SignerRecoveryCache.ts.md)
-`isContractAcceptedSignature` ([L120](../../../src/cache/SignerRecoveryCache.ts#L120)) refuses every
+`isContractAcceptedSignature` refuses every
 encoding the bytes overload rejects (not exactly 65 bytes, `v` not 27/28, `r` outside `(0, n)`, `s`
-outside `(0, n/2]`) before any recovery, and every protocol recovery goes through `recoverSigner`
-([L135](../../../src/cache/SignerRecoveryCache.ts#L135));
+outside `(0, n/2]`) before any recovery, and every protocol recovery goes through `recoverSigner`;
 [BlockQueueManager.ts](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md)
-decodes each confirmation once with `Block.tryFromBlockConfirmation` and checks `Block.isAuthentic`
-([L81-L90](../../../src/stateManager/ingest/BlockQueueManager.ts#L81-L90)); the public
+decodes each confirmation once with `Block.tryFromBlockConfirmation` and checks `Block.isAuthentic`; the public
 `UtilityFacet.isBlockAuthentic` route and interface declaration were removed as dead surface. The
 carve-out covers signatures only: block decoding stays `Codec`, and decoding parity with the
 contracts is the separate finding
@@ -2669,8 +2293,8 @@ boundary, so no normative statement requires identical acceptance of exempt enve
 **Defect:** _Open (2026-09-27); single-replay sends fixed 2026-11-21, bundled replays open._ The
 peer3 parachain rejects a transaction above 17,916,000 gas (its runtime's `MAX_TX_GAS`); its block
 gas limit is 75M. Fraud-proof replay sends
-([DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md)) declared the
-signer estimate with its 50% headroom ([gas.ts](../implementation/source/src/utils/gas.ts.md)) plus the
+declared the
+signer estimate with its headroom ([gas.ts](../implementation/source/src/utils/gas.ts.md)) plus the
 manager's replay requirement `getStateTransitionReplayGas`
 ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)),
 capped only at the block gas limit. The parachain's estimator searches, so its estimate already
@@ -2678,7 +2302,7 @@ contains the requirement, and the declared limit counted it about 2.5 times: mea
 parachain node with poker's 6.5M transition budget, a single-replay `TimeoutCalldataPosted` kill
 estimated 12,242,374 with headroom (8,161,583 without), the requirement was 7,382,510, and the
 declared 19,624,884 was rejected ("exceeds transaction gas limit cap"), so a false timeout claim
-against an honest player stayed committed. **Resolved (2026-11-21):** `fraudProofGasLimit` declares,
+against an honest player stayed committed. **Resolved (2026-11-21):** `gasLimitFor` of [DisputeBundleSender](../implementation/source/src/disputeManager/DisputeBundleSender.ts.md) declares,
 for a send whose proof replays a transition (`BlockInvalidStateTransition`, a `TimeoutCalldataPosted`
 refutation, `DisputeInvalidBlockInStateProofApplyFraudProof`), the chain's estimate without the
 signer's headroom plus the requirement, capped at the configured `MAX_TRANSACTION_GAS` (default
@@ -2686,7 +2310,7 @@ signer's headroom plus the requirement, capped at the configured `MAX_TRANSACTIO
 estimate with the headroom and no requirement. Runtime startup refuses a deployment whose
 requirement exceeds `MAX_TRANSACTION_GAS`; the check is necessary, not sufficient, since the
 fixed work around a replay (about 0.8M measured at poker's budget) must fit too. The poker-sized kill above now declares about 15.5M and
-lands. **Still open:** `DisputeManager.dispute` bundles every fraud proof into one multicall; each
+lands. **Still open:** `DisputeManager.dispute` bundles every fraud proof, the kill and the upload into one `multicallIndependent`; each
 replay before the last can burn a full transition budget, so a dispute with several replays needs
 about `(n−1)·G + R(G)` plus the upload and exceeds the cap at poker's budget from about three replays. Such a send is
 declared at the cap, so the parachain admits it and it fails on-chain, charged to the sender, where
@@ -2723,38 +2347,34 @@ whose split decides the worst-case calldata. Remaining work: split replays acros
 `DisputeCommitted` with no event lag. (1) **Audit**
 ([Stage 4](../specification/disputes/dispute-processing.md#stage-4--audit-auditor-role);
 [`EventHandler.handleDisputeCommitted`](../implementation/source/src/eventHandlers/EventHandler.ts.md) →
-[`DisputeValidationService.validateDispute`](../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md)
-[L68](../../../src/stateManager/dispute/DisputeValidationService.ts#L68)) took about 4 s. It is
+[`DisputeValidationService.validateDispute`](../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md)) took about 4 s. It is
 CPU-bound in each runtime's local EVM: the
 [ContractExecutorRoot](../implementation/source/src/rpc/internal/roots/ContractExecutorRoot.ts.md)
 workers ran at 0.6–0.85 utilization and event-loop delay reached about 490 ms; each audit also made
 about 5 chain `eth_call`s. (2) **Dispute construction**
 ([Stage 2](../specification/disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role))
 took 1–3 s. (3) **Gas estimation** of the kill-and-dispute multicall
-([DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md)
-`fraudProofGasLimit` around `estimateBestEffortMulticall`; 2.4–3.1M gas each) took 2–4 s,
+([DisputeBundleSender.ts](../implementation/source/src/disputeManager/DisputeBundleSender.ts.md); 2.4–3.1M gas each) took 2–4 s,
 because the single Hardhat node ran the five estimates one after another. (4) **Block inclusion**
 took 1–3 s; the node mined 7 blocks in 12 s at a 1 s interval (chain time behind wall time, see
 [`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../specification/open-questions.md#oq-spec-clock-1-z8tbfe)).
 Total: about 12 s, more than the 10 s evidence time. All 5 honest kill-and-dispute multicalls landed
 after the evidence end. The invalid dispute was killed only because its own disputer killed it.
-Without that, the honest kills would have reverted with `RaceConditionDisputeKillPeriodExpired` and
+Without that, the honest kills would have had no effect after the kill period and
 the invalid dispute would have survived: a safety risk under load. **Already in place:** the
-kill-and-dispute upload is best effort, so the kill lands even when the upload is refused; a lost
-evidence race is a no-op inside `DisputeManager.dispute`
-([DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md) decision 14;
-[`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m);
-[`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../specification/open-questions.md#oq-spec-evidence-race-1-tknwbj));
+kill and the upload are independent calls of one transaction, so the kill lands even when the upload is refused; a lost
+evidence race with a kill in front ends quietly inside `DisputeManager.dispute`
+([DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md);
+[`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8));
 the audit logs the time left in the evidence and kill periods at its start and with its verdict. **Decision
 (Luka, 2026-10-08):** the kill stays atomic with the honest node's own dispute in one multicall; the
 node does not send its kill alone first to gain time.
 
-**Mitigation (2026-10-15):** the auditor builds its own state proof while the audit runs
-(`EventHandler.handleDisputeCommitted`) and the kill-and-dispute or the evidence comparison reuses it
-at an unchanged height; both multicall estimates start together; the declared gas limit is capped at
-the block gas limit. `time.md` §3 gives non-normative sizing guidance for `evidenceTime`.
-**Residual:** nothing enforces that sizing, the pipeline budget has not been measured after this
-change, inclusion delay is unbounded, and the poker gate (`evidenceTime` 10 seconds on 1 second
+**Mitigation:** every node maintains its state proof while the fork progresses ([`REQ-SP-8-FBJVPV` (Each peer maintains one minimal proof per fork while the fork progresses)](../specification/disputes/state-proofs.md#req-sp-8-fbjvpv)), so its own dispute needs
+no proof construction at audit time. The declared gas limit is capped at the block gas limit. `time.md` §3 gives
+non-normative sizing guidance for `evidenceTime`.
+**Residual:** nothing enforces that sizing, the pipeline budget has not been measured with
+the maintained proof, inclusion delay is unbounded, and the poker gate (`evidenceTime` 10 seconds on 1 second
 blocks) leaves little margin for poker's costlier audit; the SDK harness defaults were raised by 4
 seconds (Luka, 2026-10-15). **Decision (daiagi, 2026-10-15, PR #551 OO1, revised):** no normative
 `evidenceTime` floor or deploy-time check; this finding stays Open until a measurement after this
@@ -2764,8 +2384,7 @@ change sizes the budget.
 `time.md` §3): (a) **Audit cost.** Measure what
 dominates the 4 s (state-transition replay, proof verification, repeated `setState`/`getState` in
 the local EVM); cache repeated work; run the cheap invalidity checks first so an invalid dispute
-reaches its kill sooner. (b) **Estimation cost.** Estimate the multicall locally on the local
-diamond, or declare a precomputed gas bound, instead of a node `estimateGas` (relates to
+reaches its kill sooner. (b) **Estimation cost.** Declare a precomputed gas bound instead of a node `estimateGas` (relates to
 [`FIND-GASEST-2-94YFZ6`](open-findings.md#find-gasest-2-94yfz6)). (c) **Deadline budget.** Abort or
 shorten the pipeline when the remaining kill period is too short for the measured latency. (d) **`evidenceTime`
 sizing.** Give guidance that sizes `evidenceTime` against the measured audit, construction,
@@ -2775,46 +2394,16 @@ estimation and inclusion latency under the expected load.
 
 ### FIND-DISPUTE-6-E2YJ9X
 
-**Defect:** _Open (2026-10-20)._ A competing history can bypass a later joiner, and no kill removes it.
-The chain anchor is 50 with participants A to E. A later joiner L posts a JOIN on chain. The honest
-history X consumes that JOIN in the join hop at 60, signed by A to E and L, and reaches the
-threshold-final point F = 100, where L has won 30 from A. A to E build a side chain Y from the
-anchor: one hop to 1000', signed by A to E alone, whose inbound head stays below L's JOIN. Y's walk
-counts only the joiners inside its own inbound interval, so L's signature is never required
-([`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../specification/protocol-model/finality.md#req-fin-7-rtzwqz)).
-L disputes with X and A disputes with Y in one window. Y's proof walks valid from the anchor, and Y
-holds no block at F's height, so `DisputeConflictsWithFinalState` cannot be built against it
-([`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)). `reduce` then picks Y by
-longest chain and rolls back L's final outcomes on X. L's deposit is carried, because the reduction
-consumes the pending JOIN.
+**Defect:** _Resolved (2026-12-22)._ A competing history could bypass a later joiner. L's JOIN is pending on chain. The honest history X consumes it
+and reaches a final point at height 100, where L has won. The other participants build a longer side chain Y that never consumes the
+JOIN, so its walk never needs L's signature. The reduction picked Y by its length and rolled back L's final outcomes.
 
-**Proposed direction:** A `DisputeFinalPointRegression` kill, proposed in the review of
-[PR #560](https://github.com/peer3to/state-channels-plus/pull/560). F = 100 is final with inbound
-height 2, while Y's final point G = 1000' is above F with inbound height 1, so Y's final point
-regresses the inbound height of a proved final point. The kill does not exist in the contracts yet.
-Its proof carries three fields, and it kills dispute D when all of these hold:
-
-- `finalProof` walks F from the chain's start and proves it threshold-final, as
-  `DisputeConflictsWithFinalState` does. F may be the on-chain anchor.
-- `milestoneIndex` selects one of D's milestones whose first block G lies strictly above the
-  on-chain anchor, so G is final in a valid walk. A milestone that holds the anchor, a block below
-  the anchor and a tail block are never accepted.
-- `gSnapshot` is the preimage of G's `stateSnapshotHash`, checked by `keccak256`.
-- `F.blockHeight < G.transactionCnt`, and the stored inbound height of F is greater than that of G.
-  Each height is read from `inboundMessageBlockMap` for the snapshot's
-  `latestInboundMessageBlockHash`, never from the snapshot's own height field: a colluding side can
-  sign a real hash next to a false, larger height.
-
-On one history the inbound height never goes down, so the kill never fires there.
+**Fix:** reduction ranks the views by their highest final block in `(inboundHeight, height)` order, then by the tip in the same
+order ([`REQ-DIS-18-46V55N` (Reduction ranks the surviving views by the highest final block, then by the…)](../specification/disputes/disputes.md#req-dis-18-46v55n)). X consumed more inbound messages, so it wins over a longer Y, in either order of the
+disputes. No separate fraud proof is needed.
 
 **Evidence:** `test_K1_sideChainBypassingALaterJoinerLosesTheReductionToTheJoinersFinalHistory` in
-[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-builds the case with a proposed proof struct and fails on its last assertion today. It is skipped
-(`vm.skip(true)`) until the kill lands.
-
-**Exit:** Implement the `DisputeFinalPointRegression` kill, replace the test's proposed struct and
-proof-type slot with the real ones, remove the skip, and the test passes. Then add its requirement
-and test mapping in the specification and verification layers.
+[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md).
 
 <a id="find-events-1-3jf8fm"></a>
 
@@ -2846,7 +2435,7 @@ item on it instead of closing or deleting them.
 - this finding: a removed `ChannelOpened` log leaves the installed genesis in place;
 - the reorg half of [`OQ-30-2G0Q5M` (Chain-reorg handling and canonical event ordering)](../implementation/open-questions.md#oq-30-2g0q5m): the
   progress marker is a bare block number, with no block hash and no rollback of a removed event's
-  effects (local diamond, storage, marker, decisions taken from them);
+  effects (storage, marker, decisions taken from them);
 - the equal-height inbound tip case of
   [`FIND-STORAGE-2-NK2XBF`](open-findings.md#find-storage-2-nk2xbf), which only matters on a reorg;
 - [`DEF-6-B4ZN7S`](open-findings.md#def-6-b4zn7s): a pending participant is set from a single
@@ -3099,19 +2688,9 @@ the provider has seen answer, as the pinned reads are routed.
 
 ### FIND-LEAVE-1-179XYR
 
-**Defect:** Open (2026-12-03). `checkLeft` reads the chain unwrapped.
-`LeaveChannelService.checkLeft`
-([LeaveChannelService.ts](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md)) reads
-`getParticipantsCurrent` and `isSignerOnChain` without the chain read wrapper, so a read that got no answer rejects
-the queued membership check, which is fatal for the runtime, where the sibling removal check
-(`dropIfRemovedWhileAway`) reads again after a doubling wait
-([`REQ-MIRROR-7-W4ADP7.T1.P52`](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7.t1.p52)).
-[`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7) does not name this check.
-
-**Proposed direction:** Treat a failed read in `checkLeft` as no verdict: arm the check again after the doubling wait,
-as the removal check does, and add a test with the read failed.
-
-**Disposition:** Open; recorded, not fixed.
+**Defect:** _Resolved (2026-12-22)._ The finding asked `LeaveChannelService.checkLeft` to try again after a chain read that got no answer, as
+another check did. A chain read with no answer after the provider's passes is fatal at every call site
+([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../specification/runtime/chain-observation.md#req-chainobs-8-rd871g), [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)), so the fatal failure of both membership checks is the required behavior.
 
 <a id="find-slash-1-px1b48"></a>
 
@@ -3234,7 +2813,8 @@ as a trusted-deployer assumption in the specification.
 
 **Defect:** Open (2026-10-08). `createConfig`
 ([config.ts](../implementation/source/src/utils/config.ts.md)) merges configuration without range
-checks, apart from `LOG_QUERY_MAX_BLOCKS` (`assertLogQueryMaxBlocks`), and `coerceEnvValue` silently
+checks, apart from `LOG_QUERY_MAX_BLOCKS` (`assertLogQueryMaxBlocks`) and `MAX_BLOCK_BYTES`
+(`resolveMaxBlockBytes`), and `coerceEnvValue` silently
 drops an unparseable environment value, contrary to
 [`REQ-CONFIG-3-J4H12F` (Safe bounds)](../specification/runtime/configuration.md#req-config-3-j4h12f).
 
@@ -3256,16 +2836,13 @@ syncing", and `ReductionManager` treated the throw as fatal and aborted the runt
 run of the removed-responder staging that let the writer slot go idle; not yet reproduced on purpose.
 Whether other lagging peers hit the same path is unverified.
 
-**Fix:** `getReduceData` treats a non-genesis reduced head whose snapshot or state the node does not
-hold like an unavailable inbound run: no reduce data yet, never a throw. Someone else's reduction is
-not challenged and a sync responder fails the request for the window with an error reply; its own lag
-does not blacklist the requester ([`DEF-10-199C7F`](open-findings.md#def-10-199c7f), Luke, 2026-10-23). At its own reduction a
-non-participant without reduce data aborts cleanly; a committed participant retries after
-`chainFallbackTime` ([`REQ-DVP-2-RG8QR3` (Reducer reads event-synchronized windows)](../specification/disputes/dispute-processing.md#req-dvp-2-rg8qr3)).
+**Fix:** `getReduceData` answers "no data" for a reduced head whose state or inbound run the node does not hold. Someone
+else's reduction is then not challenged. At its own reduction a spectator aborts cleanly. A committed participant must hold that data,
+because its own view ranks or it audited the winner, so for it missing data is fatal ([`REQ-DVP-2-RG8QR3` (Reducer reads event-synchronized windows)](../specification/disputes/dispute-processing.md#req-dvp-2-rg8qr3)).
 
 Engineer decision (Luke, 2026-10-23): a behind non-participant aborts cleanly at the reduction
-point; a spectator has no stake and can resync later or pick another table. A behind participant is
-the offline case covered by the watchtower assumption (A8).
+point; a spectator has no stake and can resync later or pick another table. A participant that was offline
+is covered by the watchtower assumption (A8).
 
 <a id="find-timeout-1-r8ewz5"></a>
 
@@ -3282,6 +2859,10 @@ rule that internal failures are fatal and are owned by the component that causes
 **Engineer decision (Luka, 2026-10-28):** remove the try/catch from `scheduleTask`; every caller defines
 how it handles its own task's errors.
 
+**Current exception:** The tasks of the block queue (expiry, drain and execution) do not depend on that catch.
+[BlockQueueManager](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md) runs them through `scheduleFatalTask`, which
+reports an internal failure as fatal. The engineer's confirmation of this part is pending.
+
 **Status:** Open, deferred: the change touches every `scheduleTask` caller, so the surface is too big for
 now.
 
@@ -3294,44 +2875,8 @@ in `EventHandler.handleDisputeCommitted`
 ([EventHandler.ts](../implementation/source/src/eventHandlers/EventHandler.ts.md)): the surfaced
 value is a conservative ceiling that also covers the reduction transaction landing after the kill
 period (measured pipeline latency in [`FIND-DISPUTE-5-MZPTTC`](open-findings.md#find-dispute-5-mzpttc)), while
-about `2 × evidenceTime` stays the protocol-side pause. [`REQ-LIF-7-0XZBDM` (A committed dispute suspends off-chain execution on the disputed fork)](../specification/settlement/lifecycle.md#req-lif-7-0xzbdm) now states the
+about `2 × evidenceTime` stays the protocol-side pause. [`REQ-LIF-7-0XZBDM` (A committed dispute suspends the processing of received blocks on the disputed…)](../specification/settlement/lifecycle.md#req-lif-7-0xzbdm) now states the
 ceiling, so the code no longer departs from it.
-
-<a id="find-decode-2-cz3fe5"></a>
-
-### FIND-DECODE-2-CZ3FE5
-
-**Defect:** Open (2026-11-23), Byzantine-triggerable. A block, canonical or not, whose decode budget
-(`_decodeGasBudget` of its length in `_tryDecodeBlock`,
-[BlockUtils.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol.md))
-plus the rest of the check exceeds the per-transaction gas cap cannot be judged on chain: every check
-that must decode it reverts instead of answering. Trigger: a dishonest disputer puts a block of about
-350 KB or more whose head offsets alias one message block before its lie in its own state proof;
-every counter reverts at the per-transaction cap and the dishonest dispute stands, against
-[`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../specification/security/trust-model.md#inv-trust-1-6tywdh). Measured at the
-17,916,000 cap, a pointer kill at an alias-offset block in the anchor run needs:
-
-|  Block | Decode budget | Kill needs | At the cap                 |
-| -----: | ------------: | ---------: | -------------------------- |
-| 101 KB |         1.68M |      2.63M | killed                     |
-| 197 KB |         4.00M |      6.49M | killed                     |
-| 293 KB |         7.04M |     11.92M | killed                     |
-| 389 KB |        10.79M |     18.91M | reverts; lands only at 60M |
-
-The calibrated canonical worst case uses 78% of its budget (solc 0.8.34, via-IR, 100 runs).
-Residual: the budget is calibrated on forge's gas schedule and assumes the parachain meters the
-in-frame decode the same (its proof-size charge is per transaction, not per call frame); no
-parachain measurement of the in-frame decode backs this yet.
-
-**Decision (decided by Luke 2026-11-23):** keep the
-per-length decode window and add no block-length cap in this change. A cap is the size-bound decision
-of [`OQ-32-5NDD24` (Proof and audit size bounds)](../specification/open-questions.md#oq-32-5ndd24),
-and a cap below honest block sizes would let honest disputes be judged undecodable.
-
-**Class ([`REQ-SEC-4-VF81QD` (For every identified gap, the review MUST classify the required response as…)](security-assessment.md#req-sec-4-vf81qd)):** accepted limitation, pending
-[`OQ-32-5NDD24` (Proof and audit size bounds)](../specification/open-questions.md#oq-32-5ndd24).
-
-**Status:** Open under [`OQ-32-5NDD24` (Proof and audit size bounds)](../specification/open-questions.md#oq-32-5ndd24).
 
 ## Evidence backlog retained after traceability repair
 
@@ -3340,7 +2885,7 @@ and a cap below honest block sizes would let honest disputes be judged undecodab
 ### FIND-VERIFY-1-GFERDM — The host-environment matrix lacks exact evidence
 
 Status: open verification gap, narrowed (2026-10-27) to the host matrix.
-[`INV-ENFDIS-1-1K65DT` (Commitment-exact reduction)](../specification/enforcement/dispute-window.md#inv-enfdis-1-1k65dt) and [`REQ-LIF-7-0XZBDM` (A committed dispute suspends off-chain execution on the disputed fork)](../specification/settlement/lifecycle.md#req-lif-7-0xzbdm)
+[`INV-ENFDIS-1-1K65DT` (Commitment-exact reduction)](../specification/enforcement/dispute-window.md#inv-enfdis-1-1k65dt) and [`REQ-LIF-7-0XZBDM` (A committed dispute suspends the processing of received blocks on the disputed…)](../specification/settlement/lifecycle.md#req-lif-7-0xzbdm)
 now have exact evidence for every permutation. [`INV-DISPUTE-PIPE-1-BN0K81` (Equivalent audit)](../specification/disputes/dispute-processing.md#inv-dispute-pipe-1-bn0k81) has it
 for the valid, invalid, calldata and no-calldata cases. Luke decided the two other audit cases
 (2026-10-27):
@@ -3385,3 +2930,170 @@ Required evidence: [`REQ-SYNC-1-T2589H.T1.P16`](../specification/peer-communicat
 outcomes and best-effort gossip.
 
 The old queued-exclusion implementation and its unsupported whole-tree coverage credit have been removed. The current [service contract](../implementation/source/src/rpc/internal/services/logger/LoggerService.ts.md) has no per-origin summary. Its [exact tests](../verification/tests/test/utils/logging/LoggerService.test.ts.md) observe local outcomes, generation behavior and receiver arrivals. This disposition does not claim that the former algorithm was correct.
+
+## Early next-fork dispute deadline
+
+<a id="find-dispute-early-fork-1-fae7ya"></a>
+
+### FIND-DISPUTE-EARLY-FORK-1-FAE7YA
+
+**Status:** Open; high-priority follow-up. Engineer deferred the solution decision, not accepted the risk. [Trello follow-up](https://trello.com/c/VLlrVrJz/470-decide-admission-rule-for-early-next-fork-disputes-whose-kill-deadline-expires-before-fork-installation) is in To Do (High Priority).
+
+**Evidence:** Plan 41 Review 14 identifies a gap from code reading and timestamp analysis; no exploit reproduction was run. Upload accepts a named fork without establishing its lineage (`DisputeManagerFacet._uploadDispute`). A future fork’s kill period may expire at or shortly after its origin window’s cutoff. Recovery on installation then starts too late to kill an invalid dispute. The claimed forged reduction and payout consequence remains unverified.
+
+**Reproduction to establish:** Two eligible addresses upload the next-fork dispute and the last origin-window dispute in the same block, in that order; compare both kill deadlines. Also exercise the single-address small-delay case with actual throttle and admission checks. Attempt both reductions and adoption, and observe the result.
+
+**Decision pending:** The reviewer proposes accepting only forks established by snapshot/reduction lineage, bundling predecessor reduction and next dispute atomically. Luka proposed investigating an authenticated genesis/origin link and an expired origin kill period instead. Neither solution is approved. `originForkId` is in genesis snapshot data, not directly in the dispute window; the existing genesis-time helper does not by itself prove canonical lineage. Verify forged-origin, initial/current snapshot and cutoff cases before selecting a solution.
+
+**Affected owners:** [Dispute processing](../specification/disputes/dispute-processing.md), [disputes](../specification/disputes/disputes.md), upload admission, genesis-time lookup, fork installation and dispute recovery. Preserve the accepted immediate recovery on installation, but do not claim it alone closes this timing gap.
+
+**Exit condition:** Establish reachability, obtain the engineer’s solution decision, implement it and supply contract/E2E evidence for both timing variants and honest next-fork submission. This is an unresolved security dependency of the immediate next-fork trigger, not a completed fix.
+
+**Review 16 evidence (code reading only):** Both candidate rules appear to prevent the real successor’s window from opening before its origin cutoff. Under the origin-expiry proposal, authentic genesis data fixes the origin through the fork hash; the current on-chain snapshot fork covers initial/adopted forks; and an upload at the cutoff starts a fresh evidence interval. The reviewer argues that unrelated invented fork IDs cannot enter adoption because adoption follows recorded reduction results. This supports the timing argument, not a general proof of equal safety or an executed reproduction.
+
+**Tradeoffs still to decide:** Origin-expiry admission needs authenticated genesis data at upload, which the plain upload currently lacks, but does not require recording the predecessor reduction first. Recorded-lineage admission requires that transaction ordering but no new genesis argument. Neither option is approved.
+
+**Additional proposed negative test:** Before the real origin cutoff, submit a dispute for the real successor with genesis data naming another closed origin. Require refusal because that data does not hash to the disputed successor ID. Keep the equal-deadline and small-delay reproductions and verify the current-snapshot and cutoff cases; the future solution must not trust a separate unauthenticated origin argument.
+
+## Atomic sync
+
+<a id="find-sync-10-9ef0zk"></a>
+
+### FIND-SYNC-10-9EF0ZK
+
+**Resolved (2026-12-22).** A verified sync was able to install a newer final point and then fail while it replayed the tail behind it, which could
+leave a participant with a view it could not submit.
+
+**Fix:** the whole verification and tail replay runs on a detached proof and state machine, and only a proof that passed
+completely merges, in one step under the state mutex ([`REQ-SYNC-5-YRPESM` (Detached verification with one verdict)](../specification/peer-communication/synchronization.md#req-sync-5-yrpesm), [`REQ-SYNC-6-0SX5EG` (Canonical merge)](../specification/peer-communication/synchronization.md#req-sync-6-0sx5eg)). A failed replay leaves the
+canonical view unchanged, so no rollback is needed. Case: [`REQ-SYNC-5-YRPESM.T1.P2`](../specification/peer-communication/synchronization.md#req-sync-5-yrpesm.t1.p2).
+
+**Residual:** the local VM and the storage of an install do not change together ([`FIND-STATE-2-4BH3Y1`](open-findings.md#find-state-2-4bh3y1)).
+
+## Timeout after a restart
+
+<a id="find-timeout-restart-1-sxks4w"></a>
+
+### FIND-TIMEOUT-RESTART-1-SXKS4W
+
+**Defect:** _Open (2026-12-22); accepted known limitation, deferred to the persistence follow-up._ A node that restarted can be unable to
+time out the next writer. Found by code reading, not executed. The writer's deadline depends on the calldata post of the
+predecessor block. The chain confirms that the predecessor was posted, but not its time, so the node must recover
+the post's log:
+
+- The search covers one span of recent blocks, sized by the timeout wait time, or starts at the last block whose events this
+  runtime handled (`recoverBlockCalldataAndScheduleValidation` in
+  [EventSyncService](../implementation/source/src/stateManager/eventSync/EventSyncService.ts.md)). Storage is in memory, so a restarted runtime has no such mark
+  from before the restart.
+- When the post is older than that span, the log is not found. `createTimeOutDispute` in
+  [ParticipantTimeoutService](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md) then does not know the deadline, uploads nothing
+  and checks again after a short delay, without end.
+
+**Impact:** this node cannot time out a silent writer. A node that holds the post still can. When every remaining node lost
+it, the fork stays stalled until another dispute reason applies. No honest writer is timed out wrongly.
+
+**Disposition:** the search span, the retry and the evidence rules stay as they are. Do not infer the deadline from the age of a missing
+post. Persisted posts and progress marks close the gap; cover the case in the persistence recovery tests
+([`OQ-23-SDBGYB` (SDK restart and recovery semantics)](../implementation/open-questions.md#oq-23-sdbgyb)).
+[Persistence follow-up](https://trello.com/c/hbtPxOEG).
+
+## Channel ID reuse after closure
+
+<a id="find-fp-1-89f10z"></a>
+
+### FIND-FP-1-89F10Z
+
+**Open.** Code review identified a lifetime ambiguity in the forged inbound message check. The [contract handler](../implementation/source/contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol.md) checks the channel ID and looks up inbound evidence. Closure clears deposit history. A later channel with the same ID and signer may therefore expose an honest signer to wrongful slashing for a valid earlier deposit. The reported outcome has not been reproduced.
+
+Ordinary negotiation uses fresh random challenges. Targeted negotiation accepts a selected channel ID. Under [`REQ-FP-2-CH4DA1` (Every block fraud-proof handler is sound)](../specification/disputes/fraud-proofs.md#req-fp-2-ch4da1), verification must establish a real violation. Extend [`REQ-FP-2-CH4DA1.T1`](../specification/disputes/fraud-proofs.md#req-fp-2-ch4da1.t1) in the follow-up to check isolation across channel lifetimes and valid current evidence.
+
+Luka deferred this in plan 41, answer 178. The current PR leaves behavior unchanged. [High-priority follow-up](https://trello.com/c/5LUzTPm4/478-prevent-wrongful-slashing-when-a-closed-channel-id-is-reused) covers verification and the choice between preventing ID reuse and restricting evidence to the original channel lifetime.
+
+## Block of a channel whose opening attempt ended
+
+<a id="find-opening-1-rzh5ka"></a>
+
+### FIND-OPENING-1-RZH5KA
+
+**Resolved (2026-12-22); medium.** An honest peer could be blacklisted for a block of a channel whose opening attempt already ended on this
+node.
+
+**Mechanism.** The guard retained a block that arrived while no channel was selected. The selection of the next channel released it to
+[BlockQueueManager](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md), which judged it as a block of a wrong channel and
+blacklisted its sender.
+
+**Resolution.** [WaitForSyncStatusGuard](../implementation/source/src/rpc/network/guards/WaitForSyncStatusGuard.ts.md) drops a block that
+arrives while no channel is selected, with no verdict on its sender
+([`REQ-BLOCK-PIPE-14-64VHKK` (Blocks before the observed opening)](../specification/block-progression/block-processing.md#req-block-pipe-14-64vhkk)).
+A node selects the channel before it signs the opening, so no honest block of a channel that needs its signature exists earlier.
+
+**Residual:** a dishonest sender of such a block is not punished. The block is neither stored nor run.
+
+## Latest read older than a received event
+
+<a id="find-lc-1-dbv7yv"></a>
+
+### FIND-LC-1-DBV7YV
+
+**Open; low.** A read of the latest state made after a channel event can still answer a block older than that event in two cases:
+
+- **Another endpoint delivered the event first.** Only the serving endpoint's own logs raise the block floor
+  ([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)).
+  The serving endpoint's later copy of the log is a duplicate and starts no new handling.
+- **The catch-up after a reconnect read the event.** [EventSyncService](../implementation/source/src/stateManager/eventSync/EventSyncService.ts.md)
+  reads those logs from the reopened endpoint itself, and they do not raise the floor.
+
+**Impact:** [ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md) reads once per event whether
+its join landed. After an older answer it reads again at the next event or when the join authorization expires, so the force-join deadline
+can start late. The join itself is not lost. This was found by reading the code and has not been reproduced.
+
+**Disposition:** undecided. The rule that another endpoint never raises the floor is a decision of the engineer and stays as it is.
+[Follow-up](https://trello.com/c/upxpGWfS).
+
+## Late event of a channel no longer selected
+
+<a id="find-chainobs-1-v1fgm7"></a>
+
+### FIND-CHAINOBS-1-V1FGM7
+
+**Open; low.** The catch-up after a reconnect stops waiting for its log read when the channel is cleared or replaced, but the read goes on.
+Its logs are then still handled, as events of the earlier channel
+([StateChannelEventListener](../implementation/source/src/StateChannelEventListener.ts.md),
+[EventSyncService](../implementation/source/src/stateManager/eventSync/EventSyncService.ts.md)). The slash handler takes no channel: a slash
+of the earlier channel puts that participant on the blocklist while another channel is selected.
+
+**Impact:** a peer slashed in the earlier channel can be cut from the new one. This was found by reading the code and has not been reproduced.
+The behavior is older than the block floor and latest-read changes.
+
+**Disposition:** undecided; no change yet.
+[Follow-up](https://trello.com/c/upxpGWfS).
+
+## Base fee a local call reads
+
+<a id="find-lc-2-fzc8g1"></a>
+
+### FIND-LC-2-FZC8G1
+
+**Open; low.** A contract that reads the block's base fee gets 0 from the light client and the chain's paid price floor from the endpoint.
+[FrontierChainConstants](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants.ts.md) fixes
+the base fee at 0. Since peer3 revision f174359 the base fee is the floor of the paid lane, which moves with the load, and is 0 only while a
+free transaction runs. The answer of the local call then differs from the endpoint's, against
+[`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt).
+
+**Evidence:** the test `answers the base fee a call reads as the node's block has it` fails on peer3 revision 00401b3: 0 against
+1,000,000,000. The test is skipped until the fix, which must unskip it and map it, with the test of the other block values, to [`REQ-LC-1-JT5PKT.T1.P4`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p4) and
+[`REQ-STPROOF-6-CASBQP.T2.P1`](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp.t2.p1).
+
+**Impact:** no contract of this repository or of the poker application reads the base fee.
+
+**Disposition:** Deferred to a separate PR. See the [high-priority Peer3 SDK card](https://trello.com/c/mpyejONR/481-match-peer3s-variable-block-base-fee-in-light-client-calls). Investigate proving the paid price floor from chain state at the requested block.
+
+## Top-up of a member whose exit is not on chain yet
+
+<a id="find-join-exit-1-re2nnc"></a>
+
+### FIND-JOIN-EXIT-1-RE2NNC
+
+**Accepted as intended by Luka.** The chain can accept a countersigned top-up before it receives the exit snapshot, including when the channel has already finalized the voluntary exit. The original concern was that processing the JOIN could seat the member again. This scenario came from code inspection and was not reproduced.
+
+**Disposition:** Both orders are normal behavior. No special exit classification or change is required. [Original card](https://trello.com/c/KxHcucew).

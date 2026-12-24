@@ -11,8 +11,6 @@ import workerUrl from "@platform/lightClientRootUrl";
 /** What a provider hands its host root; it never leaves the provider's thread. */
 export type LightClientHostLocal = {
     access: LightClientNodeAccess;
-    /** The chain's block time, which bounds how long the light client root may take to answer its disposal. */
-    blockTimeMs(): number;
     /** Called once with the light client root this host root created as its child. */
     lightClientStarted(lightClient: RemoteRoot<LightClientRoot>): void;
     /**
@@ -116,7 +114,6 @@ export class LightClientHostRoot extends AInternalRpcRoot {
         lightClient.onDisposalRequested(
             (request) =>
                 void endHungRoot(lightClient, request, {
-                    blockTimeMs: () => this.provider.blockTimeMs(),
                     logger: this.rootLogger
                 })
         );

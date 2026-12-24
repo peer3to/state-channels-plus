@@ -53,7 +53,8 @@ export function protocolEventTimeoutMs(
     // After the timeout becomes eligible, allow the full evidence window for
     // the dispute upload, audit, fraud-proof transaction, and kill event.
     return (
-        participantTimeoutWaitMs(timeConfig, withFirstBlockGrace ? 0 : 1, 0) +
+        // block one, the first produced block, carries the grace
+        participantTimeoutWaitMs(timeConfig, withFirstBlockGrace ? 1 : 2, 0) +
         evidencePeriodWaitMs(timeConfig, settlementMarginSeconds)
     );
 }

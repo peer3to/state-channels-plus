@@ -51,6 +51,7 @@ import {
     RecordingWebRTCDataChannel
 } from "@test/fixtures/P2PTransportFixture";
 import { createOpenChannelTestObject } from "@test/test_utils/testHelpers";
+import { waitForPlain } from "@test/utils/waitForPlain";
 import { Buffer } from "buffer";
 import { ethers } from "ethers";
 import sinon from "sinon";
@@ -441,6 +442,25 @@ export type SignedAttemptObservationProbe = {
     matchingOpenEventRetainedChannelId: boolean;
 };
 
+/** The chain read of the opening payload expiry observation that fails. */
+export type DeadlineObservationFailingRead =
+    | "isChannelOpen"
+    | "getParticipants";
+
+export type DeadlineObservationReadFailureProbe = {
+    failedReads: number;
+    attemptRetained: boolean;
+};
+
+/** Where the chain's time stands against an unopened channel's opening deadline. */
+export type ChainTimeAtOpeningDeadline = "before" | "at" | "after";
+
+export type OpeningDeadlineProbe = {
+    attemptRetained: boolean;
+    /** whether the opening is read again later */
+    isReadAgain: boolean;
+};
+
 export type TargetedNegotiationRaceProbe = {
     signatureOutcome: string;
     signatureSubmitCalls: number;
@@ -762,6 +782,9 @@ export type ReplacementHandshakeProbe = {
     replacementConnected: boolean;
     hookCount: number;
 };
+
+/** Starts the message of the read that `failNextParticipantRead` failed. */
+export const PARTICIPANT_READ_FAILURE = "the participant read failed: ";
 
 export class P2PManagerProbeService extends ANetworkRpcService<
     P2PManagerProbeRpcMethods,
@@ -3526,6 +3549,41 @@ export class P2PManagerProbeService extends ANetworkRpcService<
     }
 
     /**
+     * The next read whether a peer can participate in disputes runs on a
+     * closed chain provider, at once or only once the initial sync's deadline
+     * passed. Its failure carries PARTICIPANT_READ_FAILURE, which tells it
+     * from a background read that the same close ends.
+     */
+    public failNextParticipantRead(
+        moment: "at once" | "after the initial sync's deadline"
+    ): void {
+        const contract =
+            this.p2pManager.stateManager.stateChannelManagerContract;
+        const read = contract.canParticipateInDisputes;
+        const initialSync = this.p2pManager["initialSync"];
+        contract.canParticipateInDisputes = (async (
+            ...args: Parameters<typeof read>
+        ) => {
+            contract.canParticipateInDisputes = read;
+            if (moment !== "at once")
+                await waitForPlain(() => initialSync["isExpired"], 60_000, 50);
+            await this.closeChainProvider();
+            try {
+                return await read(...args);
+            } catch (error) {
+                throw new Error(
+                    `${PARTICIPANT_READ_FAILURE}${(error as Error).message}`
+                );
+            }
+        }) as typeof read;
+    }
+
+    /** Waits until the work this runtime started in the background has ended. */
+    public async settleDetachedWork(): Promise<void> {
+        await DetachedPromises.awaitAllAndClear();
+    }
+
+    /**
      * On the next completed handshake, abort the runtime and close its chain
      * provider. This listener runs after the P2PManager listener, so the
      * participant read is already in flight and fails during the teardown.
@@ -5627,6 +5685,155 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         };
     }
 
+    /**
+     * Runs a lower-address attempt's opening payload expiry observation at
+     * once, through the real task runner, while its `read` fails once:
+     * with a chain read no provider answered, or with `isLocalFailure`, a
+     * plain local error. For `getParticipants` the chain reports the channel
+     * open, so the observation classifies the opening. Returns after the
+     * task ended, with whether the attempt is still in place.
+     */
+    public async probeDeadlineObservationReadFailure(
+        read: DeadlineObservationFailingRead,
+        isLocalFailure: boolean
+    ): Promise<DeadlineObservationReadFailureProbe> {
+        const stateManager = this.p2pManager.stateManager;
+        const localAddress = getChecksumAddress(
+            String(stateManager.signerAddress)
+        );
+        await stateManager.clearChannelId();
+        stateManager.setStatus(Status.DISCOVERING);
+        let wallet = ethers.Wallet.createRandom();
+        while (compareAddresses(localAddress, wallet.address) >= 0) {
+            wallet = ethers.Wallet.createRandom();
+        }
+        const peerAddress = getChecksumAddress(wallet.address);
+        this.registerProfile(this.transport(peerAddress), peerAddress);
+        const service = new OpenChannelNegotiationService(this.p2pManager);
+        const { outcome } = await this.startNegotiation(
+            service,
+            this.makeMatch(peerAddress, "87", localAddress, "c1", "d1")
+        );
+        const attempt = service.state.attempt!;
+        const timeoutManager = stateManager.timeoutManager;
+        const originalScheduleTask =
+            timeoutManager.scheduleTask.bind(timeoutManager);
+        let markEnded!: () => void;
+        const ended = new Promise<void>((resolve) => {
+            markEnded = resolve;
+        });
+        timeoutManager.scheduleTask = ((task, delayMs, taskName) =>
+            taskName === "opening payload expiry observation"
+                ? originalScheduleTask(
+                      async () => {
+                          try {
+                              await task();
+                          } finally {
+                              markEnded();
+                          }
+                      },
+                      0,
+                      taskName
+                  )
+                : originalScheduleTask(
+                      task,
+                      delayMs,
+                      taskName
+                  )) as typeof timeoutManager.scheduleTask;
+        if (read === "getParticipants")
+            service["readOpening"] = async () => ({
+                isOpen: true,
+                blockTimestamp: Clock.getTimeInSeconds()
+            });
+        const stub = this.p2pManager.localRpc.stub;
+        stub.stubFailChainReads(read, 1, { isLocalFailure });
+        try {
+            service["scheduleDeadlineObservation"](
+                attempt,
+                Clock.getTimeInSeconds()
+            );
+            await ended;
+            return {
+                failedReads: stub.getChainReadObservation().failed,
+                attemptRetained: service.state.attempt === attempt
+            };
+        } finally {
+            stub.restoreChainReadFailures();
+            timeoutManager.scheduleTask = originalScheduleTask;
+            await this.endNegotiation(service);
+            await outcome;
+        }
+    }
+
+    /**
+     * A lower-address attempt observes its opening deadline once, its
+     * channel unopened. The deadline is set against the chain's own time:
+     * after its latest block (`before`), that block's timestamp (`at`) or
+     * one second below it (`after`). A chain block mined between the
+     * deadline's choice and the observation starts the probe again.
+     */
+    public async probeOpeningDeadlineAgainstChainTime(
+        chainTime: ChainTimeAtOpeningDeadline
+    ): Promise<OpeningDeadlineProbe> {
+        const stateManager = this.p2pManager.stateManager;
+        const localAddress = getChecksumAddress(
+            String(stateManager.signerAddress)
+        );
+        const deadlineOffset = { before: 60, at: 0, after: -1 }[chainTime];
+        const timeoutManager = stateManager.timeoutManager;
+        const originalScheduleTask = timeoutManager.scheduleTask;
+        for (;;) {
+            await stateManager.clearChannelId();
+            stateManager.setStatus(Status.DISCOVERING);
+            let wallet = ethers.Wallet.createRandom();
+            while (compareAddresses(localAddress, wallet.address) >= 0)
+                wallet = ethers.Wallet.createRandom();
+            const peerAddress = getChecksumAddress(wallet.address);
+            this.registerProfile(this.transport(peerAddress), peerAddress);
+            const service = new OpenChannelNegotiationService(this.p2pManager);
+            const { outcome } = await this.startNegotiation(
+                service,
+                this.makeMatch(peerAddress, "88", localAddress, "c1", "d1")
+            );
+            const attempt = service.state.attempt!;
+            const readOpening = service["readOpening"].bind(service);
+            const chosenAt = (await readOpening(attempt.channelId))
+                .blockTimestamp;
+            let observedAt: number | undefined;
+            service["readOpening"] = async (channelId) => {
+                const opening = await readOpening(channelId);
+                observedAt = opening.blockTimestamp;
+                return opening;
+            };
+            let isReadAgain = false;
+            timeoutManager.scheduleTask = (task, delayMs, taskName) => {
+                isReadAgain ||=
+                    taskName === "opening payload expiry observation";
+                return originalScheduleTask.call(
+                    timeoutManager,
+                    task,
+                    delayMs,
+                    taskName
+                );
+            };
+            try {
+                await service["observeOpeningDeadline"](
+                    attempt,
+                    chosenAt + deadlineOffset
+                );
+                if (observedAt === chosenAt)
+                    return {
+                        attemptRetained: service.state.attempt === attempt,
+                        isReadAgain
+                    };
+            } finally {
+                timeoutManager.scheduleTask = originalScheduleTask;
+                await this.endNegotiation(service);
+                await outcome;
+            }
+        }
+    }
+
     public async probeSignedAttemptObservation(): Promise<SignedAttemptObservationProbe> {
         const localAddress = getChecksumAddress(
             String(this.p2pManager.stateManager.signerAddress)
@@ -5734,6 +5941,8 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const submissionFailureDidNotReportOpen = !service.state.channelOpened;
         const higherDidNotBlacklistLowerAfterSubmissionFailure =
             !profile.isBlackListed;
+        // the chain's time is past this deadline: the unopened channel expires
+        service["scheduleDeadlineObservation"](service.state.attempt!, 0);
         await expiryTask?.();
         await Promise.resolve();
         await Promise.resolve();
@@ -5798,17 +6007,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             }
             return originalScheduleTask(task, delayMs, taskName);
         }) as typeof timeoutManager.scheduleTask;
-        (
-            lowerService as unknown as {
-                scheduleDeadlineObservation: (
-                    attempt: typeof lowerAttempt,
-                    deadlineTimestamp: number
-                ) => void;
-            }
-        ).scheduleDeadlineObservation(
-            lowerAttempt,
-            Clock.getTimeInSeconds() + 60
-        );
+        lowerService["scheduleDeadlineObservation"](lowerAttempt, 0);
         const lowerDidNotBlacklistHigherBeforeExpiry =
             !higherProfile.isBlackListed;
         await lowerExpiryTask?.();

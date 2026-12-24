@@ -27,7 +27,7 @@ re-check, not only calldata recovery.
 
 ## Tests
 
-- `transactionCnt += 5 without auditing data → DisputeLastMilestoneNotFinalAndNoAuditingData`: none
+- `transactionCnt += 5 without auditing data → DisputeInvalidBlockStructure`: none
 - `messageBlocks injected with forged inbound message → DisputeInvalidBlockInStateProofApplyFraudProof`: none
 - `still replays a structurally clean invalid-STF tail`: REQ-DISPUTE-PIPE-5-RZZB48.T1.P14, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P10, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P15
 - `recovers missed block calldata during replay before killing the dispute`: REQ-DA-1-NVV85Z.T1.P6

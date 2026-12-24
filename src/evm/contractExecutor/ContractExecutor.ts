@@ -38,7 +38,7 @@ export const DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT = 0xffffffn;
  * input alone exceeds that limit cannot be replayed on-chain either). The
  * requirement is a funding baseline, not a bound on the surrounding work of a
  * dispute call (proof checks, state restoration); a local out-of-gas there
- * falls back to the chain.
+ * is an internal failure.
  */
 export function localEvmCallGasLimit(
     disputeExecutionGasLimit: bigint,

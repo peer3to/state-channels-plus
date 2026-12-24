@@ -3,6 +3,7 @@ import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { DeliveredPushes } from "@test/fixtures/lightClient/DeliveredPushes";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -24,6 +25,7 @@ describe("LightClientSubscriptions early pushes", function () {
     let delivered: DeliveredPushes;
 
     beforeEach(async function () {
+        await stageBlockTime(RETRY_DELAY_MS);
         node = await ScriptedLightClientNode.start();
         const { logger } = recordingLogger("error");
         provider = new RpcNodeProvider(node.url, logger);
@@ -32,12 +34,12 @@ describe("LightClientSubscriptions early pushes", function () {
         subscriptions = new LightClientSubscriptions(
             [provider],
             logger,
-            () => RETRY_DELAY_MS,
             delivered
         );
     });
 
     afterEach(async function () {
+        await restoreClock();
         subscriptions.close();
         provider.destroy();
         await node.close();

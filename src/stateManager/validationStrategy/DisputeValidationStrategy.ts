@@ -1,103 +1,41 @@
-import AValidationStrategy, {
-    ParticipantSnapshots
-} from "./AValidationStrategy";
-import DisputeFraudProofService from "../dispute/DisputeFraudProofService";
-import type DisputeValidationService from "../dispute/DisputeValidationService";
-import FraudProofService from "../utils/FraudProofService";
-import { Block } from "@/models";
-
-import Storage from "@/storage";
-import type {
-    BlockPredecessor,
-    QueuedBlockEntry
-} from "@/storage/QueueStorage";
+import AValidationStrategy from "./AValidationStrategy";
+import type DisputeFraudProofService from "../dispute/DisputeFraudProofService";
+import { Block, StateSnapshot } from "@/models";
+import type StateManager from "@/stateManager/StateManager";
 import { BlockValidationResult, Hash, Signature } from "@/types";
-import { Logger } from "@/utils";
+import { type BlockRun, getRunPredecessor } from "@/types/blockRun";
+import { Address } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ConflictingHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export default class DisputeValidationStrategy extends AValidationStrategy {
-    readonly fraudProofService: FraudProofService;
-    readonly disputeFraudProofService: DisputeFraudProofService;
-    private readonly logger: Logger;
-    /** The chain did not make the failing block challengeable. */
-    public isIneligible = false;
-
+    /**
+     * `stateManager.stateProof` is this node's proof: the held snapshots a
+     * replayed block is judged by.
+     */
     constructor(
-        private readonly storage: Storage,
+        private readonly stateManager: StateManager,
+        private readonly disputeFraudProofService: DisputeFraudProofService,
         private readonly dispute: DisputeStruct,
         /** the replayed block's position in the dispute's last milestone */
         private readonly blockIndex: number,
-        /** what the replayed block is judged from, on the dispute's own chain */
-        private readonly predecessor: BlockPredecessor,
-        private readonly disputeValidation: Pick<
-            DisputeValidationService,
-            "isBlockChallengeEligible"
-        >,
         /**
          * Only a replay from the chain's anchor establishes a fault: a lower
          * tier's failure falls through to the next tier, so it builds no proof.
          */
-        private readonly establishesFault: boolean,
-        logger: Logger
+        private readonly doesEstablishFault: boolean
     ) {
         super();
-        this.logger = logger.child({ component: "DisputeValidation" });
-        this.fraudProofService = new FraudProofService(
-            this.storage,
-            this.logger
-        );
-        this.disputeFraudProofService = new DisputeFraudProofService(
-            this.storage,
-            this.logger
-        );
     }
 
     // Dispute replay audits a fixed proof out of live order on the disputed
     // fork, so it enforces neither live gate and skips the disputed-fork lookup.
     public get enforcesLiveForkAndOrderingGates(): boolean {
         return false;
-    }
-
-    /**
-     * Stores a block allegation. The chain-tier replay starts at the first
-     * block the chain makes eligible; for a block the chain protects nothing
-     * is built or stored and the caller checks whether the anchor advanced.
-     * A lower tier only reports the failure.
-     */
-    private async allege(store: () => void): Promise<BlockValidationResult> {
-        if (!this.establishesFault) return BlockValidationResult.DISPUTE;
-        const isEligible =
-            await this.disputeValidation.isBlockChallengeEligible(
-                this.dispute,
-                this.blockIndex
-            );
-        if (!isEligible) {
-            this.isIneligible = true;
-            return BlockValidationResult.DISPUTE;
-        }
-        store();
-        return BlockValidationResult.DISPUTE;
-    }
-
-    /** Builds the block fraud proof only where it establishes the fault. */
-    private async applyFraudProof(
-        createFraudProof: () => Hash
-    ): Promise<BlockValidationResult> {
-        return this.allege(() => {
-            const fraudProof =
-                this.storage.fraudProofs.getFraudProofByHash(
-                    createFraudProof()
-                )!;
-            this.disputeFraudProofService.createDisputeInvalidBlockInStateProofApplyFraudProof(
-                this.dispute,
-                fraudProof,
-                this.blockIndex
-            );
-        });
     }
 
     public async interpretFinalValidationResult(
@@ -128,41 +66,41 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         );
     }
     public async channelNotOpened(
-        _entry: QueuedBlockEntry
+        _run: BlockRun
     ): Promise<BlockValidationResult> {
         throw new Error(
             "DisputeValidationStrategy - channelNotOpened should not be called"
         );
     }
     public async malformedConfirmationSignatures(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         signatures: Set<Signature>
     ): Promise<BlockValidationResult> {
-        entry.block.removeConfirmationSignatures(signatures);
+        run.entry.block.removeConfirmationSignatures(signatures);
         return BlockValidationResult.SUCCESS;
     }
 
     public async notAllSingersAreParticipants(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         unexpectedSignatures: Set<Signature>,
-        participantSnapshots?: ParticipantSnapshots
+        resultingSnapshot?: StateSnapshot
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
+        const block = run.entry.block;
         if (unexpectedSignatures.has(block.originalSignature)) {
             // The outsider author can't be slashed, but the dispute submitter
             // (a union member) packaged this block into the stateProof — kill
             // the dispute with evidence against the submitter. No transport
             // punishment: these blocks are replayed from a proof, not gossiped.
-            // The ingest pipeline always passes the snapshots it executed.
-            if (!participantSnapshots)
+            // The ingest pipeline always passes the snapshot it executed.
+            if (!resultingSnapshot)
                 throw new Error(
                     "DisputeValidationStrategy - notAllSingersAreParticipants needs the executed participant snapshots"
                 );
             return this.allege(() =>
                 this.disputeFraudProofService.createDisputeBlockAuthorNotParticipant(
                     this.dispute,
-                    this.predecessor,
-                    participantSnapshots.resulting,
+                    getRunPredecessor(run)!,
+                    resultingSnapshot,
                     this.blockIndex
                 )
             );
@@ -177,27 +115,26 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DUPLICATE;
     }
     public async goodNewSignaturesOnExistingBlock(
-        block: Block
+        _block: Block,
+        _union: readonly Address[]
     ): Promise<BlockValidationResult> {
-        // Store new signatures and success
-        this.storage.blocks.storeBlock(block);
+        // an audit never merges into this node's proof
         return BlockValidationResult.DUPLICATE;
     }
     public async blockAuthorIsNotParticipant(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
-        const resultingStateSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                block.stateSnapshotHash
-            );
+        const block = run.entry.block;
+        const resultingStateSnapshot = this.stateManager.stateProof.getSnapshot(
+            block.stateSnapshotHash
+        );
         // the resulting snapshot is not held yet: the replay executes the
         // block and the participant-union check judges the author
         if (!resultingStateSnapshot) return BlockValidationResult.SUCCESS;
         return this.allege(() =>
             this.disputeFraudProofService.createDisputeBlockAuthorNotParticipant(
                 this.dispute,
-                this.predecessor,
+                getRunPredecessor(run)!,
                 resultingStateSnapshot,
                 this.blockIndex
             )
@@ -208,38 +145,51 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         block: Block
     ): Promise<BlockValidationResult> {
         // Create and apply normal fraud proof to slash the offender + DEFER creating a new dispute - this dispute may still be honest, so continute validation
-        this.fraudProofService.createDoubleSignProof(conflictingBlock, block);
+        this.stateManager.fraudProofService.createDoubleSignProof(
+            conflictingBlock,
+            block
+        );
         // TODO - apply the fraud proof without creating a new dispute
         return BlockValidationResult.SUCCESS; // so we continue 'syncing' and checking new blocks
     }
+    public async conflictingHistoriesDetected(
+        _block: Block,
+        _historiesProof: ConflictingHistoriesProofStruct,
+        _slashes: Address[]
+    ): Promise<BlockValidationResult> {
+        // The audit compares the dispute's whole proof with this peer's and
+        // stores the proof (DisputeValidationService); conflicting does not
+        // invalidate the replayed block.
+        return BlockValidationResult.SUCCESS;
+    }
     public async invalidStateTransitionDetected(
-        block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         return this.applyFraudProof(() =>
-            this.fraudProofService.createInvalidStateTransitionProof(
-                block,
-                this.predecessor
+            this.stateManager.fraudProofService.createInvalidStateTransitionProof(
+                run.entry.block,
+                getRunPredecessor(run)!
             )
         );
     }
     public async wrongGenesisDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
+        const block = run.entry.block;
         // Invariant: by the time a state-proof block reaches this dispute path,
         // the upstream Solidity header-mismatch check has already killed any
         // wrong-fork dispute, so block[0] is on the disputed fork and its
         // genesis snapshot MUST be present. A missing one is a bug, not a peer
         // fault - fail loudly rather than silently mis-proving.
-        if (
-            !this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                block.forkId
-            )
-        ) {
+        const genesis = this.stateManager.stateProof.getGenesis(block.forkId);
+        if (!genesis) {
             throw new Error("Unexpected genesisSnapshot missing");
         }
         return this.applyFraudProof(() =>
-            this.fraudProofService.createWrongGenesisProof(block)
+            this.stateManager.fraudProofService.createWrongGenesisProof(
+                block,
+                genesis
+            )
         );
     }
     public async forgedInboundMessageBlockDetected(
@@ -247,21 +197,21 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         messageBlock: MessageBlockStruct
     ): Promise<BlockValidationResult> {
         return this.applyFraudProof(() =>
-            this.fraudProofService.createForgedInboundMessageBlockProof(
+            this.stateManager.fraudProofService.createForgedInboundMessageBlockProof(
                 block,
                 messageBlock
             )
         );
     }
     public async conflictingButNotLinkedBlockDetected(
-        _entry: QueuedBlockEntry
+        _run: BlockRun
     ): Promise<BlockValidationResult> {
         // The block extends another history than the one stored at its
         // height; the replay judges it from its own predecessor.
         return BlockValidationResult.SUCCESS;
     }
     public async blockForkIsDisputed(
-        _entry: QueuedBlockEntry
+        _run: BlockRun
     ): Promise<BlockValidationResult> {
         // Guarded by enforcesLiveForkAndOrderingGates: dispute replay never
         // reaches the disputed-fork gate (it audits the disputed fork itself).
@@ -270,7 +220,7 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         );
     }
     public async blockIsNotNextAndIsInTheFuture(
-        _entry: QueuedBlockEntry
+        _run: BlockRun
     ): Promise<BlockValidationResult> {
         // Guarded by enforcesLiveForkAndOrderingGates: dispute replay never
         // reaches the future-block gate (it walks a proof out of live order).
@@ -279,7 +229,7 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         );
     }
     public async blockIsNotLinkedAndIsNotFirstBlock(
-        _entry: QueuedBlockEntry
+        _run: BlockRun
     ): Promise<BlockValidationResult> {
         // The replay judges each block from the previous block of the
         // structure-checked run, so a replayed block is always linked.
@@ -288,20 +238,59 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         );
     }
     public async objectiveInvalidTimestampDetected(
-        block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // TODO - think about this - can this change over time? i.e. can onChainTimestamp or the presence of calldata change things
         return this.applyFraudProof(() =>
-            this.fraudProofService.createInvalidTimestampProof(
-                block,
-                this.predecessor
+            this.stateManager.fraudProofService.createInvalidTimestampProof(
+                run.entry.block,
+                getRunPredecessor(run)!.block
             )
         );
+    }
+    public async latePostDetected(
+        _run: BlockRun
+    ): Promise<BlockValidationResult> {
+        // the author's late post is no fault of the disputer
+        return BlockValidationResult.SUCCESS;
     }
     public async subjectiveInvalidTimestampDetected(
         _block: Block
     ): Promise<BlockValidationResult> {
         // This is not relevant here - just continue and accept the block
         return BlockValidationResult.SUCCESS;
+    }
+
+    /**
+     * Stores a block allegation. For a block the chain protects nothing is
+     * stored: the chain-tier replay starts after those blocks and throws on a
+     * failure without a proof. A lower tier only reports the failure.
+     */
+    private async allege(store: () => void): Promise<BlockValidationResult> {
+        if (!this.doesEstablishFault) return BlockValidationResult.DISPUTE;
+        const isEligible =
+            await this.stateManager.stateChannelManagerContract.isBlockChallengeEligible.staticCall(
+                this.dispute,
+                this.blockIndex
+            );
+        if (isEligible) store();
+        return BlockValidationResult.DISPUTE;
+    }
+
+    /** Builds the block fraud proof only where it establishes the fault. */
+    private async applyFraudProof(
+        createFraudProof: () => Hash
+    ): Promise<BlockValidationResult> {
+        return this.allege(() => {
+            const fraudProof =
+                this.stateManager.storage.fraudProofs.getFraudProofByHash(
+                    createFraudProof()
+                )!;
+            this.disputeFraudProofService.createDisputeInvalidBlockInStateProofApplyFraudProof(
+                this.dispute,
+                fraudProof,
+                this.blockIndex
+            );
+        });
     }
 }

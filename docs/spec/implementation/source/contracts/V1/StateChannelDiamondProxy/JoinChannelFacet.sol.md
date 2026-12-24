@@ -46,3 +46,8 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P26` — disputed-fork top-up revert names the rejected channel and the disputed fork as two distinct operands
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P27` — A join targeting the current snapshot passes its guard and deposits for the authorized joiner
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P28` — A same-fork join targeting a different snapshot reverts with both current and submitted snapshot hashes before any deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P34` — a join whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P35` — a join whose countersignature covers the encoded join alone reverts as not threshold-signed, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P36` — a top-up countersigned for the current snapshot deposits for the participant
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P37` — a top-up whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P38` — a top-up whose countersignature covers the encoded top-up alone reverts as not threshold-signed, without deposit

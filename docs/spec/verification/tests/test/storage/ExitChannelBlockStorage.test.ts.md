@@ -9,7 +9,7 @@ The suite exercises `MessageBlockStorage` as the outbound (exit-channel) instanc
 factory-built exit-channel message blocks rebased onto a height-0 genesis. It covers
 content-addressed stores under computed and caller-provided hashes, a duplicate store returning
 the same hash, `undefined` for unknown hashes, a backward range read over a two-block linked
-chain, and the latest-block helper advancing to a higher linked block. Gapped or unlinked chains, bound edge shapes, `justPersist` opt-out, equal-height
+chain, and the head read (`headNotBehind`) after a store of a higher linked block. Gapped or unlinked chains, bound edge shapes, `justPersist` opt-out, equal-height
 stores, and inbound/outbound isolation are not exercised, so most tip- and range-read
 permutations are either covered by the inbound suite or stay unassigned; the duplicate-store
 tests assert only hash equality, which is not enough for the idempotence permutations.

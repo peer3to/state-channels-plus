@@ -9,14 +9,16 @@
 - [`REQ-DISPUTE-PIPE-7-76N72X` (Combined membership intent)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-7-76n72x)
 - [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
-- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-RMSTORE-2-Y2T1PG` (Explicit intent lifecycle)](../../../../../specification/storage/progress-markers.md#req-rmstore-2-y2t1pg)
+- [`REQ-SP-13-HDX4ZE` (A milestone holds at most 32 blocks, its first block included)](../../../../../specification/disputes/state-proofs.md#req-sp-13-hdx4ze)
+- [`REQ-SP-15-MZCRY7` (A newer same-fork chain anchor becomes the start of the maintained proof, also…)](../../../../../specification/disputes/state-proofs.md#req-sp-15-mzcry7)
 
 ## UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9
 
 Terminal leave state machine
 
-- Setup: Enter through `P2pInstance.leaveChannel` or the internal signer route from every commitment state, or through the signer's own exit block with no leave call; block, fail or hold the exit's snapshot posts.
+- Setup: Enter through `P2pInstance.leaveChannel` or the internal signer route from every commitment state, or through the signer's own exit block with no leave call; block, fail or hold the exit's snapshot posts; take the exit block from a sync or live, before and after it is final; run the removal check with an answered, unanswered or refused read.
 - Oracle: Hook substitution, the one watchdog bound, self-removal dispute input, one exit post per finalized block with at most one in flight and one follow-up post per queued trigger (an exit block posts again), one post in flight of an installed reduction that leaves no participant (threshold-final, or once its reduced result is committed; a post queued while one runs is replayed through the membership check), an expected refusal of that post when another post closed the channel first, one `onLeftChannel` per drop to `SYNCED`, one terminal disposal and fatal errors for a stopped leave are exact; no cross-channel work starts.
 
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P1` — immediate non-committed leave
@@ -71,11 +73,14 @@ Terminal leave state machine
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56` — a leave watchdog whose membership check finds the exit pending starts the self-removal dispute; the remaining participants' exit snapshot moves the leaver's local anchor past its latest block while that dispute is built: the dispute is a no-op with no submission and no runtime error, and the check settles the leave with one `onLeftChannel`
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P57` — a participant removed by a same-fork snapshot update it never installed, while its local fork is the stale disputed one that still lists it, drops to `SYNCED` and gets `onLeftChannel`
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P58` — the same never-installed removing snapshot while the chain lists the signer as a pending joiner: the participant stays `PARTICIPATING`, gets no `onLeftChannel` and its membership is never dropped
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59` — a removal check whose chain reads keep getting no answer arms a recheck each time, the delay doubling from 1 s up to the 8 s cap
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P60` — a removal check whose read got no answer for a newer snapshot cancels the recheck armed for the older one and leaves a single recheck armed
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P61` — a removal check whose read answers that the chain lists the signer arms no recheck
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P63` — a removal check whose read fails with a refusal of the chain access (no read failure) rejects with it and arms no recheck
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P64` — a participant removed by a snapshot it never installed, whose first removal check read got no answer, reads again, finds the chain no longer lists it, drops to `SYNCED` and gets `onLeftChannel` once
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P65` — a removal check of a peer with an exit reads nothing and arms no recheck
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P66` — a removal check of a peer no longer `PARTICIPATING` reads nothing and arms no recheck
-- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P67` — a removal check of a peer that tracks a join reads nothing and arms no recheck
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59` — a removal check whose read no provider answers: fatal, it ends nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P61` — a removal check whose read answers that the chain lists the signer ends nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P63` — a removal check whose read fails with a refusal of the chain access (no read failure): fatal, it ends nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P65` — a removal check of a peer with an exit reads nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P66` — a removal check of a peer no longer `PARTICIPATING` reads nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P67` — a removal check of a peer that tracks a join reads nothing
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P68` — a sync tail that drops the leaver and is not final posts nothing; the sync that makes it final posts the exit once
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P69` — a live tail that drops the leaver and is not final posts nothing; the signatures that make it final post the exit once
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P70` — a sync tail that drops the leaver never becomes final: the leave watchdog's self-removal dispute removes it
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P71` — a live tail that drops the leaver never becomes final: the leave watchdog's self-removal dispute removes it
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P72` — a queued check held at its state read while the runtime is disposed, whose read then fails because the executor ended: no runtime error is reported

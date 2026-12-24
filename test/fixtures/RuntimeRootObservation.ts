@@ -70,3 +70,20 @@ export function recordReportedErrors(root: AInternalRpcRoot) {
         }
     };
 }
+
+/** Records every error the client root of a runtime logs, until restored. */
+export function recordClientErrorLogs(client: P2pRuntimeClientRoot) {
+    const logger = client.logger.attachedLogger;
+    const logged: unknown[] = [];
+    const original = logger.error;
+    logger.error = (message: unknown, ...meta: unknown[]) => {
+        logged.push(message);
+        original.call(logger, message, ...meta);
+    };
+    return {
+        logged,
+        restore: () => {
+            logger.error = original;
+        }
+    };
+}

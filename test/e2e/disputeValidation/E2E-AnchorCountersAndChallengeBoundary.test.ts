@@ -5,7 +5,7 @@ import {
 } from "@test/factory";
 import {
     ANCHORED_TAIL,
-    addConfirmations,
+    addMissingConfirmations,
     appendInvalidTransition,
     appendNonAuthenticBlock,
     appendOutsiderBlock,
@@ -23,8 +23,8 @@ import {
     signersOf,
     replaceAuthorSignature,
     stageAnchorBeforeUnfinalizedTail,
-    stageBlockZeroAnchor,
-    stageGenesisAnchorZeroRun,
+    stageBlockOneAnchor,
+    stageGenesisAnchorOneRun,
     stagePendingJoinerAfterAnchor,
     stageStaleGenesisClaim,
     storedChallengeBlockIndex,
@@ -34,7 +34,7 @@ import {
     uploadStaleDispute,
     withForgedBody
 } from "@test/fixtures/ChallengeBoundaryStaging";
-import { commitmentOf } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { expectSlashedSignerRefused } from "@test/fixtures/SlashedSignerRefusal";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -45,8 +45,8 @@ const AUDITORS = [0, 1, OFFLINE];
 const ISSUER = 0;
 
 describe("E2E: dispute validation / anchor counters and block-challenge boundary", function () {
-    describe("E02: block zero's resulting snapshot as the anchor", function () {
-        it("E02: block zero final, its snapshot posted, then a stale empty-proof genesis dispute uploaded → DisputeStateProofBelowOnChainAnchor kills it and only its submitter is slashed", async function () {
+    describe("E02: block one's resulting snapshot as the anchor", function () {
+        it("E02: block one final, its snapshot posted, then a stale genesis dispute (block zero alone) uploaded → below the anchor: DisputeStateProofBelowOnChainAnchor kills it and only its submitter is slashed", async function () {
             const h = TestSession.getHarness();
             const { forkId, stale } = await stageStaleGenesisClaim(h);
 
@@ -61,7 +61,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             await h.dispute.resolveDisputeWait({ forkId });
         });
 
-        it("E02 ext: an auditor whose own finalized state is below the chain anchor kills the stale empty-proof genesis dispute from the chain's anchor, and the auditor on its own finalized state stays out of the kill", async function () {
+        it("E02 ext: an auditor whose own finalized state is below the chain anchor kills the stale genesis dispute (block zero alone) from the chain's anchor, and the auditor on its own finalized state stays out of the kill", async function () {
             const h = TestSession.getHarness();
             const cutOff = 0;
             const { stale } = await stageStaleGenesisClaim(h, {
@@ -113,8 +113,8 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
         });
     });
 
-    // The submitter's proof [2, 3, 4] gets blocks 0 and 1 in front of it, so
-    // the chain anchor (block 2) sits at index 2 of the last milestone.
+    // The submitter's proof [3, 4, 5] gets blocks 1 and 2 in front of it, so
+    // the chain anchor (block 3) sits at index 2 of the last milestone.
     describe("E17: anchor inside the last milestone", function () {
         it("E17: correct blocks before, at and after the anchor → no block-specific counter, no kill, the submitter is not slashed", async function () {
             const h = TestSession.getHarness();
@@ -124,8 +124,8 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5]);
                 },
                 { markMalicious: false }
             );
@@ -136,7 +136,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             });
         });
 
-        it("E17: forged history before the anchor (a forged block 0, so a broken link at index 1) → no auditor challenges it, and the structure, invalid-transition and author challenges naming those positions are all rejected on chain: no kill, the challenger is slashed, the submitter is not", async function () {
+        it("E17: forged history before the anchor (a forged block 1, so a broken link at index 1) → no auditor challenges it, and the structure, invalid-transition and author challenges naming those positions are all rejected on chain: no kill, the challenger is slashed, the submitter is not", async function () {
             const h = TestSession.getHarness();
             const forkId = await stageAnchorBeforeUnfinalizedTail(h);
 
@@ -144,9 +144,9 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await reissueBlock(h, dispute, 0, withForgedBody);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5]);
                 },
                 { markMalicious: true }
             );
@@ -158,7 +158,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 "index 1 must not link to the forged block"
             ).to.equal(true);
             // every block-specific family against the protected history;
-            // block 0's transition and index 1's link are real faults, block
+            // block 1's transition and index 1's link are real faults, block
             // 0's author is a participant
             await applyChallenges(
                 h,
@@ -179,7 +179,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             });
         });
 
-        it("E17: forged history into the anchor (a forged block 1, so a broken link at the anchor's index 2) → no auditor challenges it, and the structure, invalid-transition and author challenges naming block 1 and the anchor are all rejected on chain: no kill, the challenger is slashed, the submitter is not", async function () {
+        it("E17: forged history into the anchor (a forged block 2, so a broken link at the anchor's index 2) → no auditor challenges it, and the structure, invalid-transition and author challenges naming block 2 and the anchor are all rejected on chain: no kill, the challenger is slashed, the submitter is not", async function () {
             const h = TestSession.getHarness();
             const forkId = await stageAnchorBeforeUnfinalizedTail(h);
 
@@ -187,9 +187,9 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await reissueBlock(h, dispute, 1, withForgedBody);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5]);
                 },
                 { markMalicious: true }
             );
@@ -240,9 +240,9 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await appendInvalidTransition(h, dispute, SUBMITTER);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4, 5]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5, 6]);
                 },
                 { markMalicious: true }
             );
@@ -272,9 +272,9 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await appendNonAuthenticBlock(h, dispute, 0, 1);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4, 5]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5, 6]);
                 },
                 { markMalicious: true }
             );
@@ -295,7 +295,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             await h.dispute.resolveDisputeWait({ forkId });
         });
 
-        it("E17: a block after the anchor authored by a non-participant → DisputeBlockAuthorNotParticipant kills the dispute on chain, only the submitter is slashed", async function () {
+        it("E17: a block after the anchor authored by a non-participant → DisputeBlockAuthorNotParticipant kills the dispute on chain, only the submitter is slashed; the offline auditor, which never held the block's resulting snapshot, counters it with the replay's invalid-transition proof", async function () {
             const h = TestSession.getHarness();
             const forkId = await stageAnchorBeforeUnfinalizedTail(h);
 
@@ -303,25 +303,40 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await appendOutsiderBlock(dispute);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4, 5]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5, 6]);
                 },
                 { markMalicious: true }
             );
 
+            // the auditors that hold the appended block's resulting snapshot
             await expectKilledByChallenge(h, {
                 proofType:
                     DisputeFraudProofType.DisputeBlockAuthorNotParticipant,
-                auditorIndices: AUDITORS,
+                auditorIndices: [0, 1],
                 slashedIndices: [SUBMITTER]
             });
-            // the counter names the appended block: index 5 of [0, 1, 2, 3, 4, 5]
+            // the offline auditor never held that
+            // snapshot (pruned evidence), so it kills with the replay counter
+            await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
+                disputeFraudProofType:
+                    DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
+                peerIndices: [OFFLINE]
+            });
+            // both counters name the appended block: index 5 of [0, 1, 2, 3, 4, 5]
             expect(
                 await storedChallengeBlockIndex(
                     h,
                     0,
                     DisputeFraudProofType.DisputeBlockAuthorNotParticipant
+                )
+            ).to.equal(5);
+            expect(
+                await storedChallengeBlockIndex(
+                    h,
+                    OFFLINE,
+                    DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
                 )
             ).to.equal(5);
             await h.dispute.resolveDisputeWait({ forkId });
@@ -335,13 +350,13 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
                     await reissueBlock(h, dispute, 4, (block) =>
                         blockStructWithTransactionHeader(block, {
                             forkId: randomHash()
                         })
                     );
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5]);
                 },
                 { markMalicious: true }
             );
@@ -363,8 +378,8 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    await prependStoredBlocks(h, dispute, [0, 1]);
-                    expectLastRunHeights(dispute, [0, 1, 2, 3, 4]);
+                    await prependStoredBlocks(h, dispute, [1, 2]);
+                    expectLastRunHeights(dispute, [1, 2, 3, 4, 5]);
                 },
                 { markMalicious: false }
             );
@@ -378,23 +393,25 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
         });
     });
 
-    describe("E18: block zero with the genesis anchor and with its own snapshot as the anchor", function () {
-        it("E18: genesis anchor, unfinalized block zero with a non-authentic author signature → DisputeInvalidBlockStructure at index 0 kills the dispute, only the submitter is slashed (not block zero's author)", async function () {
+    describe("E18: block one with the genesis anchor and with its own snapshot as the anchor", function () {
+        it("E18: genesis anchor, unfinalized block one with a non-authentic author signature → DisputeInvalidBlockStructure at index 1 kills the dispute, only the submitter is slashed (not block one's author)", async function () {
             const h = TestSession.getHarness();
-            const forkId = await stageGenesisAnchorZeroRun(h, {
-                finalizedZero: false
+            const forkId = await stageGenesisAnchorOneRun(h, {
+                finalizedOne: false
             });
 
             await uploadSelfRemovalDispute(
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [0, 1]);
-                    if (!dispute.postedAuditingData)
+                    expectLastRunHeights(dispute, [0, 1, 2]);
+                    // the run includes the implicitly final genesis block
+                    // zero, so it may omit its auditing data
+                    if (dispute.postedAuditingData)
                         throw new Error(
-                            "an unfinalized genesis run must post its auditing data"
+                            "a run from the genesis block zero omits its auditing data"
                         );
-                    await replaceAuthorSignature(h, dispute, 0, 1);
+                    await replaceAuthorSignature(h, dispute, 1, 1);
                 },
                 { markMalicious: true }
             );
@@ -407,17 +424,17 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             await h.dispute.resolveDisputeWait({ forkId });
         });
 
-        it("E18: genesis anchor, unfinalized block zero, correct blocks → no block-specific counter, no kill", async function () {
+        it("E18: genesis anchor, unfinalized block one, correct blocks → no block-specific counter, no kill", async function () {
             const h = TestSession.getHarness();
-            const forkId = await stageGenesisAnchorZeroRun(h, {
-                finalizedZero: false
+            const forkId = await stageGenesisAnchorOneRun(h, {
+                finalizedOne: false
             });
 
             await uploadSelfRemovalDispute(
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [0, 1]);
+                    expectLastRunHeights(dispute, [0, 1, 2]);
                 },
                 { markMalicious: false }
             );
@@ -428,73 +445,58 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             });
         });
 
-        it("E18: genesis anchor, threshold-final block zero with a forged transaction re-signed by every participant → zero stays everyone-final and eligible: an invalid-transition challenge at index 0 kills the dispute on chain, a challenge at the ineligible index 2 is rejected; only the submitter and the rejected challenger are slashed", async function () {
+        // threshold-final block one at the last
+        // milestone's start is protected, as a final anchor is
+        it("E18: genesis anchor, threshold-final block one with a forged transaction re-signed by every participant → block one at the last milestone's start is protected: no block-specific challenge and no kill; the contradictory signatures of the retained block one slash exactly its signers", async function () {
             const h = TestSession.getHarness();
-            const forkId = await stageGenesisAnchorZeroRun(h, {
-                finalizedZero: true
+            const forkId = await stageGenesisAnchorOneRun(h, {
+                finalizedOne: true
             });
 
             const dispute = await uploadSelfRemovalDispute(
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [0, 1]);
+                    expectLastRunHeights(dispute, [1, 2]);
                     await reissueBlock(h, dispute, 0, withForgedBody);
+                    await addMissingConfirmations(h, dispute, 0);
                     await relinkChallengeBlock(h, dispute, 1);
                 },
                 { markMalicious: true }
             );
-            // zero is still signed by every participant: threshold-final
+            // block one is still signed by every participant: threshold-final
             expect([...signersOf(dispute, 0)].sort()).to.deep.equal(
                 h.peers.map((peer) => peer.address).sort()
             );
-            expect(
-                await h.channelManager.isBlockChallengeEligible(dispute, 0)
-            ).to.equal(true);
-            expect(
-                await h.channelManager.isBlockChallengeEligible(dispute, 2)
-            ).to.equal(false);
+            // the protected start and a position outside the milestone
+            for (const index of [0, 2])
+                expect(
+                    await h.channelManager.isBlockChallengeEligible(
+                        dispute,
+                        index
+                    ),
+                    `index ${index} must not be challengeable`
+                ).to.equal(false);
 
-            // a position outside the milestone is not challengeable
-            await applyChallenges(h, 1, dispute, [structureChallenge(2)], {
-                markMalicious: true
+            await expectNoChallengeThroughKillPeriod(h, {
+                forkId,
+                auditorIndices: [0, 1, 2],
+                slashedIndices: h.peers.map((peer) => peer.index)
             });
-            await h.assert.dispute.slashedOnChainExactly([
-                h.getPeer(1).address
-            ]);
-            expect(
-                await h.channelManager.getWindowCommitments(h.channelId, forkId)
-            ).to.include(commitmentOf(dispute));
-
-            // zero's real fault at its own position kills the dispute
-            await applyChallenges(
-                h,
-                0,
-                dispute,
-                [await invalidTransitionChallenge(h, 0, dispute, 0)],
-                { markMalicious: false }
-            );
-            await h.event.waitForPeers("onDisputeKilled", [0], 1, {
-                mode: "atLeast"
-            });
-            await h.assert.dispute.slashedOnChainExactly([
-                h.getPeer(1).address,
-                h.getPeer(SUBMITTER).address
-            ]);
-            await h.dispute.resolveDisputeWait({ forkId });
+            await expectSlashedSignerRefused(h);
         });
 
-        it("E18: genesis anchor, threshold-final block zero, correct blocks → no block-specific counter, no kill", async function () {
+        it("E18: genesis anchor, threshold-final block one, correct blocks → no block-specific counter, no kill", async function () {
             const h = TestSession.getHarness();
-            const forkId = await stageGenesisAnchorZeroRun(h, {
-                finalizedZero: true
+            const forkId = await stageGenesisAnchorOneRun(h, {
+                finalizedOne: true
             });
 
             await uploadSelfRemovalDispute(
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [0, 1]);
+                    expectLastRunHeights(dispute, [1, 2]);
                 },
                 { markMalicious: false }
             );
@@ -505,31 +507,40 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             });
         });
 
-        it("E18: block zero's resulting snapshot as the anchor protects zero: a forged transaction in block zero gets no block-specific challenge, no kill, the submitter is not slashed", async function () {
+        it("E18: block one's resulting snapshot as the anchor protects block one: a forged transaction in block one, re-signed by every participant, gets no block-specific challenge and no kill; the contradictory signatures of the retained block one slash exactly its signers", async function () {
             const h = TestSession.getHarness();
-            const forkId = await stageBlockZeroAnchor(h);
+            const forkId = await stageBlockOneAnchor(h);
 
             const dispute = await uploadSelfRemovalDispute(
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [0]);
+                    expectLastRunHeights(dispute, [1]);
                     await reissueBlock(h, dispute, 0, withForgedBody);
+                    await addMissingConfirmations(h, dispute, 0);
                 },
                 { markMalicious: true }
             );
             expect(
                 await h.channelManager.isBlockChallengeEligible(dispute, 0)
             ).to.equal(false);
+            // every participant signed the retained block one and its forged
+            // copy: the conflicting-histories proof slashes them, no kill
+            const signers = signersOf(dispute, 0);
+            expect([...signers].sort()).to.deep.equal(
+                h.peers.map((peer) => peer.address).sort()
+            );
 
             await expectNoChallengeThroughKillPeriod(h, {
                 forkId,
-                auditorIndices: [0, 1, 2]
+                auditorIndices: [0, 1, 2],
+                slashedIndices: h.peers.map((peer) => peer.index)
             });
+            await expectSlashedSignerRefused(h);
         });
     });
 
-    // The submitter's proof is the anchor-holding run [2, 3, 4]: the anchor
+    // The submitter's proof is the anchor-holding run [3, 4, 5]: the anchor
     // is the last milestone's first block, the protected boundary. The faulty
     // and the correct block after it are issued by peer 0, not the submitter.
     describe("E40: provable fault after the protected boundary", function () {
@@ -541,7 +552,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [2, 3, 4]);
+                    expectLastRunHeights(dispute, [3, 4, 5]);
                     await appendInvalidTransition(h, dispute, ISSUER);
                     expect(signersOf(dispute, 3)[0]).to.equal(
                         h.getPeer(ISSUER).address
@@ -557,6 +568,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 slashedIndices: [SUBMITTER, ISSUER]
             });
             await h.dispute.resolveDisputeWait({ forkId });
+            await expectSlashedSignerRefused(h);
         });
 
         it("E40: the invalid block after the boundary, issued by another participant, carries every participant's signature (evidence that could prove its finality) → still eligible: DisputeInvalidBlockInStateProofApplyFraudProof kills the dispute, the submitter is slashed and, by the separate block fraud proof against the block it issued, the issuer", async function () {
@@ -567,7 +579,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [2, 3, 4]);
+                    expectLastRunHeights(dispute, [3, 4, 5]);
                     await appendInvalidTransition(h, dispute, ISSUER, [
                         1,
                         OFFLINE,
@@ -587,6 +599,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 slashedIndices: [SUBMITTER, ISSUER]
             });
             await h.dispute.resolveDisputeWait({ forkId });
+            await expectSlashedSignerRefused(h);
         });
 
         it("E40: a correct block after the boundary issued by another participant, carrying every participant's signature → eligibility alone is no offense: no counter, no kill, nobody slashed", async function () {
@@ -597,7 +610,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 h,
                 SUBMITTER,
                 async (dispute) => {
-                    expectLastRunHeights(dispute, [2, 3, 4]);
+                    expectLastRunHeights(dispute, [3, 4, 5]);
                     // the boundary's successors: a real block issued by
                     // another participant than the submitter
                     const index = [1, 2].find(
@@ -609,8 +622,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                         throw new Error(
                             "the submitter issued every block after the boundary"
                         );
-                    // it lacks only the offline peer's signature
-                    await addConfirmations(h, dispute, index, [OFFLINE]);
+                    await addMissingConfirmations(h, dispute, index);
                     expect([...signersOf(dispute, index)].sort()).to.deep.equal(
                         h.peers.map((peer) => peer.address).sort()
                     );

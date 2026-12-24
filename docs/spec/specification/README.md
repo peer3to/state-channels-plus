@@ -55,14 +55,14 @@ belong in [open-questions.md](./open-questions.md).
 | # | System | Owns |
 | --- | --- | --- |
 | 1 | [Protocol model and commitments](./protocol-model/README.md) | Participants, channel/fork identity, snapshots, blocks, signatures, canonical encoding, finality, virtual voting, message-stream heads, chain time. |
-| 2 | [Off-chain execution and block progression](./block-progression/README.md) | Author selection, transitions, block construction, the pre-execution intake queue, confirmation collection, ordered execution, milestones, persistence, normal-path recovery. |
+| 2 | [Off-chain execution and block progression](./block-progression/README.md) | Author selection, transitions, block construction, the pre-execution intake queue, confirmation collection, ordered execution, milestones, normal-path recovery. |
 | 3 | [Peer communication and node services](./peer-communication/README.md) | Transport lifecycle, handshake, RPC services and guards, wire framing, request lifecycle, gossip, synchronization, rate limits, untrusted-ingress vs trusted-loopback. |
-| 4 | [Cross-layer messaging and settlement](./settlement/README.md) | Deposits, joins, top-ups, inbound inclusion, outbound effects, exits, snapshot adoption, range proofs, consumer asset accounting, lifecycle. |
+| 4 | [Cross-layer messaging and settlement](./settlement/README.md) | Deposits, joins, top-ups, inbound inclusion, outbound effects, exits, automatic snapshot posting, snapshot adoption, range proofs, consumer asset accounting, lifecycle, old-fork cleanup. |
 | 5 | [Objective fault handling and dispute resolution](./disputes/README.md) | Fraud-proof algorithms, slash-set lifecycle, dispute inputs, state proofs, window lifecycle, timeout precedence, reduction, successor forks, resumption. |
 | 6 | [On-chain enforcement](./enforcement/README.md) | The manager decomposed into modules (admission/funds, snapshot adoption, proof verification, dispute windows, fraud slashing, execution/consumer), composition and storage domains, events, upgrade and code-size constraints — plus the dual-execution local deployment the client uses as check engine. |
 | 7 | [Runtime and operations](./runtime/README.md) | Client-node process model, worker/inline equivalence, chain observation, restart sync, watchtowers, harness control, configuration. |
 | 8 | [Security, limits, and verification](./security/README.md) | Threat model, trust assumptions, adversary actions, resource limits, accepted v1 limitations, completeness review, test strategy. |
-| 9 | [Storage](./storage/README.md) | The node's local protocol knowledge behind module boundaries: blocks, queue, streams, snapshots/states, change points, evidence, calldata, timeouts, markers — shared durability/recovery rules plus one spec per module. |
+| 9 | [Storage](./storage/README.md) | The node's local protocol knowledge behind module boundaries: one maintained state proof per fork, queue, streams, snapshots/states, evidence, audit results, calldata, timeouts, markers — shared durability, recovery, and pruning rules plus one spec per module. |
 
 Cross-system boundary contracts: [interactions.md](./interactions.md). Open decisions:
 [open-questions.md](./open-questions.md).

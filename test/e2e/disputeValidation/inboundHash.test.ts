@@ -165,9 +165,10 @@ describe("E2E: dispute validation / inboundHash", function () {
                 evidenceTime: 4
             }
         });
-        // held from before the channel opens -> the lagging peer never stores
-        // inbound block 1, so its inbound store head can never move
-        await h.rpcStub.holdInboundMessageEvents(laggingIndex);
+        // dropped from before the channel opens -> no event moves the lagging
+        // peer's inbound store head: only the recovery of a run a block or
+        // its own dispute needs does
+        const dropped = await h.rpcStub.dropInboundMessageLogs(laggingIndex);
         await h.lifecycle.openChannel();
         const forkId = h.activeForkId!;
         await h.transition.advanceState({
@@ -183,6 +184,11 @@ describe("E2E: dispute validation / inboundHash", function () {
             count: 2,
             waitForFinalization: true
         });
+        // the double sign re-signs the attacker's latest retained block:
+        // blocks below the final point are pruned, so it authors the tip
+        while ((await h.query.getNextPeerToWrite()).index !== attackerIndex)
+            await h.transition.advanceState({ waitForFinalization: true });
+        await h.transition.advanceState({ waitForFinalization: true });
         await h.assert.sync.peersInSyncWait();
         h.event.resetEventSpies();
         h.contextApi.captureOriginalFork();
@@ -198,6 +204,8 @@ describe("E2E: dispute validation / inboundHash", function () {
             expectedCount: 1
         });
         await h.dispute.resolveDisputeWait({ forkId });
+
+        await dropped.waitUntilDropped();
 
         // no auditor found fraud in the honest disputer's anchor
         for (const peer of h.peers) {

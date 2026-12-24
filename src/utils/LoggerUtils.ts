@@ -4,16 +4,18 @@ import { isEthersResult } from "./EthersResultProxy";
 import type { CustomEvmError } from "./evmErrorHandler";
 import { hash } from "./hash";
 import type { Logger, LogLevel } from "./logging/Logger";
+import { MESSAGE_TYPE_EXIT, MESSAGE_TYPE_JOIN } from "./participantUtils";
 import { difference } from "./set";
 import { stateChannelManagerAbi } from "./stateChannelManager";
 import type { DoubleSignatureReport } from "@/cache";
 import Clock, { type BlockchainTime } from "@/Clock";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";
-import { Block, StateSnapshot } from "@/models";
+import { Block, StateSnapshot, StateProof } from "@/models";
 import type PeerProfile from "@/PeerProfile";
 import type Rpc from "@/rpc/Rpc";
 import type { NormalizedDisputeCommitment } from "@/stateManager/eventSync/EventSyncService";
-import Storage from "@/storage";
+import type { SnapshotUpdatePreparation } from "@/stateManager/snapshotUpdate/SnapshotUpdateService";
+import type { StateProofModule } from "@/stateProof/StateProofModule";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { TransportType } from "@/transport/TransportType";
 import { ReduceData, TimeConfig, BlockValidationResult } from "@/types";
@@ -25,7 +27,6 @@ import {
 } from "@/types/sol-enums";
 import {
     Address,
-    BlockOrSnapshot,
     Bytes,
     ForkId,
     FunctionSelector,
@@ -48,8 +49,7 @@ import {
     DisputeAuditingDataStruct,
     ReduceOutputStruct,
     BlockStruct,
-    BlockConfirmationStruct,
-    StateProofStruct
+    BlockConfirmationStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import {
     DisputeFraudProofStruct,
@@ -90,10 +90,8 @@ export type InitHandshakeLogArgs = {
 
 export class LoggerUtils {
     private static readonly MESSAGE_TYPE_LABELS: Record<string, string> = {
-        "0x9ce4e6bf06971600d59f74bebec9880ea91b2f4bdbfcc850572617eeaad2edc8":
-            "JOIN_CHANNEL_MESSAGE",
-        "0x7fc958f6d896a018ea54afc012524ea8e277a718198f19cfe9d7795f10efadae":
-            "EXIT_CHANNEL_MESSAGE"
+        [MESSAGE_TYPE_JOIN]: "JOIN_CHANNEL_MESSAGE",
+        [MESSAGE_TYPE_EXIT]: "EXIT_CHANNEL_MESSAGE"
     };
 
     private static readonly TRANSPORT_DEBUG_IDS: WeakMap<
@@ -391,14 +389,14 @@ export class LoggerUtils {
     static logDisputeInitiated(
         logger: Logger,
         dispute: DisputeStruct,
-        disputeHash: Hash,
         fraudProofs: FraudProofStruct[]
     ): void {
+        const disputeHash = hash(Codec.encode(dispute, Type.Dispute));
         const formattedHash = this.formatHash(disputeHash);
         const fraudProofDetails = this.getFraudProofMetadata(fraudProofs);
 
         logger.warn(`🚨 Dispute: ${formattedHash}`, {
-            dispute: this.getDisputeMetadata(dispute, disputeHash),
+            dispute: this.getDisputeMetadata(dispute),
             fraudProofs: fraudProofDetails
         });
     }
@@ -406,18 +404,12 @@ export class LoggerUtils {
     static logTimeoutDetected(
         logger: Logger,
         blockHeight: number,
-        previousBlockOrSnapshot: BlockOrSnapshot,
+        previousBlock: Block | undefined,
         timeoutStruct: TimeoutStruct
     ): void {
-        const block = previousBlockOrSnapshot.block
-            ? this.getBlockMetadata(previousBlockOrSnapshot.block)
-            : undefined;
-        const snapshot = previousBlockOrSnapshot.stateSnapshot
-            ? this.getSnapshotMetadata(previousBlockOrSnapshot.stateSnapshot)
-            : undefined;
         logger.warn(`⏱️ Timeout @ block ${blockHeight}`, {
             timeoutStruct: this.getTimeoutStructMetadata(timeoutStruct),
-            previousBlockOrSnapshot: block || snapshot
+            previousBlock: previousBlock && this.getBlockMetadata(previousBlock)
         });
     }
 
@@ -605,9 +597,9 @@ export class LoggerUtils {
             forkId: stateManager.forkId.toString()
         };
     }
-    static getBlockMetadata(block: Block, storage?: Storage) {
+    static getBlockMetadata(block: Block, stateProof?: StateProofModule) {
         const thresholdAddresses = new Set<Address>(
-            storage?.getParticipantsUnion(block.coordinates) || []
+            stateProof?.getParticipantsUnion(block.coordinates) || []
         );
         const allSignersSet = block.acceptedSignerAddresses;
         const didntSign = difference(thresholdAddresses, allSignersSet);
@@ -646,8 +638,8 @@ export class LoggerUtils {
     static getBlockConfirmationStructMetadata(
         blockConfirmation: BlockConfirmationStruct
     ) {
-        // Callers log refused confirmations, whose bytes may not decode: the
-        // block fields are then left out instead of the log throwing.
+        // Callers log refused confirmations of peers, which can hold any
+        // value: what does not decode is left out instead of the log throwing.
         let blockMetadata: Record<string, unknown>;
         try {
             blockMetadata = this.getBlockStructMetadata(
@@ -660,17 +652,25 @@ export class LoggerUtils {
             blockMetadata = { undecodableBlock: true };
         }
 
-        return {
-            blockConfirmationHash: String(
-                hash(Codec.encode(blockConfirmation, Type.BlockConfirmation))
-            ),
-            ...blockMetadata,
-            originalSignature: String(blockConfirmation.signedBlock.signature),
-            confirmationSignatures: blockConfirmation.signatures.map(
-                (signature) => String(signature)
-            ),
-            confirmationsCount: blockConfirmation.signatures.length
-        };
+        try {
+            return {
+                blockConfirmationHash: String(
+                    hash(
+                        Codec.encode(blockConfirmation, Type.BlockConfirmation)
+                    )
+                ),
+                ...blockMetadata,
+                originalSignature: String(
+                    blockConfirmation.signedBlock.signature
+                ),
+                confirmationSignatures: blockConfirmation.signatures.map(
+                    (signature) => String(signature)
+                ),
+                confirmationsCount: blockConfirmation.signatures.length
+            };
+        } catch {
+            return { ...blockMetadata, malformedConfirmation: true };
+        }
     }
 
     static getSnapshotMetadata(stateSnapshot: StateSnapshot) {
@@ -711,6 +711,20 @@ export class LoggerUtils {
                 amount: Number(snapshotData.totalWithdrawals.amount),
                 data: String(snapshotData.totalWithdrawals.data)
             }
+        };
+    }
+
+    static getSnapshotUpdatePreparationMetadata(
+        preparation: SnapshotUpdatePreparation
+    ) {
+        return {
+            canPost: preparation.canPost,
+            snapshot:
+                preparation.expectedSnapshot &&
+                this.getSnapshotMetadata(preparation.expectedSnapshot),
+            outboundMessageBlocks: preparation.outboundMessageBlocks.map(
+                (messageBlock) => this.getMessageBlockMetadata(messageBlock)
+            )
         };
     }
 
@@ -855,35 +869,31 @@ export class LoggerUtils {
         };
     }
 
-    // per block only its bytes' hash and length -> no block decode for a log
-    static getStateProofMetadata(stateProof: StateProofStruct) {
+    static getStateProofMetadata(stateProof: StateProof) {
+        const milestones = stateProof.milestones.map(
+            (milestone, milestoneIndex) => ({
+                milestoneIndex,
+                confirmationsCount: milestone.blocks.length,
+                confirmations: milestone.blocks.map((block) =>
+                    this.getBlockMetadata(block)
+                )
+            })
+        );
+        const milestonesCount = milestones.length;
+        const latestBlockHeight =
+            milestones.at(-1)?.confirmations.at(-1)?.blockHeight ?? 0;
         return {
-            milestonesCount: stateProof.milestones.length,
-            milestones: stateProof.milestones.map(
-                (milestone, milestoneIndex) => ({
-                    milestoneIndex,
-                    confirmationsCount: milestone.blockConfirmations.length,
-                    confirmations: milestone.blockConfirmations.map(
-                        (blockConfirmation) => ({
-                            blockHash: hash(
-                                blockConfirmation.signedBlock.encodedBlock
-                            ),
-                            encodedBlockByteLength: ethers.dataLength(
-                                blockConfirmation.signedBlock.encodedBlock
-                            ),
-                            signaturesCount: blockConfirmation.signatures.length
-                        })
-                    )
-                })
-            )
+            latestBlockHeight,
+            milestonesCount,
+            milestones
         };
     }
 
-    // disputeHash only from a caller that has it -> no dispute re-encode for a log
-    static getDisputeMetadata(dispute: DisputeStruct, disputeHash?: Hash) {
+    static getDisputeMetadata(dispute: DisputeStruct) {
+        const disputeHash = hash(Codec.encode(dispute, Type.Dispute));
         const postedAuditingData = dispute.postedAuditingData;
         return {
-            ...(disputeHash ? { disputeHash } : {}),
+            disputeHash,
             input: this.getDisputeInputMetadata(dispute.input),
             outputSnapshotDataHash: String(dispute.outputSnapshotDataHash),
             postedAuditingData
@@ -914,7 +924,14 @@ export class LoggerUtils {
             requireExistingDisputeWindow:
                 disputeInput.requireExistingDisputeWindow,
             timeout: this.getTimeoutStructMetadata(disputeInput.timeout),
-            stateProof: this.getStateProofMetadata(disputeInput.stateProof)
+            stateProof: (() => {
+                const sp = StateProof.tryFrom(disputeInput.stateProof);
+                if (sp) return this.getStateProofMetadata(sp);
+                return {
+                    undecodable: true,
+                    milestonesCount: disputeInput.stateProof.milestones.length
+                };
+            })()
         };
     }
 
@@ -968,14 +985,14 @@ export class LoggerUtils {
                 DisputeFraudProofType,
                 toSolidityDisputeFraudProofType
             ),
-            participant: String(disputeFraudProof.participant),
+            slashes: disputeFraudProof.slashes.map(String),
             dispute: this.getDisputeMetadata(disputeFraudProof.dispute)
         };
     }
 
     static getFraudProofMetadata(fraudProofs: FraudProofStruct[]) {
         return fraudProofs.map((fp) => ({
-            participant: fp.participant,
+            slashes: fp.slashes.map(String),
             proofType: this.formatProofType(
                 fp.proofType,
                 FraudProofType,

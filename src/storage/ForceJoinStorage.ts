@@ -1,4 +1,4 @@
-import { BlockHeight } from "@/types/types";
+import { BlockHeight, ForkId } from "@/types/types";
 
 /** This runtime's submitted join, until it is seated or ends. */
 export type JoinRecord = {
@@ -13,7 +13,10 @@ export type JoinRecord = {
     countingFromHeight?: BlockHeight;
     latestCountedHeight?: BlockHeight;
     isForceJoinDeadlinePassed: boolean;
+    /** Set once the chain accepted our dispute that forces the join in. */
     isDisputeStarted: boolean;
+    /** The fork our force-join dispute did not land on in time: the join is due again on its successor. */
+    missedForkId?: ForkId;
     /** A refused submission whose retry is being decided or collected: its expiry and checks are retired. */
     isRetrying?: boolean;
 };

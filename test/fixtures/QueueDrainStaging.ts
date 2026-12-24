@@ -2,10 +2,11 @@
 import * as factory from "../factory";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { QueueIntakeFixture } from "./QueueIntakeFixture";
+import { Block } from "@/models";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
-import { reduceWindowOnChain } from "@test/fixtures/PinnedSyncStaging";
+import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -132,57 +133,65 @@ export async function assertStoredTipCopyDrainsNextBlock(
  * Peer 1 opens a valid self-removal dispute (no peer reduces on its own),
  * gossips peer 0 a junk first block on the window's successor fork, and
  * answers every sync request with its real payload, which proves that fork
- * only through the unreduced window. Peer 0's queue-timeout probe of peer 1
- * waits for the chain's reduction; once peer 1 has answered, `during` runs
- * inside the kill period, then the kill period ends and peer 1 reduces the
- * window. Returns the
- * window's kill period ends before and after `during`, peer 1's answered
- * request count, and whether peer 0 blacklisted it.
+ * only through the unreduced window. Peer 0's queue timeout asks peer 1
+ * inside the window's kill period. Returns, once that sync ended, its
+ * verdict, whether the kill period was still open, peer 1's answered request
+ * count, and whether peer 0 blacklisted it or still queues the block.
  */
 export async function probeJunkSourceAcrossUnreducedWindow(
-    f: QueueIntakeFixture,
-    during: () => Promise<void> = async () => {}
+    f: QueueIntakeFixture
 ) {
     const h = f.h;
     const forkId = h.activeForkId!;
     const encodedJunkBlock = await stageUnreducedWindowPayload(h, 1);
-    const supplier = h.control(h.getPeer(1));
-    await h
-        .control(h.getPeer(0))
-        .transition.ingestBlockConfirmation(encodedJunkBlock, {
-            origin: BlockOrigin.NETWORK,
-            senderAddress: h.getPeer(1).address
-        })
-        .request();
-    // read on peer 1: `during` may dispose peer 0
-    const killPeriod = () => h.query.killPeriod(forkId, 1);
-    await waitFor(
-        async () =>
-            (await supplier.stub.getSpectateRequestCount().request()) === 1,
-        h.event.protocolEventTimeoutMs()
+    const observer = h.getPeer(0);
+    const supplier = h.getPeer(1);
+    const queueTimeouts = await h.rpcStub.holdScheduledTasks(
+        observer.index,
+        "BlockQueueManager.queueTimeout"
     );
-    const killPeriodEndBefore = (await killPeriod()).killPeriodEnd;
-    await during();
-    const killPeriodEndAfter = (await killPeriod()).killPeriodEnd;
-    await waitFor(
-        async () => (await killPeriod()).isExpired,
-        h.event.protocolEventTimeoutMs() * 2
-    );
-    const reducedBeforeRelease = await h.query.reducedForkOnChain(forkId);
-    // peer 1 reduces: `during` may have disposed peer 0
-    await reduceWindowOnChain(h, 1, forkId);
-    return {
-        killPeriodEndBefore,
-        killPeriodEndAfter,
-        reducedBeforeRelease,
-        supplierRequests: () =>
-            supplier.stub.getSpectateRequestCount().request(),
-        supplierBlacklisted: () =>
-            h
-                .control(h.getPeer(0))
-                .query.isBlacklisted(h.getPeer(1).address)
+    const restoreSync = await h.rpcStub.recordSpectateSync(observer.index, {
+        forward: true
+    });
+    try {
+        await h
+            .control(observer)
+            .transition.ingestBlockConfirmation(encodedJunkBlock, {
+                origin: BlockOrigin.NETWORK,
+                senderAddress: supplier.address
+            })
+            .request();
+        await queueTimeouts.runHeld();
+        const settles = () => h.rpcStub.spectateSyncSettles(observer.index);
+        await waitFor(
+            async () => (await settles()).length === 1,
+            h.event.protocolEventTimeoutMs()
+        );
+        const isKillPeriodOpen = !(await h.query.killPeriod(forkId)).isExpired;
+        await MathTestSession.settleDetached();
+        const { hash } = Block.fromBlockConfirmation(
+            Codec.decode(encodedJunkBlock, Type.BlockConfirmation)
+        );
+        return {
+            verdict: (await settles())[0].result.verdict,
+            isKillPeriodOpen,
+            supplierRequests: await h
+                .control(supplier)
+                .stub.getSpectateRequestCount()
+                .request(),
+            isSupplierBlacklisted: await h
+                .control(observer)
+                .query.isBlacklisted(supplier.address)
+                .request(),
+            isQueued: await h
+                .control(observer)
+                .query.isBlockQueued(hash)
                 .request()
-    };
+        };
+    } finally {
+        await restoreSync();
+        await queueTimeouts.release(false);
+    }
 }
 
 /**

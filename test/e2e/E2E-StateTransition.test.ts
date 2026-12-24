@@ -16,7 +16,7 @@ describe("E2E: State Transitions", function () {
             await h.lifecycle.start(3);
             await h.transition.advanceState({ count: 10 });
             await h.assert.sync.peersInSyncWait();
-            await h.assert.sync.blockHeight({ expectedHeight: 9 }); // 10 blocks after genesis = height 9
+            await h.assert.sync.blockHeight({ expectedHeight: 10 }); // 10 blocks after genesis block zero = height 10
         });
 
         it("should handle full round rotation", async function () {
@@ -24,7 +24,7 @@ describe("E2E: State Transitions", function () {
             await h.lifecycle.start(4);
             await h.transition.advanceState({ rounds: 1 }); // All 4 peers write once
             await h.assert.sync.peersInSyncWait();
-            await h.assert.sync.blockHeight({ expectedHeight: 3 }); // 4 transitions = height 3
+            await h.assert.sync.blockHeight({ expectedHeight: 4 }); // 4 transitions after block zero = height 4
         });
 
         it("should handle multiple rotation rounds", async function () {
@@ -32,7 +32,7 @@ describe("E2E: State Transitions", function () {
             await h.lifecycle.start(3);
             await h.transition.advanceState({ rounds: 3 }); // 3 rounds = 9 transitions
             await h.assert.sync.peersInSyncWait();
-            await h.assert.sync.blockHeight({ expectedHeight: 8 });
+            await h.assert.sync.blockHeight({ expectedHeight: 9 }); // after block zero
         });
 
         it("keeps peers in sync over 12 rotation rounds", async function () {
@@ -40,7 +40,7 @@ describe("E2E: State Transitions", function () {
             await h.lifecycle.start(3);
             await h.transition.advanceState({ rounds: 12 }); // 12 rounds = 36 transitions
             await h.assert.sync.peersInSyncWait();
-            await h.assert.sync.blockHeight({ expectedHeight: 35 });
+            await h.assert.sync.blockHeight({ expectedHeight: 36 }); // after block zero
         });
 
         it("keeps peers in sync over 42 rotation rounds", async function () {
@@ -48,7 +48,7 @@ describe("E2E: State Transitions", function () {
             await h.lifecycle.start(3);
             await h.transition.advanceState({ rounds: 42 }); // 42 rounds = 126 transitions
             await h.assert.sync.peersInSyncWait();
-            await h.assert.sync.blockHeight({ expectedHeight: 125 });
+            await h.assert.sync.blockHeight({ expectedHeight: 126 }); // after block zero
         });
     });
 

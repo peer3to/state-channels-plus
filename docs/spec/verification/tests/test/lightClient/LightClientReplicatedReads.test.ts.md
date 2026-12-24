@@ -11,8 +11,8 @@ The suite runs four participants with the light client on over a peer3 slot node
 dispute it, and the dispute reduces into a new fork. The oracles are the harness's dispute and
 storage checks the Hardhat flow uses, the offender's on-chain slash, and each participant's read
 comparison counters: reads were compared and none differed from the node's. The participants' node sockets also record the block of each commitment read and timestamp check the dispute flow made: each was sent only to compare, at a block hash, and none was forwarded at a block number. It runs only with
-`--lc-tests --parachain --lc-node`, and fails at once otherwise.
+`--lc-tests` on the slot nodes with their default light client setting, and fails at once otherwise.
 
 ## Tests
 
-- `reduces an invalid state transition dispute as the chain does, with no compared read differing from the node's`: REQ-MIRROR-6-0WSB4V.T3.P11, REQ-LC-1-JT5PKT.T1.P29
+- `reduces an invalid state transition dispute as the chain does, with no compared read differing from the node's`: REQ-MIRROR-6-0WSB4V.T3.P11

@@ -63,13 +63,12 @@ export class MathScenarioActions extends ScenarioActions {
     }
 
     /**
-     * The committed settled-path dispute over an inbound gap, seen by a synced
-     * spectator whose InboundMessagesProcessed handler is held. Spectators do
-     * not audit, so the spectator persists the window and schedules its
-     * reduction while the inbound run that reduction applies stays
-     * unavailable until release. A participant cannot stage this: its audit
-     * of the same window throws on the unavailable run. The spectator's
-     * reduction entry points are held, so only a hand-driven attempt runs.
+     * The committed settled-path dispute over an inbound gap, on a synced
+     * spectator that handles no chain event any more: a spectator that
+     * handles the dispute event aborts. It reads the window from the chain's
+     * logs, while the inbound run the window's reduction applies stays
+     * unavailable. A participant cannot stage this: its audit of the same
+     * window throws on the unavailable run.
      */
     async stageSpectatedDisputeOverHeldInboundGap() {
         await this.harness.setup(3, {
@@ -84,32 +83,24 @@ export class MathScenarioActions extends ScenarioActions {
         // no transition is scheduled while the spectator syncs
         const spectatorIndex = (await this.harness.join.addSpectatorWait())
             .index;
-        const held =
-            await this.harness.rpcStub.holdInboundMessageEvents(spectatorIndex);
-        await this.harness.rpcStub.holdReductionRace(spectatorIndex);
+        await this.harness.rpcStub.holdContractLogs(spectatorIndex);
         // the invalid block below would reach the spectator by gossip, and a
-        // spectator drops the feed on it (abort) -> it would never see the
-        // dispute. it follows the dispute from chain events only
+        // spectator drops the feed on it (abort)
         await this.harness.network.blacklistAndDisconnectPeer(spectatorIndex);
         const { forkId, disputerIndex } =
             await this.stageCommittedDisputeOverInboundGap({
                 laggingIndex: spectatorIndex
             });
-        // the spectator persisted the window (the hook fires after its
-        // handler completed)
-        await this.harness.assert.dispute.committedWait({
-            peersIndices: [spectatorIndex],
-            expectedCount: 1
-        });
-        return { forkId, held, spectatorIndex, disputerIndex };
+        return { forkId, spectatorIndex, disputerIndex };
     }
 
     /**
      * A committed dispute whose window reduces to a head a synced spectator
      * never received: the spectator syncs while the participants author, is
      * cut off, the participants author one more block, then an invalid block
-     * opens the dispute. The spectator follows the dispute from chain events only.
-     * Its reduction entry points are held, so only a hand-driven attempt runs.
+     * opens the dispute. The spectator handles no chain event any more (one
+     * that handles the dispute event aborts): it reads the window from the
+     * chain's logs.
      */
     async stageSpectatedDisputeAboveSpectatorHead() {
         await this.harness.lifecycle.start(3, 1, {
@@ -124,7 +115,7 @@ export class MathScenarioActions extends ScenarioActions {
             })
         ).peer.index;
         await this.harness.network.blacklistAndDisconnectPeer(spectatorIndex);
-        await this.harness.rpcStub.holdReductionRace(spectatorIndex);
+        await this.harness.rpcStub.holdContractLogs(spectatorIndex);
         await this.harness.transition.advanceState({
             count: 1,
             waitForPeers: participants
@@ -139,10 +130,6 @@ export class MathScenarioActions extends ScenarioActions {
         );
         await this.harness.assert.dispute.initiatedAndCommitedWait({
             peersIndices: [disputerIndex],
-            expectedCount: 1
-        });
-        await this.harness.assert.dispute.committedWait({
-            peersIndices: [spectatorIndex],
             expectedCount: 1
         });
         return {
@@ -343,13 +330,12 @@ export class MathScenarioActions extends ScenarioActions {
         return this.harness.execOnHost(
             this.harness.getPeer(peerIndex),
             async (sm, { forkId }) => {
-                const commitments =
-                    await sm.eventSyncService.loadSynchronizedWindowCommitments(
-                        sm.channelId,
-                        forkId
-                    );
-                const disputes = await sm.agreementManager.getForkDisputes(
-                    commitments!
+                const window = await sm.eventSyncService.loadSynchronizedWindow(
+                    sm.channelId,
+                    forkId
+                );
+                const disputes = sm.agreementManager.getForkDisputes(
+                    window!.commitments
                 );
                 const computation = await sm.reductionManager.computeReduction(
                     forkId,
@@ -548,6 +534,12 @@ export class MathScenarioActions extends ScenarioActions {
             this.harness.event.resetEventSpies();
             this.harness.contextApi.captureOriginalFork();
         }
+        // a spectator aborts on an active dispute it learns of: it misses this one
+        if (spectator)
+            await this.harness.rpcStub.holdDisputeCommittedEvents(
+                spectator.index,
+                { passFirst: false }
+            );
         const forkId = this.harness.activeForkId!;
         await options?.beforeDispute?.();
 
@@ -727,6 +719,8 @@ export class MathScenarioActions extends ScenarioActions {
         };
         stateTransitionCount?: number;
         disconnectedPeerIndex?: number;
+        /** No peer posts a block on chain, so the disconnected peer gets none. */
+        withoutCalldataPosts?: boolean;
     }) {
         const timeConfig = {
             evidenceTime: 12,
@@ -738,6 +732,16 @@ export class MathScenarioActions extends ScenarioActions {
         await this.harness.network.blacklistAndDisconnectPeer(
             disconnectedPeerIndex
         );
+        if (options?.withoutCalldataPosts)
+            for (const peer of this.harness.peers) {
+                await this.harness
+                    .control(peer)
+                    .stub.stubSuppressMaybePostBlockOnChain()
+                    .request();
+                // the disconnected peer sees no block and no post: its
+                // timeout check would dispute the first author
+                await this.harness.rpcStub.suppressTimeoutCheck(peer.index);
+            }
         const remainingPeerIndices = [0, 1, 2, 3].filter(
             (i) => i !== disconnectedPeerIndex
         );

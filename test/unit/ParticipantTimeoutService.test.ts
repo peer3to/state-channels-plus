@@ -1,9 +1,7 @@
-import {
-    CHAIN_READ_FAILED_RECHECK_REASON,
-    EARLY_TIMEOUT_RECHECK_REASON
-} from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { EARLY_TIMEOUT_RECHECK_REASON } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { disputeOnHostObserved } from "@test/fixtures/AtomicDisputeSubmissionStaging";
 import {
     assertEarlyTimeoutRetry,
     assertMismatchRetryAfterForkSwitch,
@@ -14,9 +12,8 @@ import {
     assertSkippedHeightNotTimedOut,
     assertUnsignedPredecessorPostDelaysCheck,
     checkTimeoutAfterDeadline,
-    assertChainReadFailureRearms,
-    runTimeoutCheckWithFailingRecoveryRead,
-    runTimeoutCheckWithRevertingWindowRead,
+    assertFailingTimeoutCheckRead,
+    assertForcedCheckFollowsMovedDeadline,
     skipHeightOnObserver,
     stageWindowBeforeTimeoutDeadline
 } from "@test/fixtures/EarlyTimeoutRetryStaging";
@@ -45,11 +42,14 @@ describe("Unit: ParticipantTimeoutService", function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
         const peer = h.getPeer(2);
-        const writer = h.getPeer(1);
+        // block zero is the genesis block: the start's block is 1, the
+        // construction is for the next height
+        const height = 2;
+        const writer = await h.control(peer).query.getNextToWrite().request();
         await h.control(peer).stub.holdTimeoutBuild().request();
         const construct = h
             .control(peer)
-            .stub.startTimeoutConstruction(writer.address)
+            .stub.startTimeoutConstruction(writer, height)
             .request();
         try {
             await waitFor(
@@ -65,7 +65,7 @@ describe("Unit: ParticipantTimeoutService", function () {
             expect(
                 await h
                     .control(peer)
-                    .query.getBlockByHeight(h.activeForkId!, 1)
+                    .query.getBlockByHeight(h.activeForkId!, height)
                     .request()
             ).to.not.equal(null);
             await h.control(peer).stub.releaseTimeoutBuild().request();
@@ -135,7 +135,7 @@ describe("Unit: ParticipantTimeoutService", function () {
         await h.control(peer).stub.holdTimeoutBuild().request();
         const construct = h
             .control(peer)
-            .stub.startTimeoutConstruction(writer, 2)
+            .stub.startTimeoutConstruction(writer, 3)
             .request();
         try {
             await waitFor(
@@ -147,7 +147,8 @@ describe("Unit: ParticipantTimeoutService", function () {
                             .request()
                     ).entered === 1
             );
-            await skipHeightOnObserver(h, peer.index, forkId, 2);
+            // blocks one and two are stored: the writer owes height 3
+            await skipHeightOnObserver(h, peer.index, forkId, 3);
             await h.control(peer).stub.releaseTimeoutBuild().request();
             await construct;
             expect(
@@ -167,10 +168,11 @@ describe("Unit: ParticipantTimeoutService", function () {
         }
     });
 
-    it("a non-timeout dispute refused as early does not schedule a timeout retry", async function () {
+    it("a non-timeout dispute refused as too early contradicts our input → fatal: one upload and no timeout retry", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         const peer = h.getPeer(0);
+        await h.control(peer).dispute.setForceExit(true).request();
         const tasks = await h.rpcStub.recordScheduledTasks(peer.index);
         const recorder = await h.rpcStub.recordDisputeSubmissions(peer.index, {
             failWith: {
@@ -181,21 +183,29 @@ describe("Unit: ParticipantTimeoutService", function () {
             }
         });
         try {
-            await h
-                .control(peer)
-                .dispute.startSelfRemovalDispute(h.activeForkId!)
-                .request();
-            expect(await recorder.submissions()).to.have.length(1);
-            const dispute = Codec.decode(
-                (await recorder.submissions())[0].encodedDispute,
-                Type.Dispute
+            const { error } = await disputeOnHostObserved(
+                h,
+                peer,
+                h.activeForkId!
             );
-            expect(dispute.input.timeout.participant).to.equal(ZeroAddress);
+            expect(error).to.include(
+                "RaceConditionDisputeTimeoutNotMinTimestamp"
+            );
+            const submissions = await recorder.submissions();
+            expect(submissions).to.have.length(1);
+            expect(
+                Codec.decode(submissions[0].encodedDispute, Type.Dispute).input
+                    .timeout.participant
+            ).to.equal(ZeroAddress);
             expect(
                 (await tasks.tasks()).filter((task) =>
                     task.taskName.startsWith(EARLY_TIMEOUT_RECHECK_REASON)
                 )
             ).to.have.length(0);
+            await TestSession.settleDetached({
+                expectedErrorIncludes:
+                    "RaceConditionDisputeTimeoutNotMinTimestamp"
+            });
         } finally {
             await recorder.restore();
             await tasks.restore();
@@ -258,6 +268,10 @@ describe("Unit: ParticipantTimeoutService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
+            // the held observer writes the next height: the others must not
+            // time it out while its confirmation is held
+            for (const index of [1, 2])
+                await h.rpcStub.suppressTimeoutCheck(index);
             const hold = await h.rpcStub.holdBlockWork(
                 observer.index,
                 "confirmation"
@@ -314,15 +328,16 @@ describe("Unit: ParticipantTimeoutService", function () {
                 observer.index
             );
             try {
+                // blocks one and two are stored: the writer owes height 3
                 await h.byzantine.postJunkCalldataOnChain(writerPeer.index, {
-                    height: 2
+                    height: 3
                 });
                 await waitFor(
                     async () => (await recorder.submissions()).length > 0,
                     h.event.hostExecTimeoutMs()
                 );
-                // two requests: the rejecting hook on the event, and the
-                // deadline check's hand-back rejecting the same block again
+                // the rejection on the event asks for the forced check, and so
+                // does each deadline check that hands the block back
                 const requests = async () =>
                     (await tasks.tasks()).filter((task) =>
                         task.taskName.startsWith(
@@ -330,20 +345,15 @@ describe("Unit: ParticipantTimeoutService", function () {
                         )
                     );
                 await waitFor(
-                    async () => (await requests()).length === 2,
+                    async () => (await requests()).length >= 2,
                     h.event.hostExecTimeoutMs()
                 );
-                expect(await requests()).to.deep.equal([
-                    {
-                        taskName: `timeoutParticipantAfterPostedBlockRejected - fork ${forkId} - block 2 - participant ${writer}`,
+                for (const request of await requests())
+                    expect(request).to.deep.equal({
+                        taskName: `timeoutParticipantAfterPostedBlockRejected - fork ${forkId} - block 3 - participant ${writer}`,
                         delayMs: 0
-                    },
-                    {
-                        taskName: `timeoutParticipantAfterPostedBlockRejected - fork ${forkId} - block 2 - participant ${writer}`,
-                        delayMs: 0
-                    }
-                ]);
-                // the second request re-validates but sends nothing: the
+                    });
+                // a later request re-validates but sends nothing: the
                 // dispute marker is already set
                 expect(
                     (await recorder.submissions()).filter(
@@ -360,8 +370,84 @@ describe("Unit: ParticipantTimeoutService", function () {
                 ).input.timeout;
                 expect(timeout.isForced).to.equal(true);
                 expect(timeout.participant).to.equal(writer);
-                expect(Number(timeout.blockHeight)).to.equal(2);
+                expect(Number(timeout.blockHeight)).to.equal(3);
             } finally {
+                await recorder.restore();
+                await tasks.restore();
+            }
+        });
+
+        it("the chain refuses the forced timeout as too early → it is dropped, the check waits the remaining time, and the next forced timeout is committed", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            const recheck = await h.rpcStub.holdScheduledTasks(
+                observer.index,
+                EARLY_TIMEOUT_RECHECK_REASON
+            );
+            const tasks = await h.rpcStub.recordScheduledTasks(observer.index, {
+                // block two arms no check of its own: the posted block's check is the only one
+                suppressPrefix: "participantTimeout(onSuccess)"
+            });
+            await h.transition.advanceState({ count: 1 });
+            const writer = await h
+                .control(observer)
+                .query.getNextToWrite()
+                .request();
+            const writerPeer = h.peers.find((p) => p.address === writer)!;
+            await h.dispute.suppressDisputeInitiation([1, 2]);
+            const recorder = await h.rpcStub.recordDisputeSubmissions(
+                observer.index,
+                {
+                    forward: true,
+                    failWith: {
+                        customError:
+                            "RaceConditionDisputeTimeoutNotMinTimestamp",
+                        customErrorArgs: ["4", "1"],
+                        at: "send",
+                        times: 1
+                    }
+                }
+            );
+            const forcedFlags = async () =>
+                (await recorder.submissions()).map(
+                    (submission) =>
+                        Codec.decode(submission.encodedDispute, Type.Dispute)
+                            .input.timeout.isForced
+                );
+            try {
+                // blocks one and two are stored: the writer owes height 3
+                await h.byzantine.postJunkCalldataOnChain(writerPeer.index, {
+                    height: 3
+                });
+                await waitFor(
+                    async () => (await recheck.heldCount()) === 1,
+                    h.event.hostExecTimeoutMs()
+                );
+                expect(
+                    (await tasks.tasks())
+                        .filter((task) =>
+                            task.taskName.startsWith(
+                                EARLY_TIMEOUT_RECHECK_REASON
+                            )
+                        )
+                        .map((task) => task.delayMs)
+                ).to.deep.equal([3000]);
+                expect(
+                    await h.control(observer).query.getTimeout(forkId).request()
+                ).to.equal(null);
+                expect(await forcedFlags()).to.deep.equal([true]);
+
+                await recheck.release(true);
+                await h.assert.dispute.committedWait({
+                    peersIndices: [observer.index],
+                    expectedCount: 1,
+                    mode: "atLeast"
+                });
+                expect(await forcedFlags()).to.deep.equal([true, true]);
+            } finally {
+                await recheck.release(false);
                 await recorder.restore();
                 await tasks.restore();
             }
@@ -388,21 +474,22 @@ describe("Unit: ParticipantTimeoutService", function () {
                 observer.index
             );
             try {
+                // blocks one and two are stored: the next height is 3
                 await h.byzantine.postJunkCalldataOnChain(outOfTurn.index, {
-                    height: 2
+                    height: 3
                 });
                 await waitFor(
                     async () =>
                         (await tasks.tasks()).some(
                             (task) =>
                                 task.taskName ===
-                                `timeoutParticipantAfterPostedBlockRejected - fork ${forkId} - block 2 - participant ${outOfTurn.address}`
+                                `timeoutParticipantAfterPostedBlockRejected - fork ${forkId} - block 3 - participant ${outOfTurn.address}`
                         ),
                     h.event.protocolEventTimeoutMs()
                 );
                 await checkTimeoutAfterDeadline(h, observer.index, {
                     forkId,
-                    height: 2,
+                    height: 3,
                     writer: outOfTurn.address,
                     isForced: true
                 });
@@ -580,7 +667,8 @@ describe("Unit: ParticipantTimeoutService", function () {
 
         it("a stale stored timeout at a passed height → the next height's timeout replaces it and is disputed", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // heights 0..1
+            // block zero is the genesis block; the start authors blocks 1 and 2
+            await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
             const tasks = await Promise.all(
                 [0, 1, 2].map((index) =>
@@ -589,7 +677,7 @@ describe("Unit: ParticipantTimeoutService", function () {
                     })
                 )
             );
-            await h.transition.advanceState(); // height 2
+            await h.transition.advanceState(); // height 3
             const writer = await h
                 .control(h.getPeer(0))
                 .query.getNextToWrite()
@@ -602,25 +690,25 @@ describe("Unit: ParticipantTimeoutService", function () {
                     (await h.execOnHost(
                         observer,
                         (sm, args) =>
-                            sm.storage.blocks.getNextBlockHeight(args.forkId),
+                            sm.stateProof.getNextBlockHeight(args.forkId),
                         { forkId }
-                    )) === 3
+                    )) === 4
             );
             const passed = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 2)
+                .query.getBlockByHeight(forkId, 3)
                 .request();
             const recorder = await h.rpcStub.recordDisputeSubmissions(
                 observer.index
             );
             try {
-                // a timeout for height 2 left stored after its block arrived
+                // a timeout for height 3 left stored after its block arrived
                 await h.execOnHost(
                     observer,
                     (sm, args) =>
                         sm.storage.timeout.storeTimeout(args.forkId, {
                             participant: args.author,
-                            blockHeight: 2n,
+                            blockHeight: 3n,
                             minTimeStamp: 0n,
                             isForced: false,
                             previousBlockProducer: args.zero,
@@ -632,7 +720,7 @@ describe("Unit: ParticipantTimeoutService", function () {
 
                 await checkTimeoutAfterDeadline(h, observer.index, {
                     forkId,
-                    height: 3,
+                    height: 4,
                     writer,
                     isForced: false
                 });
@@ -644,7 +732,7 @@ describe("Unit: ParticipantTimeoutService", function () {
                     Type.Dispute
                 ).input;
                 expect(timeout.participant).to.equal(writer);
-                expect(Number(timeout.blockHeight)).to.equal(3);
+                expect(Number(timeout.blockHeight)).to.equal(4);
                 expect(
                     await h.execOnHost(
                         observer,
@@ -656,7 +744,7 @@ describe("Unit: ParticipantTimeoutService", function () {
                         },
                         { forkId }
                     )
-                ).to.deep.equal([writer, 3]);
+                ).to.deep.equal([writer, 4]);
             } finally {
                 await recorder.restore();
                 for (const task of tasks) await task.restore();
@@ -723,15 +811,17 @@ describe("Unit: ParticipantTimeoutService", function () {
 
         it("a block already exists at that height → returns without disputing", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // heights 0..1 stored
+            // block zero is the genesis block; blocks one and two follow and
+            // block two, the tip, is retained
+            await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const recorder = await h.rpcStub.recordDisputeSubmissions(
                 observer.index
             );
 
-            const authorOfBlockOne = await h
+            const blockTwo = await h
                 .control(observer)
-                .query.getBlockByHeight(h.activeForkId!, 1)
+                .query.getBlockByHeight(h.activeForkId!, 2)
                 .request();
 
             await h.execOnHost(
@@ -739,14 +829,14 @@ describe("Unit: ParticipantTimeoutService", function () {
                 async (sm, args) => {
                     await sm.participantTimeoutService["tryTimeoutParticipant"](
                         args.forkId,
-                        1,
+                        2,
                         args.target
                     );
                     return true;
                 },
                 {
                     forkId: h.activeForkId!,
-                    target: authorOfBlockOne!.author
+                    target: blockTwo!.author
                 }
             );
 
@@ -808,7 +898,8 @@ describe("Unit: ParticipantTimeoutService", function () {
                 },
                 {
                     forkId: h.activeForkId!,
-                    height: 2,
+                    // blocks one and two are stored: the next height is 3
+                    height: 3,
                     target: nextWriter.address
                 }
             );
@@ -846,20 +937,19 @@ describe("Unit: ParticipantTimeoutService", function () {
         it("M1 a predecessor posted only in the local view → the claim carries the chain's answer and commits", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(3);
-            // peer 0 authors height 0; observer 2 will time out writer 1
+            // peer 0 authors height 1; observer 2 will time out writer 1
             await h.transition.advanceState();
             const observer = h.getPeer(2);
             const forkId = h.activeForkId!;
             await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
-            // The observer alone believes height 0 was posted (e.g. a reorg
+            // The observer alone believes height 1 was posted (e.g. a reorg
             // dropped the post); the chain holds no commitment for it.
             await h.execOnHost(
                 observer,
-                (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.forkId, 0)!;
-                    return sm.storage.blocks.setOnChainTimestamp(
-                        args.forkId,
-                        0,
+                async (sm, args) => {
+                    const block = sm.stateProof.getBlock(args.forkId, 1)!;
+                    sm.stateProof.setOnChainTimestamp(
+                        block.hash,
                         block.timestamp + 1
                     );
                 },
@@ -922,14 +1012,13 @@ describe("Unit: ParticipantTimeoutService", function () {
     });
 
     describe("predecessor commitment read failure", function () {
-        it("a failed predecessor commitment read re-arms the check and the timeout still commits", async function () {
+        it("a predecessor commitment read that no RPC provider answers → fatal through the runtime's error funnel: nothing is uploaded", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(3);
-            // peer 0 authors height 0; observer 2 will time out writer 1
+            // peer 0 authors height 1; observer 2 will time out writer 1
             await h.transition.advanceState();
             const observer = h.getPeer(2);
             await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
-            const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
             const uploads = await h.rpcStub.recordDisputeSubmissions(
                 observer.index,
                 { forward: true }
@@ -944,82 +1033,86 @@ describe("Unit: ParticipantTimeoutService", function () {
             try {
                 await waitFor(
                     async () =>
-                        (await tasks.tasks()).some((task) =>
-                            task.taskName.startsWith(
-                                CHAIN_READ_FAILED_RECHECK_REASON
-                            )
-                        ),
+                        (
+                            await h
+                                .control(observer)
+                                .stub.getChainReadObservation()
+                                .request()
+                        ).failed > 0,
                     h.event.hostExecTimeoutMs()
                 );
-                expect(await uploads.submissions()).to.deep.equal([]);
-                await h
-                    .control(observer)
-                    .stub.restoreChainReadFailures()
-                    .request();
-                await h.assert.dispute.committedWait({
-                    peersIndices: [observer.index],
-                    expectedCount: 1,
-                    mode: "atLeast"
+                await TestSession.settleDetached({
+                    expectedErrorIncludes:
+                        "stubbed chain read failure: getBlockCallDataCommitment"
                 });
+                expect(await uploads.submissions()).to.deep.equal([]);
             } finally {
                 await h
                     .control(observer)
                     .stub.restoreChainReadFailures()
                     .request();
                 await uploads.restore();
-                await tasks.restore();
             }
         });
     });
 
     describe("chain read failures", function () {
-        it("a failed chain read of the dispute window's creation time re-arms the check and the timeout still commits", async function () {
-            await assertChainReadFailureRearms(
+        it("a chain read of the dispute window's creation time that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
                 TestSession.getHarness(),
-                "getDisputeWindowCreationTimestamp"
-            );
-        });
-
-        it("a revert of the chain read of the dispute window's creation time is an answer: the check fails, arms no recheck and uploads nothing", async function () {
-            const r = await runTimeoutCheckWithRevertingWindowRead(
-                TestSession.getHarness()
-            );
-            expect(r.failureCodes).to.deep.equal(["CALL_EXCEPTION"]);
-            expect(r.isRecheckArmed).to.equal(false);
-            expect(r.submissions).to.deep.equal([]);
-        });
-
-        it("a failed chain read of the block's calldata commitment re-arms the check and the timeout still commits", async function () {
-            await assertChainReadFailureRearms(
-                TestSession.getHarness(),
-                "getBlockCallDataCommitment"
-            );
-        });
-
-        it("a failed calldata recovery read of the timeout check re-arms the check and the timeout still commits", async function () {
-            const r = await runTimeoutCheckWithFailingRecoveryRead(
-                TestSession.getHarness(),
+                "window",
                 "transport"
             );
-            expect(r.failureCodes).to.deep.equal(["ECONNREFUSED"]);
-            expect(r.isRecheckArmed).to.equal(true);
-            expect(r.submissions.length).to.be.greaterThan(0);
         });
 
-        it("a revert of the calldata recovery read of the timeout check is an answer: the check fails, arms no recheck and uploads nothing", async function () {
-            const r = await runTimeoutCheckWithFailingRecoveryRead(
+        it("a revert of the chain read of the dispute window's creation time is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
                 TestSession.getHarness(),
+                "window",
                 "revert"
             );
-            expect(r.failureCodes).to.deep.equal(["CALL_EXCEPTION"]);
-            expect(r.isRecheckArmed).to.equal(false);
-            expect(r.submissions).to.deep.equal([]);
+        });
+
+        it("a chain read of the block's calldata commitment that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
+                TestSession.getHarness(),
+                "commitment",
+                "transport"
+            );
+        });
+
+        it("a calldata recovery read of the timeout check that no RPC provider answers → fatal through the runtime's error funnel: the check arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
+                TestSession.getHarness(),
+                "recovery",
+                "transport"
+            );
+        });
+
+        it("a revert of the calldata recovery read of the timeout check is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
+                TestSession.getHarness(),
+                "recovery",
+                "revert"
+            );
+        });
+
+        it("a revert of the predecessor commitment read in the timeout construction is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing", async function () {
+            await assertFailingTimeoutCheckRead(
+                TestSession.getHarness(),
+                "predecessor",
+                "revert"
+            );
         });
 
         it("a commitment the chain shows before its calldata-posted event is applied → the check recovers the calldata and re-arms, and the block is stored once the event arrives", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
+            // the held observer writes the next height: the others must not
+            // time it out while its confirmation is held
+            for (const index of [1, 2])
+                await h.rpcStub.suppressTimeoutCheck(index);
             // the observer handles no contract log, as if behind on events,
             // and the gossiped block waits in its confirmation
             const releaseHeldLogs = await h.rpcStub.holdContractLogs(
@@ -1127,8 +1220,8 @@ describe("Unit: ParticipantTimeoutService", function () {
                         participantAddress: leader.address
                     });
                 // nothing re-arms the check of this post: no retry after its
-                // validation and no recheck after a failed chain read (the
-                // runtime's own check at its deadline may still reschedule)
+                // validation (the runtime's own check at its deadline may
+                // still reschedule)
                 const label = `block ${startHeight} - participant ${leader.address}`;
                 expect(
                     (await tasks.tasks())
@@ -1136,12 +1229,9 @@ describe("Unit: ParticipantTimeoutService", function () {
                         .filter(
                             ({ taskName }) =>
                                 taskName.includes(label) &&
-                                (taskName.startsWith(
+                                taskName.startsWith(
                                     "timeoutParticipantAfterOnChainValidation"
-                                ) ||
-                                    taskName.startsWith(
-                                        CHAIN_READ_FAILED_RECHECK_REASON
-                                    ))
+                                )
                         )
                 ).to.deep.equal([]);
                 expect(await recorder.submissions()).to.deep.equal([]);
@@ -1169,6 +1259,13 @@ describe("Unit: ParticipantTimeoutService", function () {
 
         it("a writer that never signed the predecessor waits for its post → the timeout follows the post-based deadline", async function () {
             await assertUnsignedPredecessorPostDelaysCheck(
+                TestSession.getHarness(),
+                RECHECK_TIME_CONFIG
+            );
+        });
+
+        it("a forced check whose deadline the predecessor's post moved past the writer's post → the block is judged again and stored, no timeout", async function () {
+            await assertForcedCheckFollowsMovedDeadline(
                 TestSession.getHarness(),
                 RECHECK_TIME_CONFIG
             );

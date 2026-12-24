@@ -123,7 +123,7 @@ describe("RootCreation", () => {
     it("returns encoded deployment call data through a real SDK worker", async () => {
         await assertClientInitialization(undefined, true);
     });
-    it("keeps application setup pending through two independent deployments after client communication is ready", async () => {
+    it("keeps application setup pending through three independent deployments after client communication is ready", async () => {
         await assertClientInitialization();
     });
     it("cleans client and child roots when the first deployment fails", async () => {

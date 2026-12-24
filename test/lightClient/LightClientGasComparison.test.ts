@@ -178,6 +178,8 @@ describe("Light client gas comparison", function () {
             "pending"
         ]);
 
+        // first, so a failed simulation shows its cause
+        expect(fixture.loggedErrors(), "logged errors").to.deep.equal([]);
         expect(
             provider.gasComparisons,
             "compared after the pending block"
@@ -189,7 +191,6 @@ describe("Light client gas comparison", function () {
         expect(provider.gasEstimates[3].local.kind, "pending").to.equal(
             "estimate"
         );
-        expect(fixture.loggedErrors(), "logged errors").to.deep.equal([]);
     });
 
     it("records a creation estimate as not simulated", async function () {

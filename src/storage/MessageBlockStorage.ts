@@ -56,23 +56,6 @@ export class MessageBlockStorage {
         return blockHash;
     }
 
-    // a chain-verified run, ordered ascending. the pointers only move when the
-    // run extends the current head exactly - a merely-held previousBlockHash
-    // can itself sit above a gap, and the strict range read throws walking into one
-    storeVerifiedRun(
-        messageBlocks: MessageBlockStruct[],
-        previousBlockHash: Hash
-    ): void {
-        const extendsHead =
-            this.latestBlockHash === undefined
-                ? previousBlockHash === ZeroHash
-                : previousBlockHash === this.latestBlockHash;
-
-        for (const messageBlock of messageBlocks) {
-            this.store(messageBlock, { justPersist: !extendsHead });
-        }
-    }
-
     // ====================================
     // READ
     // ====================================
@@ -111,17 +94,9 @@ export class MessageBlockStorage {
         return blocks;
     }
 
-    getLatestMessageBlock(): MessageBlockStruct | undefined {
-        if (!this.latestBlockHash) return undefined;
-        return this.blockMap.get(this.latestBlockHash);
-    }
-
-    getLatestBlockHash(): Hash | undefined {
-        return this.latestBlockHash;
-    }
-
-    getLatestBlockHeight(): BlockHeight | undefined {
-        return this.latestBlockHeight;
+    /** Every stored block, in the order it was first stored. */
+    getMessageBlocks(): MessageBlockStruct[] {
+        return [...this.blockMap.values()];
     }
 
     // newest-first walk over [upperBlockHash, lowerBlockHash), stopping at the

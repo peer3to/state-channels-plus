@@ -29,27 +29,27 @@ describe("Unit: BlockIngestService", function () {
         const result = await h.execOnHost(
             observer,
             async (sm, args) => {
-                const union = sm.storage.getParticipantsUnionFromSnapshots.bind(
-                    sm.storage
-                );
+                const validation = sm.validationService;
+                const check =
+                    validation.getSignaturesOutsideUnion.bind(validation);
                 const observed: {
                     resultStored: boolean;
                     participants: string[];
                 }[] = [];
-                sm.storage.getParticipantsUnionFromSnapshots = (
-                    previous,
-                    resulting
+                validation.getSignaturesOutsideUnion = (
+                    block,
+                    signatures,
+                    union
                 ) => {
-                    const participants = union(previous, resulting);
-                    if (resulting?.hash === args.snapshotHash)
+                    if (block.stateSnapshotHash === args.snapshotHash)
                         observed.push({
                             resultStored:
-                                sm.storage.stateSnapshots.getStateSnapshotByHash(
-                                    resulting.hash
+                                sm.stateProof.getSnapshot(
+                                    block.stateSnapshotHash
                                 ) !== undefined,
-                            participants: participants.map(String)
+                            participants: union.map(String)
                         });
-                    return participants;
+                    return check(block, signatures, union);
                 };
                 try {
                     const run =
@@ -58,7 +58,7 @@ describe("Unit: BlockIngestService", function () {
                         );
                     return { run, observed };
                 } finally {
-                    sm.storage.getParticipantsUnionFromSnapshots = union;
+                    validation.getSignaturesOutsideUnion = check;
                 }
             },
             {
@@ -81,21 +81,21 @@ describe("Unit: BlockIngestService", function () {
         );
     });
 
-    describe("isKnownStaleFork", function () {
+    describe("isKnownStaleForkLocally", function () {
         it("current fork, zero hash and an invented fork → all not stale", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
 
             const verdicts = await h.execOnHost(
                 h.getPeer(0),
-                async (sm, args) => ({
-                    current: await sm.validationService.isKnownStaleFork(
+                (sm, args) => ({
+                    current: sm.validationService.isKnownStaleForkLocally(
                         sm.forkId
                     ),
-                    zero: await sm.validationService.isKnownStaleFork(
+                    zero: sm.validationService.isKnownStaleForkLocally(
                         args.zero
                     ),
-                    invented: await sm.validationService.isKnownStaleFork(
+                    invented: sm.validationService.isKnownStaleForkLocally(
                         args.invented
                     )
                 }),
@@ -124,105 +124,33 @@ describe("Unit: BlockIngestService", function () {
             const observer = h.peers.find((p) => p.index !== 2)!;
             const stale = await h.execOnHost(
                 observer,
-                async (sm, args) =>
-                    sm.validationService.isKnownStaleFork(args.oldForkId),
+                (sm, args) =>
+                    sm.validationService.isKnownStaleForkLocally(
+                        args.oldForkId
+                    ),
                 { oldForkId }
             );
 
             expect(stale).to.equal(true);
         });
 
-        it("a non-current fork whose genesis snapshot we hold → stale", async function () {
+        it("a non-current fork whose genesis and proof we hold → stale", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
 
-            const stale = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
-                    const model =
-                        sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
-                            { forkId: args.forkId, height: next }
-                        );
-                    // a genesis fork id IS the hash of its snapshot data;
-                    // the StateSnapshot class is reached through the live
-                    // instance (closures are closure-free)
-                    const otherForkId = model.snapshotDataHash;
-                    const SnapshotC = model.constructor as unknown as {
-                        from: (s: unknown) => NonNullable<typeof model>;
-                    };
-                    sm.storage.stateSnapshots.storeStateSnapshot(
-                        SnapshotC.from({
-                            forkId: otherForkId,
-                            blockHeight: 0,
-                            timestamp: model.timestamp,
-                            snapshotData: model.snapshotData
-                        })
-                    );
-                    return await sm.validationService.isKnownStaleFork(
-                        otherForkId
-                    );
-                },
-                { forkId }
-            );
+            // the proof module holds a fork's genesis with its proof: no
+            // real path holds the proof alone
+            const held = await h
+                .control(h.getPeer(0))
+                .validation.probeKnownStaleHeldFork()
+                .request();
 
+            // premise - the other fork's genesis and proof are held
+            expect(held.isProofHeld).to.equal(true);
+            expect(held.isGenesisHeld).to.equal(true);
             // a fork we recognize from our own history is known past ->
             // silently droppable, no sync probe
-            expect(stale).to.equal(true);
-        });
-
-        it("a non-current fork we hold a block of → stale", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
-
-            const bundle = await h
-                .control(h.getPeer(0))
-                .query.getLatestBlockBundle(forkId)
-                .request();
-            const signedBlock = Codec.decode(
-                bundle!.encodedSignedBlock,
-                Type.SignedBlock
-            );
-            const blockStruct = Codec.decode(
-                String(signedBlock.encodedBlock),
-                Type.Block
-            );
-            const otherForkId = factory.hash();
-            blockStruct.transaction.header.forkId = otherForkId;
-            const confirmation = {
-                signedBlock: {
-                    encodedBlock: Codec.encode(blockStruct, Type.Block),
-                    signature: signedBlock.signature
-                },
-                signatures: [] as string[]
-            };
-
-            const stale = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const stored = sm.storage.blocks.getLatestBlock(
-                        args.forkId
-                    );
-                    const BlockC = stored!.constructor as unknown as {
-                        fromBlockConfirmation: (
-                            c: unknown
-                        ) => NonNullable<typeof stored>;
-                    };
-                    sm.storage.blocks.storeBlock(
-                        BlockC.fromBlockConfirmation(args.confirmation)
-                    );
-                    return await sm.validationService.isKnownStaleFork(
-                        args.otherForkId
-                    );
-                },
-                { forkId, otherForkId, confirmation }
-            );
-
-            expect(stale).to.equal(true);
+            expect(held.isStale).to.equal(true);
         });
     });
 
@@ -234,9 +162,10 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            // the tip: blocks below the final point are pruned
             const stored = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             const signaturesBefore = [
                 ...stored!.confirmationSignerAddresses
@@ -261,7 +190,7 @@ describe("Unit: BlockIngestService", function () {
 
             const after = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
 
             expect(accepted).to.equal(true);
@@ -284,9 +213,10 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            // the tip: blocks below the final point are pruned
             const stored = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             expect(stored!.onChainTimestamp).to.equal(null);
 
@@ -315,22 +245,28 @@ describe("Unit: BlockIngestService", function () {
                 async () =>
                     (await h
                         .control(observer)
-                        .query.getBlockByHeight(forkId, 1)
+                        .query.getBlockByHeight(forkId, 2)
                         .request())!.onChainTimestamp === onChainTimestamp
             );
 
             const after = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             expect(after!.onChainTimestamp).to.equal(onChainTimestamp);
         });
 
         it("stray signatures on a stored block → stripped and supplier cut", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
+            await h.lifecycle.start(4, 0);
+            // peer 3 signs nothing: blocks one and two stay above the final
+            // point, where a late confirmation is still judged
+            await h.network.blacklistAndDisconnectPeer(3);
+            await h.transition.advanceState({
+                count: 2,
+                waitForPeers: [0, 1, 2]
+            });
             const forkId = h.activeForkId!;
-            await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
             const supplier = h.getPeer(1);
@@ -417,9 +353,13 @@ describe("Unit: BlockIngestService", function () {
 
             const accepted = await h.execOnHost(
                 observer,
-                async (sm, args) =>
+                (sm, args) =>
                     sm.blockIngestService.onBlockConfirmationStruct(
-                        args.blockConfirmation
+                        args.blockConfirmation,
+                        {
+                            validationStrategy: sm.spectatingValidationStrategy,
+                            stateProof: sm.stateProof.copy(sm.forkId)
+                        }
                     ),
                 { blockConfirmation },
                 {
@@ -575,10 +515,10 @@ describe("Unit: BlockIngestService", function () {
             await h.lifecycle.start(3, 0);
             const forkId = h.activeForkId!;
 
-            // held after the channel-open inbound block landed -> peer 2 holds
-            // inbound block 1, only the top-up chain event is withheld
+            // lost after the channel-open inbound block landed -> peer 2 holds
+            // inbound block 1, only the top-up chain event never reaches it
             const lagging = 2;
-            const held = await h.rpcStub.holdInboundMessageEvents(lagging);
+            const lost = await h.rpcStub.dropInboundMessageLogs(lagging);
             await h.join.forceInboundJoinWait({
                 participant: h.getPeer(0).address,
                 observePeerIndices: [0, 1]
@@ -606,45 +546,47 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
-                            { forkId: args.forkId, height: next }
+                            {
+                                forkId: args.forkId,
+                                height: sm.stateProof.getNextBlockHeight(
+                                    args.forkId
+                                )
+                            }
                         );
+                    // the store's own head, never the point passed in
+                    const head = sm.storage.inboundMessages.headNotBehind(
+                        args.zeroHash,
+                        0
+                    );
                     return {
-                        storedHash:
-                            sm.storage.inboundMessages.getLatestBlockHash() ??
-                            null,
-                        storedHeight: Number(
-                            sm.storage.inboundMessages.getLatestBlockHeight() ??
-                                0
-                        ),
+                        storedHash: head.hash,
+                        storedHeight: head.height,
                         snapshotHash: snapshot.latestInboundMessageBlockHash,
                         snapshotHeight: Number(
                             snapshot.latestInboundMessageBlockHeight
                         )
                     };
                 },
-                { forkId }
+                { forkId, zeroHash: factory.zeroHash() }
             );
 
             // premise - the chain event really never landed on this peer
-            expect(await held.heldCount()).to.be.greaterThan(0);
+            expect(await lost.droppedCount()).to.be.greaterThan(0);
             // premise - the blocks it ingested carried the top-up
             expect(r.snapshotHeight).to.equal(2);
             expect(r.storedHash).to.equal(r.snapshotHash);
             expect(r.storedHeight).to.equal(r.snapshotHeight);
         });
 
-        it("runs with no reachable ancestor → persisted, the head never moves above the gap", async function () {
+        it("runs above an inbound block this peer never got → recovered from the chain, and the next block starts at the snapshot", async function () {
             const h = TestSession.getHarness();
             await h.setup(3);
-            // held from before the channel opens -> peer 2 never stores inbound
-            // block 1, so a run starting at block 2 links to nothing it holds
+            // lost from before the channel opens -> no chain event brings peer 2
+            // inbound block 1, so a run starting at block 2 sits above a gap
             const lagging = 2;
-            const held = await h.rpcStub.holdInboundMessageEvents(lagging);
+            const lost = await h.rpcStub.dropInboundMessageLogs(lagging);
             await h.lifecycle.openChannel();
             const forkId = h.activeForkId!;
             const synced = h.control(h.getPeer(0));
@@ -665,7 +607,7 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             // round 2 - a run linked to the block round 1 just persisted: held
-            // in the map, but itself sitting above the missing block 1
+            // but itself above the missing block 1
             await h.join.forceInboundJoinWait({
                 participant: h.getPeer(0).address,
                 observePeerIndices: [0, 1]
@@ -691,52 +633,57 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
-                            { forkId: args.forkId, height: next }
+                            {
+                                forkId: args.forkId,
+                                height: sm.stateProof.getNextBlockHeight(
+                                    args.forkId
+                                )
+                            }
                         );
+                    const inbound = sm.storage.inboundMessages;
+                    // where the next block's inbound run starts
+                    const head = inbound.headNotBehind(
+                        snapshot.latestInboundMessageBlockHash,
+                        Number(snapshot.latestInboundMessageBlockHeight)
+                    );
+                    const next = inbound.tryGetMessageBlocksInRange({
+                        upperBlockHash: head.hash,
+                        lowerBlockHash: snapshot.latestInboundMessageBlockHash
+                    });
                     return {
-                        storedHash:
-                            sm.storage.inboundMessages.getLatestBlockHash() ??
-                            null,
+                        nextRunHeadHash: head.hash,
+                        nextRunLength: next.blocks.length,
+                        nextRunGap: next.missingBlockHash ?? null,
                         snapshotHash: snapshot.latestInboundMessageBlockHash,
                         snapshotHeight: Number(
                             snapshot.latestInboundMessageBlockHeight
                         ),
-                        // both carried runs are looked up by hash even though
-                        // the head did not move to either
                         firstRunPersisted:
-                            sm.storage.inboundMessages.getMessageBlock(
-                                args.firstTopUpHash
-                            ) !== undefined,
+                            inbound.getMessageBlock(args.firstTopUpHash) !==
+                            undefined,
                         secondRunPersisted:
-                            sm.storage.inboundMessages.getMessageBlock(
-                                args.secondTopUpHash
-                            ) !== undefined,
-                        // walking back from the head must not hit the gap
-                        rangeLength:
-                            sm.storage.inboundMessages.getMessageBlocksInRange()
-                                .length
+                            inbound.getMessageBlock(args.secondTopUpHash) !==
+                            undefined
                     };
                 },
                 { forkId, firstTopUpHash, secondTopUpHash }
             );
 
-            expect(await held.heldCount()).to.be.greaterThan(0);
-            // premise - two distinct top-ups, and the pinned snapshot sits on
+            expect(await lost.droppedCount()).to.be.greaterThan(0);
+            // premise - two distinct top-ups, and the snapshot sits on
             // the second one
             expect(firstTopUpHash).to.not.equal(secondTopUpHash);
             expect(r.snapshotHash).to.equal(secondTopUpHash);
             expect(r.snapshotHeight).to.equal(3);
             expect(r.firstRunPersisted).to.equal(true);
             expect(r.secondRunPersisted).to.equal(true);
-            // holding the link block is not reaching it -> moving the head
-            // onto either run puts it above the missing block 1
-            expect(r.storedHash).to.equal(null);
-            expect(r.rangeLength).to.equal(0);
+            // the walk below the store head ends at the snapshot, never in the
+            // gap under it
+            expect(r.nextRunHeadHash).to.equal(secondTopUpHash);
+            expect(r.nextRunLength).to.equal(0);
+            expect(r.nextRunGap).to.equal(null);
         });
     });
 
@@ -925,7 +872,7 @@ describe("Unit: BlockIngestService", function () {
             }
         });
 
-        it("a rejected block carrying a real inbound run → the run is not stored, the head stays put", async function () {
+        it("a rejected block carrying a real inbound run → the run recovered from the chain stays stored", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             const forkId = h.activeForkId!;
@@ -935,8 +882,85 @@ describe("Unit: BlockIngestService", function () {
                 (p) => p.index !== observer.index && p.index !== writer.index
             )!;
 
-            // the observer stops learning inbound blocks from the chain -> the
-            // top-up reaches it only via the block it is about to reject
+            // the observer's subscription loses the top-up -> it reads the log
+            // back only because the block it is about to reject consumes it
+            const lost = await h.rpcStub.dropInboundMessageLogs(observer.index);
+            await h.join.forceInboundJoinWait({
+                participant: h.getPeer(0).address,
+                observePeerIndices: [writer.index, synced.index]
+            });
+            const topUpHash = (await h
+                .control(synced)
+                .query.getLatestInboundMessageHash()
+                .request()) as Hash;
+            const topUp = Codec.decode(
+                (await h
+                    .control(synced)
+                    .query.getInboundMessageBlock(topUpHash)
+                    .request())!.encodedMessageBlock,
+                Type.MessageBlock
+            );
+
+            const headBefore = await h
+                .control(observer)
+                .query.getLatestInboundMessageHash()
+                .request();
+            // premise - the observer's head is the channel-open block, and the
+            // top-up is a real on-chain block it does not hold
+            expect(headBefore).to.not.equal(null);
+            expect(headBefore).to.not.equal(topUpHash);
+            expect(
+                await h
+                    .control(observer)
+                    .query.getInboundMessageBlock(topUpHash)
+                    .request()
+            ).to.equal(null);
+
+            // carries the chain's real top-up
+            const encoded = await encodeLinkedNextBlock(
+                h,
+                writer.index,
+                observer.index,
+                forkId,
+                [topUp]
+            );
+
+            const probe = await h
+                .control(observer)
+                .validation.runBlockIngest(encoded)
+                .request();
+            const headAfter = await h
+                .control(observer)
+                .query.getLatestInboundMessageHash()
+                .request();
+            const runStored = await h
+                .control(observer)
+                .query.getInboundMessageBlock(topUpHash)
+                .request();
+
+            expect(await lost.droppedCount()).to.be.greaterThan(0);
+            expect(probe.keepConnection).to.equal(false);
+            expect(probe.firedHooks).to.include(
+                "invalidStateTransitionDetected"
+            );
+            // the chain verified the run, so it is canonical whatever became
+            // of the block that carried it
+            expect(headAfter).to.equal(topUpHash);
+            expect(runStored).to.not.equal(null);
+        });
+
+        it("a block whose real inbound run the chain logs cannot establish here → not accepted with no verdict, the run not stored and the head stays put", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+            const forkId = h.activeForkId!;
+            const writer = await h.query.getNextPeerToWrite();
+            const observer = h.peers.find((p) => p.index !== writer.index)!;
+            const synced = h.peers.find(
+                (p) => p.index !== observer.index && p.index !== writer.index
+            )!;
+
+            // the observer stops learning inbound blocks from the chain, also
+            // from recovered logs -> only the block carries the top-up
             const held = await h.rpcStub.holdInboundMessageEvents(
                 observer.index
             );
@@ -994,13 +1018,12 @@ describe("Unit: BlockIngestService", function () {
                 .request();
 
             expect(await held.heldCount()).to.be.greaterThan(0);
-            expect(probe.keepConnection).to.equal(false);
-            expect(probe.firedHooks).to.include(
-                "invalidStateTransitionDetected"
-            );
-            // a rejected block leaves no trace: nothing to move the head onto,
-            // and nothing for detectForgedInboundMessageBlock to accept later
-            // as "already in our store"
+            // a missing history is no verdict on the sender
+            expect(probe.keepConnection).to.equal(true);
+            expect(probe.firedHooks).to.deep.equal([]);
+            // the unverified run leaves no trace: nothing to move the head
+            // onto, and nothing for detectForgedInboundMessageBlock to accept
+            // later as "already in our store"
             expect(headAfter).to.equal(headBefore);
             expect(runStored).to.equal(null);
         });

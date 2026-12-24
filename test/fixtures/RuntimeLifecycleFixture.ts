@@ -1,7 +1,10 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import { startLogReceiver } from "./logging/LogUploader.fixture";
 import { withRuntimeRpc } from "./RpcRouterFixture";
-import { recordReportedErrors } from "./RuntimeRootObservation";
+import {
+    recordClientErrorLogs,
+    recordReportedErrors
+} from "./RuntimeRootObservation";
 import { RootCreationControl } from "./runtimeRpc/RootCreationControl";
 import { RuntimeRpcControl } from "./runtimeRpc/RuntimeRpcControl";
 import type {
@@ -535,25 +538,21 @@ export async function assertReportDuringDisposalIsLogged(): Promise<void> {
         const unsubscribe = client.onHostError((error) =>
             reported.push(error.message)
         );
-        const logger = client.logger.attachedLogger;
-        const logged: unknown[] = [];
-        const error = logger.error.bind(logger);
-        logger.error = (message: unknown, ...meta: unknown[]) => {
-            logged.push(message);
-            error(message, ...meta);
-        };
+        const errorLogs = recordClientErrorLogs(client);
         try {
             host.errors.report(new Error("live report"));
             await waitFor(() => reported.includes("live report"));
             const disposal = client.p2pRuntimeHostRemoteRoot!.dispose();
             host.errors.report(new Error("report during disposal"));
             await waitFor(() =>
-                logged.includes("Host error report while disposing the host")
+                errorLogs.logged.includes(
+                    "Host error report while disposing the host"
+                )
             );
             await disposal;
             expect(reported).to.not.include("report during disposal");
         } finally {
-            logger.error = error;
+            errorLogs.restore();
             unsubscribe();
         }
     });

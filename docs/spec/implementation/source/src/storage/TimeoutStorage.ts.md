@@ -13,7 +13,7 @@
 Newest-candidate store and identity drop
 
 - Setup: Store candidates per fork at a lower then a higher height, at the same height, and on two forks; drop by identity
-- Oracle: The latest store is retained; forks independent; only the identical non-forced candidate is dropped
+- Oracle: The latest store is retained; forks independent; only the identical candidate is dropped, and a drop that names a non-forced candidate never removes a forced one
 
 - [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P1` — a later store at a higher height replaces the lower one
 - [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P2` — equal-height store refreshes the candidate
@@ -22,3 +22,4 @@ Newest-candidate store and identity drop
 - [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P5` — a forced candidate stored over the same slot survives the drop
 - [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P6` — a drop naming another height leaves the candidate
 - [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P7` — a drop naming another participant at the same height leaves the candidate
+- [x] `UNIT-TEST-TIMEOUT-STORAGE-2-PV6FVD.P8` — a drop naming the stored forced candidate removes it

@@ -47,7 +47,7 @@ assumption; alternatives that reduce them introduce new assumptions and are Futu
 commitment either matches the calldata-published signed block and posting timestamp, or it is
 objective evidence against the poster.
 
-**<a id="req-da-1-nvv85z"></a>`REQ-DA-1-NVV85Z`.** Block data whose calldata commitment is posted MUST be recoverable from the posting transaction. An empty genesis proof needs no auditing payload. A nonempty dispute proof may omit auditing data only under the last-milestone matching-anchor or required-everyone rule in [state proofs](../disputes/state-proofs.md) and [fraud proofs](../disputes/fraud-proofs.md). This does not claim every omitted historical block or full application state is stored on chain. Synchronization supplies the latest proved final state; missing required audit state is fatal. Required auditing data MUST be provided. Posting valid auditing data when omission is allowed remains valid and does not weaken security; it only adds calldata cost. This includes reusing a dispute built with auditing data when that data becomes optional before submission. Re-evaluating that optional choice is not required. This rule neither permits omission of required data nor establishes the safety of unrelated cache decisions.
+**<a id="req-da-1-nvv85z"></a>`REQ-DA-1-NVV85Z`.** Block data whose calldata commitment is posted MUST be recoverable from the posting transaction. A dispute may omit its auditing data only when its last milestone holds the chain anchor or genesis block zero, or under the required-everyone rule in [state proofs](../disputes/state-proofs.md) and [fraud proofs](../disputes/fraud-proofs.md). This does not claim every omitted historical block or full application state is stored on chain. Synchronization supplies the latest proved final state. Missing data that a peer pruned is neither fraud nor a fatal error; an unavailable state that an audit requires is fatal ([`REQ-SP-9-V7XH7J`](../disputes/state-proofs.md#req-sp-9-v7xh7j)). Required auditing data MUST be provided. Posting valid auditing data when omission is allowed remains valid and does not weaken security; it only adds calldata cost. This includes reusing a dispute built with auditing data when that data becomes optional before submission. Re-evaluating that optional choice is not required. This rule neither permits omission of required data nor establishes the safety of unrelated cache decisions.
 
 ## 3. Timing windows and the extra on-chain time grant
 
@@ -62,13 +62,14 @@ objective evidence against the poster.
 
 Where the extra time is granted:
 
-- **Timeouts.** A participant may be timed out only after
-  `previousTimestamp + [evidenceTime if first block] + p2pTime + agreementTime + chainFallbackTime`
-  The author therefore always has the on-chain fallback window before silence becomes a timeout.
+- **Timeouts.** A participant may be timed out only strictly after the timeout deadline
+  `previousTimestamp + [evidenceTime for block one] + p2pTime + agreementTime + chainFallbackTime`
+  ([`REQ-DIS-10-SAHJBN`](../disputes/disputes.md#req-dis-10-sahjbn)). When the predecessor was posted before the timeout was uploaded, and the participant had not
+  signed it, `previousTimestamp` is the posting time. The author therefore always has the on-chain fallback window before silence becomes a timeout.
 - **Block timestamps.** The `InvalidTimestamp` fraud proof measures a block's timestamp against
-  `p2pTime` from its parent; a first block (transaction count zero) is measured against its
-  snapshot with the same first-block grace — valid up to
-  `snapshotTimestamp + evidenceTime + p2pTime`, and never before the snapshot. If the parent was
+  `p2pTime` from its parent; block one is measured against
+  genesis block zero with the same first-block grace — valid up to
+  `genesisTimestamp + evidenceTime + p2pTime`, and never before the genesis. If the parent was
   posted as block calldata, the **on-chain posting timestamp replaces the parent's claimed
   timestamp** as the reference point
   Posting on-chain thus objectively re-anchors "when the data became available" and grants the

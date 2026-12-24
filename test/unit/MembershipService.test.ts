@@ -1,18 +1,15 @@
-import { fundForGas, hash as randomHash, randomAddress } from "../factory";
+import { hash as randomHash } from "../factory";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { Status } from "@/types";
 import { sleep } from "@/utils";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
     checkForceJoinOnLatestBlock,
     readTrackedJoin,
     runForceJoinBlockBound,
     waitForJoinChecks
 } from "@test/fixtures/ForceJoinCountingStaging";
-import {
-    runFailedWindowReadWithForceJoinDeadlineArmed,
-    runForceJoinChecksAroundAGoodRead,
-    runForceJoinRecheckAfterFailedWindowRead
-} from "@test/fixtures/ForceJoinReadFailureStaging";
+import { runForceJoinCheckWithFailedWindowRead } from "@test/fixtures/ForceJoinReadFailureStaging";
 import {
     runJoinCheckWithFailingRead,
     runUnlistedJoinCheckWithFailingRead
@@ -28,18 +25,6 @@ import {
     stagePendingJoinHandledByJoiner,
     stagePendingJoinMissedByJoinerHandler
 } from "@test/fixtures/PendingJoinEligibilityStaging";
-import {
-    lookUpAfterConsumedPinDiscarded,
-    lookUpAfterPinDiscarded,
-    lookUpConcurrentlyAfterPinDiscarded,
-    lookUpWhenWatermarkReadFails,
-    lookUpWhileHeadReadFails,
-    lookUpWhilePinnedReadReverts,
-    lookUpWhileRunHandlerFails,
-    lookUpWithReadablePin,
-    lookUpWithRecoverableRun,
-    lookUpWithUnrecoverableRun
-} from "@test/fixtures/PinnedPendingSetExitStaging";
 import {
     assertSlashAdmission,
     assertSlashRefreshFailure,
@@ -79,7 +64,7 @@ describe("Unit: MembershipService", function () {
         expect(observed.blacklisted).to.equal(false);
     });
 
-    it("the storage-clear event clears chain, off-chain and slashed eligibility", async () => {
+    it("the storage-clear event clears chain and off-chain eligibility and the slashes the chain no longer records", async () => {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
         const local = ethers.Wallet.createRandom().address;
@@ -93,23 +78,7 @@ describe("Unit: MembershipService", function () {
                 const before = sources.map((source) =>
                     sm.membershipService.getCachedSourceEligibility(source)
                 );
-                const { blockNumber, value: snapshot } =
-                    await sm.eventSyncService.readAtHead((blockTag) =>
-                        sm.stateChannelManagerContract.getStateSnapshot(
-                            sm.channelId,
-                            { blockTag }
-                        )
-                    );
-                // what the chain emits: the first block below the kept head,
-                // applied as its block's last log (END_OF_BLOCK_LOG_INDEX)
-                const head = sm.storage.inboundMessages.getMessageBlock(
-                    snapshot.snapshotData.latestInboundMessageBlockHash
-                );
-                await sm.eventHandler.onChannelStorageCleared(
-                    sm.channelId,
-                    head!.previousBlockHash,
-                    { blockNumber, logIndex: Number.MAX_SAFE_INTEGER }
-                );
+                await sm.eventHandler.onChannelStorageCleared(sm.channelId);
                 return {
                     before,
                     after: sources.map((source) =>
@@ -128,6 +97,32 @@ describe("Unit: MembershipService", function () {
             SourceEligibility.ABSENT,
             SourceEligibility.ABSENT,
             SourceEligibility.ABSENT
+        ]);
+    });
+
+    it("a slash observed while the storage-clear event reads the chain's slashes stays known", async () => {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const cleared = ethers.Wallet.createRandom().address;
+        const observed = ethers.Wallet.createRandom().address;
+        const eligibility = await h.execOnHost(
+            h.getPeer(0),
+            async (sm, args) => {
+                sm.membershipService.observeOnChainSlash(args.cleared);
+                const clearing = sm.eventHandler.onChannelStorageCleared(
+                    sm.channelId
+                );
+                sm.membershipService.observeOnChainSlash(args.observed);
+                await clearing;
+                return [args.cleared, args.observed].map((source) =>
+                    sm.membershipService.getCachedSourceEligibility(source)
+                );
+            },
+            { cleared, observed }
+        );
+        expect(eligibility).to.deep.equal([
+            SourceEligibility.ABSENT,
+            SourceEligibility.SLASHED
         ]);
     });
 
@@ -247,7 +242,7 @@ describe("Unit: MembershipService", function () {
         expect(observed.membership.isPublishedSnapshotOnChain).to.equal(true);
     });
 
-    it("a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read", async () => {
+    it("a pending joiner's refresh reads its membership in one multicall and the pending set once", async () => {
         const h = TestSession.getHarness();
         const joiner = h.getPeer((await stageObservedPendingJoin(h)).index);
         const observed = await recordPendingJoinerChainCalls(
@@ -257,189 +252,44 @@ describe("Unit: MembershipService", function () {
         );
         expect(observed.status).to.equal(Status.PENDING_PARTICIPANT);
         expect(observed.result).to.equal(true);
-        // a join check can still add its own pinned pending lookup in front
+        // a join check can still add its own pending lookup in front
         expect(observed.calls.slice(-6)).to.deep.equal([
             "multicall",
             "multicall:getOnChainSlashedParticipants",
             "multicall:getStateSnapshot",
             "multicall:getChannelBalance",
-            // the refresh's snapshot event confirms the snapshot at its block
+            // the refresh's snapshot event reads the chain's latest snapshot
             "getStateSnapshot",
             "getPendingParticipants"
         ]);
     });
 
-    it("a joiner whose JOIN log was dropped recovers it through the chain membership sync, which pins the pending set at the read block before the handlers run", async () => {
+    it("a joiner whose JOIN log was dropped recovers it through the chain membership sync, and only then observes its own join", async () => {
         const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const stub = h.control(joiner).stub;
-        await stub.stubRecordPendingSetPinAtEvents().request();
-        try {
-            const r = await h.execOnHost(joiner, async (sm) => {
-                const membership = sm.membershipService;
-                const pinBefore = Reflect.get(
-                    membership,
-                    "lastPendingSetChangeBlock"
-                );
-                const pinned =
-                    await sm.eventSyncService.readPinnedChainMembership(
-                        sm.channelId
-                    );
-                const synchronized =
-                    await sm.eventSyncService.synchronizeChainMembership(
-                        sm.channelId,
-                        pinned
-                    );
-                return {
-                    pinBefore,
-                    blockNumber: pinned.blockNumber,
-                    synchronized,
-                    pinAfter: Reflect.get(
-                        membership,
-                        "lastPendingSetChangeBlock"
-                    )
-                };
-            });
-            expect(r.synchronized).to.equal(true);
-            expect(
-                r.pinBefore,
-                "premise: the JOIN was not handled"
-            ).to.not.equal(r.blockNumber);
-            expect(r.pinAfter).to.equal(r.blockNumber);
-            // the replayed JOIN's event ran at the new pin, and its join check
-            // finds the joiner pending
-            await waitFor(async () =>
-                (await stub.getPendingSetPinAtEvents().request()).every(
-                    (entry) => entry.isPending !== null
-                )
-            );
-            const events = await stub.getPendingSetPinAtEvents().request();
-            expect(events[0]).to.deep.equal({
-                event: "onInboundMessagesProcessed",
-                eventBlock: null,
-                pinBlock: r.blockNumber,
-                isPending: true
-            });
-        } finally {
-            await stub.restorePendingSetPinRecording().request();
-        }
+        const { joiner, isOwnJoinObserved } =
+            await stagePendingJoinMissedByJoinerHandler(h);
+        expect(isOwnJoinObserved, "premise: the JOIN was not handled").to.equal(
+            false
+        );
+        const r = await h.execOnHost(joiner, async (sm) => ({
+            synchronized: await sm.eventSyncService.synchronizeChainMembership(
+                sm.channelId,
+                await sm.eventSyncService.readChainMembership(sm.channelId)
+            ),
+            isObserved:
+                await sm.membershipService.isSignerPendingInHandledInbound()
+        }));
+        expect(r).to.deep.equal({ synchronized: true, isObserved: true });
+        // the replayed JOIN's event ran the join check, which observes it
+        await waitForJoinChecks(h, joiner);
+        expect(
+            (await readTrackedJoin(h, joiner))?.countingStartsAt
+        ).to.not.equal(undefined);
     });
 
-    it("a chain membership sync that replays inbound blocks the joiner holds pins the pending set at the read block before their events run", async () => {
-        const h = TestSession.getHarness();
-        const joiner = await stagePendingJoinHandledByJoiner(h);
-        // a later block, so the read block is above the JOIN's
-        await h.rpcStub.mineTransferBlock();
-        const stub = h.control(joiner).stub;
-        await stub.stubRecordPendingSetPinAtEvents().request();
-        try {
-            const r = await h.execOnHost(joiner, async (sm) => {
-                const pinned =
-                    await sm.eventSyncService.readPinnedChainMembership(
-                        sm.channelId
-                    );
-                const synchronized =
-                    await sm.eventSyncService.synchronizeChainMembership(
-                        sm.channelId,
-                        pinned
-                    );
-                return {
-                    blockNumber: pinned.blockNumber,
-                    synchronized,
-                    pinBefore: Reflect.get(
-                        sm.membershipService,
-                        "lastPendingSetChangeBlock"
-                    )
-                };
-            });
-            expect(r.synchronized).to.equal(true);
-            const events = await stub.getPendingSetPinAtEvents().request();
-            // the replayed inbound block's event ran at the read block's pin
-            expect(
-                events.find(
-                    (entry) => entry.event === "onInboundMessagesProcessed"
-                )?.pinBlock
-            ).to.equal(r.blockNumber);
-        } finally {
-            await stub.restorePendingSetPinRecording().request();
-        }
-    });
-
-    it("a chain membership sync whose inbound run is unavailable leaves the pending-set pin where it was", async () => {
+    it("a chain membership sync whose inbound run is unavailable reports that the chain cannot back it", async () => {
         const observed = await missingInboundEligibility(true);
         expect(observed.synchronized).to.equal(false);
-        expect(observed.pinAfter).to.equal(observed.pinBefore);
-    });
-
-    it("a joiner that handles its JOIN's inbound event has the pin at that event's block when the event runs", async () => {
-        const h = TestSession.getHarness();
-        const joiner = await stageObservedPendingJoin(
-            h,
-            0,
-            async (peer) =>
-                await h
-                    .control(peer)
-                    .stub.stubRecordPendingSetPinAtEvents()
-                    .request()
-        );
-        const stub = h.control(h.getPeer(joiner.index)).stub;
-        try {
-            const [inboundLog] = (
-                await h.channelManager.queryFilter(
-                    h.channelManager.filters.InboundMessagesProcessed(
-                        h.channelId
-                    )
-                )
-            ).slice(-1);
-            await waitFor(async () =>
-                (await stub.getPendingSetPinAtEvents().request()).some(
-                    (entry) => entry.event === "onInboundMessagesProcessed"
-                )
-            );
-            const events = await stub.getPendingSetPinAtEvents().request();
-            expect(
-                events.find(
-                    (entry) => entry.event === "onInboundMessagesProcessed"
-                )?.pinBlock
-            ).to.equal(inboundLog.blockNumber);
-        } finally {
-            await stub.restorePendingSetPinRecording().request();
-        }
-    });
-
-    it("a joiner that handles a snapshot update has the pin at that update's block when the event runs", async () => {
-        const h = TestSession.getHarness();
-        const joiner = await stagePendingJoinHandledByJoiner(h);
-        const stub = h.control(joiner).stub;
-        await stub.stubRecordPendingSetPinAtEvents().request();
-        try {
-            await h.transition.advanceState({
-                count: 2,
-                waitForFinalization: true
-            });
-            expect(
-                await h.transition.postSnapshotWait(),
-                "the snapshot post must land"
-            ).to.not.equal(undefined);
-            const [snapshotLog] = (
-                await h.channelManager.queryFilter(
-                    h.channelManager.filters.StateSnapshotUpdated(h.channelId)
-                )
-            ).slice(-1);
-            await waitFor(async () =>
-                (await stub.getPendingSetPinAtEvents().request()).some(
-                    (entry) => entry.eventBlock === snapshotLog.blockNumber
-                )
-            );
-            const events = await stub.getPendingSetPinAtEvents().request();
-            expect(
-                events.find(
-                    (entry) => entry.eventBlock === snapshotLog.blockNumber
-                )?.pinBlock
-            ).to.equal(snapshotLog.blockNumber);
-        } finally {
-            await stub.restorePendingSetPinRecording().request();
-        }
     });
 
     it("a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot", async () => {
@@ -449,7 +299,7 @@ describe("Unit: MembershipService", function () {
         // neither the snapshot nor its local state
         expect(await readSignerMembershipLookups(h, joiner)).to.deep.include({
             isInLocalState: false,
-            isPendingAtLastInbound: true
+            isPendingInHandledInbound: true
         });
         const observed = await recordPendingJoinerChainCalls(
             h,
@@ -459,7 +309,7 @@ describe("Unit: MembershipService", function () {
         expect(observed.status).to.equal(Status.PENDING_PARTICIPANT);
         expect(observed.calls).to.deep.equal([
             "getStateSnapshot",
-            // the snapshot event's confirmation at its block
+            // the handler reads the chain's latest snapshot
             "getStateSnapshot",
             "getPendingParticipants"
         ]);
@@ -481,694 +331,110 @@ describe("Unit: MembershipService", function () {
             "onChainSnapshot"
         );
         expect(observed.status).to.equal(Status.PENDING_PARTICIPANT);
-        expect(observed.calls).to.deep.equal([
+        // the event's join check can add its own pending lookup behind
+        expect(observed.calls.slice(0, 3)).to.deep.equal([
             "getStateSnapshot",
-            // the snapshot event's confirmation at its block
+            // the handler reads the chain's latest snapshot
             "getStateSnapshot",
             "getPendingParticipants"
         ]);
     });
 
-    it("the pending lookup follows the last handled inbound block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move it back", async () => {
+    it("a force-join check whose window read no RPC provider answers is fatal through the runtime's error funnel: it arms no recheck, keeps the force-join deadline timer and requests no dispute", async () => {
         const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        const lookups = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                membership.observePendingSetChangedAt(args.joinBlock - 1);
-                const beforeJoin =
-                    await membership.isSignerPendingAtLastPendingSetChange();
-                membership.observePendingSetChangedAt(args.joinBlock);
-                const atJoin =
-                    await membership.isSignerPendingAtLastPendingSetChange();
-                membership.observePendingSetChangedAt(args.joinBlock - 1);
-                const afterOlderEvent =
-                    await membership.isSignerPendingAtLastPendingSetChange();
-                return { beforeJoin, atJoin, afterOlderEvent };
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        expect(lookups).to.deep.equal({
-            beforeJoin: false,
-            atJoin: true,
-            afterOlderEvent: true
+        const r = await runForceJoinCheckWithFailedWindowRead(h);
+        await TestSession.settleDetached({
+            expectedErrorIncludes:
+                "stubbed chain read failure: getDisputeWindowCreationTimestamp"
         });
-    });
-
-    it("a pinned pending-set read that no step answers is not observed: the lookup resolves undefined and warns, and the join check does not reject", async () => {
-        const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // the synchronization of the failed pinned read gets no answer either
-        await h
-            .control(joiner)
-            .chainReads.failMembershipReads(
-                "headBlock",
-                Number.MAX_SAFE_INTEGER
-            )
-            .request();
-        const stub = h.control(joiner).stub;
-        await stub
-            .stubFailChainReads(
-                "getPendingParticipants",
-                Number.MAX_SAFE_INTEGER,
-                { pinnedOnly: true }
-            )
-            .request();
-        await stub.stubRecordMembershipWarnings().request();
-        const isReadFailed = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                membership.observePendingSetChangedAt(args.joinBlock);
-                const isPending =
-                    await membership.isSignerPendingAtLastPendingSetChange();
-                // the join check runs the same lookup and must not reject
-                const service = sm.channelJoinService;
-                const checkJoin = Reflect.get(service, "checkJoin");
-                await Reflect.apply(checkJoin, service, []);
-                return isPending === undefined;
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        const observed = {
-            isReadFailed,
-            warnedByLookup: await stub.getMembershipWarningCount().request()
-        };
-        expect(observed).to.deep.equal({
-            isReadFailed: true,
-            warnedByLookup: 1
-        });
-    });
-
-    it("a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join", async () => {
-        const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // the synchronization of the failed pinned read gets no answer either
-        await h
-            .control(joiner)
-            .chainReads.failMembershipReads(
-                "headBlock",
-                Number.MAX_SAFE_INTEGER
-            )
-            .request();
-        await h
-            .control(joiner)
-            .stub.stubFailChainReads("getPendingParticipants", 1, {
-                pinnedOnly: true
-            })
-            .request();
-        const armed = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                const service = sm.channelJoinService;
-                const tracked = sm.storage.forceJoin.getJoin();
-                if (!tracked) throw new Error("Expected a tracked join");
-                // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(
-                    tracked.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                membership.observePendingSetChangedAt(args.joinBlock);
-                const checkJoin = Reflect.get(service, "checkJoin");
-                await Reflect.apply(checkJoin, service, []);
-                return {
-                    isRecheckArmed: Reflect.get(service, "timer") !== undefined,
-                    isCounting:
-                        sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                        undefined
-                };
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        expect(armed).to.deep.equal({
-            isRecheckArmed: true,
-            isCounting: false
-        });
-        await waitFor(
-            async () =>
-                (await readTrackedJoin(h, joiner))?.countingStartsAt !==
-                undefined
-        );
-    });
-
-    it("a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there", async () => {
-        const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // a normal transaction mines a block after the JOIN's
-        await fundForGas(
-            h.getPeer(joiner.index === 0 ? 1 : 0).p2pInstance.chainSigner,
-            randomAddress()
-        );
-        // the node no longer holds the state at the pin; no pending-set event follows
-        await h
-            .control(joiner)
-            .stub.stubFailChainReads("getPendingParticipants", 1, {
-                pinnedOnly: true
-            })
-            .request();
-        const observed = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                const service = sm.channelJoinService;
-                const tracked = sm.storage.forceJoin.getJoin();
-                if (!tracked) throw new Error("Expected a tracked join");
-                // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(
-                    tracked.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                membership.observePendingSetChangedAt(args.joinBlock);
-                // every block below the head is fully handled
-                const head = (
-                    await sm.eventSyncService.readAtHead(async () => 0)
-                ).blockNumber;
-                sm.storage.eventSync.storeLatestProcessedBlock(
-                    sm.channelId,
-                    head + 1
-                );
-                const checkJoin = Reflect.get(service, "checkJoin");
-                await Reflect.apply(checkJoin, service, []);
-                return {
-                    head,
-                    pin: Reflect.get(membership, "lastPendingSetChangeBlock"),
-                    isCounting:
-                        sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                        undefined
-                };
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        expect(
-            observed.head,
-            "premise: a block above the pin"
-        ).to.be.greaterThan(joinLog.blockNumber);
-        expect(observed).to.deep.equal({
-            head: observed.head,
-            pin: observed.head,
-            isCounting: true
-        });
-    });
-
-    it("a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to four block times", async () => {
-        const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // the synchronization of the failed pinned read gets no answer either
-        await h
-            .control(joiner)
-            .chainReads.failMembershipReads(
-                "headBlock",
-                Number.MAX_SAFE_INTEGER
-            )
-            .request();
-        // the first six pinned reads fail; the seventh reaches the chain
-        const stub = h.control(joiner).stub;
-        await stub
-            .stubFailChainReads("getPendingParticipants", 6, {
-                pinnedOnly: true
-            })
-            .request();
-        await stub.stubRecordMembershipWarnings().request();
-        await stub.stubRecordPendingReadRechecks().request();
-        const observed = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                const service = sm.channelJoinService;
-                const tracked = sm.storage.forceJoin.getJoin();
-                if (!tracked) throw new Error("Expected a tracked join");
-                // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(
-                    tracked.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                membership.observePendingSetChangedAt(args.joinBlock);
-                const watermark = sm.storage.eventSync.getLatestProcessedBlock(
-                    sm.channelId
-                );
-                const checkJoin = Reflect.get(service, "checkJoin");
-                const check = () => Reflect.apply(checkJoin, service, []);
-                for (let i = 0; i < 6; i++) await check();
-                const isCountingWhileFailing =
-                    sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                    undefined;
-                // the chain's own answer at the pin lists the joiner
-                await check();
-                return {
-                    hasHandledBlockAbovePin:
-                        watermark !== undefined &&
-                        watermark - 1 > args.joinBlock,
-                    pin: Reflect.get(membership, "lastPendingSetChangeBlock"),
-                    isCountingWhileFailing,
-                    isCountingAfterAnswer:
-                        sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                        undefined
-                };
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        expect(observed).to.deep.equal({
-            hasHandledBlockAbovePin: false,
-            pin: joinLog.blockNumber,
-            isCountingWhileFailing: false,
-            isCountingAfterAnswer: true
-        });
-        const recheckMaxDelayMs = await stub
-            .getChainReadRecheckMaxDelayMs()
-            .request();
-        expect(
-            await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal(
-            [1000, 2000, 4000, 8000, 8000, 8000].map((delayMs) =>
-                Math.min(delayMs, recheckMaxDelayMs)
-            )
-        );
-        expect(await stub.getMembershipWarningCount().request()).to.equal(1);
-    });
-
-    it("a pinned read that answers the join is not pending yet starts the recheck delay over", async () => {
-        const h = TestSession.getHarness();
-        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // the synchronization of the failed pinned read gets no answer either
-        await h
-            .control(joiner)
-            .chainReads.failMembershipReads(
-                "headBlock",
-                Number.MAX_SAFE_INTEGER
-            )
-            .request();
-        await h.rpcStub.hideChainLogs(joiner.index);
-        const stub = h.control(joiner).stub;
-        // five pinned reads fail, growing the delay to its cap of four block times;
-        // the sixth reaches the chain
-        await stub
-            .stubFailChainReads("getPendingParticipants", 5, {
-                pinnedOnly: true
-            })
-            .request();
-        await stub.stubRecordPendingReadRechecks().request();
-        const pin = await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                const service = sm.channelJoinService;
-                const forceJoin = sm.storage.forceJoin;
-                // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(
-                    forceJoin.getJoin()!.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                // the pin is the block before the JOIN, where the chain lists nobody
-                membership.observePendingSetChangedAt(args.joinBlock - 1);
-                const pin = Reflect.get(
-                    membership,
-                    "lastPendingSetChangeBlock"
-                );
-                // no later handled block: a failed read stays at the pin
-                sm.storage.eventSync.storeLatestProcessedBlock(
-                    sm.channelId,
-                    pin + 1
-                );
-                const checkJoin = Reflect.get(service, "checkJoin");
-                const check = () => Reflect.apply(checkJoin, service, []);
-                for (let i = 0; i < 5; i++) await check();
-                return pin;
-            },
-            { joinBlock: joinLog.blockNumber }
-        );
-        // the synchronization reads again, and finds no log to recover
-        await h.control(joiner).chainReads.restoreMembershipReads().request();
-        // the chain's own answer at the pin, with the synchronization answering
-        const answered = {
-            pin,
-            isCounting: await h.execOnHost(joiner, async (sm) => {
-                const service = sm.channelJoinService;
-                await Reflect.apply(
-                    Reflect.get(service, "checkJoin"),
-                    service,
-                    []
-                );
-                return (
-                    sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                    undefined
-                );
-            })
-        };
-        expect(answered).to.deep.equal({
-            pin: joinLog.blockNumber - 1,
-            isCounting: false
-        });
-        await stub
-            .stubFailChainReads("getPendingParticipants", 1, {
-                pinnedOnly: true
-            })
-            .request();
-        await h.execOnHost(joiner, async (sm) => {
-            const service = sm.channelJoinService;
-            const checkJoin = Reflect.get(service, "checkJoin");
-            await Reflect.apply(checkJoin, service, []);
-        });
-        // the answered check armed the fixed wait of four block times and reset the backoff: the next failure waits 1 s again
-        const recheckMaxDelayMs = await stub
-            .getChainReadRecheckMaxDelayMs()
-            .request();
-        expect(
-            await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal(
-            [1000, 2000, 4000, 8000, 8000, 8000, 1000].map((delayMs) =>
-                Math.min(delayMs, recheckMaxDelayMs)
-            )
-        );
-    });
-
-    it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
-        const h = TestSession.getHarness();
-        const { joiner, prepared } =
-            await stagePendingJoinMissedByJoinerHandler(h);
-        const [joinLog] = (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
-            )
-        ).slice(-1);
-        // the synchronization of the failed pinned read gets no answer either
-        await h
-            .control(joiner)
-            .chainReads.failMembershipReads(
-                "headBlock",
-                Number.MAX_SAFE_INTEGER
-            )
-            .request();
-        const stub = h.control(joiner).stub;
-        await stub
-            .stubFailChainReads(
-                "getPendingParticipants",
-                Number.MAX_SAFE_INTEGER,
-                { pinnedOnly: true }
-            )
-            .request();
-        await stub.stubRecordPendingReadRechecks().request();
-        await h.execOnHost(
-            joiner,
-            async (sm, args) => {
-                const membership = sm.membershipService;
-                const service = sm.channelJoinService;
-                const forceJoin = sm.storage.forceJoin;
-                const checkJoin = Reflect.get(service, "checkJoin");
-                const check = () => Reflect.apply(checkJoin, service, []);
-                // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(
-                    forceJoin.getJoin()!.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                membership.observePendingSetChangedAt(args.joinBlock);
-                for (let i = 0; i < 3; i++) await check();
-                // the same peer submits its join again; the chain keeps the pending one
-                const submitJoin = Reflect.get(service, "submitJoin");
-                await Reflect.apply(submitJoin, service, [args.prepared]);
-                forceJoin.startJoin(
-                    forceJoin.getJoin()!.submissionHeight,
-                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
-                        "latest"
-                    ))!.timestamp - 10
-                );
-                await check();
-            },
-            { joinBlock: joinLog.blockNumber, prepared }
-        );
-        // the new join starts the backoff over
-        expect(
-            await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 1000]);
-    });
-
-    it("a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpAfterPinDiscarded(h);
-        expect(r.before.pin).to.equal(r.joinBlock);
-        expect(
-            r.before.head,
-            "premise: a block above the pin"
-        ).to.be.greaterThan(r.joinBlock);
-        expect(r.isPending).to.equal(true);
-        expect(r.after.pin).to.equal(r.before.head);
-    });
-
-    it("a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpAfterConsumedPinDiscarded(h);
-        expect(
-            r.after.head,
-            "premise: a block above the pin"
-        ).to.be.greaterThan(r.snapshotBlock);
-        expect(r.isPending).to.equal(false);
-        expect(r.after.pin).to.equal(r.after.head);
-    });
-
-    it("a pinned read that no step answers recovers the inbound block the node lacks through the handlers, which run at the head block's pin", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWithRecoverableRun(h);
-        expect(r.before.pin).to.equal(r.joinBlock - 1);
-        expect(r.isPending).to.equal(true);
-        expect(r.after.pin).to.equal(r.before.head);
-        expect(
-            r.events.some(
-                (entry) =>
-                    entry.event === "onInboundMessagesProcessed" &&
-                    entry.pinBlock === r.before.head
-            )
-        ).to.equal(true);
-    });
-
-    it("a pinned read that no step answers, with an inbound run that cannot be recovered, leaves the pin and the join unobserved, and the join check past the deadline arms its recheck", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWithUnrecoverableRun(h);
-        expect(r.isPending).to.equal(undefined);
-        expect(r.after.pin).to.equal(r.before.pin);
-        expect(r.isCounting).to.equal(false);
-        expect(r.delays).to.deep.equal([1000]);
-        // one read at the pin per check (the lookup, then the join check): the
-        // pin did not move, so the failed read is not made again
-        expect(r.readsAtDiscardedBlocks).to.equal(2);
-    });
-
-    it("a pinned read whose synchronization gets no head block answer is not observed, leaves the pin and warns once for it over repeated checks", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWhileHeadReadFails(h, "headBlock");
-        expect(r.results).to.deep.equal([
-            "not observed",
-            "not observed",
-            "not observed"
-        ]);
-        expect(r.after.pin).to.equal(r.before.pin);
-        expect(r.warnings).to.equal(1);
-    });
-
-    it("a pinned read whose synchronization gets no multicall answer is not observed, leaves the pin and warns once for it over repeated checks", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWhileHeadReadFails(h, "multicall");
-        expect(r.results).to.deep.equal([
-            "not observed",
-            "not observed",
-            "not observed"
-        ]);
-        expect(r.after.pin).to.equal(r.before.pin);
-        expect(r.warnings).to.equal(1);
-    });
-
-    it("a pinned read that the chain answers with a revert rejects the lookup with the revert: it is not a failed read and no later step reads again", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWhilePinnedReadReverts(h);
-        expect(r.rejected).to.equal(true);
-        expect(r.name).to.not.equal("ChainReadFailedError");
-        expect(r.code).to.equal("CALL_EXCEPTION");
-        expect(r.observation.chain.failureCodes).to.deep.equal([
-            "CALL_EXCEPTION"
-        ]);
-        expect(r.observation.chain.reads).to.equal(1);
-    });
-
-    it("a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWhileRunHandlerFails(h);
-        expect(r.rejected).to.equal(true);
-        expect(r.name).to.not.equal("ChainReadFailedError");
-        expect(r.warnings).to.equal(1);
-    });
-
-    it("a pinned read whose watermark read at the block below it fails too runs the synchronization and answers at the head block", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWhenWatermarkReadFails(h);
-        expect(
-            r.head - 1,
-            "premise: a handled block above the pin"
-        ).to.be.greaterThan(r.joinBlock);
-        expect(r.isPending).to.equal(true);
-        expect(r.after.pin).to.equal(r.head);
-    });
-
-    it("a readable pin is answered by the read at the pin and makes no synchronization read", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpWithReadablePin(h);
-        expect(r.isPending).to.equal(true);
-        expect(r.after.pin).to.equal(r.before.pin);
-        expect(r.calls).to.deep.equal(["getPendingParticipants"]);
-    });
-
-    it("two pinned lookups at once over a discarded pin share one synchronization", async () => {
-        const h = TestSession.getHarness();
-        const r = await lookUpConcurrentlyAfterPinDiscarded(h);
-        expect(r.results).to.deep.equal([true, true]);
-        expect(r.calls.filter((call) => call === "multicall")).to.have.length(
-            1
-        );
-    });
-
-    it("a force-join check whose window read fails arms a recheck after 1 s, and the recheck requests the dispute once the chain answers", async () => {
-        const h = TestSession.getHarness();
-        const r = await runForceJoinRecheckAfterFailedWindowRead(h);
-        expect(r.read).to.deep.equal({ failed: 1, passed: 1 });
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.requestsAfterFailure).to.equal(0);
-        expect(r.requests).to.deep.equal([r.forkId]);
-        expect(r.isDisputeStarted).to.equal(true);
-    });
-
-    it("a force-join check that reads successfully starts the recheck delay over", async () => {
-        const h = TestSession.getHarness();
-        const r = await runForceJoinChecksAroundAGoodRead(h);
-        expect(r.delays).to.deep.equal([1000, 2000, 1000]);
-        // only the check that read successfully requested the dispute
-        expect(r.requests).to.have.length(1);
-    });
-
-    it("a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer", async () => {
-        const h = TestSession.getHarness();
-        const r = await runFailedWindowReadWithForceJoinDeadlineArmed(h);
         expect(r.hadDeadlineTimer).to.equal(true);
         expect(r.read).to.deep.equal({ failed: 1, passed: 0 });
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.isRecheckArmed).to.equal(true);
+        expect(r.isRecheckArmed).to.equal(false);
         expect(r.isDeadlineTimerKept).to.equal(true);
         expect(r.isDisputeStarted).to.equal(false);
         expect(r.requests).to.deep.equal([]);
     });
-
-    it("an observed join whose dropped-check read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join, and the check that is answered keeps it, as the chain lists the signer", async () => {
+    it("an observed join whose dropped-check read of the chain's signer lists no RPC provider answers → fatal through the runtime's error funnel: the join, its status and its timer are kept, no recheck is armed and no dispute is requested", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithFailingRead(h, "droppedSignerOnChain");
-        expect(r.failed.read.failed).to.equal(1);
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.failed.isRecheckArmed).to.equal(true);
-        expect(r.failed.isExpiryTimerKept).to.equal(true);
-        expect(r.failed.isJoinKept).to.equal(true);
-        expect(r.failed.status).to.equal(r.before.status);
-        // the chain lists the joiner: the answered check keeps the join
-        expect(r.answered.isJoinKept).to.equal(true);
-        expect(r.answered.status).to.equal(r.before.status);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isExpiryTimerKept).to.equal(true);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.isStatusKept).to.equal(true);
         expect(r.requests).to.deep.equal([]);
     });
-
-    it("an unobserved join past its authorization deadline whose read of the chain's time gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer", async () => {
+    it("an unobserved join whose read of the chain's pending set no RPC provider answers → fatal through the runtime's error funnel: the join, its status and its expiry timer are kept, no recheck is armed and no dispute is requested", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithFailingRead(h, "landedPendingSet");
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isExpiryTimerKept).to.equal(true);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.isStatusKept).to.equal(true);
+        expect(r.requests).to.deep.equal([]);
+    });
+    it("an unobserved join past its authorization deadline whose read of the chain's time no RPC provider answers → fatal through the runtime's error funnel: the join, its status and its expiry timer are kept, no recheck is armed and no dispute is requested", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithFailingRead(h, "landedBlockchainTime");
-        expect(r.failed.read.failed).to.equal(1);
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.failed.isRecheckArmed).to.equal(true);
-        expect(r.failed.isExpiryTimerKept).to.equal(true);
-        expect(r.failed.isJoinKept).to.equal(true);
-        expect(r.failed.status).to.equal(r.before.status);
-        // the chain lists the joiner: the answered check keeps the join
-        expect(r.answered.isJoinKept).to.equal(true);
-        expect(r.answered.status).to.equal(r.before.status);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isExpiryTimerKept).to.equal(true);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.isStatusKept).to.equal(true);
         expect(r.requests).to.deep.equal([]);
     });
-
-    it("an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer", async () => {
+    it("an unobserved join past its authorization deadline whose read of the chain's signer lists no RPC provider answers → fatal through the runtime's error funnel: the join, its status and its expiry timer are kept, no recheck is armed and no dispute is requested", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithFailingRead(h, "landedSignerOnChain");
-        expect(r.failed.read.failed).to.equal(1);
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.failed.isRecheckArmed).to.equal(true);
-        expect(r.failed.isExpiryTimerKept).to.equal(true);
-        expect(r.failed.isJoinKept).to.equal(true);
-        expect(r.failed.status).to.equal(r.before.status);
-        // the chain lists the joiner: the answered check keeps the join
-        expect(r.answered.isJoinKept).to.equal(true);
-        expect(r.answered.status).to.equal(r.before.status);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isExpiryTimerKept).to.equal(true);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.isStatusKept).to.equal(true);
         expect(r.requests).to.deep.equal([]);
     });
-
-    it("a join the chain does not list, past its authorization deadline, whose read of the chain's time gets no answer arms a recheck and keeps the join, and ends only when the check is answered", async () => {
+    it("a join the chain does not list, past its authorization deadline, whose read of the chain's time no RPC provider answers → fatal through the runtime's error funnel: the join is kept and does not end, and no recheck is armed", async () => {
         const h = TestSession.getHarness();
         const r = await runUnlistedJoinCheckWithFailingRead(
             h,
             "landedBlockchainTime"
         );
-        expect(r.failed.read.failed).to.equal(1);
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.failed.isRecheckArmed).to.equal(true);
-        expect(r.failed.isJoinKept).to.equal(true);
-        expect(r.failed.endings).to.equal(0);
-        expect(r.answered.endings).to.equal(1);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.endings).to.equal(0);
     });
-
-    it("a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists gets no answer arms a recheck and keeps the join, and ends only when the check is answered", async () => {
+    it("a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists no RPC provider answers → fatal through the runtime's error funnel: the join is kept and does not end, and no recheck is armed", async () => {
         const h = TestSession.getHarness();
         const r = await runUnlistedJoinCheckWithFailingRead(
             h,
             "landedSignerOnChain"
         );
-        expect(r.failed.read.failed).to.equal(1);
-        expect(r.delays).to.deep.equal([1000]);
-        expect(r.failed.isRecheckArmed).to.equal(true);
-        expect(r.failed.isJoinKept).to.equal(true);
-        expect(r.failed.endings).to.equal(0);
-        expect(r.answered.endings).to.equal(1);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+        expect(r.read.failed).to.equal(1);
+        expect(r.isRecheckArmed).to.equal(false);
+        expect(r.isJoinKept).to.equal(true);
+        expect(r.endings).to.equal(0);
     });
-
-    it("a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck", async () => {
+    it("a join check past the authorization deadline, with the chain listing the signer and its inbound event missed, runs the chain membership sync and observes the join at once, arming no recheck", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithLostEvent(h, {
             deadlineOffsetSeconds: -10,
@@ -1177,7 +443,7 @@ describe("Unit: MembershipService", function () {
         expect(r.checked).to.deep.equal({
             isJoinKept: true,
             isCounting: true,
-            isPinSet: true,
+            isInboundHandled: true,
             isBoundArmed: false,
             isRecheckArmed: false
         });
@@ -1192,7 +458,7 @@ describe("Unit: MembershipService", function () {
         expect(r.checked).to.deep.equal({
             isJoinKept: true,
             isCounting: false,
-            isPinSet: false,
+            isInboundHandled: false,
             isBoundArmed: true,
             isRecheckArmed: true
         });
@@ -1210,39 +476,7 @@ describe("Unit: MembershipService", function () {
         expect(r.checked).to.deep.equal({
             isJoinKept: true,
             isCounting: true,
-            isPinSet: false,
-            isBoundArmed: false,
-            isRecheckArmed: false
-        });
-    });
-
-    it("a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed", async () => {
-        const h = TestSession.getHarness();
-        const r = await runJoinCheckWithLostEvent(h, {
-            deadlineOffsetSeconds: -10,
-            isLogServed: false,
-            isPinUnreadable: true
-        });
-        expect(r.checked).to.deep.equal({
-            isJoinKept: true,
-            isCounting: false,
-            isPinSet: true,
-            isBoundArmed: true,
-            isRecheckArmed: true
-        });
-    });
-
-    it("a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound", async () => {
-        const h = TestSession.getHarness();
-        const r = await runJoinCheckWithLostEvent(h, {
-            deadlineOffsetSeconds: -1_000_000,
-            isLogServed: false,
-            isPinUnreadable: true
-        });
-        expect(r.checked).to.deep.equal({
-            isJoinKept: true,
-            isCounting: true,
-            isPinSet: true,
+            isInboundHandled: false,
             isBoundArmed: false,
             isRecheckArmed: false
         });
@@ -1255,29 +489,10 @@ describe("Unit: MembershipService", function () {
             isLogServed: false,
             checks: 3
         });
-        expect(r.delays).to.deep.equal([
-            r.recheckMaxDelayMs,
-            r.recheckMaxDelayMs,
-            r.recheckMaxDelayMs
-        ]);
+        expect(r.delays).to.deep.equal(Array(3).fill(r.fourBlocksMs));
     });
 
-    it("a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed", async () => {
-        const h = TestSession.getHarness();
-        const r = await runJoinCheckWithLostEvent(h, {
-            deadlineOffsetSeconds: -10,
-            isLogServed: true,
-            isPostSyncReadFailing: true
-        });
-        // the sync's own event can run one more check, which doubles the delay
-        expect(r.delays[0]).to.equal(1000);
-        expect(r.delays).to.not.include(r.recheckMaxDelayMs);
-        expect(r.failedReads).to.equal(r.delays.length);
-        expect(r.checked.isBoundArmed).to.equal(true);
-        expect(r.checked.isRecheckArmed).to.equal(true);
-    });
-
-    it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
+    it("a JOIN that a later handled snapshot consumed is no longer pending", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);
         const isListed = async () =>
@@ -1296,11 +511,10 @@ describe("Unit: MembershipService", function () {
         expect(await isListed(), "premise: the snapshot consumed it").to.equal(
             false
         );
-        // the joiner's handler moves its pin to the snapshot's block
         await waitFor(
             async () =>
                 !(await h.execOnHost(joiner, (sm) =>
-                    sm.membershipService.isSignerPendingAtLastPendingSetChange()
+                    sm.membershipService.isSignerPendingInHandledInbound()
                 ))
         );
     });
@@ -1313,7 +527,7 @@ describe("Unit: MembershipService", function () {
         await waitForJoinChecks(h, joiner);
         expect(await readSignerMembershipLookups(h, joiner)).to.deep.include({
             isListedPendingOnChain: true,
-            isPendingAtLastInbound: false,
+            isPendingInHandledInbound: false,
             isPendingOnChain: true
         });
         const join = await readTrackedJoin(h, joiner);
@@ -1324,14 +538,14 @@ describe("Unit: MembershipService", function () {
         );
     });
 
-    it("a seated participant absent from the pinned and the head pending sets is not pending on chain", async () => {
+    it("a seated participant absent from the pending set is not pending on chain", async () => {
         const h = TestSession.getHarness();
         await stageObservedPendingJoin(h);
         expect(
             await readSignerMembershipLookups(h, h.getPeer(0))
         ).to.deep.include({
             isListedPendingOnChain: false,
-            isPendingAtLastInbound: false,
+            isPendingInHandledInbound: false,
             isPendingOnChain: false
         });
     });
@@ -1354,7 +568,7 @@ describe("Unit: MembershipService", function () {
         expect(await readSignerMembershipLookups(h, joiner)).to.deep.include({
             isSeatedOnChain: false,
             isListedPendingOnChain: true,
-            isPendingAtLastInbound: false,
+            isPendingInHandledInbound: false,
             isOnChain: true
         });
     });

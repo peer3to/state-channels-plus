@@ -54,11 +54,11 @@ describe("E2E: Block Fraud Proofs", function () {
         const source = await h.peerWithHighestBlock(forkId!);
         const block1 = await h
             .control(source)
-            .query.getBlockByHeight(forkId!, 0)
+            .query.getBlockByHeight(forkId!, 1)
             .request();
         const block2 = await h
             .control(source)
-            .query.getBlockByHeight(forkId!, 1)
+            .query.getBlockByHeight(forkId!, 2)
             .request();
         expect(block1).to.not.be.null;
         expect(block2).to.not.be.null;
@@ -69,7 +69,7 @@ describe("E2E: Block Fraud Proofs", function () {
                     .query.getNextBlockHeight(forkId!)
                     .request()
             )
-        ).to.equal(0);
+        ).to.equal(1);
 
         await h.transition.ingestBlockConfirmationWait({
             peerIndex: observerIndex,
@@ -206,8 +206,8 @@ describe("E2E: Block Fraud Proofs", function () {
         // One-off white-box mutation: queue the latest block host-side.
         await h.execOnHost(
             observer,
-            (sm, args) => {
-                const latest = sm.storage.blocks.getLatestBlock(args.forkId);
+            async (sm, args) => {
+                const latest = sm.stateProof.getTip(args.forkId)?.block;
                 if (!latest) throw new Error("no latest block to queue");
                 sm.storage.queues.queueBlock(latest, { origin: args.origin });
             },
@@ -299,7 +299,12 @@ describe("E2E: Block Fraud Proofs", function () {
 
     it("stored duplicate drops a new signature from a non-participant without dropping or replaying the block", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
+        await h.lifecycle.start(3, 0);
+        // peer 2 signs nothing: block one stays above the final point, where
+        // a stray signature is judged (at or below it, only eligible
+        // signatures merge and none is judged)
+        await h.network.blacklistAndDisconnectPeer(2);
+        await h.transition.advanceState({ count: 1, waitForPeers: [0, 1] });
 
         const observer = h.getPeer(0);
         const forkId = h.activeForkId;
@@ -391,11 +396,11 @@ describe("E2E: Block Fraud Proofs", function () {
         const source = await h.peerWithHighestBlock(forkId!);
         const block = await h
             .control(source)
-            .query.getBlockByHeight(forkId!, 0)
+            .query.getBlockByHeight(forkId!, 1)
             .request();
         expect(block).to.not.be.null;
 
-        // Isolation kept the observer blind to block 0. Re-enable
+        // Isolation kept the observer blind to block one. Re-enable
         // observer→peers 0/1/2 after the miss so only the stray-signature
         // supplier can be attributed by the ingest fault.
         await Promise.all(
@@ -504,7 +509,7 @@ describe("E2E: Block Fraud Proofs", function () {
         const source = await h.peerWithHighestBlock(forkId!);
         const bundle = await h
             .control(source)
-            .query.getBlockByHeight(forkId!, 0)
+            .query.getBlockByHeight(forkId!, 1)
             .request();
         expect(bundle).to.not.be.null;
         const author = h.peers.find((peer) => peer.address === bundle!.author);
@@ -657,10 +662,12 @@ describe("E2E: Block Fraud Proofs", function () {
 
     it("wrong genesis → WrongGenesis", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 2);
+        // no block one is stored yet: the forger signed no stored history,
+        // so its block one is judged against block zero alone
+        await h.lifecycle.start(3, 0);
         const forkId = h.activeForkId!;
 
-        // Peer 2 submits a competing block at height 0 with a wrong previousBlockHash.
+        // Peer 2 submits a block one with a wrong previousBlockHash.
         const maliciousPeerIndex = 2;
         await h.byzantine.submitWrongGenesisBlock(maliciousPeerIndex);
 
@@ -674,44 +681,27 @@ describe("E2E: Block Fraud Proofs", function () {
         await h.assert.sync.onlyHonestPeersInSync();
     });
 
-    // the chain no longer judges block 0 once it holds the fork past genesis -> filing the proof would only revert
-    it("wrong genesis after a snapshot moved the fork past genesis → the forger is cut, no fraud proof, no dispute, nobody slashed", async function () {
+    // the forger signed the final block one: its own unlinked block one
+    // supports both histories, a provable offense acted on at once
+    it("wrong genesis after a snapshot moved the fork past genesis → ConflictingHistories: the forger, a signer of the stored block one, is slashed", async function () {
         const h = TestSession.getHarness();
-        const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+        const { forkId, blockOneAuthor } = await stageChainPastGenesis(h);
         const maliciousPeerIndex = h.peers.find(
-            (p) => p.address !== blockZeroAuthor
+            (p) => p.address !== blockOneAuthor
         )!.index;
-        const forger = h.getPeer(maliciousPeerIndex);
-        const honestPeerIndices = h.peers
-            .filter((p) => p.index !== maliciousPeerIndex)
-            .map((p) => p.index);
-        const slashedBefore = await h.query.onChainSlashedParticipants();
 
         await h.byzantine.submitWrongGenesisBlock(maliciousPeerIndex, {
             forkId
         });
 
-        // another author's block 0 against the stored one -> each honest peer cuts the forger
-        for (const index of honestPeerIndices)
-            await waitFor(
-                () =>
-                    h
-                        .control(h.getPeer(index))
-                        .query.isBlacklisted(forger.address)
-                        .request(),
-                h.event.protocolEventTimeoutMs()
-            );
-        for (const index of honestPeerIndices)
-            expect(
-                await h
-                    .control(h.getPeer(index))
-                    .query.getFraudProofType(forger.address)
-                    .request()
-            ).to.equal(null);
-        await h.assert.dispute.didNotInitiate({ peers: honestPeerIndices });
-        expect(await h.query.onChainSlashedParticipants()).to.deep.equal(
-            slashedBefore
-        );
+        await h.assert.dispute.initiatedAndCommitedWait();
+        await h.assert.storage.honestPeersStoredFraudProof({
+            fraudProofType: FraudProofType.ConflictingHistories,
+            maliciousPeerIndex
+        });
+
+        await h.dispute.resolveDisputeWait({ forkId });
+        await h.assert.sync.onlyHonestPeersInSync();
     });
 
     it("unexpected next leader → BlockInvalidStateTransition", async function () {
@@ -806,6 +796,29 @@ describe("E2E: Block Fraud Proofs", function () {
         // → invalidStateTransitionDetected → BlockInvalidStateTransition.
         const maliciousPeerIndex = 2;
         await h.byzantine.submitInvalidTransactionDataBlock(maliciousPeerIndex);
+
+        await h.assert.dispute.initiatedAndCommitedWait();
+        await h.assert.storage.honestPeersStoredFraudProof({
+            fraudProofType: FraudProofType.BlockInvalidStateTransition,
+            maliciousPeerIndex
+        });
+
+        await h.dispute.resolveDisputeWait({ forkId });
+        await h.assert.sync.onlyHonestPeersInSync();
+    });
+
+    // the block commits the snapshot its unchanged state really has, so
+    // nothing but the missing state change makes it invalid
+    it("a block that leaves the state unchanged → BlockInvalidStateTransition", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(3, 2);
+        const forkId = h.activeForkId!;
+
+        const maliciousPeerIndex = 2;
+        expect((await h.query.getNextPeerToWrite()).index).to.equal(
+            maliciousPeerIndex
+        );
+        await h.byzantine.submitUnchangedStateBlock(maliciousPeerIndex);
 
         await h.assert.dispute.initiatedAndCommitedWait();
         await h.assert.storage.honestPeersStoredFraudProof({

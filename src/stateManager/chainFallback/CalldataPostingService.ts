@@ -25,24 +25,35 @@ export default class CalldataPostingService {
         this.logger = logger.child({ component: "CalldataPosting" });
     }
 
-    public maybePostBlockOnChain(blockHash: Hash) {
+    /**
+     * The proof owner decides first: a block that is pruned, of a fork no
+     * longer active, or at or below the final point needs no post. A
+     * retained block above the final point has its predecessor (the previous
+     * tail block or the final block, block zero at the genesis) for the
+     * timing.
+     */
+    public maybePostBlockOnChain(blockHash: Hash): void {
         const sm = this.stateManager;
+        const stateProof = sm.stateProof;
         // Retrieve the latest version of the block from storage (with all collected signatures)
-        const block = sm.storage.blocks.getBlock(blockHash);
-        if (!block) {
-            return;
-        }
+        const block = stateProof.getBlock(blockHash);
+        if (!block || !sm.isActiveFork(block.forkId)) return;
+        const final = stateProof.getFinalPoint(block.forkId);
+        if (!final) return;
+        if (block.height <= final.block.height) return;
         // If not everyone has signed, do the on-chain post
-        const participants = sm.storage.getParticipantsUnion(
+        const participants = stateProof.getParticipantsUnion(
             block.coordinates,
             block.stateSnapshotHash
         );
 
         // TODO - this can be race conditioned and we could be granted extra time, but we don't care to check that on-chain and will assume we're not granted extra time for this
-        const previousRelevantTimestamp =
-            sm.storage.getPreviousRelevantTimestamp(
-                block.coordinates,
-                block.author
+        const previousRelevantTimestamp = stateProof
+            .getPrevious(block.coordinates)
+            .block?.getRelevantTimestamp(block.author);
+        if (previousRelevantTimestamp === undefined)
+            throw new Error(
+                `CalldataPosting - block ${block.height} of fork ${block.forkId} is above the final point without its predecessor`
             );
 
         if (!block.didEveryoneSign(participants)) {
@@ -54,7 +65,7 @@ export default class CalldataPostingService {
 
             const blockMetadata = LoggerUtils.getBlockMetadata(
                 block,
-                sm.storage
+                stateProof
             );
             const currentTime = Clock.getTimeInSeconds();
             this.logger.info(

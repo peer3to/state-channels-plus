@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
+import { killSpamDispute } from "@test/fixtures/EvidenceComparisonStaging";
 import { refreshOutcome } from "@test/fixtures/PendingJoinEligibilityStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -58,22 +59,7 @@ export async function stageQueueSlash(
         .request();
     if (!dropEvents)
         await h.control(observer).stub.observeAdmission().request();
-    await h.execOnHost(
-        killer,
-        async (sm, args) => {
-            const dispute = sm.storage.disputeFraudProofs
-                .getDisputeFraudProofs()
-                .find(
-                    (proof) =>
-                        proof.dispute.input.disputer === args.source &&
-                        proof.dispute.input.forkId === args.forkId
-                )?.dispute;
-            if (!dispute)
-                throw new Error("Expected real spam-dispute evidence");
-            await sm.disputeManager.killDispute(dispute);
-        },
-        { source: spammer.address, forkId }
-    );
+    await killSpamDispute(h, killer.index, spammer.address, forkId);
     if (dropped) await dropped.waitUntilDropped();
     else {
         await h.event.waitForAllPeers("onChainSlashed", 1);

@@ -62,14 +62,12 @@ describe("StateChannelManagerProxy state-proof views", function () {
     });
 
     it("isCorrectLatestState returns false instead of reverting when latest block is undecodable", async function () {
-        const { dispute, auditingData } = buildGenesisDispute([
+        const { dispute } = buildGenesisDispute([
             buildUndecodableMilestoneProof()
         ]);
 
-        const result = await mathChannelManager.isCorrectLatestState.staticCall(
-            dispute,
-            auditingData.genesisStateSnapshotData
-        );
+        const result =
+            await mathChannelManager.isCorrectLatestState.staticCall(dispute);
 
         expect(result).to.equal(false);
     });
@@ -120,13 +118,11 @@ describe("StateChannelManagerProxy state-proof views", function () {
     });
 
     it("control: isCorrectLatestState returns true when the latest block decodes and commits the latest state", async function () {
-        const { dispute, auditingData } =
+        const { dispute } =
             await openChannelWithBlockZeroDispute(mathChannelManager);
 
-        const result = await mathChannelManager.isCorrectLatestState.staticCall(
-            dispute,
-            auditingData.genesisStateSnapshotData
-        );
+        const result =
+            await mathChannelManager.isCorrectLatestState.staticCall(dispute);
 
         expect(result).to.equal(true);
     });
@@ -150,7 +146,13 @@ describe("StateChannelManagerProxy state-proof views", function () {
     it("control: isMilestoneFinal finalizes the milestone when its block decodes and its signer is the whole threshold set", async function () {
         const { dispute, auditingData, author } =
             await openChannelWithBlockZeroDispute(mathChannelManager);
-        const milestone = dispute.input.stateProof.milestones[0];
+        // block one alone: block zero is final by derivation, unsigned
+        const milestone = {
+            blockConfirmations:
+                dispute.input.stateProof.milestones[0].blockConfirmations.slice(
+                    1
+                )
+        };
 
         const result = await mathChannelManager.isMilestoneFinal.staticCall(
             dispute.input.forkId,
@@ -168,8 +170,8 @@ describe("StateChannelManagerProxy state-proof views", function () {
 
 /**
  * Opens a two-participant channel on `manager` and builds a posted-data
- * dispute whose one milestone is the genesis-linked block 0, decodable and
- * signed by its author, committing the dispute's latest state.
+ * dispute whose one milestone is block zero and the block one on it,
+ * decodable and signed by its author, committing the dispute's latest state.
  */
 async function openChannelWithBlockZeroDispute(
     manager: StateChannelManagerInterface
@@ -213,20 +215,23 @@ async function openChannelWithBlockZeroDispute(
         ...genesisStruct,
         timestamp: BigInt(genesisStruct.timestamp) + 1n
     };
-    const blockZero = await Block.fromBlockStruct(
+    // block zero is derived from the genesis; the first produced block is one
+    const blockZero = Block.genesis(channelId, genesis);
+    const blockOne = await Block.fromBlockStruct(
         {
             transaction: {
                 header: {
                     channelId,
                     participant: firstSigner.address,
                     forkId: genesisStruct.forkId,
-                    transactionCnt: 0n,
+                    transactionCnt: 1n,
                     timestamp: BigInt(genesisStruct.timestamp)
                 },
                 body: { data: "0x" }
             },
             stateSnapshotHash: StateSnapshot.from(latestStateSnapshot).hash,
-            previousBlockHash: genesis.hash,
+            previousBlockHash: blockZero.hash,
+            inboundHeight: genesis.latestInboundMessageBlockHeight,
             messageBlocks: []
         },
         firstSigner
@@ -238,7 +243,12 @@ async function openChannelWithBlockZeroDispute(
             genesisStateSnapshotData: genesisStruct.snapshotData,
             latestStateSnapshot,
             milestones: [
-                { blockConfirmations: [blockZero.blockConfirmationStruct] }
+                {
+                    blockConfirmations: [
+                        blockZero.blockConfirmationStruct,
+                        blockOne.blockConfirmationStruct
+                    ]
+                }
             ]
         }),
         author: firstSigner.address

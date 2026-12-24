@@ -79,7 +79,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import Clock from "@/Clock";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { sleep } from "@/utils";
 import {
@@ -110,8 +110,6 @@ const LEAN_PEERS = process.env.BENCH_LEAN_PEERS === "1";
 const WORKERS = Number(
     process.env.BENCH_WORKERS ?? Math.max(1, Math.floor(os.cpus().length / 2))
 );
-/** The bench node's block time: peer3's runtime `MILLI_SECS_PER_BLOCK`. */
-const BLOCK_TIME_MS = 2_000;
 /** Channel writes sent at once while the partitions are set up. */
 const SETUP_BATCH = 200;
 /** How long a batch of writes may take to be mined before the writer stops. */
@@ -285,7 +283,7 @@ function stepResult(
     const lagGrew =
         firstThirdLag !== null &&
         lastThirdLag !== null &&
-        lastThirdLag - firstThirdLag >= BLOCK_TIME_MS;
+        lastThirdLag - firstThirdLag >= Clock.getBlockSpanMs(1);
     const hostedPeers = reports.reduce((n, r) => n + r.peers, 0);
     // only the peers that opened are owed a push
     const expectedPushes = hostedPeers * blocks;
@@ -554,6 +552,7 @@ async function main(): Promise<void> {
             return;
         }
 
+        await Clock.init(node.provider);
         // the workload: each block, a random share of the channels is written
         // numbers of the blocks that carried a write
         const writtenBlocks = new Set<number>();
@@ -593,7 +592,7 @@ async function main(): Promise<void> {
                     console.error(`the writer stopped: ${writerFailure}`);
                     return;
                 }
-                if (busy.length === 0) await sleep(BLOCK_TIME_MS);
+                if (busy.length === 0) await sleep(Clock.getBlockSpanMs(1));
             }
         })();
 
@@ -693,7 +692,7 @@ async function main(): Promise<void> {
             }
             const lastBlock = await node.provider.getBlockNumber();
             // the last block's pushes may still be on their way
-            await sleep(BLOCK_TIME_MS);
+            await sleep(Clock.getBlockSpanMs(1));
             const reports = (
                 await Promise.all(
                     workers.map((worker) =>
@@ -798,7 +797,7 @@ async function main(): Promise<void> {
                             STOP_AT_MISS,
                             WORKERS,
                             PEER_HOSTS,
-                            BLOCK_TIME_MS
+                            BLOCK_TIME_MS: Clock.getBlockSpanMs(1)
                         },
                         contract,
                         channelsReady,

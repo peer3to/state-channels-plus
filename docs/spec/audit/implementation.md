@@ -3,6 +3,9 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+Each dated section describes the code at its date. The [file reports](../implementation/README.md) and the
+[specification](../specification/README.md) describe the current code.
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
@@ -64,8 +67,7 @@ set) emits an event with the channel's id as its first indexed argument, in `top
 `DisputeCommittedWithAuditingData`, `DisputeReducedResultCommitted`, `ChainSlashed` and
 `DisputeKilled`. The paths that emit nothing write nothing: the early returns of
 `updateStateSnapshotFork` and `reduceAndFinalize`, fraud-proof batches that slash nobody, and a
-reverted last call of `multicallBestEffortLast`, whose `MulticallLastCallFailed` has no indexed
-argument. The timing and size settings are written only by the constructor. What
+refused call of `multicallIndependent`, whose `MulticallCallFailed` has no indexed argument. The timing and size settings are written only by the constructor. What
 `executeStateTransition`, `reduceOutputToSnapshotData` and `verifyBalanceInvariantCheckSnapshot`
 write is the state machine's scratch storage, not channel state.
 
@@ -224,7 +226,7 @@ when `onBlockConfirmation` throws a `ChainReadFailedError` (the validation's gat
 `ValidationService.isDisputedFork` wraps in that type; any other error leaves the entry out of the queue), and `queueTimeout` puts its entry back and runs again after the same delay when its
 `isKnownStaleFork` read fails, as it does for its first read.
 
-Revised 2026-12-01 ([`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)).
+Revised 2026-12-01 ([`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)).
 `src/utils/chainRead.ts` owns the rule: `readChain` rethrows a revert that carries data and turns any other
 failure of the read into a `ChainReadFailedError`, which replaces `IngestGateReadError`. The block validation's
 head read, previous-block commitment read, calldata recovery reads and timestamp check go through it, and
@@ -279,11 +281,10 @@ strike, like a failed request, however many intake callers share it.
    block-source caller waits for it. `requestSync` callers alone get no consequence. `sync` is deleted;
    its callers use `requestSync`. `SyncOutcome.isResponderSyncing` is gone: `requestAndApply` returns
    `SyncResult.ResponderSyncing` for that answer.
-2. Spec: [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
+2. Spec: [`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
    and the failure-outcome table in [synchronization.md](../specification/peer-communication/synchronization.md)
    state the intake exception with one counted close per answer.
-3. New cases: [`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P116`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md#unit-test-spectate-service-1-sjbyct)
-   (shared answer, one strike), [`UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P60`](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md#unit-test-block-queue-manager-1-yws2d2)
+3. New cases: [`UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P60`](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md#unit-test-block-queue-manager-1-yws2d2)
    (absent-sender gate) and `.P61` (expiry probe).
 
 ## Early targeted cancel, bounded stats read, strict bridge close — 2026-10-28
@@ -444,13 +445,11 @@ keeps the one "below its anchor at height …" throw. In the
 construction with no proof as a no-op like `ErrorCantParticipateInDispute`: marker rolled back, info log, no
 upload. Only `DisputeBuilder.constructDispute` calls `tryBuildStateProof`: `reconstructAuditingData`,
 `buildFinalProof`, the snapshot update and spectate serve keep calling `buildStateProof` and its throw; the audit's
-early proof build in `EventHandler` still resolves any failed build to undefined, as
-[`UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P23`](../implementation/source/src/eventHandlers/EventHandler.ts.md#unit-test-event-handler-1-rz2c7w) requires. Evidence:
+early proof build in `EventHandler` still resolves any failed build to undefined. Evidence:
 [`REQ-LIF-10-QR8NQ9.T1.P38`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p38) with
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9) (the watchdog's check finds the exit pending, the
 construction is parked, the exit snapshot lands, then it is released),
-[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd) and
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d). Switching `constructDispute` back to `buildStateProof`
+[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd). Switching `constructDispute` back to `buildStateProof`
 makes the first two fail with "below its anchor". [`FIND-LEAVE-5-7071C7`](open-findings.md#find-leave-5-7071c7) is resolved.
 
 ## Still-syncing responder answers at once — 2026-10-26
@@ -479,22 +478,20 @@ source takes a counted close" above.
    participant could serve the initial sync within its window; aborting".
 4. Spec: [synchronization.md](../specification/peer-communication/synchronization.md) failure outcomes,
    [`REQ-AUTH-5-BQG9AG` (Post-authentication engagement follows the local lifecycle)](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag) and
-   [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1);
+   [`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1);
    [targeted-channel-join.md](../specification/peer-communication/targeted-channel-join.md) initial load and
    [`REQ-TJOIN-3-DCZKS6` (Verified synchronization and membership)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-3-dczks6).
    The [`REQ-SPC-3-AZBKR1.T1`](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1.t1) permutations 2 and 3 and the endpoint cases 4 to 8 of
    [`UNIT-TEST-SPECTATE-METHODS-1-ZAB4YH`](../implementation/source/src/rpc/network/services/spectate/SpectateRpcMethods.ts.md#unit-test-spectate-methods-1-zab4yh) described the waiting responder and are deleted;
    new cases are [`REQ-SPC-3-AZBKR1.T1.P4`](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1.t1.p4)–`.P6`,
    [`REQ-AUTH-5-BQG9AG.T3.P5`](../specification/peer-communication/synchronization.md#req-auth-5-bqg9ag.t3.p5)–`.P6`,
-   [`UNIT-TEST-SPECTATE-METHODS-1-ZAB4YH.P9`](../implementation/source/src/rpc/network/services/spectate/SpectateRpcMethods.ts.md#unit-test-spectate-methods-1-zab4yh)–`.P11`, [`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P115`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md#unit-test-spectate-service-1-sjbyct) and
-   [`UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P43`](../implementation/source/src/P2PManager.ts.md#unit-test-p2p-manager-1-9dnsrz)–`.P48`.
+   [`UNIT-TEST-SPECTATE-METHODS-1-ZAB4YH.P9`](../implementation/source/src/rpc/network/services/spectate/SpectateRpcMethods.ts.md#unit-test-spectate-methods-1-zab4yh)–`.P11`, [`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P115`](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md#unit-test-spectate-service-1-sjbyct) and
+   [`UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P43`](../implementation/source/src/P2PManager.ts.md#unit-test-p2p-manager-1-9dnsrz)–`.P46`.
 5. Tests: the H11 cases in
    [E2E-BotConnectionFixes.test.ts](../verification/tests/test/e2e/E2E-BotConnectionFixes.test.ts.md).
    The "requester times out" and "responder sync already failed" cases are gone; "another participant
    serves", "no participant serves in time" and "responder answers at once" are new.
-   [`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P114`](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md#unit-test-spectate-service-1-sjbyct) (two-window default) moved to the P2PManager timeout test.
-   [`UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P47`](../implementation/source/src/P2PManager.ts.md#unit-test-p2p-manager-1-9dnsrz) (a running sync holds the deadline) and `.P48` (only the first
-   syncing answer re-arms it) have no test yet.
+   [`UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P114`](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md#unit-test-spectate-service-1-sjbyct) (two-window default) moved to the P2PManager timeout test.
 6. [`FIND-SYNC-OBSERVER-1-YF6CJA`](open-findings.md#find-sync-observer-1-yf6cja) states the new fix.
 
 ## Pending requests survive transport retirement — 2026-10-26
@@ -627,9 +624,8 @@ temporarily broken and passed with it restored. The WebRTC closed-transport earl
 
 Recorded today without a code change: the stale-proof blacklist of an honest sync responder
 ([`FIND-SYNC-7-SHT5K7`](open-findings.md#find-sync-7-sht5k7)), the duplicate probe sync during an initial sync
-([`OQ-IMPL-SYNC-PROBE-1-1288ZV` (Duplicate probe sync during a runtime's initial sync)](../implementation/open-questions.md#oq-impl-sync-probe-1-1288zv)), the rejoin-after-eviction race
-([`OQ-SPEC-JOIN-REJOIN-1-D506RT` (Rejoin after eviction collects against the disputed snapshot)](../specification/open-questions.md#oq-spec-join-rejoin-1-d506rt)) and the spectator reduction without the reduced latest
-state snapshot ([`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](../specification/open-questions.md#oq-spec-reduce-spectator-1-1ywdc5)).
+([`OQ-IMPL-SYNC-PROBE-1-1288ZV` (Duplicate probe sync during a runtime's initial sync)](../implementation/open-questions.md#oq-impl-sync-probe-1-1288zv)) and the rejoin-after-eviction race
+([`OQ-SPEC-JOIN-REJOIN-1-D506RT` (Rejoin after eviction collects against the disputed snapshot)](../specification/open-questions.md#oq-spec-join-rejoin-1-d506rt)).
 
 ## Initial-sync deadline hold, two-window sync default, browser worker failure cause and drain — 2026-10-26
 
@@ -1404,7 +1400,7 @@ node's gas estimation, not the chain, the ZK precompile (14 calls, all under 7 m
    63/64 of what is left. An under-funded replay therefore silently gave the transition less than
    the stipend, the transition ran out of gas, `executeStateTransition` returned `success = false`,
    and both fraud-proof facets read that as an invalid transition. The gas a sender attached could
-   decide a verdict ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2), [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)).
+   decide a verdict ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2), [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied before the kill-period end marks the…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)).
 
 **Changes made in this tree.** _Superseded 2026-09-26 for the stipend rule and the mirror gas:
 see [Signature-parity authentication, upfront replay funding, and local EVM call gas](#signature-parity-authentication-upfront-replay-funding-and-local-evm-call-gas--2026-09-27).
@@ -1781,10 +1777,10 @@ the reduce at the fixed dispute execution gas limit, which conforms to
 by the EVM error handler and mined is adopted like a first send
 ([ReductionExecutor.ts.md](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md)).
 The disposal check runs once, before `submitDetached`
-([ReductionExecutor.ts](../../../src/stateManager/reduction/ReductionExecutor.ts#L275)); there is no
+([ReductionExecutor.ts](../../../src/stateManager/reduction/ReductionExecutor.ts)); there is no
 pre-send disposal guard any more, so a disposal during the signer's send is not intercepted: the
 broadcast goes out and only the adoption after it is skipped
-([ReductionExecutor.ts](../../../src/stateManager/reduction/ReductionExecutor.ts#L413), engineer
+([ReductionExecutor.ts](../../../src/stateManager/reduction/ReductionExecutor.ts), engineer
 decision 2026-10-08). The harness `holdReductionAttempt(..., "submit")` parks the reduce's own chain
 write (the multicall that carries `reduceAndFinalize`) and counts every chain write
 ([StubRpcMethods.ts](../../../test/fixtures/customRpc/harnessControl/services/stub/StubRpcMethods.ts#L1497)).
@@ -1819,7 +1815,7 @@ Residual: a reduction's eligibility relies on the state machine refusing to slas
 (`slashParticipant` returns false), as the MathStateMachine does; an integrator's machine that
 reports success for an absent target would suppress the timeout again. Residual in the other
 direction: the output transition adds the timeout target to the removals when no slash took effect
-([DisputeVerificationFacet.sol](../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L385)),
+([DisputeVerificationFacet.sol](../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol)),
 so a consumer machine whose `_slashParticipant` returns false for a present participant also removes
 the timeout target, which inverts [`INV-DIS-7-9GGZSD` (In a fork whose reduction applies an on-chain slash of a participant of the…)](../specification/disputes/disputes.md#inv-dis-7-9ggzsd) for that machine.
 [AStateMachine.sol](../../../contracts/V1/AStateMachine.sol#L108-L112) now documents the contract:
@@ -1838,10 +1834,7 @@ A sum that cannot be computed returns false on every path: the auditor's
 authenticates the overflowing block, which a latest state signed only by its author can do. An
 out-of-gas in `addBalance` (the caller keeps at most 1/64 of its gas) reverts
 `ErrorOutboundBalanceSumOutOfGas`: no verdict, so a caller-chosen low gas limit never judges an honest
-run invalid. The verdict assumes `addBalance` fails within bounded gas on a balance it cannot add. A block decode
-follows the same rule in its one owner `_tryDecodeBlock`: the decode gets `_decodeGasBudget` of the
-block's length, a funded decode answers, and a decode whose failure leaves the caller at most 1/64 of
-its gas reverts `ErrorBlockDecodeOutOfGas` with no verdict.
+run invalid. The verdict assumes `addBalance` fails within bounded gas on a balance it cannot add.
 The auditor judges the run only after its replay proved the latest state
 (`verifyAndReplay` in
 [DisputeValidationService.ts](../../../src/stateManager/dispute/DisputeValidationService.ts)), so a
@@ -1853,9 +1846,9 @@ forged latest state is countered as an invalid state proof first
 reports a last-call refusal with no reason (bare `0x`, or the proxy's `Delegatecall failed`),
 `DisputeManager` uses the decoded refusal of the failed all-or-nothing estimate, and the refusal is
 fatal when that estimate decoded none
-([DisputeManager.ts](../../../src/disputeManager/DisputeManager.ts#L513-L517)). The
+([DisputeManager.ts](../../../src/disputeManager/DisputeManager.ts)). The
 `MulticallLastCallFailed` log has one decoder, which reads only logs of the manager address with that
-event's topic ([evmErrorHandler.ts](../../../src/utils/evmErrorHandler.ts#L156)). Mirrors:
+event's topic ([evmErrorHandler.ts](../../../src/utils/evmErrorHandler.ts)). Mirrors:
 [DisputeManager.ts.md](../implementation/source/src/disputeManager/DisputeManager.ts.md),
 [evmErrorHandler.ts.md](../implementation/source/src/utils/evmErrorHandler.ts.md).
 
@@ -1863,7 +1856,7 @@ event's topic ([evmErrorHandler.ts](../../../src/utils/evmErrorHandler.ts#L156))
 probe and recovery with `Promise.allSettled`, clears the queues and the recovery state only after
 all settle, and rethrows the first rejection, so a probe failure rejects `stop()`; a fork recovery
 scheduled after stop never runs
-([BlockQueueManager.ts](../../../src/stateManager/ingest/BlockQueueManager.ts#L632-L644)). The sync
+([BlockQueueManager.ts](../../../src/stateManager/ingest/BlockQueueManager.ts)). The sync
 timeout bounds only a probe's request. `SpectateService` returns early once disposed and does not
 blame the responder for a disposal. Both are instances of
 [`FIND-ROOT-DISPOSAL-1-1ZDQAW`](open-findings.md#find-root-disposal-1-1zdqaw).
@@ -2007,3 +2000,17 @@ own modules open none, and a child process exits with code 0 in the test; a prec
 covered. A start that hangs can
 hold the disposal of its runtime until the bound of the start. The bound was chosen, not measured. The runtime start
 takes the clock's block reads and the contract reads one after the other. `unprovenBlockHash` has no test, as no call is known to reach it.
+
+## Initial sync deadlines and a seat its key already holds — 2026-12-23
+
+Luka decided these changes. They replace the deadline hold of 2026-10-26: `participantChecksInFlight` and
+`isInitialSyncDeadlineHeld` no longer exist.
+
+1. The initial sync has two limits. Without a connected peer it waits two agreement windows for the first one.
+   The sync deadline of two agreement windows starts at that connection. A check or sync that runs at the
+   deadline ends first, and nothing new starts after it. Owner:
+   [InitialSync.ts](../implementation/source/src/rpc/network/services/spectate/InitialSync.ts.md). Requirement:
+   [`REQ-SYNC-10-J8A5X2` (Initial sync)](../specification/peer-communication/synchronization.md#req-sync-10-j8a5x2).
+2. A client that holds nothing of the channel syncs and takes the seat its key holds, wherever the chain is.
+   Owner: [SyncPayloadVerifier.ts](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md).
+   Requirement: [`REQ-SYNC-12-VYJAZG` (Initial participant)](../specification/peer-communication/synchronization.md#req-sync-12-vyjazg).

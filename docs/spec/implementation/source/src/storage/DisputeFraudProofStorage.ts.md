@@ -16,3 +16,4 @@ First-write-wins per dispute
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-STORAGE-1-WFRDHK.P1` — store/lookup
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-STORAGE-1-WFRDHK.P2` — second write dropped
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-STORAGE-1-WFRDHK.P3` — distinct disputes independent
+- [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-STORAGE-1-WFRDHK.P4` — a delete removes the proof against that dispute alone, and a later proof is then stored

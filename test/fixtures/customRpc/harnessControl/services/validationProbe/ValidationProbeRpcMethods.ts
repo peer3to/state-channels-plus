@@ -20,6 +20,7 @@ import type {
 
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import type { Status } from "@/types";
 import type { Address, ForkId, Hash, Timestamp } from "@/types/types";
 export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProbeService> {
     constructor(transport: NetworkTransport, service: ValidationProbeService) {
@@ -192,26 +193,20 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         return this.service.probeAuthorGateNoAnchorUnknownAddress();
     }
 
+    public async probeKnownStaleHeldFork(): Promise<{
+        isProofHeld: boolean;
+        isGenesisHeld: boolean;
+        isStale: boolean;
+    }> {
+        return this.service.probeKnownStaleHeldFork();
+    }
+
     /** Run isDisputedFork, counting local-diamond queries. */
     public async probeIsDisputedFork(
         forkId: ForkId,
         markLocallyDisputed: boolean
     ): Promise<IsDisputedForkProbe> {
         return this.service.probeIsDisputedFork(forkId, markLocallyDisputed);
-    }
-
-    /** Store a block directly into block storage (dispute-replay fixtures). */
-    public storeBlockFixture(encodedBlockConfirmation: string): {
-        hash: string;
-    } {
-        return this.service.storeBlockFixture(encodedBlockConfirmation);
-    }
-
-    /** Store a state snapshot directly into snapshot storage. */
-    public storeStateSnapshotFixture(encodedSnapshot: string): {
-        hash: string;
-    } {
-        return this.service.storeStateSnapshotFixture(encodedSnapshot);
     }
 
     /** Stage on-chain calldata for a block at a chosen timestamp. */
@@ -263,6 +258,16 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         return this.service.runBlockConfirmationStructUnderDispute(
             encodedBlockConfirmation,
             encodedDispute
+        );
+    }
+
+    public async probeShouldSignBlock(
+        encodedBlockConfirmation: string,
+        union: Address[]
+    ): Promise<{ status: Status; signed: boolean }> {
+        return this.service.probeShouldSignBlock(
+            encodedBlockConfirmation,
+            union
         );
     }
 

@@ -3,6 +3,7 @@ import { Block, StateSnapshot } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
 import type { ReductionGenesis } from "@/stateManager/reduction";
+import { AnchorAdoption } from "@/stateManager/snapshotUpdate/StateApplicationService";
 import Storage from "@/storage";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -12,25 +13,16 @@ import {
     Address,
     Hash,
     ForkId,
-    Bytes
+    Bytes,
+    ChecksumAddress
 } from "@/types/types";
-import {
-    abortableSleep,
-    Codec,
-    DetachedPromises,
-    hash,
-    Logger,
-    Type
-} from "@/utils";
-import {
-    ChainReadFailedError,
-    readChain,
-    chainReadRecheckDelayMs
-} from "@/utils/chainRead";
+import { Codec, DetachedPromises, hash, Logger, Type } from "@/utils";
+import { channelKey, type ChannelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
+import { reportFatal } from "@/utils/reportFatal";
 import {
     MessageBlockStruct,
     SignedBlockStruct,
@@ -38,9 +30,10 @@ import {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeAuditingDataStruct,
-    DisputeConfirmationStruct
+    DisputeConfirmationStruct,
+    DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { TransactionResponse } from "ethers";
+import { keccak256, TransactionResponse, ZeroHash } from "ethers";
 
 /** A chain block number. */
 export type BlockNumber = number;
@@ -50,15 +43,11 @@ export type EventCoordinate = {
     logIndex: number;
 };
 
-/**
- * A log index after every log of its block: a chain read pinned at a block
- * holds all of that block's logs, so it orders as that block's last log.
- */
-export const END_OF_BLOCK_LOG_INDEX = Number.MAX_SAFE_INTEGER;
-
 export class EventHandler {
     private logger: Logger;
     private disputeHandlingPromises = new Map<Hash, Promise<void>>();
+    // the channel whose opening event this node handled
+    private openedChannel?: ChannelKey;
     // aborted by `dispose`: ends the window reads' chain-head waits
     private readonly disposal = new AbortController();
 
@@ -80,28 +69,68 @@ export class EventHandler {
     async onChannelOpened(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct,
-        encodedState: Bytes,
-        coordinate: EventCoordinate
+        encodedState: Bytes
     ): Promise<void> {
         this.logger.debug("Channel opened", {
             channelId,
             forkId: stateSnapshot.forkId
         });
 
-        await this.stateManager.withMutex(
-            () =>
-                this.stateManager.stateApplicationService.unsafeSetGenesisState(
-                    stateSnapshot.snapshotData,
-                    encodedState,
-                    stateSnapshot.forkId,
-                    Number(stateSnapshot.timestamp)
-                ),
+        const membership = this.stateManager.membershipService;
+        const genesis = StateSnapshot.from(stateSnapshot);
+        const isInitialParticipant = membership.includesSigner(
+            genesis.snapshotData.participants
+        );
+        const openedChannel = channelKey(channelId);
+        const isRepeated = this.openedChannel === openedChannel;
+        this.openedChannel = openedChannel;
+        const isInstalled = await this.stateManager.withMutex(
+            async () => {
+                // a sync came first: the installed history is never
+                // replaced with the genesis. An initial participant synced
+                // before its first opening event can be past it already; a
+                // repeated event is a delivery failure
+                if (this.stateManager.forkId !== ZeroHash) {
+                    if (isRepeated && isInitialParticipant)
+                        throw reportFatal(
+                            new Error(
+                                `onChannelOpened: a repeated opening of channel ${channelId} reached this initial participant`
+                            )
+                        );
+                    return false;
+                }
+                // a newer snapshot published or seen before the opening:
+                // the genesis never overwrites it
+                if (
+                    isInitialParticipant &&
+                    membership.hasSnapshotNewerThan(genesis)
+                )
+                    throw reportFatal(
+                        new Error(
+                            `onChannelOpened: a newer snapshot of channel ${channelId} was published before this initial participant saw the opening`
+                        )
+                    );
+                return this.stateManager.stateApplicationService.installLatestState(
+                    {
+                        genesis,
+                        finalState: encodedState
+                    }
+                );
+            },
             { taskName: "onChannelOpened.setGenesisState" }
         );
+        if (!isInstalled) {
+            this.logger.info(
+                "Ignoring a channel-open event the installed history already passed",
+                { channelId, forkId: stateSnapshot.forkId }
+            );
+            return;
+        }
 
-        this.stateManager.membershipService.publishOnChainSnapshot(
-            stateSnapshot
-        );
+        // a newer snapshot handled while the genesis was installed keeps
+        // its eligibility
+        if (membership.isOlderThanPublished(genesis)) return;
+        membership.publishOnChainSnapshot(stateSnapshot);
 
         // This remains the single ethers-backed channel-event intake. After
         // this handler finishes state updates, the runtime publishes
@@ -110,10 +139,18 @@ export class EventHandler {
         // replay rules, ordering, and cleanup.
     }
 
+    /**
+     * The one entry for a chain snapshot: the live event, a replayed one, the
+     * sync's verified chain view and the membership refresh. The newer of
+     * this snapshot and the chain's latest one on the same fork is handled;
+     * on another fork (a read lagging behind a successor, or a stale event)
+     * this one, which `handleSnapshot` skips when it is older than the
+     * published one, so a repeat is a no-op. A chain that deleted its
+     * snapshot closed the channel: its closing event handles that.
+     */
     async onStateSnapshotUpdated(
         channelId: ChannelId,
-        stateSnapshot: StateSnapshotStruct,
-        coordinate: EventCoordinate
+        stateSnapshot: StateSnapshotStruct
     ): Promise<void> {
         if (String(this.stateManager.channelId) !== String(channelId)) {
             this.logger.debug(
@@ -122,37 +159,18 @@ export class EventHandler {
             );
             return;
         }
-        // Membership publishes only a snapshot the chain still holds: a
-        // later update supersedes this event (a read at the head answers
-        // with it), and membership then keeps the later one.
         // A snapshot without participants closes the channel and the chain
         // deletes its snapshot then: nothing is left to compare it with.
-        const isClosing = stateSnapshot.snapshotData.participants.length === 0;
-        if (!isClosing) {
-            const held = await this.readAtHeadReaching(
-                coordinate.blockNumber,
-                async (blockTag) =>
-                    StateSnapshot.from(
-                        await this.stateManager.stateChannelManagerContract.getStateSnapshot(
-                            channelId,
-                            { blockTag }
-                        )
-                    )
-            );
-            if (!held) return;
-            if (held.hash !== StateSnapshot.from(stateSnapshot).hash) {
-                this.logger.debug(
-                    "Ignoring a state snapshot the chain no longer holds",
-                    { channelId, heldSnapshotHash: held.hash }
-                );
-                return;
-            }
-        }
-
-        this.stateManager.membershipService.publishOnChainSnapshot(
-            stateSnapshot
+        if (stateSnapshot.snapshotData.participants.length === 0)
+            return this.handleSnapshot(channelId, stateSnapshot);
+        const chain =
+            await this.stateManager.agreementManager.readChainSnapshot();
+        if (chain.snapshotData.participants.length === 0) return;
+        const isChainNewer = StateSnapshot.from(stateSnapshot).isLower(chain);
+        await this.handleSnapshot(
+            channelId,
+            isChainNewer ? chain.toStruct() : stateSnapshot
         );
-        await this.processStateSnapshotUpdated(channelId, stateSnapshot);
     }
 
     async onBlockCalldataPosted(
@@ -200,7 +218,6 @@ export class EventHandler {
         if (inFlight) return inFlight;
 
         const handling = this.handleDisputeCommitted(
-            disputeHash,
             channelId,
             disputeConfirmation,
             disputeCreationTimestamp,
@@ -217,36 +234,55 @@ export class EventHandler {
         return handling;
     }
 
-    async onChainSlashed(
-        channelId: ChannelId,
-        participant: Address,
-        timestamp: Timestamp
-    ): Promise<void> {
+    async onChainSlashed(participant: Address): Promise<void> {
         this.stateManager.membershipService.observeOnChainSlash(participant);
         this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
             participant
         );
-        const latestFork = this.stateManager.forkId;
+        await this.disputeIfSlashedParticipant(this.stateManager.forkId, [
+            participant
+        ]);
+    }
+
+    /**
+     * Disputes the active fork `forkId` when it is undisputed on chain and a
+     * slashed address is one of its participants. `slashed` defaults to the
+     * chain's retained slash list, read only for a committed participant:
+     * right after a reduction or a committed participant's sync installed
+     * `forkId`, a retained slash record starts the next dispute at once, with
+     * no new slash event. `dispute()` admits only a committed participant on
+     * the active fork.
+     */
+    async disputeIfSlashedParticipant(
+        forkId: ForkId,
+        slashed?: readonly Address[]
+    ): Promise<void> {
+        if (!isCommittedParticipantStatus(this.stateManager.status)) return;
+        const { channelId } = this.stateManager;
+        slashed ??=
+            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
+                channelId
+            );
+        if (slashed.length === 0) return;
         const isDisputed =
             await this.stateManager.validationService.isForkDisputedOnChain(
                 channelId,
-                latestFork
+                forkId
             );
-        const participants = await this.diamondStateMachine.getParticipants();
-        if (!isDisputed && participants.includes(participant.toString())) {
-            await this.stateManager.disputeManager.dispute(latestFork);
-        }
+        if (isDisputed) return;
+        const participants = await this.stateManager.getParticipantsCurrent();
+        if (slashed.some((address) => participants.includes(String(address))))
+            await this.stateManager.disputeManager.dispute(forkId);
     }
 
     async onDisputeReducedResultCommitted(
         channelId: ChannelId,
         forkId: ForkId,
         reducedForkId: ForkId,
-        reductionTimestamp: Timestamp,
         reducer: Address,
         coordinate: EventCoordinate
     ): Promise<void> {
-        // The fork's dispute window is over; its evidence comparison with it.
+        // The fork's dispute window is over; its built dispute with it.
         this.stateManager.disputeManager.clearCache(forkId);
 
         // Event synchronization remains pending while reduction validation and
@@ -255,32 +291,30 @@ export class EventHandler {
             channelId,
             forkId,
             reducedForkId,
-            reducer
+            reducer,
+            coordinate
         );
     }
 
+    /** Returns the slashes the chain kept (`MembershipService.onStorageCleared`). */
     async onChannelStorageCleared(
-        channelId: ChannelId,
-        firstPrunedInboundMessageBlockHash: Hash,
-        coordinate: EventCoordinate
-    ): Promise<void> {
-        this.stateManager.membershipService.resetEligibility();
+        channelId: ChannelId
+    ): Promise<readonly ChecksumAddress[]> {
+        return this.stateManager.membershipService.onStorageCleared(channelId);
     }
 
     async onDisputeKilled(
         channelId: ChannelId,
         forkId: ForkId,
         disputer: Address,
-        disputeHash: Hash,
-        blockTimestamp: Timestamp
+        disputeHash: Hash
     ): Promise<void> {
-        // The cached comparison may have been against the killed dispute; the
-        // next audit of this fork compares again.
+        // A kill can change our dispute's inputs; the next construction of
+        // this fork builds again.
         this.stateManager.disputeManager.clearCache(forkId);
-        this.stateManager.membershipService.observeOnChainSlash(disputer);
 
-        // Log dispute killed event
-        // Note: The kill reason is logged earlier when validation fails in onDisputeCommitted
+        // A kill is no slash: only ChainSlashed events slash. The kill reason
+        // is logged earlier when validation fails in onDisputeCommitted.
         this.logger.warn("💀 Dispute killed on-chain", {
             forkId,
             disputer: disputer,
@@ -288,13 +322,8 @@ export class EventHandler {
             channelId
         });
 
-        // disconnect disputer
-        this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
-            disputer
-        );
-
         const commitments =
-            await this.stateManager.stateChannelManagerContract.getWindowCommitments(
+            await this.stateManager.eventSyncService.readSurvivingCommitments(
                 channelId,
                 forkId
             );
@@ -328,66 +357,66 @@ export class EventHandler {
     }
 
     /**
-     * An event of `blockNumber` that changes the pending set was handled in
-     * order by the event pipeline. The pending-set pin moves only through this:
-     * a direct call of a handler (the spectator's snapshot fetch at the head)
-     * does not.
+     * Handles a snapshot the chain holds unless it is older than the one
+     * already published (`isOlderThanPublished`): the newer one was handled
+     * already, and an older one never overwrites its membership or anchor.
      */
-    public observePendingSetChangedAt(blockNumber: BlockNumber): void {
-        this.stateManager.membershipService.observePendingSetChangedAt(
-            blockNumber
-        );
+    private async handleSnapshot(
+        channelId: ChannelId,
+        stateSnapshot: StateSnapshotStruct
+    ): Promise<void> {
+        const membership = this.stateManager.membershipService;
+        if (membership.isOlderThanPublished(StateSnapshot.from(stateSnapshot)))
+            return;
+        membership.publishOnChainSnapshot(stateSnapshot);
+        await this.processStateSnapshotUpdated(channelId, stateSnapshot);
     }
 
     private async processStateSnapshotUpdated(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct
     ): Promise<void> {
-        // TODO - gate this TS handler by ascending (blockNumber, logIndex): snapshot events are handled in delivery order, and the chain's held snapshot decides
-
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
-        const knownSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                updatedSnapshot.hash
-            );
-        if (!knownSnapshot) {
+        const isClosing = stateSnapshot.snapshotData.participants.length === 0;
+        if (
+            !isClosing &&
+            this.stateManager.isActiveFork(updatedSnapshot.forkID)
+        ) {
+            // the active fork's anchor advanced: its proof re-roots, also
+            // when the anchor's block was pruned here
+            const adoption =
+                await this.stateManager.stateApplicationService.adoptAnchor(
+                    updatedSnapshot
+                );
+            // the channel is aborted, or the leave service reports
+            // onLeftChannel for the confirmed exit
+            if (adoption !== AnchorAdoption.Followed) return;
+        } else if (
+            !this.stateManager.isActiveFork(updatedSnapshot.forkID) ||
+            !this.isSnapshotHeld(updatedSnapshot.hash)
+        ) {
+            // retained data alone accepts no snapshot of a fork this node
+            // left: the transition decides
             const status = this.stateManager.status;
             if (status === Status.SYNCED) {
-                // TODO: call stateManager.abort() here; it drops to OPENED and disposes,
-                // but no resync path exists yet.
-
-                this.logger.warn(
-                    "onStateSnapshotUpdated - unknown snapshot while SYNCED, should abort + resync",
-                    { channelId, hash: updatedSnapshot.hash }
-                );
-                return;
-            }
-            if (isCommittedParticipantStatus(status)) {
-                const snapshotParticipants = stateSnapshot.snapshotData
-                    .participants as Address[];
-                const signerRemoved =
-                    !this.stateManager.membershipService.includesSigner(
-                        snapshotParticipants
+                // the chain posted a state the peers did not supply, also a
+                // closing one: the spectator cannot follow the channel. It
+                // waits neither for blocks nor for a reduction
+                if (!(await this.isSnapshotOnLeftFork(updatedSnapshot))) {
+                    this.stateManager.p2pManager.disconnectAll();
+                    this.stateManager.abortSpectator(
+                        `the on-chain snapshot ${updatedSnapshot.hash} is unknown`
                     );
+                    return;
+                }
+            } else if (isCommittedParticipantStatus(status)) {
                 // a removal (a leave, a slash, an eviction): the leave service
                 // observes it and reports onLeftChannel. A pending joiner is
-                // never listed: its join service ends the join (seated,
-                // refused, expired, or dropped by the chain).
-                if (signerRemoved) return;
-                const currentForkId = this.stateManager.forkId;
-                if (updatedSnapshot.forkID !== currentForkId) {
-                    // Chain events carry no cross-event ordering. Join the
-                    // fork's one reduction operation before deciding the
-                    // announced snapshot is unknown.
-                    await this.stateManager.reductionManager.tryReduce(
-                        currentForkId
-                    );
-                }
-                const converged =
-                    this.storage.stateSnapshots.getStateSnapshotByHash(
-                        updatedSnapshot.hash
-                    );
-                if (!converged) {
+                // never listed: while the chain's pending set still lists it,
+                // the snapshot is checked; else its join service ends the join
+                // (seated, refused, expired, or dropped by the chain).
+                if (await this.isSignerRemoved(stateSnapshot, status)) return;
+                if (!(await this.isSnapshotFollowed(updatedSnapshot))) {
                     this.logger.error(
                         "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
                         {
@@ -396,8 +425,10 @@ export class EventHandler {
                             hash: updatedSnapshot.hash
                         }
                     );
-                    throw new Error(
-                        `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
+                    throw reportFatal(
+                        new Error(
+                            `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
+                        )
                     );
                 }
             }
@@ -431,7 +462,7 @@ export class EventHandler {
         }
 
         // Check if channel should be closed (0 participants remaining)
-        if (stateSnapshot.snapshotData.participants.length === 0) {
+        if (isClosing) {
             this.logger.info(
                 "Channel has 0 participants remaining, closing channel",
                 {
@@ -440,6 +471,80 @@ export class EventHandler {
             );
             await this.handleChannelClose(channelId);
         }
+    }
+
+    /**
+     * Whether the snapshot removed this committed participant: it does not
+     * list the signer, which is seated, or pending and no longer in the
+     * chain's pending set.
+     */
+    private async isSignerRemoved(
+        stateSnapshot: StateSnapshotStruct,
+        status: Status
+    ): Promise<boolean> {
+        const membership = this.stateManager.membershipService;
+        if (
+            membership.includesSigner(
+                stateSnapshot.snapshotData.participants as Address[]
+            )
+        )
+            return false;
+        return (
+            status === Status.PARTICIPATING ||
+            !(await membership.isSignerPendingOnChain())
+        );
+    }
+
+    /** Whether the state proof holds a snapshot. */
+    private isSnapshotHeld(hash: Hash): boolean {
+        return !!this.stateManager.stateProof.getSnapshot(hash);
+    }
+
+    /**
+     * Whether a participant or pending participant follows an on-chain
+     * snapshot it did not hold: the snapshot is a historical anchor of a fork
+     * it left, or it holds the snapshot after the current fork's reduction.
+     */
+    private async isSnapshotFollowed(
+        snapshot: StateSnapshot
+    ): Promise<boolean> {
+        const currentForkId = this.stateManager.forkId;
+        if (await this.isSnapshotOnLeftFork(snapshot)) return true;
+        // Chain events carry no cross-event ordering. Join the fork's one
+        // reduction operation before deciding the snapshot is unknown.
+        if (snapshot.forkID !== currentForkId)
+            await this.stateManager.reductionManager.tryReduce(currentForkId);
+        return (
+            (this.stateManager.isActiveFork(snapshot.forkID) &&
+                this.isSnapshotHeld(snapshot.hash)) ||
+            (await this.isSnapshotOnLeftFork(snapshot))
+        );
+    }
+
+    /**
+     * Whether the snapshot is a historical anchor of a fork this node left
+     * or reduced past (deleted at its cleanup boundary, or still held: its
+     * proof or its reduction inputs). The chain keeps such an anchor until
+     * the successor posts, and the fork is disputed on chain while it
+     * holds it: no snapshot lands on a disputed fork. One read at the head
+     * gives both facts: a head that still holds the snapshot shows whether
+     * its fork is disputed; a head that holds another snapshot shows this
+     * one superseded, and the successor's own event judges that one (the
+     * successor's post may have cleared the fork's window). Retained data
+     * alone accepts no snapshot: a snapshot the chain holds on an
+     * undisputed fork this node left, or a closing one (its post deletes the
+     * windows), is a new update on a superseded fork, which contradicts the
+     * transition.
+     */
+    private async isSnapshotOnLeftFork(
+        snapshot: StateSnapshot
+    ): Promise<boolean> {
+        const forkId = snapshot.forkID;
+        const isClosing = snapshot.snapshotData.participants.length === 0;
+        if (!this.stateManager.isLeftFork(forkId) || isClosing) return false;
+        const { snapshot: heldSnapshot, isForkDisputed } =
+            await this.stateManager.agreementManager.readChainSnapshotAndOwnForkDispute();
+        return heldSnapshot.hash !== snapshot.hash || isForkDisputed;
     }
 
     private async handleChannelClose(channelId: ChannelId): Promise<void> {
@@ -455,7 +560,6 @@ export class EventHandler {
     }
 
     private async handleDisputeCommitted(
-        disputeHash: Hash,
         channelId: ChannelId,
         disputeConfirmation: DisputeConfirmationStruct,
         disputeCreationTimestamp: Timestamp,
@@ -470,11 +574,8 @@ export class EventHandler {
         );
         const forkId = dispute.input.forkId;
 
-        const disputeMeta = LoggerUtils.getDisputeMetadata(
-            dispute,
-            disputeHash
-        );
-        const formattedHash = LoggerUtils.formatHash(disputeHash);
+        const disputeMeta = LoggerUtils.getDisputeMetadata(dispute);
+        const formattedHash = LoggerUtils.formatHash(disputeMeta.disputeHash);
         this.logger.info(`✅ Dispute received: ${formattedHash}`, {
             dispute: disputeMeta,
             isFinal: isFinal,
@@ -490,9 +591,12 @@ export class EventHandler {
             coordinate
         );
         if (!window) return;
-        const { isExpired, killPeriodEnd } = window;
-
-        this.stateManager.blockQueueManager.clearFork(forkId);
+        if (
+            !this.stateManager.isActiveFork(forkId) &&
+            this.stateManager.reductionManager.isDeletedReducedFork(forkId)
+        )
+            return;
+        const { killPeriodEnd } = window;
 
         const isFirstOccurrence =
             this.stateManager.p2pManager.localRpc.isForkDisputedService.requestDisputeAcknowledgment(
@@ -508,95 +612,17 @@ export class EventHandler {
 
         if (isFinal) {
             this.storage.disputes.storeDisputeConfirmation(disputeConfirmation);
-            let genesis: ReductionGenesis;
-            try {
-                const latestSnapshot =
-                    this.stateManager.agreementManager.getLatestSnapshotFromStateProof(
-                        dispute.input.stateProof,
-                        forkId
-                    );
-                const inboundMessageBlocks =
-                    disputeAuditingData?.inboundMessageBlocks ??
-                    (await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
-                        dispute.input.latestInboundMessageBlockHash as Hash,
-                        latestSnapshot.latestInboundMessageBlockHash,
-                        latestSnapshot.timestamp,
-                        channelId
-                    ));
-                if (!inboundMessageBlocks) {
-                    // cannot read the final dispute's inbound run yet. the
-                    // confirmation is already stored, so the ordinary reduce
-                    // path picks the window up with this dispute in it and
-                    // derives the same result
-                    this.logger.warn(
-                        "Final dispute genesis deferred: inbound run unavailable",
-                        { channelId, forkId, dispute: disputeMeta }
-                    );
-                    this.stateManager.reductionManager.schedule(
-                        forkId,
-                        Number(disputeCreationTimestamp) +
-                            this.stateManager.timeConfig.chainFallbackTime,
-                        true
-                    );
-                    return;
-                }
-                const latestStateMachineState =
-                    this.storage.stateMachineStates.getStateMachineState(
-                        latestSnapshot.stateMachineStateHash as Hash
-                    );
-                if (!latestStateMachineState) {
-                    throw new Error(
-                        `StateMachineState not available for latest snapshot hash: ${latestSnapshot.stateMachineStateHash}`
-                    );
-                }
-
-                const outputSnapshotData =
-                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
-                        dispute.input,
-                        latestSnapshot.toStruct(),
-                        latestStateMachineState,
-                        inboundMessageBlocks
-                    );
-                const disputeOutputState =
-                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputState.staticCall(
-                        dispute.input,
-                        latestSnapshot.toStruct(),
-                        latestStateMachineState,
-                        inboundMessageBlocks
-                    );
-                genesis = {
-                    genesisSnapshot: {
-                        forkId: dispute.outputSnapshotDataHash,
-                        blockHeight: 0,
-                        // A threshold-final upload backdates the evidence timestamp,
-                        // so its kill period ends at this event's creation timestamp.
-                        timestamp: Number(disputeCreationTimestamp),
-                        snapshotData: outputSnapshotData
-                    },
-                    encodedState:
-                        disputeOutputState.encodedModifiedState as Bytes,
-                    outboundMessageBlock:
-                        disputeOutputState.outboundMessageBlock.messages
-                            .length > 0
-                            ? disputeOutputState.outboundMessageBlock
-                            : undefined
-                };
-            } catch (error) {
-                const status = this.stateManager.status;
-                if (!isCommittedParticipantStatus(status)) {
-                    this.logger.warn(
-                        "Unable to prepare final dispute genesis as a non-participant; aborting",
-                        { channelId, forkId, status, error }
-                    );
-                    this.stateManager.abort();
-                    return;
-                }
-                this.logger.error("Final dispute genesis preparation failed", {
-                    forkId,
-                    status,
-                    error
-                });
-                throw error;
+            const genesis = await this.prepareFinalDisputeGenesis(
+                channelId,
+                dispute,
+                disputeCreationTimestamp,
+                disputeAuditingData
+            );
+            if (!genesis) {
+                this.failOnMissingReductionData(
+                    `the final dispute ${disputeMeta.disputeHash} of fork ${forkId}: its latest state or inbound run is not held`
+                );
+                return;
             }
             await this.stateManager.reductionManager.completeWithGenesis(
                 forkId,
@@ -607,54 +633,22 @@ export class EventHandler {
         }
 
         // only participants and pending participants audit: data
-        // availability is guaranteed to them alone
+        // availability is guaranteed to them alone. A spectator aborts on an
+        // active dispute; a reduced window is followed through
+        // its reduction.
         if (!isCommittedParticipantStatus(this.stateManager.status)) {
-            await this.persistDisputeAndNotify(
-                channelId,
-                forkId,
-                disputeConfirmation
-            );
-            this.stateManager.reductionManager.schedule(
-                forkId,
-                Number(killPeriodEnd)
-            );
-            return;
-        }
-        // The window read above decides this current-time race.
-        if (isExpired) {
-            // The kill period is over, so this dispute can no longer be
-            // challenged. Preserve all available data and reduce from it.
-            this.logger.warn(
-                "onDisputeCommited: Kill period EXPIRED! Unconditionally persisting the dispute!",
-                { dispute: disputeMeta }
-            );
-            // Audit it anyway: the replay persists the blocks, snapshots
-            // and states the reduction reads. Its verdict can no longer kill.
-            const isValid =
-                await this.stateManager.disputeValidationService.validateDispute(
-                    dispute,
-                    disputeAuditingData
+            const [disputeWindow] =
+                await this.stateManager.stateChannelManagerContract.getDisputeWindows(
+                    channelId,
+                    [forkId]
                 );
-            if (!isValid)
-                this.logger.warn(
-                    "Expired dispute is invalid, but can no longer be killed",
-                    { dispute: disputeMeta }
-                );
-            await this.persistDisputeAndNotify(
-                channelId,
+            this.stateManager.validationService.isAbortedOnWindow(
                 forkId,
-                disputeConfirmation
-            );
-            this.stateManager.reductionManager.schedule(
-                forkId,
-                Number(killPeriodEnd)
+                disputeWindow
             );
             return;
         }
 
-        // not final - validate dispute and challenge if invalid. The kill
-        // period end is the one read before the audit; later evidence only
-        // extends it.
         const deadlines = {
             killPeriodEnd: Number(killPeriodEnd),
             evidencePeriodEnd:
@@ -665,162 +659,173 @@ export class EventHandler {
             `Dispute audit start ${formattedHash}`,
             LoggerUtils.getDisputeDeadlineMetadata(deadlines)
         );
-        // our dispute's proof builds while the audit runs: the kill or the
-        // evidence comparison after the verdict reuses it; a failed build
-        // resolves undefined and the dispute builds its own
-        const latestStateProof = this.storage.disputes.didIDispute(forkId)
-            ? undefined
-            : this.stateManager.agreementManager
-                  .buildStateProof(
-                      forkId,
-                      this.storage.blocks.getLatestBlockHeight(forkId)
-                  )
-                  .catch(() => undefined);
-        const isValid =
-            await this.stateManager.disputeValidationService.validateDispute(
-                dispute,
-                disputeAuditingData
-            );
+        const isValid = await this.stateManager.disputeValidationService.audit(
+            dispute,
+            disputeAuditingData
+        );
+        if (isValid === undefined) return;
 
-        if (!isValid) {
+        if (isValid) {
+            this.logger.info(
+                `✅ Dispute auditing successful ${formattedHash}`,
+                LoggerUtils.getDisputeDeadlineMetadata(deadlines)
+            );
+        } else {
             const disputeFraudProof =
                 this.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
                     dispute
                 );
-            const killReason = disputeFraudProof
-                ? LoggerUtils.getDisputeFraudProofMeta(disputeFraudProof)
-                : undefined;
-
             if (!disputeFraudProof) {
-                this.logger.error(
-                    "Dispute audit returned false without a stored fraud proof",
-                    { channelId, forkId, dispute: disputeMeta }
-                );
                 throw new Error(
-                    `Dispute audit failed without fraud proof: ${disputeHash}`
+                    `Dispute audit failed without fraud proof: ${disputeMeta.disputeHash}`
                 );
             }
-
             this.logger.warn(
                 `❌ Dispute auditing failed - killing dispute ${formattedHash}`,
                 {
-                    killReason,
+                    killReason:
+                        LoggerUtils.getDisputeFraudProofMeta(disputeFraudProof),
                     ...LoggerUtils.getDisputeDeadlineMetadata(deadlines)
                 }
             );
-
-            // Our own evidence goes in at once: the kill and our dispute, which
-            // counts the killed submitter's slash, land in one multicall. A peer
-            // that already disputed this fork only kills, at once and
-            // concurrently with its own upload. Slashes its own dispute misses
-            // are applied in the next fork.
-            if (this.storage.disputes.didIDispute(forkId))
-                await this.stateManager.disputeManager.killDispute(
-                    dispute,
-                    disputeHash
-                );
-            else
-                await this.stateManager.disputeManager.dispute(forkId, {
-                    kill: dispute,
-                    killHash: disputeHash,
-                    latestStateProof
-                });
-            return;
-        }
-
-        this.logger.info(
-            `✅ Dispute auditing successful ${formattedHash}`,
-            LoggerUtils.getDisputeDeadlineMetadata(deadlines)
-        );
-        await this.persistDisputeAndNotify(
-            channelId,
-            forkId,
-            disputeConfirmation
-        );
-
-        const canConstructMoreEvidence =
-            await this.stateManager.disputeManager.shouldAddOwnEvidence(
-                forkId,
-                dispute,
-                latestStateProof
-            );
-        if (canConstructMoreEvidence) {
-            this.logger.info(
-                `More evidence can be constructed for dispute ${formattedHash}, disputing...`
-            );
-            // Do not return after this call. `dispute` is a no-op when this
-            // node already committed in the current window, so there may be
-            // no later DisputeCommitted event to schedule reduction. Fall
-            // through and schedule from the commitment handled here. If this
-            // call uploads a fresh commitment, its event can reschedule the
-            // reduction with the later window end.
             await this.stateManager.disputeManager.dispute(forkId, {
-                latestStateProof
+                kill: {
+                    dispute,
+                    auditingData: disputeAuditingData,
+                    evidencePeriodEnd: deadlines.evidencePeriodEnd
+                }
             });
         }
 
-        this.stateManager.reductionManager.schedule(
-            forkId,
-            Number(killPeriodEnd)
-        );
-    }
-
-    /**
-     * `read` pinned to `blockNumber`, or undefined when the handler is
-     * disposed first. Logs arrive from every RPC node but a read goes to one,
-     * so the node is waited for until it reaches the block.
-     */
-    public async readAtBlock<T>(
-        blockNumber: BlockNumber,
-        read: (blockTag: BlockNumber) => Promise<T>
-    ): Promise<T | undefined> {
-        if (!(await this.readAtBlockHeadWait(blockNumber))) return undefined;
-        return read(blockNumber);
-    }
-
-    /**
-     * `read` pinned to the chain's head, once the head reaches `blockNumber`,
-     * or undefined when the handler is disposed first. Logs arrive from every
-     * RPC node but a read goes to one, so a node behind the event is waited
-     * for, never trusted. A read that gets no answer (a `ChainReadFailedError`:
-     * the head read, the head wait or `read` itself) is no verdict: the wait
-     * and the read run again after a doubling delay, until the node answers
-     * or the handler is disposed. The event stays unfinished meanwhile, so
-     * the block's watermark holds. A revert is an answer and throws.
-     */
-    private async readAtHeadReaching<T>(
-        blockNumber: BlockNumber,
-        read: (blockTag: BlockNumber) => Promise<T>
-    ): Promise<T | undefined> {
-        const eventSyncService = this.stateManager.eventSyncService;
-        for (let failedReads = 0; ; failedReads++) {
-            try {
-                for (;;) {
-                    const reached = await this.readAtBlockHeadWait(blockNumber);
-                    if (!reached) return undefined;
-                    const result = await eventSyncService.readAtHead(
-                        (blockTag) => readChain(() => read(blockTag)),
-                        blockNumber
-                    );
-                    if (result.blockNumber >= blockNumber) return result.value;
-                }
-            } catch (error) {
-                if (!(error instanceof ChainReadFailedError)) throw error;
-                const delayMs = chainReadRecheckDelayMs(failedReads);
-                // one warning per wait, not one per attempt
-                this.logger[failedReads === 0 ? "warn" : "debug"](
-                    "A chain read of the event got no answer; reading again",
-                    { blockNumber, delayMs, error: errorMessage(error) }
-                );
-                await abortableSleep(delayMs, this.disposal.signal);
-                if (this.disposal.signal.aborted) return undefined;
-            }
+        // a dispute the chain killed, or whose window it settled, is not
+        // kept; an invalid one that outlived its kill period is
+        const disputeCommitments =
+            await this.stateManager.eventSyncService.readSurvivingCommitments(
+                channelId,
+                forkId
+            );
+        if (
+            disputeCommitments.includes(
+                hash(disputeConfirmation.signedDispute.encodedDispute)
+            )
+        ) {
+            this.persistDisputeAndNotify(
+                channelId,
+                forkId,
+                disputeConfirmation,
+                disputeCommitments
+            );
+            await this.stateManager.disputeManager.dispute(forkId, {
+                standing: dispute,
+                evidencePeriodEnd: deadlines.evidencePeriodEnd
+            });
+            this.stateManager.reductionManager.schedule(
+                forkId,
+                Number(killPeriodEnd)
+            );
         }
     }
 
-    private async readAtBlockHeadWait(
-        blockNumber: BlockNumber
-    ): Promise<boolean> {
+    /**
+     * The genesis a threshold-final dispute settles its window with, or
+     * undefined when this node does not hold the dispute's latest snapshot,
+     * its latest state or its inbound run. Keeps the latest state for the window's reduction in
+     * the same step as the confirmation store before it: an ordinary attempt
+     * that reads the window holds it.
+     */
+    private async prepareFinalDisputeGenesis(
+        channelId: ChannelId,
+        dispute: DisputeStruct,
+        disputeCreationTimestamp: Timestamp,
+        disputeAuditingData: DisputeAuditingDataStruct | undefined
+    ): Promise<ReductionGenesis | undefined> {
+        const forkId = dispute.input.forkId as ForkId;
+        // posted auditing data carries the final point's state, which is the
+        // latest one when the dispute has no unfinalized tail
+        const postedState =
+            disputeAuditingData?.latestFinalizedStateStateMachineState;
+        const latestSnapshot =
+            this.stateManager.agreementManager.getLatestSnapshotFromStateProof(
+                dispute.input.stateProof,
+                forkId,
+                disputeAuditingData?.latestStateSnapshot
+            );
+        // neither held nor posted: the role decides (failOnMissingReductionData)
+        if (!latestSnapshot) return undefined;
+        const latestStateMachineState =
+            postedState &&
+            keccak256(postedState) === latestSnapshot.stateMachineStateHash
+                ? (postedState as Bytes)
+                : this.stateManager.stateProof.getFullState(
+                      latestSnapshot.stateMachineStateHash as Hash
+                  );
+        if (latestStateMachineState)
+            this.stateManager.stateProof.keepReductionState(
+                latestSnapshot,
+                latestStateMachineState
+            );
+        const inboundMessageBlocks =
+            disputeAuditingData?.inboundMessageBlocks ??
+            (await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
+                dispute.input.latestInboundMessageBlockHash as Hash,
+                latestSnapshot.latestInboundMessageBlockHash,
+                latestSnapshot.timestamp,
+                channelId
+            ));
+        if (!inboundMessageBlocks || !latestStateMachineState) return undefined;
+
+        const executor = this.diamondStateMachine.localDisputeExecutor;
+        const outputSnapshotData =
+            await executor.computeDisputeOutputSnapshotData.staticCall(
+                dispute.input,
+                latestSnapshot.toStruct(),
+                latestStateMachineState,
+                inboundMessageBlocks
+            );
+        const disputeOutputState =
+            await executor.computeDisputeOutputState.staticCall(
+                dispute.input,
+                latestSnapshot.toStruct(),
+                latestStateMachineState,
+                inboundMessageBlocks
+            );
+        return {
+            genesisSnapshot: {
+                forkId: dispute.outputSnapshotDataHash,
+                blockHeight: 0,
+                // A threshold-final upload backdates the evidence timestamp,
+                // so its kill period ends at this event's creation timestamp.
+                timestamp: Number(disputeCreationTimestamp),
+                snapshotData: outputSnapshotData
+            },
+            encodedState: disputeOutputState.encodedModifiedState as Bytes,
+            outboundMessageBlock:
+                disputeOutputState.outboundMessageBlock.messages.length > 0
+                    ? disputeOutputState.outboundMessageBlock
+                    : undefined
+        };
+    }
+
+    /**
+     * Data a reduction needs is not held. A spectator aborts. A participant
+     * or pending participant must hold it (its view ranks or it audited the
+     * winner): an invariant failure, fatal also where a catch on the way up
+     * would log and drop it.
+     */
+    private failOnMissingReductionData(reason: string): void {
+        if (!isCommittedParticipantStatus(this.stateManager.status)) {
+            this.stateManager.abortSpectator(reason);
+            return;
+        }
+        throw reportFatal(new Error(reason));
+    }
+
+    /**
+     * Waits until the chain's head reaches `blockNumber`; false when the
+     * handler is disposed first. Logs arrive from every RPC node but a read
+     * goes to one, so a node behind an event is waited for, never trusted.
+     */
+    private async isHeadReached(blockNumber: BlockNumber): Promise<boolean> {
         while (
             !(await this.stateManager.eventSyncService.waitForChainHead(
                 blockNumber,
@@ -858,13 +863,13 @@ export class EventHandler {
             (isFinal &&
                 this.stateManager.reductionManager.hasOperation(forkId));
         if (!isTracked) return undefined;
-        const contract = this.stateManager.stateChannelManagerContract;
-        const window = await this.readAtHeadReaching(
-            coordinate.blockNumber,
-            (blockTag) =>
-                contract.isKillPeriodExpired(channelId, forkId, { blockTag })
-        );
-        if (window === undefined) return undefined;
+        if (!(await this.isHeadReached(coordinate.blockNumber)))
+            return undefined;
+        const window =
+            await this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
+                channelId,
+                forkId
+            );
         if (window.windowExists) return window;
         this.logger.warn(
             "Ignoring a dispute whose window the chain already cleared",
@@ -873,19 +878,26 @@ export class EventHandler {
         return undefined;
     }
 
-    private async persistDisputeAndNotify(
+    /** Keeps a standing dispute and reports the window's surviving `disputeCommitments`. */
+    private persistDisputeAndNotify(
         channelId: ChannelId,
         forkId: ForkId,
-        disputeConfirmation: DisputeConfirmationStruct
-    ): Promise<void> {
+        disputeConfirmation: DisputeConfirmationStruct,
+        disputeCommitments: Hash[]
+    ): void {
+        // a fork deleted at its cleanup boundary keeps nothing
+        if (
+            !this.stateManager.isActiveFork(forkId) &&
+            this.stateManager.reductionManager.isDeletedReducedFork(forkId)
+        )
+            return;
         this.storage.disputes.storeDisputeConfirmation(disputeConfirmation);
-        await P2pEventHooksUtils.notifyDisputeUpdate({
+        P2pEventHooksUtils.notifyDisputeUpdate({
             channelId,
             forkId,
+            disputeCommitments,
             storage: this.storage,
             p2pEventHooks: this.p2pEventHooks,
-            stateChannelManagerContract:
-                this.stateManager.stateChannelManagerContract,
             logger: this.logger
         });
     }
@@ -894,52 +906,49 @@ export class EventHandler {
         channelId: ChannelId,
         forkId: ForkId,
         reducedForkId: ForkId,
-        reducer: Address
+        reducer: Address,
+        coordinate: EventCoordinate
     ): Promise<void> {
-        // if it's not part of the fork choice rule, ignore it - it's spam
-        const isRelevant =
-            this.stateManager.forkId === forkId ||
-            this.stateManager.reductionManager.hasOperation(forkId);
-        if (!isRelevant) {
-            return;
-        }
-
-        // isFinal?
-        if (
+        const reductionManager = this.stateManager.reductionManager;
+        // the reduction's finality at `latest`, once the head holds the event
+        if (!(await this.isHeadReached(coordinate.blockNumber))) return;
+        const isFinal =
             await this.stateManager.stateChannelManagerContract.isReduceChallengePeriodExpired(
                 channelId,
                 forkId
-            )
-        ) {
-            // If final, set fork and start building on it
-            await this.stateManager.reductionManager.tryReduce(forkId);
+            );
+
+        if (isFinal) {
+            // If final, set fork and start building on it. A fork that is
+            // not current joins its reduction's operation, if it has one
+            await reductionManager.tryReduce(forkId);
+            // the reduction is final on chain: the fork's cleanup boundary,
+            // also for a fork this node does not hold yet, so a sync that
+            // read the window before the reduction keeps no inputs for it
+            reductionManager.deleteReducedFork(forkId);
             return;
+        }
+        if (this.stateManager.forkId !== forkId) {
+            // a successor's snapshot already cleared the window: the chain
+            // is past the fork, its cleanup boundary, also when this node
+            // completed the fork's reduction locally
+            const { windowExists } =
+                await this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
+                    channelId,
+                    forkId
+                );
+            if (!windowExists) {
+                reductionManager.deleteReducedFork(forkId);
+                return;
+            }
+            if (!reductionManager.hasOperation(forkId)) return;
         }
 
         // Not final - validate the reduction
-        let isValid: boolean;
-        try {
-            isValid = await this.validateDisputeReductionAndChallenge(
-                forkId,
-                reducedForkId
-            );
-        } catch (error) {
-            const status = this.stateManager.status;
-            if (!isCommittedParticipantStatus(status)) {
-                this.logger.warn(
-                    "Unable to validate dispute reduction as a non-participant; aborting",
-                    { channelId, forkId, reducedForkId, status, error }
-                );
-                this.stateManager.abort();
-                return;
-            }
-            this.logger.error(
-                "Fatal error while validating dispute reduction",
-                { channelId, forkId, reducedForkId, status, error }
-            );
-            throw error;
-        }
-
+        const isValid = await this.validateDisputeReductionAndChallenge(
+            forkId,
+            reducedForkId
+        );
         if (!isValid) {
             // Already challenged -> just discconect
             // Disconnect the reducer who performed the incorrect reduction
@@ -950,7 +959,7 @@ export class EventHandler {
         }
 
         // Reduction is valid and correct - set fork and start building on it
-        await this.stateManager.reductionManager.tryReduce(forkId);
+        await reductionManager.tryReduce(forkId);
     }
 
     private async validateDisputeReductionAndChallenge(
@@ -1020,17 +1029,19 @@ export class EventHandler {
                     await tx.wait();
                 })
                 .catch(async (error: any) => {
+                    let ineligible: Error | undefined;
                     const success = await tryHandleEvmError(error, {
                         tx: txResponse,
                         forkId,
                         logger: this.logger,
                         signer: this.stateManager.signer,
                         handlers: {
-                            ErrorCantParticipateInDispute: () => {
+                            ErrorCantParticipateInDispute: (customError) => {
                                 this.logger.warn(
                                     "challengeDisputeReduction: signer cannot participate in dispute",
                                     { forkId }
                                 );
+                                ineligible = customError;
                             },
                             ErrorDisputeChallengePeriodExpired: () => {
                                 this.logger.error(
@@ -1052,6 +1063,11 @@ export class EventHandler {
                             }
                         }
                     });
+                    // the same membership decision as a refused dispute
+                    if (ineligible)
+                        await this.stateManager.disputeManager.endIneligible(
+                            ineligible
+                        );
                     if (!success) {
                         this.logger.error(
                             "Unhandled error in challengeDisputeReduction",

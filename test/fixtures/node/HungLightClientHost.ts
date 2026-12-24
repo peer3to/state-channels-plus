@@ -12,6 +12,7 @@ import { startOwnerRoot } from "@test/fixtures/lightClient/LightClientRootFixtur
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { stageBlockTime } from "@test/fixtures/StagedClock";
 
 /** A root starts within four of them on a loaded host. */
 const START_BLOCK_MS = 5_000;
@@ -41,13 +42,12 @@ async function run(): Promise<void> {
     const owner = await startOwnerRoot(logger);
     const nodeProvider = new RpcNodeProvider(node.url, logger);
     await nodeProvider.firstAttempt;
-    let blockTimeMs = START_BLOCK_MS;
+    await stageBlockTime(START_BLOCK_MS);
     const provider = new LightClientRpcProvider(
         [nodeProvider],
         logger,
         PEER3_LIGHT_CLIENT_CHAIN,
         {
-            blockTimeMs: () => blockTimeMs,
             owner,
             customPrecompiles: [answerPrecompileManifest({ hangMs: Infinity })]
         }
@@ -57,7 +57,7 @@ async function run(): Promise<void> {
         "0x0",
         "latest"
     ]);
-    blockTimeMs = PING_BLOCK_MS;
+    await stageBlockTime(PING_BLOCK_MS);
     const answer = await provider.send("eth_call", [
         {
             from: peer3CallProof.sender,

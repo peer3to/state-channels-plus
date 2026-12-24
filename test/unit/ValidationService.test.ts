@@ -1,19 +1,26 @@
 import { Block } from "@/models";
 import { Status } from "@/types";
-import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
 import type { Address } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import * as factory from "@test/factory";
 
 import { normalizeRealConfirmations } from "@test/fixtures/ConfirmationNormalizationFixture";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
+import { stagePostAroundDeadline } from "@test/fixtures/LatePostStaging";
 import { probeWrongLeaderInsertion } from "@test/fixtures/MathInsertionFixture";
 import { stagePrunedGenuineInbound } from "@test/fixtures/PrunedInboundStaging";
+import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import {
     assertSpectatingFraud,
     assertObserverHook
 } from "@test/fixtures/SpectatingFraudStaging";
 import {
-    encodeUnlinkedBlockZero,
+    encodeUnlinkedBlockOne,
     runSpectatorWrongGenesisPastGenesis,
     stageChainPastGenesis
 } from "@test/fixtures/WrongGenesisPastGenesisStaging";
@@ -21,6 +28,7 @@ import {
     MathTestSession as TestSession,
     MIN_TEST_TIME_CONFIG
 } from "@test/harness";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -31,7 +39,7 @@ import { ethers } from "ethers";
 const solProofType = (type: FraudProofType): string =>
     String(toSolidityFraudProofType(type));
 
-// a wide evidence window keeps the height-0 participant timeout clear of the
+// a wide evidence window keeps the block-one participant timeout clear of the
 // deliberate waits in the timestamp cases
 const TIMESTAMP_TIME_CONFIG = { ...MIN_TEST_TIME_CONFIG, evidenceTime: 20 };
 
@@ -43,12 +51,12 @@ const RECOVERY_TIME_CONFIG = {
     chainFallbackTime: 10,
     evidenceTime: 20
 };
-// the ordinary post window; height 0 additionally gets the evidenceTime grace
-const HEIGHT_ONE_POST_WINDOW =
+// the ordinary post window; block one additionally gets the evidenceTime grace
+const POST_WINDOW =
     TIMESTAMP_TIME_CONFIG.p2pTime +
     TIMESTAMP_TIME_CONFIG.agreementTime +
     TIMESTAMP_TIME_CONFIG.chainFallbackTime;
-const HEIGHT_ZERO_POST_WINDOW =
+const FIRST_BLOCK_POST_WINDOW =
     TIMESTAMP_TIME_CONFIG.p2pTime +
     TIMESTAMP_TIME_CONFIG.agreementTime +
     TIMESTAMP_TIME_CONFIG.chainFallbackTime +
@@ -208,8 +216,8 @@ describe("Unit: ValidationService", function () {
     it("observer live arrivals abort on double-sign fraud without requesting a dispute", async function () {
         await assertSpectatingFraud("observer", false);
     });
-    // past genesis on chain nobody can prove a block-0 conflict -> a spectator keeps spectating
-    it("observer wrongGenesisDetected while the chain holds the fork past genesis, no block 0 stored → dropped, no abort, no fraud proof, no dispute, nobody disconnected", async function () {
+    // past genesis on chain nobody can prove a block-one conflict -> a spectator keeps spectating
+    it("observer wrongGenesisDetected while the chain holds the fork past genesis, no block one stored → dropped, no abort, no fraud proof, no dispute, nobody disconnected", async function () {
         const { probe } = await runSpectatorWrongGenesisPastGenesis(
             TestSession.getHarness()
         );
@@ -219,6 +227,19 @@ describe("Unit: ValidationService", function () {
         expect(probe.fraudProofType).to.equal(null);
         expect(probe.disputedForkIds).to.deep.equal([]);
         expect(probe.disconnectedAddresses).to.deep.equal([]);
+    });
+
+    it("observer wrongGenesisDetected while the chain holds the fork past genesis, block one stored → the author is cut, no abort, no fraud proof, no dispute", async function () {
+        const { probe, author } = await runSpectatorWrongGenesisPastGenesis(
+            TestSession.getHarness(),
+            1
+        );
+        expect(probe.firedHooks).to.include("wrongGenesisDetected");
+        expect(probe.resultName).to.equal("DISCONNECT");
+        expect(probe.abortCalled).to.equal(false);
+        expect(probe.fraudProofType).to.equal(null);
+        expect(probe.disputedForkIds).to.deep.equal([]);
+        expect(probe.disconnectedAddresses).to.deep.equal([author.address]);
     });
 
     it("observer wrongGenesisDetected keeps the spectator reaction without submitting a dispute", async function () {
@@ -492,7 +513,8 @@ describe("Unit: ValidationService", function () {
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            const nextHeight = 2;
+            // blocks one and two are stored
+            const nextHeight = 3;
 
             const encoded = await factory.buildAndEncodeBlock(observer.signer, {
                 header: {
@@ -517,18 +539,18 @@ describe("Unit: ValidationService", function () {
             );
         });
 
-        it("height-0 block not linked to genesis → wrongGenesisDetected → DISPUTE + WrongGenesis proof", async function () {
+        it("block one not linked to block zero → wrongGenesisDetected → DISPUTE + WrongGenesis proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            // block 0 not linked to genesis
+            // block one not linked to block zero
             const encoded = await factory.buildAndEncodeBlock(observer.signer, {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 0,
+                    transactionCnt: 1,
                     participant: observer.address as Address
                 },
                 previousBlockHash: factory.hash()
@@ -549,24 +571,23 @@ describe("Unit: ValidationService", function () {
             }
         });
 
-        // the chain no longer judges block 0 once it holds the fork past genesis -> a proof would revert
-        it("height-0 block not linked to genesis while the chain holds the fork past genesis, no block 0 stored → dropped, no fraud proof, no dispute, nobody disconnected", async function () {
+        // the chain no longer judges block one once it holds the fork past genesis -> a proof would revert
+        it("block one not linked to block zero while the chain holds the fork past genesis, no block one stored → dropped, no fraud proof, no dispute, nobody disconnected", async function () {
             const h = TestSession.getHarness();
-            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+            // the anchor is block two: the re-root onto it pruned block one
+            const { forkId, blockOneAuthor } = await stageChainPastGenesis(
+                h,
+                2
+            );
             const observer = h.getPeer(0);
-            // history below the anchor pruned, as a sync above the anchor leaves it
-            await h
-                .control(observer)
-                .stub.pruneStoredBlocksBelowAnchor(forkId, 1)
-                .request();
             expect(
                 await h
                     .control(observer)
-                    .query.getBlockByHeight(forkId, 0)
+                    .query.getBlockByHeight(forkId, 1)
                     .request()
             ).to.equal(null);
-            const author = h.peers.find((p) => p.address === blockZeroAuthor)!;
-            const encoded = await encodeUnlinkedBlockZero(h, author, forkId);
+            const author = h.peers.find((p) => p.address === blockOneAuthor)!;
+            const encoded = await encodeUnlinkedBlockOne(h, author, forkId);
 
             const r = await h
                 .control(observer)
@@ -580,23 +601,57 @@ describe("Unit: ValidationService", function () {
             expect(r.disconnectedAddresses).to.deep.equal([]);
         });
 
-        it("conflict at height 0 from another author while the chain holds the fork past genesis → DISCONNECT of sources and author, no fraud proof, no dispute", async function () {
+        // the author's support of the stored block one is not provable here,
+        // so the hook gets the block directly
+        it("block one not linked to block zero while the chain holds the fork past genesis, block one stored → sender and author cut, no fraud proof, no dispute", async function () {
             const h = TestSession.getHarness();
-            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+            // the anchor is block one, kept as the proof start
+            const { forkId, blockOneAuthor } = await stageChainPastGenesis(h);
             const observer = h.getPeer(0);
-            const other = h.peers.find((p) => p.address !== blockZeroAuthor)!;
-            const encoded = await encodeUnlinkedBlockZero(h, other, forkId);
+            const [author, sender] = [
+                h.peers.find((p) => p.address !== blockOneAuthor)!,
+                h.peers.find((p) => p.address === blockOneAuthor)!
+            ];
+            const encoded = await encodeUnlinkedBlockOne(h, author, forkId);
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(encoded, {
+                    senderAddress: sender.address,
+                    hook: "wrongGenesisDetected"
+                })
+                .request();
+
+            expect(r.resultName).to.equal("DISCONNECT");
+            expect(r.fraudProofType).to.equal(null);
+            expect(r.disputedForkIds).to.deep.equal([]);
+            expect(r.disconnectedAddresses).to.have.members([
+                sender.address,
+                author.address
+            ]);
+        });
+
+        // a signer of the final block one that authors an unlinked block one
+        // supports both histories: provable fraud, acted on at once
+        it("conflict at block one from another author while the chain holds the fork past genesis → conflictingHistoriesDetected → DISPUTE + ConflictingHistories proof", async function () {
+            const h = TestSession.getHarness();
+            // the anchor is block one, kept as the proof start
+            const { forkId, blockOneAuthor } = await stageChainPastGenesis(h);
+            const observer = h.getPeer(0);
+            const other = h.peers.find((p) => p.address !== blockOneAuthor)!;
+            const encoded = await encodeUnlinkedBlockOne(h, other, forkId);
 
             const r = await h
                 .control(observer)
                 .validation.runBlockValidation(encoded)
                 .request();
 
-            expect(r.firedHooks).to.include("wrongGenesisDetected");
-            expect(r.resultName).to.equal("DISCONNECT");
-            expect(r.fraudProofType).to.equal(null);
-            expect(r.disputedForkIds).to.deep.equal([]);
-            expect(r.disconnectedAddresses).to.include(other.address);
+            expect(r.firedHooks).to.include("conflictingHistoriesDetected");
+            expect(r.resultName).to.equal("DISPUTE");
+            expect(r.fraudProofType).to.equal(
+                solProofType(FraudProofType.ConflictingHistories)
+            );
+            expect(r.disputedForkIds).to.deep.equal([forkId]);
         });
 
         it("linked next block by the wrong leader → invalidStateTransitionDetected → DISPUTE + InvalidStateTransition proof", async function () {
@@ -605,11 +660,12 @@ describe("Unit: ValidationService", function () {
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            const nextHeight = 2;
+            // blocks one and two are stored
+            const nextHeight = 3;
 
             const [nextWriter, prevBlock] = await Promise.all([
                 h.control(observer).query.getNextToWrite().request(),
-                h.control(observer).query.getBlockByHeight(forkId, 1).request()
+                h.control(observer).query.getBlockByHeight(forkId, 2).request()
             ]);
 
             const nonLeader = h.peers.find((p) => p.address !== nextWriter)!;
@@ -677,7 +733,7 @@ describe("Unit: ValidationService", function () {
         // BlockQueueManager.scheduleQueueExecution and tryExecuteFromQueue both
         // return early when the entry's fork is not the current one. so this
         // branch is driven by invoking the hook directly
-        it("spectating: missing genesis → supplier and author both cut, spectator keeps spectating", async function () {
+        it("spectating: missing genesis, supplier and author both participants → both cut and the spectator aborts", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             // The hook under test is invoked directly with a crafted block, so
@@ -695,6 +751,9 @@ describe("Unit: ValidationService", function () {
 
             const { blockConfirmation } =
                 await h.byzantine.craftBogusForkBlockZero(author.index);
+            const host = clientRootFor(
+                spectator.p2pInstance
+            ).p2pRuntimeHostRemoteRoot!;
 
             const r = await h
                 .control(spectator)
@@ -717,10 +776,11 @@ describe("Unit: ValidationService", function () {
                 supplier.address,
                 author.address
             ]);
-
-            expect(
-                await h.control(spectator).query.getStatus().request()
-            ).to.equal(Status.SYNCED);
+            expect(r.abortCalled).to.equal(true);
+            await waitFor(
+                () => host.isClosed,
+                h.event.protocolEventTimeoutMs()
+            );
         });
     });
 
@@ -748,7 +808,7 @@ describe("Unit: ValidationService", function () {
             const localUnion = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) =>
-                    sm.storage.getParticipantsUnion({
+                    sm.stateProof.getParticipantsUnion({
                         forkId: args.forkId,
                         height: 1
                     }),
@@ -833,13 +893,17 @@ describe("Unit: ValidationService", function () {
     describe("validateBlockConfirmation → checkConflictingBlock", function () {
         it("second block at a taken height by the same author → doubleSignDetected → DISPUTE + DoubleSign proof", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
+            await h.lifecycle.start(3, 0);
+            // peer 2 signs nothing: blocks zero to two stay stored (blocks
+            // below the final point are pruned)
+            await h.network.blacklistAndDisconnectPeer(2);
+            await h.transition.advanceState({ count: 2, waitForPeers: [0, 1] });
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
             const [stored, prevBlock] = await Promise.all([
-                h.control(observer).query.getBlockByHeight(forkId, 1).request(),
-                h.control(observer).query.getBlockByHeight(forkId, 0).request()
+                h.control(observer).query.getBlockByHeight(forkId, 2).request(),
+                h.control(observer).query.getBlockByHeight(forkId, 1).request()
             ]);
             const author = h.peers.find((p) => p.address === stored!.author)!;
 
@@ -849,7 +913,7 @@ describe("Unit: ValidationService", function () {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 1,
+                    transactionCnt: 2,
                     participant: author.address as Address
                 },
                 previousBlockHash: prevBlock!.hash
@@ -869,21 +933,26 @@ describe("Unit: ValidationService", function () {
 
         it("linked conflict at a taken height by a different author → invalidStateTransitionDetected → DISPUTE", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
+            await h.lifecycle.start(3, 0);
+            // peer 2 signs nothing: blocks zero to two stay stored (blocks
+            // below the final point are pruned)
+            await h.network.blacklistAndDisconnectPeer(2);
+            await h.transition.advanceState({ count: 2, waitForPeers: [0, 1] });
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
             const [stored, prevBlock] = await Promise.all([
-                h.control(observer).query.getBlockByHeight(forkId, 1).request(),
-                h.control(observer).query.getBlockByHeight(forkId, 0).request()
+                h.control(observer).query.getBlockByHeight(forkId, 2).request(),
+                h.control(observer).query.getBlockByHeight(forkId, 1).request()
             ]);
             // different author but linked to the real prev -> slashable divergence
-            const other = h.peers.find((p) => p.address !== stored!.author)!;
+            // the isolated peer 2 never signed the stored block
+            const other = h.getPeer(2);
             const encoded = await factory.buildAndEncodeBlock(other.signer, {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 1,
+                    transactionCnt: 2,
                     participant: other.address as Address
                 },
                 previousBlockHash: prevBlock!.hash
@@ -901,24 +970,29 @@ describe("Unit: ValidationService", function () {
             );
         });
 
-        it("conflict at height 0, not linked, different author → wrongGenesisDetected → DISPUTE + WrongGenesis proof", async function () {
+        it("conflict at block one, not linked, different author → wrongGenesisDetected → DISPUTE + WrongGenesis proof", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1); // block 0 stored
+            await h.lifecycle.start(3, 0);
+            // peer 2 signs nothing, so its conflicting block is not a second
+            // history it supports (that is ConflictingHistories fraud)
+            await h.network.blacklistAndDisconnectPeer(2);
+            await h.transition.advanceState({ count: 1, waitForPeers: [0, 1] });
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
             const stored = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 0)
+                .query.getBlockByHeight(forkId, 1)
                 .request();
-            // different author's block 0, unlinked. an unlinked conflict alone
-            // DISCONNECTs, but at height 0 it's a wrong-genesis claim -> dispute.
-            const other = h.peers.find((p) => p.address !== stored!.author)!;
+            // different author's block one, unlinked. an unlinked conflict alone
+            // DISCONNECTs, but at block one it's a wrong-genesis claim -> dispute.
+            // the isolated peer 2 never signed the stored block
+            const other = h.getPeer(2);
             const encoded = await factory.buildAndEncodeBlock(other.signer, {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 0,
+                    transactionCnt: 1,
                     participant: other.address as Address
                 },
                 previousBlockHash: factory.hash()
@@ -942,12 +1016,12 @@ describe("Unit: ValidationService", function () {
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            // feed block 1 back verbatim. an identical stored block is no
+            // feed the tip (block 2) back verbatim. an identical stored block is no
             // conflict (dispute replay re-judges stored blocks), so the
             // conflict check never flags its honest author.
             const stored = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
 
             const r = await h
@@ -966,21 +1040,27 @@ describe("Unit: ValidationService", function () {
 
         it("conflict at a taken height, not linked, different author → conflictingButNotLinkedBlockDetected → DISCONNECT", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
+            await h.lifecycle.start(3, 0);
+            // peer 2 signs nothing, so its conflicting block is not a second
+            // history it supports (that is ConflictingHistories fraud)
+            await h.network.blacklistAndDisconnectPeer(2);
+            await h.transition.advanceState({ count: 2, waitForPeers: [0, 1] });
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
+            // the tip: blocks below the final point are pruned
             const stored = await h
                 .control(observer)
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
-            const other = h.peers.find((p) => p.address !== stored!.author)!;
+            // the isolated peer 2 never signed the stored block
+            const other = h.getPeer(2);
             // unlinked conflict could sit on a double-signer's reality -> no slash
             const encoded = await factory.buildAndEncodeBlock(other.signer, {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 1,
+                    transactionCnt: 2,
                     participant: other.address as Address
                 },
                 previousBlockHash: factory.hash()
@@ -1002,29 +1082,26 @@ describe("Unit: ValidationService", function () {
     describe("validateBlockConfirmation → validateTimeLogic", function () {
         it("first block with a timestamp before genesis → objectiveInvalidTimestampDetected → DISPUTE + InvalidTimestamp proof", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 0); // no blocks -> block 0 is next
+            await h.lifecycle.start(3, 0); // no produced blocks -> block one is next
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            const [nextWriter, genesisHash] = await Promise.all([
+            const [nextWriter, blockZero] = await Promise.all([
                 h.control(observer).query.getNextToWrite().request(),
-                h
-                    .control(observer)
-                    .query.getGenesisSnapshotHash(forkId)
-                    .request()
+                h.control(observer).query.getBlockByHeight(forkId, 0).request()
             ]);
             const leader = h.peers.find((p) => p.address === nextWriter)!;
 
-            // valid block 0 except a timestamp before genesis
+            // valid block one except a timestamp before genesis
             const encoded = await factory.buildAndEncodeBlock(leader.signer, {
                 header: {
                     channelId: h.channelId,
                     forkId,
-                    transactionCnt: 0,
+                    transactionCnt: 1,
                     participant: leader.address as Address,
                     timestamp: 1
                 },
-                previousBlockHash: genesisHash!
+                previousBlockHash: blockZero!.hash
             });
 
             for (const strategy of ["active", "spectating"] as const) {
@@ -1046,15 +1123,16 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
-            const nextHeight = 2;
+            // the tip, block 2, is stored (blocks below the final point are pruned)
+            const nextHeight = 3;
 
             const [nextWriter, prevBlock] = await Promise.all([
                 h.control(observer).query.getNextToWrite().request(),
-                h.control(observer).query.getBlockByHeight(forkId, 1).request()
+                h.control(observer).query.getBlockByHeight(forkId, 2).request()
             ]);
             const leader = h.peers.find((p) => p.address === nextWriter)!;
 
-            // linked next block, timestamp before its parent's. NOT block 0, so
+            // linked next block, timestamp before its parent's. NOT block one, so
             // it tries an on-chain fetch for the parent; the parent isn't
             // on-chain -> nothing schedules -> fraud proof.
             const encoded = await factory.buildAndEncodeBlock(leader.signer, {
@@ -1123,17 +1201,12 @@ describe("Unit: ValidationService", function () {
             expect(cached!.onChainTimestamp).to.equal(parentPostTimestamp);
         });
 
-        it("the previous block's commitment read and the chain's timestamp check run at the same block", async function () {
+        it("the previous block's commitment read and the chain's timestamp check are one chain call: no answer to it fails both", async function () {
             const h = TestSession.getHarness();
-            // the observer is whichever peer the others leave out; the node
-            // answers its chain reads, which its socket records
-            const staged = await h.scenario.previousBlockUnsignedByNextWriter({
-                timeConfig: RECOVERY_TIME_CONFIG,
-                rpcNodeProxiesByPeer: { 0: 1, 1: 1, 2: 1 },
-                rpcNodeProxiesWithoutLightClient: { 0: [0], 1: [0], 2: [0] }
-            });
             const { observer, author, previous, forkId, parentPostTimestamp } =
-                staged;
+                await h.scenario.previousBlockUnsignedByNextWriter({
+                    timeConfig: RECOVERY_TIME_CONFIG
+                });
             const encoded = await factory.buildAndEncodeBlock(author.signer, {
                 header: {
                     channelId: h.channelId,
@@ -1143,34 +1216,39 @@ describe("Unit: ValidationService", function () {
                 },
                 previousBlockHash: previous.hash
             });
-            const stub = h.control(observer).stub;
-            await stub
-                .stubRecordChainCallBlocks([
-                    "getBlockCallDataCommitment",
-                    "hasInvalidTimestamp"
-                ])
-                .request();
-            let calls: [string, unknown, number | null][];
+            const commitment = await h.chainReads.observe(
+                observer.index,
+                "getBlockCallDataCommitment"
+            );
+            const timestamp = await h.chainReads.observe(
+                observer.index,
+                "hasInvalidTimestamp"
+            );
             try {
-                await h
+                await h.chainReads.failNextChainRead(
+                    observer.index,
+                    "getBlockCallDataCommitment",
+                    "transport"
+                );
+                const validation = h
                     .control(observer)
                     .validation.runBlockValidation(encoded)
                     .request();
-                calls = await stub.getChainCallBlocks().request();
+                await expect(validation).to.be.rejectedWith(
+                    CHAIN_READ_FAILED_MESSAGE
+                );
+                await TestSession.settleDetached({
+                    expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+                });
+                for (const read of [commitment, timestamp]) {
+                    const { chain } = await read.observation();
+                    expect(chain.reads).to.equal(1);
+                    expect(chain.failureCodes).to.deep.equal(["ECONNREFUSED"]);
+                }
             } finally {
-                await stub.restoreChainCallBlocks().request();
+                await commitment.restore();
+                await timestamp.restore();
             }
-            const commitmentBlocks = calls
-                .filter(([name]) => name === "getBlockCallDataCommitment")
-                .map(([, block]) => block);
-            const timestampBlocks = calls
-                .filter(([name]) => name === "hasInvalidTimestamp")
-                .map(([, block]) => block);
-            expect(commitmentBlocks.length).to.be.greaterThan(0);
-            expect(timestampBlocks.length).to.be.greaterThan(0);
-            // a number: a pinned block, not a tag the node resolves per call
-            expect(commitmentBlocks[0]).to.match(/^0x[0-9a-f]+$/);
-            expect(timestampBlocks[0]).to.equal(commitmentBlocks[0]);
         });
 
         it("previous-block calldata recovered but the candidate is still invalid → objectiveInvalidTimestampDetected", async function () {
@@ -1270,7 +1348,7 @@ describe("Unit: ValidationService", function () {
                 .control(observer)
                 .query.getGenesisSnapshotTimestamp(forkId)
                 .request();
-            const deadline = genesisTimestamp! + HEIGHT_ZERO_POST_WINDOW;
+            const deadline = genesisTimestamp! + FIRST_BLOCK_POST_WINDOW;
             await h
                 .control(observer)
                 .validation.stageBlockCalldata(
@@ -1302,40 +1380,139 @@ describe("Unit: ValidationService", function () {
             expect(r.fraudProofType).to.be.null;
         });
 
-        it("on-chain timestamp one second past the deadline → objectiveInvalidTimestampDetected → DISPUTE + InvalidTimestamp", async function () {
+        it("on-chain timestamp one second before and exactly at the post deadline → ON_TIME → SUCCESS, no forced timeout", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0, {
                 timeConfig: TIMESTAMP_TIME_CONFIG
             });
-            const { observer, authored, forkId } =
-                await h.transition.authorNextBlockOffWireWait();
+            const { judge } = await stagePostAroundDeadline(h, {
+                postWindow: FIRST_BLOCK_POST_WINDOW
+            });
 
-            const genesisTimestamp = await h
-                .control(observer)
-                .query.getGenesisSnapshotTimestamp(forkId)
-                .request();
-            const deadline = genesisTimestamp! + HEIGHT_ZERO_POST_WINDOW;
-            await h
-                .control(observer)
-                .validation.stageBlockCalldata(
-                    authored.encodedSignedBlock,
-                    deadline + 1
-                )
-                .request();
+            for (const secondsAfterDeadline of [-1, 0])
+                for (const strategy of ["calldata", "active"] as const) {
+                    const { probe, forcedTimeouts } = await judge(
+                        secondsAfterDeadline,
+                        strategy
+                    );
 
-            const r = await h
-                .control(observer)
-                .validation.runBlockValidation(
-                    authored.encodedBlockConfirmation
-                )
-                .request();
+                    expect(probe.resultName).to.equal("SUCCESS");
+                    expect(probe.firedHooks).to.deep.equal([]);
+                    expect(forcedTimeouts).to.deep.equal([]);
+                }
+        });
 
-            expect(r.resultName).to.equal("DISPUTE");
-            expect(r.firedHooks).to.include(
-                "objectiveInvalidTimestampDetected"
+        it("on-chain timestamp one second past the deadline → latePostDetected → rejected with the author's timeout forced, no fraud proof, no dispute, no disconnect", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0, {
+                timeConfig: TIMESTAMP_TIME_CONFIG
+            });
+            const { judge, forcedTimeout } = await stagePostAroundDeadline(h, {
+                postWindow: FIRST_BLOCK_POST_WINDOW
+            });
+
+            // the posted copy, a gossip copy and a synced copy of the same block
+            for (const strategy of [
+                "calldata",
+                "active",
+                "spectating"
+            ] as const) {
+                const { probe, forcedTimeouts } = await judge(1, strategy);
+
+                expect(probe.resultName).to.equal("NOT_ENOUGH_TIME");
+                expect(probe.firedHooks).to.deep.equal(["latePostDetected"]);
+                expect(probe.fraudProofType).to.equal(null);
+                expect(probe.disputedForkIds).to.deep.equal([]);
+                expect(probe.disconnectedAddresses).to.deep.equal([]);
+                expect(forcedTimeouts).to.deep.equal([forcedTimeout]);
+            }
+        });
+
+        it("a spectator judges a block posted past the deadline → followed: SUCCESS, no abort, no forced timeout, no fraud proof", async function () {
+            const h = TestSession.getHarness();
+            await h.scenario.spectatorJoinedAndSynced();
+            const spectator = h.getPeer(3);
+            const { p2pTime, agreementTime, chainFallbackTime } =
+                await h.execOnHost(spectator, (sm) => sm.timeConfig);
+            const { authored, judge } = await stagePostAroundDeadline(h, {
+                postWindow: p2pTime + agreementTime + chainFallbackTime,
+                observerIndex: spectator.index
+            });
+            expect(authored.height, "no first-block grace").to.be.greaterThan(
+                1
             );
-            expect(r.disputedForkIds).to.deep.equal([forkId]);
-            expect(r.fraudProofType).to.equal(
+
+            const { probe, forcedTimeouts } = await judge(1, "spectating");
+
+            expect(probe.resultName).to.equal("SUCCESS");
+            expect(probe.firedHooks).to.deep.equal(["latePostDetected"]);
+            expect(probe.abortCalled).to.equal(false);
+            expect(probe.fraudProofType).to.equal(null);
+            expect(forcedTimeouts).to.deep.equal([]);
+        });
+
+        it("dispute replay of a block posted before, at and past the deadline → SUCCESS, no fraud proof, no forced timeout", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0, {
+                timeConfig: TIMESTAMP_TIME_CONFIG
+            });
+            const { judge } = await stagePostAroundDeadline(h, {
+                postWindow: FIRST_BLOCK_POST_WINDOW
+            });
+
+            for (const [secondsAfterDeadline, firedHooks] of [
+                [-1, []],
+                [0, []],
+                [1, ["latePostDetected"]]
+            ] as const) {
+                const { probe, forcedTimeouts } = await judge(
+                    secondsAfterDeadline,
+                    "dispute"
+                );
+
+                expect(probe.resultName).to.equal("SUCCESS");
+                expect(probe.firedHooks).to.deep.equal(firedHooks);
+                expect(probe.fraudProofType).to.equal(null);
+                expect(probe.disputedForkIds).to.deep.equal([]);
+                expect(forcedTimeouts).to.deep.equal([]);
+            }
+        });
+
+        it("dispute replay of a block with an invalid signed timestamp → the dispute is countered with the InvalidTimestamp proof", async function () {
+            const h = TestSession.getHarness();
+            // no block is final while peer 2 is away: the proof is one run
+            // replayed from genesis
+            await h.scenario.preDisputeSetupDisconnectedPeer();
+            const { dispute, auditingData } =
+                await h.dispute.fetchConstructedDispute(3);
+            const run =
+                dispute.input.stateProof.milestones[0].blockConfirmations;
+            const genuine = Block.fromBlockConfirmation(run.at(-1)!);
+            const author = h.peers.find((p) => p.address === genuine.author)!;
+            // authentic and linked, signed before its predecessor's timestamp
+            const early = await Block.fromBlockStruct(
+                factory.blockStructWithTransactionHeader(genuine.blockStruct, {
+                    timestamp: 1
+                }),
+                author.signer
+            );
+            run[run.length - 1] = early.blockConfirmationStruct;
+
+            const audit = await h.dispute.auditDispute(
+                0,
+                dispute,
+                auditingData
+            );
+
+            expect(audit).to.include({ outcome: "returned", isValid: false });
+            const type =
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof;
+            expect(audit.storedProof?.disputeFraudProofType).to.equal(type);
+            const { fraudProof } = Codec.decode(
+                audit.storedProof!.encodedProof,
+                type
+            );
+            expect(String(fraudProof.proofType)).to.equal(
                 solProofType(FraudProofType.InvalidTimestamp)
             );
         });
@@ -1431,52 +1608,26 @@ describe("Unit: ValidationService", function () {
             expect(timestamp).to.be.null;
         });
 
-        it("height 1 posted one second past the no-grace deadline → TOO_LATE → DISPUTE", async function () {
+        it("height 2 posted one second past the no-grace deadline → latePostDetected → rejected with the author's timeout forced", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1, {
                 timeConfig: TIMESTAMP_TIME_CONFIG
             });
-            const { observer, authored, forkId } =
-                await h.transition.authorNextBlockOffWireWait();
-            expect(authored.height, "this pins the height-1 window").to.equal(
-                1
+            // height >= 2 gets no evidenceTime grace on the post window; one
+            // second past it is still inside the block-one window, so wrongly
+            // applying the grace here would return ON_TIME and fail this test
+            const { authored, judge, forcedTimeout } =
+                await stagePostAroundDeadline(h, { postWindow: POST_WINDOW });
+            expect(authored.height, "this pins the height-2 window").to.equal(
+                2
             );
 
-            const parent = await h
-                .control(observer)
-                .query.getBlockByHeight(forkId, 0)
-                .request();
-            // height >= 1 gets no evidenceTime grace on the post window
-            const deadline = parent!.timestamp + HEIGHT_ONE_POST_WINDOW;
-            const postedAt = deadline + 1;
-            // still inside the height-0 window, so wrongly applying the grace
-            // here would return ON_TIME and fail this test
-            expect(postedAt).to.be.at.most(
-                parent!.timestamp + HEIGHT_ZERO_POST_WINDOW
-            );
+            const { probe, forcedTimeouts } = await judge(1, "calldata");
 
-            await h
-                .control(observer)
-                .validation.stageBlockCalldata(
-                    authored.encodedSignedBlock,
-                    postedAt
-                )
-                .request();
-
-            const r = await h
-                .control(observer)
-                .validation.runBlockValidation(
-                    authored.encodedBlockConfirmation
-                )
-                .request();
-
-            expect(r.resultName).to.equal("DISPUTE");
-            expect(r.firedHooks).to.include(
-                "objectiveInvalidTimestampDetected"
-            );
-            expect(r.fraudProofType).to.equal(
-                solProofType(FraudProofType.InvalidTimestamp)
-            );
+            expect(probe.resultName).to.equal("NOT_ENOUGH_TIME");
+            expect(probe.firedHooks).to.deep.equal(["latePostDetected"]);
+            expect(probe.fraudProofType).to.equal(null);
+            expect(forcedTimeouts).to.deep.equal([forcedTimeout]);
         });
 
         it("objectively valid but never posted, received outside agreementTime → subjectiveInvalidTimestampDetected → NOT_ENOUGH_TIME", async function () {
@@ -1631,47 +1782,57 @@ describe("Unit: ValidationService", function () {
             expect(r.bogus).to.equal(false);
         });
 
-        it("a failed chain read of the gate → rejects with an ChainReadFailedError that keeps the chain's error as its cause", async function () {
+        it("a chain read of the gate that no RPC provider answers → rejects with a ChainReadFailedError that keeps the read's error as its cause, reported fatal", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
-
-            const r = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const chain = sm.stateChannelManagerContract;
-                    const original = chain.isForkDisputed.bind(chain);
-                    chain.isForkDisputed = (async (
-                        ...parameters
-                    ): Promise<boolean> => {
-                        await original(...parameters);
-                        throw new Error("chain read failed");
-                    }) as typeof chain.isForkDisputed;
-                    try {
-                        await sm.validationService.isDisputedFork(
-                            args.forkId,
-                            sm.channelId
-                        );
-                        return undefined;
-                    } catch (error) {
-                        return {
-                            name: (error as Error).name,
-                            cause: (error as Error & { cause: Error }).cause
-                                .message
-                        };
-                    } finally {
-                        chain.isForkDisputed = original;
-                    }
-                },
-                { forkId: h.activeForkId! }
+            const observer = h.getPeer(0);
+            const reads = await h.chainReads.observe(
+                observer.index,
+                "isForkDisputed"
             );
+            try {
+                await h.chainReads.failNextChainRead(
+                    observer.index,
+                    "isForkDisputed",
+                    "transport"
+                );
+                const r = await h.execOnHost(
+                    observer,
+                    async (sm, args) => {
+                        try {
+                            await sm.validationService.isDisputedFork(
+                                args.forkId,
+                                sm.channelId
+                            );
+                            return undefined;
+                        } catch (error) {
+                            return {
+                                name: (error as Error).name,
+                                causeCode: (
+                                    error as Error & {
+                                        cause: Error & { code: string };
+                                    }
+                                ).cause.code
+                            };
+                        }
+                    },
+                    { forkId: h.activeForkId! }
+                );
 
-            expect(r).to.deep.equal({
-                name: "ChainReadFailedError",
-                cause: "chain read failed"
-            });
+                expect(r).to.deep.equal({
+                    name: "ChainReadFailedError",
+                    causeCode: "ECONNREFUSED"
+                });
+                expect((await reads.observation()).chain.reads).to.equal(1);
+                await TestSession.settleDetached({
+                    expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+                });
+            } finally {
+                await reads.restore();
+            }
         });
 
-        it("a block on the current fork while it is disputed → blockForkIsDisputed → NOT_READY, discarded", async function () {
+        it("a block on the current fork while it is disputed → blockForkIsDisputed → NOT_READY, kept in the paused queue", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const maliciousPeerIndex = 2;
@@ -1716,9 +1877,9 @@ describe("Unit: ValidationService", function () {
                     .validation.runBlockValidation(encoded, { strategy })
                     .request();
 
-                // Discard a sourceless entry without disconnecting or scheduling a retry.
+                // the entry waits for the unfreeze or the reduction
                 expect(r.resultName).to.equal("NOT_READY");
-                expect(r.restoreQueuedEntryCalled).to.equal(false);
+                expect(r.restoreQueuedEntryCalled).to.equal(true);
                 expect(r.disconnectedAddresses).to.deep.equal([]);
                 expect(r.disputedForkIds).to.deep.equal([]);
                 expect(r.firedHooks).to.include("blockForkIsDisputed");
@@ -1748,31 +1909,37 @@ describe("Unit: ValidationService", function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const byzantineIndex = 1;
+            const disputerIndex = 2;
 
             await h.lifecycle.start(3, 2);
-            // the observer never files its own dispute, so only the contract
-            // can tell it the fork is dead
+            // the observer never files its own dispute and misses the dispute
+            // events, so only the contract can tell it the fork is dead
             await h.dispute.suppressDisputeInitiation([
                 h.getPeer(observerIndex).index
             ]);
+            await h
+                .control(h.getPeer(observerIndex))
+                .stub.stubHoldDisputeCommittedEvents(false)
+                .request();
             await h.byzantine.submitDoubleSignBlock(byzantineIndex);
             // only the other honest peer files one - the observer is suppressed
             await h.assert.dispute.committedWait({
                 expectedCount: 1,
+                peersIndices: [disputerIndex],
                 mode: "atLeast"
             });
 
             const forkId = h.activeForkId!;
             const observer = h.getPeer(observerIndex);
 
-            const didIDispute = await h.execOnHost(
+            const marker = await h.execOnHost(
                 observer,
-                async (sm, args) =>
-                    sm.storage.disputes.didIDispute(args.forkId),
+                (sm, args) =>
+                    sm.validationService.isDisputedLocally(args.forkId),
                 { forkId }
             );
             expect(
-                didIDispute,
+                marker,
                 "this observer must hold no local dispute marker"
             ).to.equal(false);
 
@@ -1790,14 +1957,21 @@ describe("Unit: ValidationService", function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const byzantineIndex = 1;
+            const disputerIndex = 2;
 
             await h.lifecycle.start(3, 2);
+            // no own dispute and no dispute event: nothing local knows it
             await h.dispute.suppressDisputeInitiation([
                 h.getPeer(observerIndex).index
             ]);
+            await h
+                .control(h.getPeer(observerIndex))
+                .stub.stubHoldDisputeCommittedEvents(false)
+                .request();
             await h.byzantine.submitDoubleSignBlock(byzantineIndex);
             await h.assert.dispute.committedWait({
                 expectedCount: 1,
+                peersIndices: [disputerIndex],
                 mode: "atLeast"
             });
 
@@ -1811,7 +1985,7 @@ describe("Unit: ValidationService", function () {
                 const r = await h.execOnHost(
                     observer,
                     async (sm, args) => ({
-                        markedLocally: sm.storage.disputes.didIDispute(
+                        markedLocally: sm.validationService.isDisputedLocally(
                             args.forkId
                         ),
                         disputed: await sm.validationService.isDisputedFork(
@@ -1832,7 +2006,7 @@ describe("Unit: ValidationService", function () {
             }
         });
 
-        it("a disputed-fork block supplied by a peer that acknowledged the dispute → supplier disconnected, DISCONNECT", async function () {
+        it("a disputed-fork block supplied by a peer that acknowledged the dispute → kept in the paused queue, NOT_READY, no supplier disconnected", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const byzantineIndex = 1;
@@ -1878,14 +2052,14 @@ describe("Unit: ValidationService", function () {
 
             expect(r.sourcePeers).to.deep.equal([supplier.address]);
             expect(r.firedHooks).to.include("blockForkIsDisputed");
-            // every supplier knowingly built on the dead fork -> nothing honest
-            // left to wait for
-            expect(r.resultName).to.equal("DISCONNECT");
-            expect(r.disconnectedAddresses).to.deep.equal([supplier.address]);
-            expect(r.restoreQueuedEntryCalled).to.equal(false);
+            // the freeze is no fault of the supplier: the entry waits for the
+            // unfreeze or the reduction
+            expect(r.resultName).to.equal("NOT_READY");
+            expect(r.disconnectedAddresses).to.deep.equal([]);
+            expect(r.restoreQueuedEntryCalled).to.equal(true);
         });
 
-        it("a disputed-fork block from a supplier with no acknowledgment on record → discarded, NOT_READY", async function () {
+        it("a disputed-fork block from a supplier with no acknowledgment on record → kept in the paused queue, NOT_READY", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const byzantineIndex = 1;
@@ -1922,9 +2096,8 @@ describe("Unit: ValidationService", function () {
 
             expect(r.sourcePeers).to.deep.equal([unacknowledgedSupplier]);
             expect(r.firedHooks).to.include("blockForkIsDisputed");
-            // Discard without punishing a supplier that has not acknowledged the dispute.
             expect(r.resultName).to.equal("NOT_READY");
-            expect(r.restoreQueuedEntryCalled).to.equal(false);
+            expect(r.restoreQueuedEntryCalled).to.equal(true);
             expect(r.disconnectedAddresses).to.deep.equal([]);
         });
     });
@@ -2066,10 +2239,11 @@ describe("Unit: ValidationService", function () {
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
-            const nextHeight = 2;
+            // the tip, block 2, is stored (blocks below the final point are pruned)
+            const nextHeight = 3;
             const [nextWriter, prevBlock] = await Promise.all([
                 h.control(observer).query.getNextToWrite().request(),
-                h.control(observer).query.getBlockByHeight(forkId, 1).request()
+                h.control(observer).query.getBlockByHeight(forkId, 2).request()
             ]);
             const nonLeader = h.peers.find((p) => p.address !== nextWriter)!;
 
@@ -2098,7 +2272,15 @@ describe("Unit: ValidationService", function () {
 
         it("repositions the state machine to the block's predecessor before the leader check", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
+            await h.lifecycle.start(4, 0);
+            // peer 3 signs nothing: the final point stays at block zero, so
+            // the observer keeps the genesis state (states below the final
+            // point are pruned)
+            await h.network.blacklistAndDisconnectPeer(3);
+            await h.transition.advanceState({
+                count: 2,
+                waitForPeers: [0, 1, 2]
+            });
 
             // a real valid next block, authored off-wire; the observer's live
             // machine is still positioned at the block's predecessor
@@ -2112,14 +2294,10 @@ describe("Unit: ValidationService", function () {
                 async (sm, args) => {
                     const correctLeader =
                         await sm.diamondStateMachine.getNextToWrite();
-                    const genesis =
-                        sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                            args.forkId
-                        )!;
-                    const genesisState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            genesis.stateMachineStateHash
-                        )!;
+                    const genesisState = sm.stateProof.getFullState(
+                        sm.stateProof.getGenesis(args.forkId)!
+                            .stateMachineStateHash
+                    )!;
                     await sm.diamondStateMachine.setState(genesisState);
                     const wrongLeader =
                         await sm.diamondStateMachine.getNextToWrite();

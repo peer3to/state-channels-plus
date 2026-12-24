@@ -16,7 +16,7 @@ transaction landing on the reduced fork; a further test checks the post-dispute 
 is the new fork's genesis (`forkId == keccak256(snapshotData)`). Reduction re-entry tests use
 host-side stubs to hold or pause old-fork reduction timers and prove `onSetState` fires exactly
 once whether the held timer replays after the snapshot-event reduction or the snapshot event joins
-an already-entered reduction. Edge cases cover the first snapshot at block height 0 and a
+an already-entered reduction. Edge cases cover the first snapshot at block one and a
 same-fork post on a fork with an active dispute, which the chain refuses with
 `RaceConditionSnapshotUpdateDisputedFork` while the on-chain snapshot hash stays unchanged, the invalid dispute
 is still killed and resolved, and a post on the reduced fork lands again. Reduction single-completion obligations belong to
@@ -36,6 +36,6 @@ The fork scenarios use the shared evidence window. A full-pool run recorded a va
 - `should remove malicious participant after fork and then post updated state snapshot on the reduced fork - multicall`: INV-ENFSNAP-1-9VZ2HE.T1.P1, UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P1
 - `should not re-emit setState when a held old-fork reduction timeout runs after snapshot-event reduction`: none
 - `should not re-emit setState when a snapshot event joins an already-entered old-fork reduction`: none
-- `should handle snapshot update at blockHeight = 0 (first snapshot) - edge case since genesis is also height 0`: REQ-LIF-1-A5BN02.T1.P7
+- `should handle the first snapshot update at block one, the first produced block right above the genesis block zero`: REQ-LIF-1-A5BN02.T1.P7
 - `should update on-chain snapshot to a new fork genesis after dispute resolution`: REQ-DIS-6-Y92H1M.T1.P8
 - `same-fork post on a disputed fork reverts with RaceConditionSnapshotUpdateDisputedFork; the window survives and the kill still resolves`: none

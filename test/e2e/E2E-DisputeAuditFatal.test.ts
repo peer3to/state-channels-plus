@@ -116,8 +116,11 @@ describe("E2E: fatal dispute audits", function () {
             async () => (await reads.observation()).chain.reads > 0,
             h.event.protocolEventTimeoutMs()
         );
+        // the proof module refuses a held final point whose full state is
+        // missing (an internal failure) before the replay reads it
         await TestSession.settleDetached({
-            expectedErrorIncludes: "Dispute replay: the full state of the"
+            expectedErrorIncludes:
+                "StateProofModule - the snapshot or full state of point"
         });
 
         expect(
@@ -130,7 +133,7 @@ describe("E2E: fatal dispute audits", function () {
         ).to.equal(height);
     });
 
-    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) is fatal: no unsupported counter, no kill, no dispute", async function () {
+    it("E21: an auditor whose maintained proof lost a snapshot it must hold (an inconsistent store) fails fatally when its audit reads that proof: no counter, no kill, no dispute", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, auditor, authored, height } =
             await stageAuditorBehindLastFinalBlock(h);
@@ -151,11 +154,8 @@ describe("E2E: fatal dispute audits", function () {
         const kills = await h.rpcStub.recordDisputeFraudProofApplies(
             auditor.index
         );
-        const reads = await h.chainReads.observe(
-            auditor.index,
-            "isCorrectLatestState"
-        );
-        // the auditor signed the block but no longer holds its snapshot
+        // the auditor signed the block but no longer holds its snapshot: the
+        // block is in its maintained proof, so the store is inconsistent
         expect(
             await h
                 .control(auditor)
@@ -174,13 +174,14 @@ describe("E2E: fatal dispute audits", function () {
         expect(opening.postedAuditingData).to.equal(false);
         expect(lastMilestoneFirstBlock(opening).hash).to.equal(authored.hash);
 
-        await waitFor(
-            async () => (await reads.observation()).chain.reads > 0,
-            h.event.protocolEventTimeoutMs()
-        );
+        // the audit reads the auditor's proof, whose missing snapshot is an
+        // internal invariant failure
+        await TestSession.expectFirstDetachedError({
+            includes: `StateProofModule - snapshot ${authored.stateSnapshotHash} is not held`,
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
         await TestSession.settleDetached({
-            expectedErrorIncludes:
-                "lacks the milestone snapshots to prove it on chain"
+            expectedErrorIncludes: "is not held"
         });
 
         expect(

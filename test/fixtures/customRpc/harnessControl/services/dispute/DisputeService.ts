@@ -3,8 +3,8 @@ import DisputeRpcMethods from "./DisputeRpcMethods";
 import type { SignerService } from "../signer/SignerService";
 import Clock from "@/Clock";
 
-import type DisputeManager from "@/disputeManager/DisputeManager";
-import type { ConstructDisputeResult } from "@/disputeManager/DisputeManager";
+import type DisputeBuilder from "@/disputeManager/DisputeBuilder";
+import type { BuiltDispute } from "@/disputeManager/DisputeBuilder";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
@@ -12,11 +12,12 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, Bytes, ForkId, Hash } from "@/types/types";
-import { SignatureUtils, Codec, Type, hash as keccakHash } from "@/utils";
+import { Codec, Type, hash as keccakHash } from "@/utils";
 import {
     hash as randomHashFactory,
     blockStructWithTransactionHeader as factoryBlockStructWithHeader
 } from "@test/factory";
+import { buildOwnProofThrough } from "@test/fixtures/OwnProofThrough";
 import type {
     BlockConfirmationStruct,
     BlockStruct,
@@ -25,10 +26,12 @@ import type {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeStruct,
-    DisputeConfirmationStruct,
     DisputeAuditingDataStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
+import type {
+    FraudProofStruct,
+    StateProofStruct
+} from "@typechain-types/contracts/V1/types/ProofTypes";
 import { BytesLike, ZeroAddress, ZeroHash } from "ethers";
 
 type BlockTransform = (bs: BlockStruct) => BlockStruct;
@@ -46,16 +49,22 @@ const fromSolidityDisputeFraudProofType = (
     return tsValue;
 };
 
+/** The manager call that applies one fraud proof, and the slashes it makes. */
+export type FraudProofCall = { encodedCall: string; slashes: Address[] };
+
 /** Projection of the dispute fraud proof stored for the audited dispute. */
 export type StoredDisputeFraudProof = {
     disputeFraudProofType: DisputeFraudProofType;
-    /** Participant the proof accuses. */
-    proofParticipant: Address;
+    /** Addresses the proof slashes (the disputer). */
+    proofSlashes: Address[];
     /** Evidence struct, encoded per its proof type. */
     encodedProof: Bytes;
 };
 
-/** Outcome of one real `validateDispute` run plus the stored-proof projection. */
+/**
+ * Outcome of one real audit plus the stored-proof projection; `obsolete`: the
+ * audit failed on a fork whose reduction is already final on chain.
+ */
 export type DisputeValidationRun = {
     /** Proof stored for this dispute; absent when none was stored. */
     storedProof?: StoredDisputeFraudProof;
@@ -63,6 +72,7 @@ export type DisputeValidationRun = {
     disputeFraudProofCount: number;
 } & (
     | { outcome: "returned"; isValid: boolean }
+    | { outcome: "obsolete" }
     | { outcome: "threw"; threwMessage: string }
 );
 
@@ -74,7 +84,7 @@ export type DisputeValidationRun = {
 export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     /** Disputes produced while `constructDispute` was stubbed (newest last). */
     readonly tamperedDisputes: DisputeStruct[] = [];
-    private originalConstructDispute?: DisputeManager["constructDispute"];
+    private originalConstructDispute?: DisputeBuilder["constructDispute"];
 
     /** Auditing data of the dispute currently being constructed (for sync). */
     private pendingAuditingData?: DisputeAuditingDataStruct;
@@ -100,8 +110,36 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     get disputeManager() {
         return this.sm.disputeManager;
     }
+    /** The dispute manager's builder: construction has no public entry of its own. */
+    get disputeBuilder() {
+        return this.disputeManager["disputeBuilder"];
+    }
     get agreementManager() {
         return this.sm.agreementManager;
+    }
+
+    /** This peer's dispute of `forkId` as its manager constructs it, unsigned. */
+    async buildDispute(forkId: ForkId): Promise<BuiltDispute> {
+        const built = await this.disputeBuilder.constructDispute(forkId);
+        if (!built)
+            throw new Error(
+                `buildDispute: fork ${forkId} has no provable proof here, or this view is below the chain's anchor`
+            );
+        return built;
+    }
+
+    /** `fraudProof` as the manager call our own upload sends before the dispute. */
+    toFraudProofCall(fraudProof: FraudProofStruct): FraudProofCall {
+        const { stateChannelManagerContract, channelId } =
+            this.p2pManager.stateManager;
+        return {
+            encodedCall:
+                stateChannelManagerContract.interface.encodeFunctionData(
+                    "applyFraudProofs",
+                    [[fraudProof], { channelId }]
+                ),
+            slashes: fraudProof.slashes.map(String) as Address[]
+        };
     }
 
     // ===== Callback utilities (reached via the injected stateManager) =====
@@ -178,10 +216,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             throw new Error(
                 "expected a state proof the chain's walk accepts, but it is invalid"
             );
-        const start =
-            walk.start ??
-            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!;
-        return walk.finalizedSnapshot.hash !== start.hash;
+        return walk.finalizedSnapshot.hash !== walk.start.hash;
     }
     getLatestBlockFromStateProof(stateProof: StateProofStruct) {
         return this.agreementManager.getLatestBlockFromStateProof(stateProof);
@@ -343,6 +378,12 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             Block.fromSignedBlock(signedBlock).blockStruct
         );
         const author = mapped.transaction.header.participant as string;
+        // block zero has no author and carries no signature
+        if (author === ZeroAddress)
+            return {
+                encodedBlock: Codec.encode(mapped, Type.Block),
+                signature: "0x"
+            };
         const signer = this.signerService.signerForAddress(author);
         return (await Block.fromBlockStruct(mapped, signer)).signedBlock;
     }
@@ -377,10 +418,11 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     }
 
     /**
-     * This peer's own proof through `blockHeight` (`blockHeight` -1: the
-     * empty genesis proof) with the auditing data its DisputeBuilder
-     * reconstructs for it. `disputeLatestInboundMessageBlockHash` bounds the
-     * inbound run (default: the inbound head not behind that state).
+     * This peer's own proof through `blockHeight` (0 at the fork genesis:
+     * block zero alone; a height in the kept unfinalized tail) with the
+     * auditing data its DisputeBuilder builds for it.
+     * `disputeLatestInboundMessageBlockHash` bounds the inbound run
+     * (default: the inbound head not behind that state).
      */
     async buildOwnAuditingData(
         forkId: ForkId,
@@ -390,43 +432,40 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         stateProof: StateProofStruct;
         auditingData: DisputeAuditingDataStruct;
     }> {
-        const latestStateSnapshot = this.storage.getStateSnapshot({
-            forkId,
-            height: blockHeight
-        });
+        const stateProof = this.sm.stateProof;
+        const latestStateSnapshot =
+            blockHeight === 0
+                ? stateProof.getGenesis(forkId)
+                : stateProof.getPrevious({ forkId, height: blockHeight + 1 })
+                      .snapshot;
         if (!latestStateSnapshot)
             throw new Error(
                 `buildOwnAuditingData: no snapshot at height ${blockHeight} of ${forkId}`
+            );
+        const built = buildOwnProofThrough(stateProof, forkId, blockHeight);
+        // the final point's state, read with the proof: a later finality
+        // move would prune it
+        const finalizedState = stateProof.getFullState(
+            built.finalizedSnapshot.stateMachineStateHash
+        );
+        if (!finalizedState)
+            throw new Error(
+                `buildOwnAuditingData: no state of the final point ${built.finalizedSnapshot.hash}`
             );
         const inboundHead = this.storage.inboundMessages.headNotBehind(
             latestStateSnapshot.latestInboundMessageBlockHash,
             latestStateSnapshot.latestInboundMessageBlockHeight
         );
-        const { stateProof } = await this.agreementManager.buildStateProof(
-            forkId,
-            blockHeight
-        );
-        const auditingData = await this.disputeManager[
-            "disputeBuilder"
-        ].reconstructAuditingData({
-            channelId: this.sm.channelId,
-            forkId,
-            latestStateSnapshotHash: latestStateSnapshot.hash,
-            stateProof,
-            onChainSlashes: [],
-            disputeAuditingDataHash: ZeroHash,
-            disputer: this.sm.signerAddress,
-            timeout:
-                this.disputeManager["disputeBuilder"][
-                    "getEmptyTimeoutStruct"
-                ](),
-            selfRemoval: false,
-            requireExistingDisputeWindow: false,
-            latestInboundMessageBlockHash:
+        const auditingData: DisputeAuditingDataStruct =
+            await this.disputeBuilder["buildAuditingData"](
+                forkId,
+                built,
+                finalizedState,
+                latestStateSnapshot,
                 disputeLatestInboundMessageBlockHash ?? inboundHead.hash,
-            lastInboundMessageBlockHeight: inboundHead.height
-        });
-        return { stateProof, auditingData };
+                await this.agreementManager.readChainSnapshot()
+            );
+        return { stateProof: built.stateProof, auditingData };
     }
 
     /**
@@ -443,6 +482,32 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             targetHeight,
             dispute.input.latestInboundMessageBlockHash as Hash
         );
+        return this.replaceWithView(dispute, stateProof, auditingData);
+    }
+
+    /**
+     * Replace the dispute's proof with an earlier view of this peer, built
+     * by `buildOwnAuditingData` while that view was still its maintained
+     * proof (pruning drops it once finality moves past it), so the dispute
+     * claims that older latest state.
+     */
+    replaceWithEarlierView(
+        dispute: DisputeStruct,
+        encodedStateProof: string,
+        encodedAuditingData: string
+    ): DisputeAuditingDataStruct {
+        return this.replaceWithView(
+            dispute,
+            Codec.decode(encodedStateProof, Type.StateProof),
+            Codec.decode(encodedAuditingData, Type.DisputeAuditingData)
+        );
+    }
+
+    private replaceWithView(
+        dispute: DisputeStruct,
+        stateProof: StateProofStruct,
+        auditingData: DisputeAuditingDataStruct
+    ): DisputeAuditingDataStruct {
         dispute.input.stateProof = stateProof;
         dispute.input.latestStateSnapshotHash = StateSnapshot.from(
             auditingData.latestStateSnapshot
@@ -451,7 +516,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             Codec.encode(auditingData, Type.DisputeAuditingData)
         ) as `0x${string}`;
 
-        // Keep the upload's auditing data consistent with the truncated proof.
+        // Keep the upload's auditing data consistent with the replaced proof.
         if (this.pendingAuditingData) {
             Object.assign(this.pendingAuditingData, auditingData);
         }
@@ -459,66 +524,39 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         return auditingData;
     }
 
-    /** Re-sign a (tampered) dispute with this peer's signer. */
-    async resignDispute(
-        dispute: DisputeStruct,
-        disputeConfirmation: DisputeConfirmationStruct
-    ): Promise<void> {
-        const signed = await SignatureUtils.signDispute(
-            dispute,
-            this.sm.signer
-        );
-        disputeConfirmation.signedDispute = {
-            encodedDispute: signed.encoded,
-            signature: signed.signature as string
-        };
-        disputeConfirmation.signatures = [];
-    }
-
     /**
-     * Wrap `disputeManager.constructDispute` so each constructed dispute is
-     * tampered (and re-signed) before use, recording it in `tamperedDisputes`.
+     * Wrap the manager's dispute construction so each constructed dispute is
+     * tampered before the manager signs and submits it, recording it in
+     * `tamperedDisputes`.
      */
     installConstructDisputeStub(
-        tamper: (
-            dispute: DisputeStruct,
-            disputeConfirmation: DisputeConfirmationStruct,
-            auditingData: ConstructDisputeResult["auditingData"]
-        ) => void | Promise<void>,
+        tamper: (dispute: DisputeStruct) => void | Promise<void>,
         autoRestore?: boolean
     ): void {
-        const dm = this.disputeManager;
+        const builder = this.disputeBuilder;
         this.restoreConstructDispute();
-        const original = dm.constructDispute.bind(dm);
+        const original = builder.constructDispute.bind(builder);
         this.originalConstructDispute = original;
-        dm.constructDispute = async (forkId, options) => {
-            const result = await original(forkId, options);
-            if (!result) return result;
+        builder.constructDispute = async (forkId, options) => {
+            const built = await original(forkId, options);
+            if (!built) return built;
             // Expose the upload's auditing data so `truncateStateProofToHeight`
             // can keep it in sync after mutating the state proof.
-            this.pendingAuditingData = result.auditingData;
+            this.pendingAuditingData = built.auditingData;
             try {
-                await tamper(
-                    result.dispute,
-                    result.disputeConfirmation,
-                    result.auditingData
-                );
+                await tamper(built.dispute);
             } finally {
                 this.pendingAuditingData = undefined;
             }
-            await this.resignDispute(
-                result.dispute,
-                result.disputeConfirmation
-            );
-            this.tamperedDisputes.push(result.dispute);
+            this.tamperedDisputes.push(built.dispute);
             if (autoRestore) this.restoreConstructDispute();
-            return result;
+            return built;
         };
     }
 
     restoreConstructDispute(): boolean {
         if (!this.originalConstructDispute) return false;
-        this.disputeManager.constructDispute = this.originalConstructDispute;
+        this.disputeBuilder.constructDispute = this.originalConstructDispute;
         this.originalConstructDispute = undefined;
         return true;
     }
@@ -537,15 +575,17 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             : undefined;
         let outcome:
             | { outcome: "returned"; isValid: boolean }
+            | { outcome: "obsolete" }
             | { outcome: "threw"; threwMessage: string };
         try {
-            outcome = {
-                outcome: "returned",
-                isValid: await this.sm.disputeValidationService.validateDispute(
-                    dispute,
-                    auditingData
-                )
-            };
+            const isValid = await this.sm.disputeValidationService.audit(
+                dispute,
+                auditingData
+            );
+            outcome =
+                isValid === undefined
+                    ? { outcome: "obsolete" }
+                    : { outcome: "returned", isValid };
         } catch (error) {
             outcome = {
                 outcome: "threw",
@@ -553,19 +593,54 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
                     error instanceof Error ? error.message : String(error)
             };
         }
+        return { ...outcome, ...this.describeStoredProof(dispute) };
+    }
+
+    /**
+     * The real checks on a dispute's latest state alone, for a latest state
+     * the checks before them would stop: `encodedLatestStateSnapshot` with
+     * its machine state. The latest block is this peer's tip.
+     */
+    async runLatestStateChecks(
+        encodedDispute: string,
+        encodedLatestStateSnapshot: string,
+        state: Bytes
+    ) {
+        const dispute = Codec.decode(encodedDispute, Type.Dispute);
+        const snapshot = StateSnapshot.from(
+            Codec.decode(encodedLatestStateSnapshot, Type.StateSnapshot)
+        );
+        const { block } = this.sm.stateProof.getTip(
+            dispute.input.forkId as ForkId
+        )!;
+        const isValid = await this.sm.disputeValidationService[
+            "latestStateAudit"
+        ].check(dispute, {
+            // read only for a dispute without a latest state
+            walk: undefined as never,
+            chainSnapshot: await this.sm.agreementManager.readChainSnapshot(),
+            latest: { block, snapshot, state }
+        });
+        return { isValid, ...this.describeStoredProof(dispute) };
+    }
+
+    private describeStoredProof(
+        dispute: DisputeStruct
+    ): Pick<DisputeValidationRun, "storedProof" | "disputeFraudProofCount"> {
         const proof =
             this.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
                 dispute
             );
         return {
-            ...outcome,
             storedProof: proof
                 ? {
                       // stored proofType is the solidity value
                       disputeFraudProofType: fromSolidityDisputeFraudProofType(
                           Number(proof.proofType)
                       ),
-                      proofParticipant: String(proof.participant),
+                      proofSlashes: (proof.slashes as Address[]).map(
+                          String
+                      ) as Address[],
                       encodedProof: String(proof.encodedProof)
                   }
                 : undefined,
@@ -576,12 +651,11 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
 
     /** `null` = the window could not be made locally readable. */
     async recoverCommittedDisputes(forkId: ForkId): Promise<number | null> {
-        const commitments =
-            await this.sm.eventSyncService.loadSynchronizedWindowCommitments(
-                this.sm.channelId,
-                forkId
-            );
-        return commitments ? commitments.length : null;
+        const window = await this.sm.eventSyncService.loadSynchronizedWindow(
+            this.sm.channelId,
+            forkId
+        );
+        return window ? window.commitments.length : null;
     }
 
     public createRPCMethods(transport: NetworkTransport): DisputeRpcMethods {

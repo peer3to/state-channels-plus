@@ -1,7 +1,9 @@
 // @spec-test-coverage-ignore: shared live fork-switch staging for mapped reduction tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import type { ForkId } from "@/types/types";
+import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
+import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
 import type { DisputeSubmissionRecording } from "@test/harness/actions/rpcStubActions";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -163,14 +165,10 @@ export async function assertLiveForkSwitch(
                         throw new Error("Missing reduced-result event");
                     for (const log of logs)
                         await sm.eventSyncService.scheduleLog(log);
-                    const genesis =
-                        sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                            sm.forkId
-                        )!;
-                    const encodedState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            genesis.stateMachineStateHash
-                        )!;
+                    const genesis = sm.stateProof.getGenesis(sm.forkId)!;
+                    const encodedState = sm.stateProof.getFullState(
+                        genesis.stateMachineStateHash
+                    )!;
                     const installed =
                         await sm.reductionManager.completeWithGenesis(
                             args.forkId,
@@ -215,8 +213,116 @@ export async function assertLiveForkSwitch(
     }
 }
 
+/**
+ * The reduction attempt of the peer the reduction removes is held at `at`,
+ * and its chain events are held: the successor's snapshot event is not
+ * under test. The other peers reduce the fork, the chain adopts the
+ * successor and a snapshot post on it clears the windows. Released, the
+ * held attempt finds no window: its completion settles with nothing
+ * installed, no retry is scheduled, no dispute is sent and the runtime keeps
+ * running on the fork.
+ */
+export async function assertWindowClearedDuringAttempt(
+    h: MathPeerTestHarness,
+    at: "attempt" | "disputes"
+): Promise<void> {
+    const { sourceForkId, maliciousPeerIndex } =
+        await h.scenario.stageReducibleDisputedFork();
+    const target = h.getPeer(maliciousPeerIndex);
+    const others = h.peers
+        .map((peer) => peer.index)
+        .filter((index) => index !== target.index);
+    const { stub } = h.control(target);
+    await h.rpcStub.holdContractLogs(target.index);
+    // cut off from the successor, it would time out the fork's next writer
+    await h.rpcStub.suppressTimeoutCheck(target.index);
+    const uploads = await h.rpcStub.recordDisputeSubmissions(target.index);
+    const hold = await h.rpcStub.holdReductionAttempt(target.index, at);
+    try {
+        await stub.startTryReduce(sourceForkId).request();
+        await waitFor(async () => (await hold.entered()) === 1);
+        await h
+            .control(h.getPeer(others[0]))
+            .stub.startTryReduce(sourceForkId)
+            .request();
+        await h.assert.sync.forkChangedWait({
+            originalForkId: sourceForkId,
+            honestPeerIndices: others
+        });
+        await waitFor(
+            async () =>
+                (await h.channelManager.getStateSnapshot(h.channelId))
+                    .forkId !== sourceForkId,
+            h.event.protocolEventTimeoutMs()
+        );
+        await h.transition.advanceState({
+            waitForPeers: others,
+            waitForFinalization: true
+        });
+        expect(await postSnapshotFrom(h, others[0])).to.equal("posted");
+        expect(
+            (
+                await h.channelManager.getDisputeWindows(h.channelId, [
+                    sourceForkId
+                ])
+            )[0].evidence.creationTimestamp,
+            "premise - the chain cleared the window"
+        ).to.equal(0n);
+        expect(await stub.getTryReduceOutcome().request()).to.deep.equal({
+            settled: false,
+            result: null,
+            rejected: null
+        });
+        const scheduled = await stub
+            .getHeldScheduledTaskCount("reduction-")
+            .request();
+        await hold.release();
+        await waitFor(
+            async () =>
+                (await stub.getTryReduceOutcome().request())?.settled === true
+        );
+        expect(await stub.getTryReduceOutcome().request()).to.deep.equal({
+            settled: true,
+            result: null,
+            rejected: null
+        });
+        expect(
+            await h.execOnHost(
+                target,
+                (sm, args) => ({
+                    forkId: sm.forkId,
+                    hasOperation: sm.reductionManager.hasOperation(args.forkId),
+                    disposed: sm.isDisposed
+                }),
+                { forkId: sourceForkId }
+            )
+        ).to.deep.equal({
+            forkId: sourceForkId,
+            hasOperation: false,
+            disposed: false
+        });
+        expect(
+            await stub.getHeldScheduledTaskCount("reduction-").request()
+        ).to.equal(scheduled);
+        expect(await uploads.submissions()).to.deep.equal([]);
+        expect(h.event.getEventCallCount(target.index, "onAbort")).to.equal(0);
+    } finally {
+        await hold.release();
+    }
+}
+
+/**
+ * Peer 0's upload is parked at its send while a sync installs the successor
+ * fork; then the chain refuses it with `customError`, whose recovery reads
+ * the chain on the active fork. The fork was left: the attempt ends quietly
+ * with no recovery read and no retry.
+ */
 export async function assertRefusalAfterLiveForkSwitch(
-    h: MathPeerTestHarness
+    h: MathPeerTestHarness,
+    refusal: {
+        customError: RaceConditionErrorName;
+        customErrorArgs?: string[];
+    } = { customError: "RaceConditionDisputeWindowNotOpen" }
 ): Promise<void> {
     // peers exist once staging starts them
     const target = () => h.getPeer(0);
@@ -241,10 +347,7 @@ export async function assertRefusalAfterLiveForkSwitch(
                     target().index,
                     {
                         hold: true,
-                        failWith: {
-                            customError: "RaceConditionDisputeWindowNotOpen",
-                            at: "send"
-                        }
+                        failWith: { ...refusal, at: "send" }
                     }
                 );
                 await h
@@ -334,14 +437,16 @@ export async function syncTargetToUnpostedReduction(
             await h.execOnHost(
                 target,
                 async (sm, args) =>
-                    sm.p2pManager.localRpc.spectateService.requestSync(
-                        args.address,
-                        sm.channelId,
-                        args.forkId
-                    ),
+                    (
+                        await sm.p2pManager.localRpc.spectateService.requestSync(
+                            args.address,
+                            sm.channelId,
+                            args.forkId
+                        )
+                    ).verdict,
                 { address: responder.address, forkId: reducedForkId }
             )
-        ).to.equal(SyncResult.Synced);
+        ).to.equal(SyncVerdict.Verified);
         expect(await h.control(target).query.getForkId().request()).to.equal(
             reducedForkId
         );

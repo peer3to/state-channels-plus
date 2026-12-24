@@ -1,4 +1,8 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
+import {
+    captureEarlierView,
+    stubEarlierViewDispute
+} from "@test/fixtures/EarlierViewStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 
 describe("E2E: dispute validation / notLatestState", function () {
@@ -7,17 +11,15 @@ describe("E2E: dispute validation / notLatestState", function () {
         await h.scenario.preDisputeSetup();
         const forkId = h.activeForkId!;
 
-        await h.transition.advanceState({ count: 3 });
-        //  now it is peer 2 turn, current block height is 4 (5 transactions done)
+        // peer 0's view at block 2, captured before finality moves past it
+        const earlierView = await captureEarlierView(h, 0, 2);
 
-        // Stub peer 0's constructDispute: truncate state proof to height 2 so the dispute
-        // shows latest at block 2, while peer 0 has actually signed block 4.
-        await h.tamper.stubConstructDispute(0, async (dispute, sm) => {
-            await sm.p2pManager.localRpc.dispute.truncateStateProofToHeight(
-                dispute,
-                2
-            );
-        });
+        await h.transition.advanceState({ count: 3 });
+        //  now it is peer 2's turn, the tip is block 5 (blocks 1..5)
+
+        // peer 0's dispute claims that earlier view: latest at block 2,
+        // while peer 0 has signed block 5
+        await stubEarlierViewDispute(h, 0, earlierView);
 
         //  peer 1 submits a double sign block
         await h.byzantine.submitDoubleSignBlock(1);

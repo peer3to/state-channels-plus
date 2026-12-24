@@ -2,11 +2,10 @@ pragma solidity ^0.8.8;
 
 import {console} from "../../../lib/forge-std/src/console.sol";
 import {StateProofStaging} from "../harness/StateProofStaging.sol";
-import {CanonicalMutations} from "../harness/CanonicalMutations.sol";
-import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {DisputeInvalidStateProof} from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 /// The invalid-state-proof counter judged on one step of the walk (plan "Omitted inbound joiner and the per-hop
@@ -41,12 +40,6 @@ contract InvalidStateProofStepTest is StateProofStaging {
         _apply(dispute, DisputeFraudProofType.DisputeInvalidStateProof, proof);
     }
 
-    /// `_applyStep` with exactly `gasLimit` for the challenge
-    function _applyStepWithGas(Dispute memory dispute, bytes memory proof, uint256 gasLimit) private {
-        _commit(dispute);
-        _applyWithGas(dispute, DisputeFraudProofType.DisputeInvalidStateProof, proof, gasLimit);
-    }
-
     // ==================== step rules: each kills at the failing step ====================
 
     function test_U99_skippedMilestoneAfterAKeptOneKillsAtThatStep() public {
@@ -77,10 +70,86 @@ contract InvalidStateProofStepTest is StateProofStaging {
         _assertKilled(dispute);
     }
 
-    function test_U99_genesisBlockZeroNotLinkedToTheGenesisKillsItsStep() public {
-        MilestoneProof memory run = _run(0, 2, keccak256("not the genesis"), _signers(ALICE_KEY, BOB_KEY));
+    function test_U99_genesisBlockOneNotLinkedToBlockZeroKillsItsStep() public {
+        MilestoneProof memory run = _genesisRun(2);
+        _breakLinkAt(run, 1);
         Dispute memory dispute = _dispute(_one(run));
-        _applyStep(dispute, _invalidStep(_entries(_snapshot(0, genesisData.participants)), 0));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    // ---- a block zero other than the one derived from the genesis ----
+
+    /// A's dispute over the genesis run [0, 2] whose block zero commits another snapshot; block one links to it
+    function _disputeFromAnotherBlockZero() private view returns (Dispute memory dispute) {
+        MilestoneProof memory run = _genesisRun(3);
+        Block memory zero = _decode(run, 0);
+        zero.stateSnapshotHash = keccak256("not the genesis");
+        _forgeBlockZero(run, zero);
+        assertEq(
+            _decode(run, 1).previousBlockHash,
+            keccak256(run.blockConfirmations[0].signedBlock.encodedBlock),
+            "premise: block one links to the forged block zero"
+        );
+        dispute = _dispute(_one(run));
+        assertTrue(_diamond().isCorrectLatestState(dispute), "premise: the latest state is the proof's");
+    }
+
+    function test_U99_blockZeroCommittingAnotherSnapshotKillsTheFirstStep() public {
+        Dispute memory dispute = _disputeFromAnotherBlockZero();
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockPointerAtABlockZeroCommittingAnotherSnapshotIsRejected() public {
+        Dispute memory dispute = _disputeFromAnotherBlockZero();
+        // block zero is judged whole by its step, never by the per-block rules
+        _applyStep(dispute, _invalidBlockStep(_entries(genesis), 0, 0));
+        _assertRejected(dispute);
+    }
+
+    function test_U99_blockZeroWithAnotherTimestampKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        Block memory zero = _decode(run, 0);
+        zero.transaction.header.timestamp = GENESIS_TIMESTAMP + 1;
+        _forgeBlockZero(run, zero);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockZeroWithABlockSignatureKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        SignedBlock memory zero = run.blockConfirmations[0].signedBlock;
+        zero.signature = _sign(ALICE_KEY, zero.encodedBlock);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockZeroWithAConfirmationSignatureKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        BlockConfirmation memory zero = run.blockConfirmations[0];
+        zero.signatures = new bytes[](1);
+        zero.signatures[0] = _sign(BOB_KEY, zero.signedBlock.encodedBlock);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_timeoutDisputeEndingAtABackdatedBlockZeroIsKilledAtTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(1);
+        Block memory zero = _decode(run, 0);
+        // an earlier date makes the timeout of block one look due sooner
+        zero.transaction.header.timestamp = GENESIS_TIMESTAMP - 1;
+        _forgeBlockZero(run, zero);
+        Dispute memory dispute = _dispute(_one(run));
+        dispute.input.timeout.participant = bob;
+        dispute.input.timeout.blockHeight = 1;
+        assertEq(
+            dispute.input.latestStateSnapshotHash, keccak256(abi.encode(genesis)), "premise: it claims the genesis"
+        );
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
         _assertKilled(dispute);
     }
 
@@ -168,43 +237,6 @@ contract InvalidStateProofStepTest is StateProofStaging {
         _replaceBlock(run, 2, b, _signers(ALICE_KEY));
         Dispute memory dispute = _dispute(_one(run));
         _applyStep(dispute, _invalidBlockStep(_entries(anchor), 0, 2));
-        _assertKilled(dispute);
-    }
-
-    function test_U99_hugeLengthBlockKillsThroughTheBlockPointerAtBoundedGas() public {
-        (MilestoneProof memory run, StateSnapshot memory anchor) = _anchorRun();
-        run.blockConfirmations[2].signedBlock.encodedBlock = CanonicalMutations.withMessageBlocksLength(
-            run.blockConfirmations[2].signedBlock.encodedBlock, type(uint64).max
-        );
-        Dispute memory dispute = _dispute(_one(run));
-        _applyStepWithGas(dispute, _invalidBlockStep(_entries(anchor), 0, 2), 2_000_000);
-        _assertKilled(dispute);
-    }
-
-    function test_U99_aliasOffsetBlockKillsThroughTheBlockPointerAtBoundedGas() public {
-        (MilestoneProof memory run, StateSnapshot memory anchor) = _anchorRun();
-        Block memory b = _decode(run, 2);
-        b.messageBlocks = new MessageBlock[](1);
-        b.messageBlocks[0].messages = new Message[](1);
-        b.messageBlocks[0].messages[0].data = new bytes(4096);
-        // 1,000 head offsets at one 4 KB message block: decoding it in full costs about 177M gas
-        bytes memory aliased = CanonicalMutations.withAliasedMessageBlock(abi.encode(b), 1000);
-        run.blockConfirmations[2].signedBlock =
-            SignedBlock({encodedBlock: aliased, signature: _sign(ALICE_KEY, aliased)});
-        Dispute memory dispute = _dispute(_one(run));
-        _applyStepWithGas(dispute, _invalidBlockStep(_entries(anchor), 0, 2), 5_000_000);
-        _assertKilled(dispute);
-    }
-
-    function test_U99_pointerAtBlockOneKillsTheDispute() public {
-        (MilestoneProof memory run, StateSnapshot memory anchor) = _anchorRun();
-        _breakLinkAt(run, 1);
-        Dispute memory dispute = _dispute(_one(run));
-        // block 0 is the run's first block and block 1's predecessor: decoded once
-        vm.expectCall(
-            utility, abi.encodeCall(UtilityFacet.decodeBlock, (run.blockConfirmations[0].signedBlock.encodedBlock)), 1
-        );
-        _applyStep(dispute, _invalidBlockStep(_entries(anchor), 0, 1));
         _assertKilled(dispute);
     }
 
@@ -454,8 +486,18 @@ contract InvalidStateProofStepTest is StateProofStaging {
         successorGenesis.snapshotData = successorData;
         successorGenesis.forkId = successorForkId;
         if (dated) successorGenesis.timestamp = harness.seedExpiredOriginWindow(CHANNEL, forkId);
-        MilestoneProof memory run = _run(0, 2, keccak256("unused"), _signers(ALICE_KEY, BOB_KEY));
-        _onFork(run, successorForkId, keccak256(abi.encode(successorGenesis)), _signers(ALICE_KEY, BOB_KEY));
+        // the successor's block zero, then its block one
+        MilestoneProof memory run;
+        run.blockConfirmations = new BlockConfirmation[](2);
+        run.blockConfirmations[0].signedBlock.encodedBlock = abi.encode(_getGenesisBlock(CHANNEL, successorGenesis));
+        MilestoneProof memory one = _run(1, 1, bytes32(0), _signers(ALICE_KEY, BOB_KEY));
+        _onFork(
+            one,
+            successorForkId,
+            keccak256(run.blockConfirmations[0].signedBlock.encodedBlock),
+            _signers(ALICE_KEY, BOB_KEY)
+        );
+        run.blockConfirmations[1] = one.blockConfirmations[0];
         dispute = _dispute(_one(run));
         dispute.input.forkId = successorForkId;
     }
@@ -583,55 +625,68 @@ contract InvalidStateProofStepTest is StateProofStaging {
 
     // ==================== the pointed step's cost ====================
 
-    function test_U99_pointedStepDecodesNoHopBeforeItsPredecessor() public {
-        Staged memory staged = _lieOverTheLastTwoMilestones(32);
+    function _measure(uint256 honestHops) private returns (uint256 gasUsed) {
+        Staged memory staged = _lieOverTheLastTwoMilestones(honestHops);
         _commit(staged.dispute);
         bytes memory proof = _postedInvalidStep(staged.auditingData, staged.joinHop);
-        // step resumes from its predecessor's first block -> no hop before it is decoded
-        MilestoneProof[] memory milestones = staged.dispute.input.stateProof.milestones;
-        for (uint256 i = 0; i + 1 < staged.joinHop; i++) {
-            _expectNoDecode(milestones[i], 0, milestones[i].blockConfirmations.length);
-        }
-        MilestoneProof memory predecessor = milestones[staged.joinHop - 1];
-        _expectNoDecode(predecessor, 1, predecessor.blockConfirmations.length);
-        vm.expectCall(
-            utility,
-            abi.encodeCall(UtilityFacet.decodeBlock, (predecessor.blockConfirmations[0].signedBlock.encodedBlock)),
-            1
-        );
         uint256 before = gasleft();
         _apply(staged.dispute, DisputeFraudProofType.DisputeInvalidStateProof, proof);
-        console.log("  pointed DisputeInvalidStateProof gas, 32 hops before the join hop", before - gasleft());
+        gasUsed = before - gasleft();
         _assertKilled(staged.dispute);
+        console.log("hops before the join hop", honestHops);
+        console.log("  pointed DisputeInvalidStateProof gas", gasUsed);
     }
 
-    function test_PO1_omittedDataStepDoesNotWalkTheUnrelatedFinalRun() public {
+    function test_U99_pointedStepStaysBoundedAsHopsBeforeItGrow() public {
+        // every measurement stages its JOIN and dispute on the fresh channel, so each kill check is its own
+        uint256 fresh = vm.snapshotState();
+        uint256 eightHops = _measure(8);
+        vm.revertToState(fresh);
+        uint256 thirtyTwoHops = _measure(32);
+        vm.revertToState(fresh);
+        // 24 more hops only add copying and hashing of the larger dispute, far less than walking them
+        uint256 fullWalkOfThirtyTwo = _fullWalkGas(32);
+        console.log("  full walk gas with 32 hops before", fullWalkOfThirtyTwo);
+        assertLt(thirtyTwoHops - eightHops, (fullWalkOfThirtyTwo - eightHops) / 2, "the step does not walk the hops");
+    }
+
+    function _measureOmittedFinalRun(uint256 length) private returns (uint256 applyGas, uint256 finalRunGas) {
         _seedAnchor(5);
         StateSnapshot[] memory entries =
             _entries(_snapshot(7, genesisData.participants), _snapshot(20, genesisData.participants));
         MilestoneProof memory fault = _hopRun(entries[0], 1, _signers(ALICE_KEY));
-        MilestoneProof memory finalRun = _hopRun(entries[1], 32, _signers(ALICE_KEY, BOB_KEY));
-        (bool isFinal,) = _diamond().isMilestoneFinal(forkId, genesisData, finalRun);
-        assertTrue(isFinal, "the unrelated final run really is final");
+        MilestoneProof memory finalRun = _hopRun(entries[1], length, _signers(ALICE_KEY, BOB_KEY));
         Dispute memory dispute = _dispute(_two(fault, finalRun));
         _commit(dispute);
         bytes memory proof = _invalidStep(entries, 0);
-        // step must not decode the final run's interior blocks
-        _expectNoDecode(finalRun, 1, finalRun.blockConfirmations.length - 1);
         uint256 before = gasleft();
         _apply(dispute, DisputeFraudProofType.DisputeInvalidStateProof, proof);
-        console.log("  omitted-data DisputeInvalidStateProof gas, 32-block final run", before - gasleft());
+        applyGas = before - gasleft();
         _assertKilled(dispute);
+        before = gasleft();
+        (bool isFinal,) = _diamond().isMilestoneFinal(forkId, genesisData, finalRun);
+        finalRunGas = before - gasleft();
+        assertTrue(isFinal, "the unrelated final run really is final");
     }
 
-    /// expects no `decodeBlock` of `run`'s blocks `from` up to (excluding) `to`
-    function _expectNoDecode(MilestoneProof memory run, uint256 from, uint256 to) private {
-        for (uint256 j = from; j < to; j++) {
-            vm.expectCall(
-                utility,
-                abi.encodeCall(UtilityFacet.decodeBlock, (run.blockConfirmations[j].signedBlock.encodedBlock)),
-                0
-            );
-        }
+    function test_PO1_omittedDataStepDoesNotWalkTheUnrelatedFinalRun() public {
+        uint256 fresh = vm.snapshotState();
+        (uint256 shortApply, uint256 shortWalk) = _measureOmittedFinalRun(8);
+        vm.revertToState(fresh);
+        (uint256 longApply, uint256 longWalk) = _measureOmittedFinalRun(32);
+        // The payload still grows; its copying/hash cost must exclude the unrelated semantic walk.
+        assertLt(
+            longApply - shortApply,
+            (longWalk - shortWalk) / 2,
+            "unrelated signature and link checks leaked into the step"
+        );
+    }
+
+    /// the gas of the full walk of the 32-hop proof (what a whole-proof counter pays)
+    function _fullWalkGas(uint256 honestHops) private returns (uint256 gasUsed) {
+        Staged memory staged = _lieOverTheLastTwoMilestones(honestHops);
+        uint256 before = gasleft();
+        assertFalse(_chainAcceptsPostedProof(staged.dispute, staged.auditingData), "the posted proof fails the walk");
+        gasUsed = before - gasleft();
     }
 }

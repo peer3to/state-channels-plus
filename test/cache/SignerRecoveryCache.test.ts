@@ -2,10 +2,7 @@ import * as factory from "../factory";
 import {
     isContractAcceptedSignature,
     onDoubleSignature,
-    recoverSigner,
-    __canonicalSignatureCacheSize,
-    __resetSignerRecoveryCache,
-    __signerRecoveryCacheSize
+    recoverSigner
 } from "@/cache";
 import { Address, Signature } from "@/types/types";
 import { config } from "@/utils/config";
@@ -13,6 +10,7 @@ import { SignatureUtils } from "@/utils/SignatureUtils";
 import { codecValues } from "@test/fixtures/CodecFixtures";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
 import {
+    newSignerRecoveryCache,
     recordSignerRecoveries,
     signedMessage
 } from "@test/fixtures/RecoveryCacheFixture";
@@ -26,11 +24,9 @@ import {
 import { UtilityFacet, UtilityFacet__factory } from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "hardhat";
-import { describe, it, beforeEach } from "mocha";
+import { describe, it } from "mocha";
 
 describe("SignerRecoveryCache", () => {
-    beforeEach(() => __resetSignerRecoveryCache());
-
     it("recovers the correct signer (matches verifyMessage)", async () => {
         const { wallet, message, signature } = await signedMessage();
         expect(recoverSigner(message, signature)).to.equal(wallet.address);
@@ -39,16 +35,26 @@ describe("SignerRecoveryCache", () => {
         );
     });
 
-    it("memoizes by (message, signature) — repeats add no entries", async () => {
-        const { message, signature } = await signedMessage();
-        await recoverSigner(message, signature);
-        await recoverSigner(message, signature);
-        await recoverSigner(message, signature);
-        expect(__signerRecoveryCacheSize()).to.equal(1);
-
+    it("memoizes by (message, signature) — repeats recover nothing again", async () => {
+        const first = await signedMessage();
         const other = await signedMessage();
-        await recoverSigner(other.message, other.signature);
-        expect(__signerRecoveryCacheSize()).to.equal(2);
+        const observed = recordSignerRecoveries();
+        try {
+            void recoverSigner(first.message, first.signature);
+            void recoverSigner(first.message, first.signature);
+            void recoverSigner(first.message, first.signature);
+            expect(observed.recoveries).to.deep.equal([
+                ethers.hashMessage(first.message)
+            ]);
+
+            void recoverSigner(other.message, other.signature);
+            expect(observed.recoveries).to.deep.equal([
+                ethers.hashMessage(first.message),
+                ethers.hashMessage(other.message)
+            ]);
+        } finally {
+            observed.restore();
+        }
     });
 
     it("keys on the message — one signature over two messages recovers each message's own signer", async () => {
@@ -70,7 +76,6 @@ describe("SignerRecoveryCache", () => {
                     otherSigner
                 );
             }
-            expect(__signerRecoveryCacheSize()).to.equal(2);
             // one real recovery per message; the repeats were hits
             expect(observed.recoveries).to.deep.equal([
                 ethers.hashMessage(message),
@@ -105,7 +110,6 @@ describe("SignerRecoveryCache", () => {
                     recoverSigner(second.message, second.signature as Signature)
                 ).to.equal(secondSigner);
             }
-            expect(__signerRecoveryCacheSize()).to.equal(2);
             // one real recovery per signature; the repeats were hits
             expect(observed.recoveries).to.deep.equal([
                 ethers.hashMessage(first.message),
@@ -122,6 +126,7 @@ describe("SignerRecoveryCache", () => {
         );
         const digest = (entry: { message: Uint8Array }) =>
             ethers.hashMessage(entry.message);
+        const { recoverSigner } = newSignerRecoveryCache();
         const prev = config.SIGNER_RECOVERY_CACHE_MAX;
         config.SIGNER_RECOVERY_CACHE_MAX = 3;
         const observed = recordSignerRecoveries();
@@ -130,7 +135,6 @@ describe("SignerRecoveryCache", () => {
                 expect(recoverSigner(e.message, e.signature)).to.equal(
                     e.wallet.address
                 );
-            expect(__signerRecoveryCacheSize()).to.equal(3);
             // a hit does not refresh a's position: eviction is by insertion
             expect(recoverSigner(a.message, a.signature)).to.equal(
                 a.wallet.address
@@ -154,26 +158,23 @@ describe("SignerRecoveryCache", () => {
             expect(observed.recoveries).to.deep.equal(
                 [a, b, c, d, a].map(digest)
             );
-            expect(__signerRecoveryCacheSize()).to.equal(3);
         } finally {
             observed.restore();
             config.SIGNER_RECOVERY_CACHE_MAX = prev;
         }
     });
 
-    it("every contract-rejected encoding throws before the memo and leaves it unchanged", async () => {
+    it("every contract-rejected encoding throws before any recovery", async () => {
         const { wallet, message, signature } = await signedMessage();
         const rejected = contractRejectedEncodings(signature);
         const observed = recordSignerRecoveries();
         try {
             expect(recoverSigner(message, signature)).to.equal(wallet.address);
-            expect(__signerRecoveryCacheSize()).to.equal(1);
             for (const [name, encoding] of Object.entries(rejected)) {
                 expect(
                     () => recoverSigner(message, encoding as Signature),
                     name
                 ).to.throw("signature is not accepted by the contracts");
-                expect(__signerRecoveryCacheSize(), name).to.equal(1);
             }
             // only the accepted signature was ever recovered
             expect(observed.recoveries).to.deep.equal([
@@ -242,8 +243,8 @@ describe("SignerRecoveryCache", () => {
             const { message, signature } = await signedMessage();
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 expect(reports).to.have.length(0);
             } finally {
                 stop();
@@ -256,7 +257,7 @@ describe("SignerRecoveryCache", () => {
             expect(second).to.not.equal(signature);
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 expect(recoverSigner(message, second)).to.equal(wallet.address);
                 expect(reports).to.deep.equal([
                     {
@@ -277,7 +278,7 @@ describe("SignerRecoveryCache", () => {
             expect(reencoded).to.not.equal(signature);
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 // the contracts reject this encoding, so it never reaches
                 // the double-signature memo
                 expect(() => recoverSigner(message, reencoded)).to.throw(
@@ -295,7 +296,7 @@ describe("SignerRecoveryCache", () => {
             expect(reencoded).to.not.equal(signature);
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 // the contracts reject this encoding, so it never reaches
                 // the double-signature memo
                 expect(() => recoverSigner(message, reencoded)).to.throw(
@@ -313,7 +314,7 @@ describe("SignerRecoveryCache", () => {
             expect(ethers.dataLength(reencoded)).to.equal(64);
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 // the contracts reject this encoding, so it never reaches
                 // the double-signature memo
                 expect(() => recoverSigner(message, reencoded)).to.throw(
@@ -335,7 +336,7 @@ describe("SignerRecoveryCache", () => {
                         reencodeSignature(signature, "compact")
                     )
                 ).to.throw("signature is not accepted by the contracts");
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 expect(reports).to.have.length(0);
             } finally {
                 stop();
@@ -348,8 +349,14 @@ describe("SignerRecoveryCache", () => {
             const m2 = ethers.randomBytes(32);
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(m1, (await wallet.signMessage(m1)) as Signature);
-                recoverSigner(m2, (await wallet.signMessage(m2)) as Signature);
+                void recoverSigner(
+                    m1,
+                    (await wallet.signMessage(m1)) as Signature
+                );
+                void recoverSigner(
+                    m2,
+                    (await wallet.signMessage(m2)) as Signature
+                );
                 expect(reports).to.have.length(0);
             } finally {
                 stop();
@@ -362,11 +369,11 @@ describe("SignerRecoveryCache", () => {
             const b = ethers.Wallet.createRandom();
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                recoverSigner(
+                void recoverSigner(
                     message,
                     (await a.signMessage(message)) as Signature
                 );
-                recoverSigner(
+                void recoverSigner(
                     message,
                     (await b.signMessage(message)) as Signature
                 );
@@ -376,36 +383,28 @@ describe("SignerRecoveryCache", () => {
             }
         });
 
-        it("the canonical-signature memo is bounded by SIGNER_RECOVERY_CACHE_MAX", async () => {
+        it("past SIGNER_RECOVERY_CACHE_MAX the oldest signer entries are evicted: their conflicts go unreported, those of the newest SIGNER_RECOVERY_CACHE_MAX are reported", async () => {
+            const { recoverSigner, onDoubleSignature } =
+                newSignerRecoveryCache();
             const prev = config.SIGNER_RECOVERY_CACHE_MAX;
             config.SIGNER_RECOVERY_CACHE_MAX = 3;
-            try {
-                for (let i = 0; i < 5; i++) {
-                    const e = await signedMessage();
-                    recoverSigner(e.message, e.signature);
-                }
-                expect(__canonicalSignatureCacheSize()).to.equal(3);
-            } finally {
-                config.SIGNER_RECOVERY_CACHE_MAX = prev;
-            }
-        });
-
-        it("a conflict with an evicted signer entry goes unreported while a retained one is reported", async () => {
-            const prev = config.SIGNER_RECOVERY_CACHE_MAX;
-            config.SIGNER_RECOVERY_CACHE_MAX = 3;
-            const { reports, stop } = recordDoubleSignatureReports();
+            const { reports, stop } =
+                recordDoubleSignatureReports(onDoubleSignature);
             try {
                 const entries = [];
-                for (let i = 0; i < 4; i++)
+                for (let i = 0; i < 5; i++)
                     entries.push(await doubleSignedMessage());
-                for (const e of entries) recoverSigner(e.message, e.signature);
-                // entry 0 is the oldest and was evicted by entry 3
-                recoverSigner(entries[0].message, entries[0].second);
-                expect(reports).to.have.length(0);
-                recoverSigner(entries[3].message, entries[3].second);
-                expect(reports.map((r) => r.signer)).to.deep.equal([
-                    entries[3].wallet.address
-                ]);
+                for (const e of entries)
+                    void recoverSigner(e.message, e.signature);
+                const [oldest, second, ...retained] = entries;
+                for (const e of retained)
+                    void recoverSigner(e.message, e.second);
+                expect(reports.map((r) => r.signer)).to.deep.equal(
+                    retained.map((e) => e.wallet.address)
+                );
+                void recoverSigner(oldest.message, oldest.second);
+                void recoverSigner(second.message, second.second);
+                expect(reports).to.have.length(3);
             } finally {
                 stop();
                 config.SIGNER_RECOVERY_CACHE_MAX = prev;
@@ -418,8 +417,8 @@ describe("SignerRecoveryCache", () => {
             const first = recordDoubleSignatureReports();
             const other = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
-                recoverSigner(message, second);
+                void recoverSigner(message, signature);
+                void recoverSigner(message, second);
                 expect(first.reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
                 ]);
@@ -439,8 +438,8 @@ describe("SignerRecoveryCache", () => {
             const kept = recordDoubleSignatureReports();
             try {
                 removed.stop();
-                recoverSigner(message, signature);
-                recoverSigner(message, second);
+                void recoverSigner(message, signature);
+                void recoverSigner(message, second);
                 expect(removed.reports).to.have.length(0);
                 expect(kept.reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
@@ -458,7 +457,7 @@ describe("SignerRecoveryCache", () => {
             });
             const kept = recordDoubleSignatureReports();
             try {
-                recoverSigner(message, signature);
+                void recoverSigner(message, signature);
                 expect(recoverSigner(message, second)).to.equal(wallet.address);
                 expect(kept.reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
@@ -483,8 +482,11 @@ describe("SignerRecoveryCache", () => {
             );
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                SignatureUtils.getSignerAddressJoinChannel(join, signature);
-                SignatureUtils.getSignerAddressJoinChannel(join, second);
+                void SignatureUtils.getSignerAddressJoinChannel(
+                    join,
+                    signature
+                );
+                void SignatureUtils.getSignerAddressJoinChannel(join, second);
                 expect(reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
                 ]);
@@ -507,11 +509,14 @@ describe("SignerRecoveryCache", () => {
             );
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                SignatureUtils.getSignerAddressTransaction(
+                void SignatureUtils.getSignerAddressTransaction(
                     transaction,
                     signature
                 );
-                SignatureUtils.getSignerAddressTransaction(transaction, second);
+                void SignatureUtils.getSignerAddressTransaction(
+                    transaction,
+                    second
+                );
                 expect(reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
                 ]);
@@ -534,8 +539,8 @@ describe("SignerRecoveryCache", () => {
             );
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                SignatureUtils.getSignerAddressDispute(dispute, signature);
-                SignatureUtils.getSignerAddressDispute(dispute, second);
+                void SignatureUtils.getSignerAddressDispute(dispute, signature);
+                void SignatureUtils.getSignerAddressDispute(dispute, second);
                 expect(reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
                 ]);
@@ -557,8 +562,8 @@ describe("SignerRecoveryCache", () => {
             );
             const { reports, stop } = recordDoubleSignatureReports();
             try {
-                SignatureUtils.getSignerAddress(encoded, signature);
-                SignatureUtils.getSignerAddress(encoded, second);
+                void SignatureUtils.getSignerAddress(encoded, signature);
+                void SignatureUtils.getSignerAddress(encoded, second);
                 expect(reports.map((r) => r.signer)).to.deep.equal([
                     wallet.address
                 ]);

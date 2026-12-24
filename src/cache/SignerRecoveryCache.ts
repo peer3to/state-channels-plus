@@ -43,7 +43,10 @@ const SECP256K1_HALF_N = SECP256K1_N / 2n;
  * worker thread (module singleton). Bounded by SIGNER_RECOVERY_CACHE_MAX with
  * insertion-order (FIFO) eviction — an evicted entry is simply recovered again.
  */
-const cache = new Map<RecoveryKey, Address>();
+const cache = new Map<RecoveryKey, Recovery>();
+
+/** A recovered signature: its signer and the signer's first signature over the message. */
+type Recovery = { signer: Address; firstSignature: Signature };
 
 /**
  * Double-signature memo: (message digest, signer) → canonical signature. Every
@@ -75,24 +78,25 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
 
 /**
  * Remembers the signer's canonical signature for the message and reports a
- * different one. recoverSigner already rejects every encoding the contracts
- * reject (64-byte compact, v 0/1 or >= 35, high s), so the canonical form
- * (lowercase 65-byte hex) only folds hex letter case; re-encoding an honest
- * signature still never reports its signer.
+ * different one; returns the signature seen first. recoverSigner already
+ * rejects every encoding the contracts reject (64-byte compact, v 0/1 or
+ * >= 35, high s), so the canonical form (lowercase 65-byte hex) only folds
+ * hex letter case; re-encoding an honest signature still never reports its
+ * signer.
  */
 function checkDoubleSignature(
     messageHex: string,
     signature: Signature,
     signer: Address
-): void {
+): Signature {
     const key: SignerMessageKey = messageHex + signer;
-    const canonical = EthersSignature.from(signature).serialized;
+    const canonical = EthersSignature.from(signature).serialized as Signature;
     const known = canonicalSignatures.get(key);
     if (known === undefined) {
         setBounded(canonicalSignatures, key, canonical);
-        return;
+        return canonical;
     }
-    if (known === canonical) return;
+    if (known === canonical) return known;
     const report: DoubleSignatureReport = {
         signer,
         message: messageHex,
@@ -107,6 +111,7 @@ function checkDoubleSignature(
             // listener must not fail this recovery or starve the others.
         }
     }
+    return known;
 }
 
 /**
@@ -136,6 +141,27 @@ export function recoverSigner(
     message: Uint8Array,
     signature: Signature
 ): Address {
+    return recover(message, signature).signer;
+}
+
+/**
+ * The signature to keep for `signature` over `message`: its signer's first
+ * signature over the message, so a double signature is reported and swapped
+ * for the first. A signature the contracts reject, or one that recovers no
+ * key, names no signer and is returned unchanged.
+ */
+export function getFirstSignature(
+    message: Uint8Array,
+    signature: Signature
+): Signature {
+    try {
+        return recover(message, signature).firstSignature;
+    } catch {
+        return signature;
+    }
+}
+
+function recover(message: Uint8Array, signature: Signature): Recovery {
     if (!isContractAcceptedSignature(signature)) {
         throw new Error("signature is not accepted by the contracts");
     }
@@ -144,10 +170,13 @@ export function recoverSigner(
     const cached = cache.get(key);
     if (cached !== undefined) return cached;
 
-    const address = verifyMessage(message, signature) as Address;
-    setBounded(cache, key, address);
-    checkDoubleSignature(messageHex, signature, address);
-    return address;
+    const signer = verifyMessage(message, signature) as Address;
+    const recovery: Recovery = {
+        signer,
+        firstSignature: checkDoubleSignature(messageHex, signature, signer)
+    };
+    setBounded(cache, key, recovery);
+    return recovery;
 }
 
 /** Registers a double-signature listener; the returned function removes it. */
@@ -156,19 +185,4 @@ export function onDoubleSignature(
 ): () => void {
     doubleSignatureListeners.add(listener);
     return () => doubleSignatureListeners.delete(listener);
-}
-
-// Test-only helpers.
-export function __resetSignerRecoveryCache(): void {
-    cache.clear();
-    canonicalSignatures.clear();
-}
-export function __signerRecoveryCacheSize(): number {
-    return cache.size;
-}
-export function __canonicalSignatureCacheSize(): number {
-    return canonicalSignatures.size;
-}
-export function __doubleSignatureListenerCount(): number {
-    return doubleSignatureListeners.size;
 }

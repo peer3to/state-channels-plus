@@ -1,7 +1,7 @@
 // @spec-test-coverage-ignore: shared staging for the bot-connection fix unit cases (lobby discovery, leave settlement, join bounds, latest spectate)
 import Clock from "@/Clock";
 import type StateSnapshot from "@/models/StateSnapshot";
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import type { HarnessOptions } from "@test/harness/core/types";
@@ -355,9 +355,11 @@ async function stageOmittedInboundJoin(
 }
 
 /**
- * Until the peer runs no exit snapshot post and has none queued
- * (`LeaveChannelService`'s `isPosting`; a queued post starts in the same
- * tick its predecessor ends).
+ * Until the peer's latest block is final and it runs no exit snapshot post
+ * and has none queued (`LeaveChannelService`'s `isPosting`; a queued post
+ * starts in the same tick its predecessor ends). The first exit post can
+ * come from a block below the exit block; the exit block's own finality
+ * then posts again, so idle alone can still precede that post.
  */
 async function waitUntilExitPostsIdle(
     h: MathPeerTestHarness,
@@ -365,31 +367,45 @@ async function waitUntilExitPostsIdle(
 ): Promise<void> {
     await waitFor(
         () =>
-            h.execOnHost(
-                peer,
-                (sm) =>
+            h.execOnHost(peer, (sm) => {
+                const tip = sm.stateProof.getTip(sm.forkId);
+                const final = sm.stateProof.getFinalPoint(sm.forkId);
+                return (
+                    tip !== undefined &&
+                    final?.block.hash === tip.block.hash &&
                     Reflect.get(sm.leaveChannelService, "isPosting") === false
-            ),
+                );
+            }),
         h.event.protocolEventTimeoutMs()
     );
 }
 
 /**
  * U72 staging. On the omitted join (see `stageOmittedInboundJoin`), founder
- * 1 leaves and sends its exit on its leave turn; its first snapshot post
+ * 1 leaves (with `isForcedExit`, through the tail-limit force exit instead
+ * of `leaveChannel()`) and sends its exit on its leave turn; its first snapshot post
  * after the exit block is blocked by that join. Returns once that post
- * resolved false and no exit post runs or waits (blocks finalized during
- * that post queue one more, also refused); `includeInboundAgain` lets the
+ * resolved false, the exit block is final on the leaver and no exit post
+ * runs or waits (blocks finalized during or after that post post again,
+ * also refused); `includeInboundAgain` lets the
  * founders include the join again.
  */
 export async function stageInboundBlockedExit(
     h: MathPeerTestHarness,
-    options: InboundJoinStagingOptions = {}
+    options: InboundJoinStagingOptions & { isForcedExit?: boolean } = {}
 ) {
     const staged = await stageOmittedInboundJoin(h, options);
     const { leaver, posts } = staged;
     const exit = exitOnLeaveTurn(leaver);
-    await leaver.p2pInstance.p2pSigner.leaveChannel();
+    if (options.isForcedExit)
+        // the proof growth's tail-limit trigger calls this on its own
+        expect(
+            await h.execOnHost(leaver, (sm) => {
+                sm.leaveChannelService.forceExit(sm.forkId);
+                return sm.leaveChannelService.state?.isLeaveRequested;
+            })
+        ).to.equal(true);
+    else await leaver.p2pInstance.p2pSigner.leaveChannel();
     await h.transition.keepAuthoringUntil({
         until: () => exit() !== undefined,
         waitForPeers: [0, 1, 2],
@@ -601,6 +617,13 @@ export async function stageExitPostAndOwnDisputeHeld(h: MathPeerTestHarness) {
         await exit();
         // the finalized exit block's post is parked at its send
         await send.waitUntilHeld();
+        // the exit block is final on the leaver before its dispute freezes
+        // the proof: a frozen proof discards late signatures, so the exit
+        // would never finalize there and no post of it would queue
+        await waitFor(
+            () => isTipFinal(h, leaver),
+            h.event.protocolEventTimeoutMs()
+        );
         // the one leave watchdog expires; its dispute is parked at its send
         expect(await watchdog.heldCount()).to.equal(1);
         await watchdog.release(true);
@@ -616,6 +639,19 @@ export async function stageExitPostAndOwnDisputeHeld(h: MathPeerTestHarness) {
         await restore();
         throw error;
     }
+}
+
+/** Whether the peer's final point on its active fork reached its tip. */
+function isTipFinal(h: MathPeerTestHarness, peer: HarnessPeer) {
+    return h.execOnHost(peer, (sm) => {
+        const tip = sm.stateProof.getTip(sm.forkId);
+        const final = sm.stateProof.getFinalPoint(sm.forkId);
+        return (
+            tip !== undefined &&
+            final !== undefined &&
+            Number(final.snapshot.blockHeight) >= tip.block.height
+        );
+    });
 }
 
 /** Whether the peer's disputes carry its self-removal (its force-exit flag). */
@@ -737,13 +773,13 @@ async function requestLatestFrom(
         { source: responderAddress },
         { timeoutMs: h.event.hostExecTimeoutMs() }
     );
-    return { refusal, synced: result === SyncResult.Synced };
+    return { refusal, synced: result.verdict === SyncVerdict.Verified };
 }
 
 /**
  * Peer 0 is past its initial load but lags the chain: peers 2 and 3 reduce
  * the fork that peer 1 corrupted and the chain adopts the successor, while
- * peer 0's own install of that successor is held at its VM write. Once
+ * peer 0's own reduction attempt is held before any work. Once
  * the chain holds the adopted successor, participant peer 2 asks
  * it for the latest state. Returns the successor, peer 0's fork and whether
  * it installed the successor, the request result and whether peer 0
@@ -759,9 +795,9 @@ export async function latestRequestToResponderBehindChainFork(
     const forkId = h.activeForkId!;
     const responder = h.getPeer(0);
     const requester = h.getPeer(2);
-    const lagging = await h.rpcStub.holdReductionGenesisApplication(
+    const lagging = await h.rpcStub.holdReductionAttempt(
         responder.index,
-        { outcome: "hold", at: "setState" }
+        "attempt"
     );
     try {
         await h.byzantine.submitInvalidStateTransitionBlock(1);
@@ -788,12 +824,10 @@ export async function latestRequestToResponderBehindChainFork(
         );
         const { responderForkId, isSuccessorInstalled } = await h.execOnHost(
             responder,
-            async (sm, args) => ({
+            (sm, args) => ({
                 responderForkId: sm.forkId,
                 isSuccessorInstalled:
-                    sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                        args.successor
-                    ) !== undefined
+                    sm.stateProof.getGenesis(args.successor) !== undefined
             }),
             { successor }
         );
@@ -820,12 +854,13 @@ export async function latestRequestToResponderBehindChainFork(
 }
 
 /**
- * Peer 0 holds a computed but uninstalled successor of a reducible disputed
- * fork, so its own fork is behind the fork it derives from the chain.
- * Observer peer 2 runs a latest sync (no fork) against peer 0. Returns the
- * source fork, the responder's own fork when asked, the successor fork,
- * the verdict, the observer's fork afterwards and both
- * blacklist reads.
+ * Peer 0's install of the successor of a reducible disputed fork is held (at
+ * its `setState`), so its own fork is behind the fork it derives from the
+ * chain. Observer peer 2 runs a latest sync (no fork) against peer 0 to its
+ * end while that install is held. Returns the source fork, the responder's
+ * own fork and whether it installed the successor once it answered, the
+ * successor fork it computes, the verdict, the observer's fork afterwards
+ * and both blacklist reads.
  */
 export async function latestSyncFromResponderBehindDerivedFork(
     h: MathPeerTestHarness
@@ -833,6 +868,18 @@ export async function latestSyncFromResponderBehindDerivedFork(
     const { sourceForkId } = await h.scenario.stageReducibleDisputedFork();
     const source = h.getPeer(0);
     const observer = h.getPeer(2);
+    const successor = await h.execOnHost(
+        source,
+        async (sm, { forkId }) => {
+            const disputes =
+                (await sm.reductionManager.getSyncedForkDisputes(forkId))!;
+            return (await sm.reductionManager.computeReduction(
+                forkId,
+                disputes
+            ))!.reducedForkId;
+        },
+        { forkId: sourceForkId }
+    );
     const hold = await h.rpcStub.holdReductionGenesisApplication(0, {
         outcome: "hold",
         at: "setState"
@@ -840,40 +887,30 @@ export async function latestSyncFromResponderBehindDerivedFork(
     try {
         await h.control(source).stub.startTryReduce(sourceForkId).request();
         await waitFor(async () => (await hold.entered()) === 1);
-        const successor = await h.execOnHost(
-            source,
-            async (sm, { forkId }) => {
-                const disputes = await sm.agreementManager.getForkDisputes(
-                    (await sm.eventSyncService.loadSynchronizedWindowCommitments(
-                        sm.channelId,
-                        forkId
-                    ))!
-                );
-                return (await sm.reductionManager.computeReduction(
-                    forkId,
-                    disputes
-                ))!.reducedForkId;
-            },
-            { forkId: sourceForkId }
-        );
-        const responderOwnFork = await h
-            .control(source)
-            .query.getForkId()
-            .request();
         const result = await h.execOnHost(
             observer,
-            async (sm, args) =>
+            (sm, args) =>
                 sm.p2pManager.localRpc.spectateService.requestSync(
                     args.source,
                     sm.channelId
                 ),
-            { source: source.address }
+            { source: source.address },
+            { timeoutMs: h.event.hostExecTimeoutMs() }
+        );
+        const responder = await h.execOnHost(
+            source,
+            (sm, args) => ({
+                forkId: sm.forkId,
+                isSuccessorInstalled: sm.stateProof.hasProof(args.successor)
+            }),
+            { successor }
         );
         return {
             sourceForkId,
-            responderOwnFork,
+            responderOwnFork: responder.forkId,
+            isSuccessorInstalled: responder.isSuccessorInstalled,
             successor,
-            accepted: result === SyncResult.Synced,
+            accepted: result.verdict === SyncVerdict.Verified,
             observerForkId: await h
                 .control(observer)
                 .query.getForkId()

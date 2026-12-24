@@ -1,56 +1,74 @@
-import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, hash, Type } from "@/utils";
-import { withGasHeadroom } from "@/utils/gas";
+import {
+    runRefusedKillAndDispute,
+    stageKillWithoutProvableProof,
+    stageRefusedKillAndDispute
+} from "@test/fixtures/AtomicDisputeSubmissionStaging";
+import { recordHostErrors } from "@test/fixtures/BotConnectionFixesStaging";
 import {
     eventPipelineOutcome,
-    expectSlowAuditorLostRaceNoOp,
     stageReasonlessInitialDispute,
-    stageRefusedKillAndDispute,
     stageSlowAuditorPastEvidencePeriod,
     stripDisputeReasons,
     waitUntilAuditsSettled
 } from "@test/fixtures/DisputeAuditStaging";
-import { stageSpamAfterOwnDispute } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
-    killAndDisputeStoredDispute,
+    committedDisputeLogs,
+    latestProofBlock,
+    stageSpamAfterOwnDispute
+} from "@test/fixtures/DisputeWindowWorkflowStaging";
+import {
     killSpamDispute,
+    stageHeldAudit,
+    stageHeldEvidence,
     waitForCommittedDisputeOf
 } from "@test/fixtures/EvidenceComparisonStaging";
+import {
+    readPeerPenalty,
+    stageKillWithoutItsSlashEvent
+} from "@test/fixtures/KillWithoutSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
+import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
 
 // a long evidence period keeps the staged kill and evidence deadlines apart
 const EVIDENCE_TIME = 14;
+const EVIDENCE_PERIOD_EXPIRED = "RaceConditionDisputeEvidencePeriodExpired";
+const WINDOW_NOT_OPEN = "RaceConditionDisputeWindowNotOpen";
 
 describe("Unit: evidence submission when the dispute window opens", function () {
     it("U127: the initial dispute names a state below the peer's view -> the first audit finds more evidence and the peer's own dispute lands at once", async function () {
         const h = TestSession.getHarness();
-        // peer 2 is away before block 0: its view is the genesis
+        // peer 2 is away before block one: its view is the genesis
         await h.scenario.preDisputeSetupDisconnectedPeer();
         for (const peer of h.peers) {
             await h.rpcStub.suppressTimeoutCheck(peer.index);
             await h.rpcStub.holdReductionRace(peer.index);
         }
         const recorder = await h.rpcStub.recordEvidenceComparisons(0);
-        const stateProofBuilds = await h.rpcStub.countStateProofBuilds(0);
         await h.control(h.getPeer(2)).dispute.setForceExit(true).request();
         const initial = await h.tamper.postTamperedDispute(2, () => {}, {
             markMalicious: false
         });
-        expect(initial.dispute.input.stateProof.milestones).to.have.length(0);
+        // the genesis claim: block zero alone
+        expect(
+            initial.dispute.input.stateProof.milestones.map(
+                (milestone) => milestone.blockConfirmations.length
+            )
+        ).to.deep.equal([1]);
+        expect(latestProofBlock(initial.dispute).height).to.equal(0);
 
         const own = await waitForCommittedDisputeOf(h, 1, h.getPeer(0).address);
 
         const audits = await recorder.audits();
         expect(audits[0]).to.include({ outcome: "resolved", answer: true });
         // the own dispute carries the peer's state above the initial genesis claim
-        expect(own.input.stateProof.milestones.length).to.be.greaterThan(0);
-        // the proof built during the audit served the comparison and the upload
-        expect(await stateProofBuilds.count()).to.equal(1);
+        expect(latestProofBlock(own).height).to.be.greaterThan(0);
     });
 
-    it("U128: the initial dispute already represents the peer's state; a later lower-state dispute is still audited, and the peer submits nothing", async function () {
+    // each audited dispute is compared on its own
+    it("U128: the initial dispute already represents the peer's state; a later lower-state dispute compared on its own shows the peer's higher view, and the peer submits its view once", async function () {
         const h = TestSession.getHarness();
         await h.scenario.preDisputeSetup({ peerCount: 4, transitionCount: 2 });
         const forkId = h.activeForkId!;
@@ -72,6 +90,9 @@ describe("Unit: evidence submission when the dispute window opens", function () 
         const [initiatorIndex, auditorIndex] = live as [number, number];
         const recorder =
             await h.rpcStub.recordEvidenceComparisons(auditorIndex);
+        const lowerRecorder = await h.rpcStub.recordEvidenceComparisons(
+            lower.index
+        );
         const submissions = await h.rpcStub.recordDisputeSubmissions(
             auditorIndex,
             { forward: true }
@@ -90,7 +111,9 @@ describe("Unit: evidence submission when the dispute window opens", function () 
             answer: false
         });
 
-        // the cut-off peer never saw the latest block: a lower state
+        // the cut-off peer never saw the latest block: a lower state. An
+        // exiting peer disputes by itself, so it first handles the initial one
+        await waitUntilAuditsSettled(h, lowerRecorder, 1);
         await h.control(lower).dispute.setForceExit(true).request();
         await h.tamper.postTamperedDispute(lower.index, () => {}, {
             markMalicious: false
@@ -98,14 +121,246 @@ describe("Unit: evidence submission when the dispute window opens", function () 
         await waitUntilAuditsSettled(h, recorder, 2);
 
         const audits = await recorder.audits();
-        expect(audits[1]).to.include({ outcome: "resolved", answer: false });
-        expect(await recorder.comparisons()).to.have.length(1);
-        expect(await submissions.submissions()).to.have.length(0);
+        expect(audits[1]).to.include({ outcome: "resolved", answer: true });
+        expect(await recorder.comparisons()).to.have.length(2);
+        await waitFor(
+            async () =>
+                (await submissions.submissions()).some(
+                    (submission) => submission.waited
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+        const own = await submissions.submissions();
+        expect(own).to.have.length(1);
+        expect(
+            Codec.decode(own[0].encodedDispute, Type.Dispute).input.disputer
+        ).to.equal(h.getPeer(auditorIndex).address);
+    });
+});
+
+describe("Unit: evidence that missed the evidence period", function () {
+    it("the only standing dispute has a lower state, and the upload of the peer's higher view reaches the chain after the evidence period → the dispute is fatal", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, uploads, evidenceEnd } = await stageHeldEvidence(h);
+        const [auditor, other] = uploads;
+        const errors = recordHostErrors(auditor.peer);
+        try {
+            await h.event.waitUntilTimestamp(evidenceEnd + 1);
+            await auditor.recorder.release();
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the dispute window is not open and no missing on-chain slash explains it`;
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(
+                (await auditor.recorder.submissions()).map(
+                    ({ revert }) => revert?.name
+                )
+            ).to.deep.equal([WINDOW_NOT_OPEN]);
+            // the other peer's upload is just as late: it must not stay held
+            await other.recorder.release();
+            await TestSession.settleDetached({ expectedErrorIncludes: fatal });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("another participant's dispute with the same view landed in time → the late upload of that view ends quietly and is not sent again", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, uploads, evidenceEnd } = await stageHeldEvidence(h);
+        const [late, inTime] = uploads;
+        const errors = recordHostErrors(late.peer);
+        try {
+            await inTime.recorder.release();
+            // the late peer handles no dispute event while its upload is held
+            await waitForCommittedDisputeOf(
+                h,
+                inTime.peer.index,
+                inTime.peer.address
+            );
+            await h.event.waitUntilTimestamp(evidenceEnd + 1);
+            await late.recorder.release();
+            await h.rpcStub.waitUntilDisputeMutexIdle(late.peer.index);
+            await TestSession.settleDetached();
+
+            expect(errors.errors).to.deep.equal([]);
+            expect(
+                (await late.recorder.submissions()).map(
+                    ({ revert }) => revert?.name
+                )
+            ).to.deep.equal([WINDOW_NOT_OPEN]);
+            expect(
+                await h.control(late.peer).query.didIDispute(forkId).request()
+            ).to.equal(false);
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the audit of the only standing dispute, with a lower state, ends after the evidence period → fatal before any upload: the reduction would miss the auditor's higher view", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h);
+        const { forkId, auditor, auditorUploads, otherUploads } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            await h.event.waitUntilTimestamp(staged.evidenceEnd + 1);
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(staged.startAudit()).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await auditorUploads.submissions()).to.deep.equal([]);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the audits end after the evidence period and another participant's dispute carried the same view in time → they end quietly and nothing is uploaded", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h);
+        const { forkId, auditor, auditorUploads, other } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            await staged.otherUploads.release();
+            await waitForCommittedDisputeOf(h, other.index, other.address);
+            await h.event.waitUntilTimestamp(staged.evidenceEnd + 1);
+            await staged.startAudit();
+            await h.rpcStub.waitUntilDisputeMutexIdle(auditor.index);
+            await TestSession.settleDetached();
+
+            expect(errors.errors).to.deep.equal([]);
+            expect(await auditorUploads.submissions()).to.deep.equal([]);
+            expect(
+                await h.control(auditor).query.didIDispute(forkId).request()
+            ).to.equal(false);
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("a leaving peer's first dispute carries the only higher view and reaches the chain after the evidence period of another peer's lower dispute → the dispute is fatal", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, uploads, evidenceEnd } = await stageHeldEvidence(h, {
+            isFirstLeaving: true
+        });
+        const [leaver, other] = uploads;
+        const errors = recordHostErrors(leaver.peer);
+        try {
+            await h.event.waitUntilTimestamp(evidenceEnd + 1);
+            await leaver.recorder.release();
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence landed`;
+            // the audit of the other peer's dispute can report first that the
+            // same evidence was not sent in time
+            await waitFor(
+                () => errors.errors.includes(fatal),
+                h.event.protocolEventTimeoutMs()
+            );
+            for (const error of errors.errors)
+                expect(error).to.include(
+                    `our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence`
+                );
+            const [submission] = await leaver.recorder.submissions();
+            expect(submission.revert?.name).to.equal(EVIDENCE_PERIOD_EXPIRED);
+            // the other peer's upload is just as late: it must not stay held
+            await other.recorder.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("a leaving peer's late first dispute, whose view another participant's dispute carried in time → it ends quietly although its self-removal is missing", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, uploads, evidenceEnd } = await stageHeldEvidence(h, {
+            isFirstLeaving: true
+        });
+        const [leaver, inTime] = uploads;
+        const errors = recordHostErrors(leaver.peer);
+        try {
+            await inTime.recorder.release();
+            await waitForCommittedDisputeOf(
+                h,
+                inTime.peer.index,
+                inTime.peer.address
+            );
+            await h.event.waitUntilTimestamp(evidenceEnd + 1);
+            await leaver.recorder.release();
+            await h.rpcStub.waitUntilDisputeMutexIdle(leaver.peer.index);
+            await TestSession.settleDetached();
+
+            expect(errors.errors).to.deep.equal([]);
+            const submissions = await leaver.recorder.submissions();
+            expect(submissions.map(({ revert }) => revert?.name)).to.deep.equal(
+                [EVIDENCE_PERIOD_EXPIRED]
+            );
+            expect(
+                Codec.decode(submissions[0].encodedDispute, Type.Dispute).input
+                    .selfRemoval
+            ).to.equal(true);
+            expect(
+                await h.control(leaver.peer).query.didIDispute(forkId).request()
+            ).to.equal(false);
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the latest block and the timeout of a refused dispute stand in two disputes → its view is missing next to either one alone and not next to both; another proof of the same timeout is no difference", async function () {
+        const h = TestSession.getHarness();
+        // peer 2 is away before block one: no later block becomes final
+        await h.scenario.preDisputeSetupDisconnectedPeer();
+        const { dispute } = await h.dispute.fetchConstructedDispute(0);
+        const variant = (change: (copy: DisputeStruct) => void) => {
+            const copy = Codec.decode(
+                Codec.encode(dispute, Type.Dispute),
+                Type.Dispute
+            );
+            change(copy);
+            return Codec.encode(copy, Type.Dispute) as string;
+        };
+        const timeOut = (copy: DisputeStruct, minTimeStamp: number) => {
+            copy.input.timeout.participant = h.getPeer(1).address;
+            copy.input.timeout.blockHeight = 9;
+            copy.input.timeout.minTimeStamp = minTimeStamp;
+        };
+        const lastRun = dispute.input.stateProof.milestones.at(-1)!;
+        expect(
+            lastRun.blockConfirmations.length,
+            "premise - a block above the final block"
+        ).to.be.greaterThan(1);
+
+        const ours = variant((copy) => timeOut(copy, 100));
+        const latestBlockOnly = variant(() => {});
+        const timeoutOnly = variant((copy) => {
+            copy.input.stateProof.milestones.at(-1)!.blockConfirmations.pop();
+            timeOut(copy, 200);
+        });
+        const isMissing = (standing: string[]) =>
+            h
+                .control(h.getPeer(0))
+                .dispute.isViewMissing(ours, standing)
+                .request();
+
+        expect(await isMissing([latestBlockOnly])).to.equal(true);
+        expect(await isMissing([timeoutOnly])).to.equal(true);
+        expect(await isMissing([latestBlockOnly, timeoutOnly])).to.equal(false);
     });
 });
 
 describe("Unit: kill then dispute", function () {
-    it("U129: the initial dispute is invalid -> the auditor's kill and its own dispute go in one multicall, kill first, carrying the killed submitter's slash, and land without another valid dispute", async function () {
+    it("U129: the initial dispute is invalid -> the auditor's kill and its own dispute go in one transaction, kill first, carrying the killed submitter's slash, and land without another valid dispute", async function () {
         const h = TestSession.getHarness();
         const { spammer, submissions, waitUntilSettled } =
             await stageReasonlessInitialDispute(h, { hold: false });
@@ -115,7 +370,7 @@ describe("Unit: kill then dispute", function () {
         const recorded = await submissions.submissions();
         expect(recorded).to.have.length(1);
         const [submission] = recorded;
-        expect(submission.method).to.equal("multicallBestEffortLast");
+        expect(submission.method).to.equal("multicallIndependent");
         expect(submission.innerMethods[0]).to.equal("applyDisputeFraudProofs");
         expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
             submission.innerMethods.at(-1)
@@ -134,39 +389,10 @@ describe("Unit: kill then dispute", function () {
         ).to.include(hash(Codec.encode(replacement, Type.Dispute)));
     });
 
-    it("an auditor audits an invalid dispute -> the state proof it built during the audit serves the kill and dispute: one build, and the multicall lands", async function () {
+    it("a peer that already disputed audits an invalid dispute -> its kill goes out alone and lands", async function () {
         const h = TestSession.getHarness();
-        const { submissions, stateProofBuilds, waitUntilSettled } =
-            await stageReasonlessInitialDispute(h, {
-                hold: false,
-                countStateProofBuilds: { failFirst: false }
-            });
-        await waitUntilSettled();
-        const [submission] = await submissions.submissions();
-        expect(submission.method).to.equal("multicallBestEffortLast");
-        expect(submission.revert).to.equal(null);
-        expect(await stateProofBuilds!.count()).to.equal(1);
-    });
-
-    it("the state proof built during the audit fails -> the kill and dispute builds its own: two builds, and the multicall lands", async function () {
-        const h = TestSession.getHarness();
-        const { submissions, stateProofBuilds, waitUntilSettled } =
-            await stageReasonlessInitialDispute(h, {
-                hold: false,
-                countStateProofBuilds: { failFirst: true }
-            });
-        await waitUntilSettled();
-        const [submission] = await submissions.submissions();
-        expect(submission.method).to.equal("multicallBestEffortLast");
-        expect(submission.revert).to.equal(null);
-        expect(await stateProofBuilds!.count()).to.equal(2);
-    });
-
-    it("a peer that already disputed audits an invalid dispute -> no state proof is built, and its kill goes out alone and lands", async function () {
-        const h = TestSession.getHarness();
-        const { kills, stateProofBuilds } = await stageSpamAfterOwnDispute(h, {
-            holdKill: false,
-            countStateProofBuilds: true
+        const { kills } = await stageSpamAfterOwnDispute(h, {
+            holdKill: false
         });
         await waitFor(
             async () =>
@@ -178,10 +404,51 @@ describe("Unit: kill then dispute", function () {
         const applies = await kills.applies();
         expect(applies).to.have.length(1);
         expect(applies[0].error).to.equal(null);
-        expect(await stateProofBuilds!.count()).to.equal(0);
+        expect(applies[0].waited).to.equal(true);
     });
 
-    it("U129: the replacement counts the killed submitter's slash -> held before the multicall that slash is not established and an auditor counters it; the multicall lands the kill first and the replacement passes", async function () {
+    it("a peer learns of a kill but not of the slash made with it, live and through event catch-up → it neither blacklists nor disconnects the killed submitter and marks no slash; the slash event alone does", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, live, caughtUp, control, catchUp } =
+            await stageKillWithoutItsSlashEvent(h);
+
+        await waitFor(
+            async () =>
+                h.event.getEventCallCount(live.index, "onDisputeKilled") > 0,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(await readPeerPenalty(h, live, spammer)).to.deep.equal({
+            isBlacklisted: false,
+            isConnected: true,
+            isMarkedSlashed: false
+        });
+
+        expect(
+            h.event.getEventCallCount(caughtUp.index, "onDisputeKilled"),
+            "premise - this peer missed the live event"
+        ).to.equal(0);
+        await catchUp();
+        expect(
+            h.event.getEventCallCount(caughtUp.index, "onDisputeKilled")
+        ).to.equal(1);
+        expect(await readPeerPenalty(h, caughtUp, spammer)).to.deep.equal({
+            isBlacklisted: false,
+            isConnected: true,
+            isMarkedSlashed: false
+        });
+
+        // the peer that got the slash event penalizes the slashed address
+        await waitFor(
+            async () =>
+                (await readPeerPenalty(h, control, spammer)).isMarkedSlashed,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(
+            (await readPeerPenalty(h, control, spammer)).isBlacklisted
+        ).to.equal(true);
+    });
+
+    it("U129: the replacement counts the killed submitter's slash -> before the bundle lands that slash is not on chain; the bundle lands the kill first and a fresh audit of the replacement passes", async function () {
         const h = TestSession.getHarness();
         const { spammer, submissions, waitUntilSettled } =
             await stageReasonlessInitialDispute(h, { hold: true });
@@ -195,15 +462,7 @@ describe("Unit: kill then dispute", function () {
         expect(replacement.input.onChainSlashes).to.include(spammer.address);
 
         // before the kill: the replacement's slash is not on chain
-        const early = await h.dispute.auditDispute(
-            2,
-            replacement,
-            auditingData
-        );
-        expect(early).to.include({ outcome: "returned", isValid: false });
-        expect(early.storedProof?.disputeFraudProofType).to.equal(
-            DisputeFraudProofType.DisputeOnChainSlashesNotSubset
-        );
+        expect(await h.query.onChainSlashedParticipants()).to.deep.equal([]);
 
         await submissions.release();
         await waitUntilSettled();
@@ -218,156 +477,42 @@ describe("Unit: kill then dispute", function () {
         expect(late.storedProof).to.equal(undefined);
     });
 
-    it("a slow auditor's kill and dispute land after another auditor's kill and replacement closed the evidence period → the multicall lands its kill, its refused upload is a no-op, no kill is sent alone, and its event pipeline stays alive", async function () {
+    it("a slow auditor's kill and dispute come after another auditor's kill and replacement closed the evidence period → the chain takes the satisfied kill and refuses the upload as the lost evidence race: the marker rolls back, no kill goes alone, and its event pipeline stays alive", async function () {
         const h = TestSession.getHarness();
         const { forkId, slow, slowKills, slowSubmissions } =
-            await stageSlowAuditorPastEvidencePeriod(h, {});
+            await stageSlowAuditorPastEvidencePeriod(h);
 
-        // the slow auditor's multicall landed with its kill first; only its
-        // upload was refused, and no kill was sent alone
         await waitFor(
             async () =>
                 (await slowSubmissions.submissions()).some(
-                    (submission) => submission.waited
+                    (submission) => submission.revert !== null
                 ),
             h.event.protocolEventTimeoutMs()
         );
-        const [multicall] = await slowSubmissions.submissions();
-        expect(multicall.method).to.equal("multicallBestEffortLast");
-        expect(multicall.innerMethods[0]).to.equal("applyDisputeFraudProofs");
-        expect(multicall.revert?.name).to.equal(
-            "RaceConditionDisputeEvidencePeriodExpired"
+        await h.rpcStub.waitUntilDisputeMutexIdle(slow.index);
+        const submissions = await slowSubmissions.submissions();
+        expect(submissions).to.have.length(1);
+        expect(submissions[0].innerMethods[0]).to.equal(
+            "applyDisputeFraudProofs"
         );
+        expect(submissions[0].revert?.name).to.equal(EVIDENCE_PERIOD_EXPIRED);
+        expect(await slowKills.applies()).to.deep.equal([]);
         // its dispute did not land, and its marker rolled back
         expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.have.length(1);
+            (await committedDisputeLogs(h)).map((log) => log.disputer)
+        ).to.not.include(slow.address);
         expect(
-            await h.execOnHost(
-                slow,
-                (sm, args) => sm.storage.disputes.didIDispute(args.forkId),
-                { forkId }
-            )
+            await h.control(slow).query.didIDispute(forkId).request()
         ).to.equal(false);
-
         // every dispute event the slow auditor handled settled without a
         // pipeline failure, and it was not aborted
-        await h.rpcStub.waitUntilDisputeMutexIdle(slow.index);
         expect(await eventPipelineOutcome(h, slow.index)).to.deep.equal({
             failedBlocks: 0,
             isDisposed: false
         });
-        expect(await slowKills.applies()).to.deep.equal([]);
-        expect(await slowSubmissions.submissions()).to.have.length(1);
     });
 
-    it("a slow auditor's kill and dispute land after the evidence period closed, and a searching estimator answers the least gas at which the best-effort multicall succeeds, sent with the signer's headroom → the upload still reaches its evidence check and names the lost evidence race: a no-op, the kill landed in the multicall, no kill is sent alone, and the event pipeline stays alive", async function () {
-        const h = TestSession.getHarness();
-        const staged = await stageSlowAuditorPastEvidencePeriod(h, {
-            minimumEstimate: true
-        });
-
-        const multicall = await expectSlowAuditorLostRaceNoOp(h, staged);
-        expect(multicall.revert?.name).to.equal(
-            "RaceConditionDisputeEvidencePeriodExpired"
-        );
-        const estimates = await staged.bestEffortEstimates!();
-        expect(
-            estimates.map(({ method, refusal }) => ({ method, refusal }))
-        ).to.deep.equal([
-            {
-                method: "multicall",
-                refusal: "RaceConditionDisputeEvidencePeriodExpired"
-            },
-            { method: "multicallBestEffortLast", refusal: null }
-        ]);
-        // the kill replays nothing: the least gas plus the signer's headroom
-        expect(multicall.gasLimit).to.equal(
-            String(withGasHeadroom(BigInt(estimates[1].answer!)))
-        );
-    });
-
-    it("a slow auditor's kill and dispute land after the evidence period closed and the upload's refusal carries no revert data → the all-or-nothing estimate's refusal classifies it as the lost evidence race: a no-op, the kill landed in the multicall, no kill is sent alone, and the event pipeline stays alive", async function () {
-        const h = TestSession.getHarness();
-        const staged = await stageSlowAuditorPastEvidencePeriod(h, {
-            refuseUpload: "emptyRevert"
-        });
-
-        const multicall = await expectSlowAuditorLostRaceNoOp(h, staged);
-        expect(multicall.lastCallRevertData).to.equal("0x");
-    });
-
-    it("a slow auditor's kill and dispute land after the evidence period closed and the upload's facet reverts without data, which the proxy reports as its \"Delegatecall failed\" Error(string) → the all-or-nothing estimate's refusal classifies it as the lost evidence race: a no-op, the kill landed in the multicall, no kill is sent alone, and the event pipeline stays alive", async function () {
-        const h = TestSession.getHarness();
-        const staged = await stageSlowAuditorPastEvidencePeriod(h, {
-            refuseUpload: "emptyFacetRevert"
-        });
-
-        const multicall = await expectSlowAuditorLostRaceNoOp(h, staged);
-        expect(multicall.revert).to.deep.equal({
-            name: "Error",
-            args: ["StateChannelManagerProxy - Delegatecall failed"]
-        });
-    });
-
-    it("the upload of a mined kill-and-dispute multicall is refused with a custom error no dispute handler takes (ErrorDisputerNotMsgSender) → the kill landed once in the multicall, the marker rolled back, dispute() rejects with the refusal, and no kill is sent alone", async function () {
-        const h = TestSession.getHarness();
-        const { forkId, spammer, slow, submissions, applies } =
-            await stageRefusedKillAndDispute(h, "unhandledCustomError");
-
-        const outcome = await killAndDisputeStoredDispute(
-            h,
-            slow.index,
-            spammer.address,
-            forkId
-        );
-
-        expect(outcome.rejected).to.match(/^ErrorDisputerNotMsgSender\b/);
-        expect(outcome.disputed).to.equal(false);
-        const recorded = await submissions.submissions();
-        expect(recorded).to.have.length(1);
-        expect(recorded[0]).to.include({
-            method: "multicallBestEffortLast",
-            waited: true
-        });
-        expect(recorded[0].innerMethods[0]).to.equal("applyDisputeFraudProofs");
-        expect(recorded[0].revert?.name).to.equal("ErrorDisputerNotMsgSender");
-        expect(await applies.applies()).to.deep.equal([]);
-        // only peer 0's replacement is in the window
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.have.length(1);
-    });
-
-    it("the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded → nothing classifies the refusal: the kill landed once in the multicall, the marker rolled back, dispute() rejects, and no kill is sent alone", async function () {
-        const h = TestSession.getHarness();
-        const { forkId, spammer, slow, submissions, applies } =
-            await stageRefusedKillAndDispute(h, "emptyRevert");
-
-        const outcome = await killAndDisputeStoredDispute(
-            h,
-            slow.index,
-            spammer.address,
-            forkId
-        );
-
-        expect(outcome.rejected).to.equal("dispute upload reverted: 0x");
-        expect(outcome.disputed).to.equal(false);
-        const recorded = await submissions.submissions();
-        expect(recorded).to.have.length(1);
-        expect(recorded[0]).to.include({
-            method: "multicallBestEffortLast",
-            waited: true,
-            lastCallRevertData: "0x"
-        });
-        expect(recorded[0].innerMethods[0]).to.equal("applyDisputeFraudProofs");
-        expect(await applies.applies()).to.deep.equal([]);
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.have.length(1);
-    });
-
-    it("a kill lands while a slow auditor's kill and dispute is in flight → the replacement it queues is built and its lone upload, refused because the evidence period closed, is a no-op", async function () {
+    it("a kill lands while a slow auditor's kill and dispute is in flight → its upload is refused as the lost evidence race, the replacement it queued uploads alone and is refused the same way, and neither refusal stops the node", async function () {
         const h = TestSession.getHarness();
         await h.scenario.preDisputeSetup({
             peerCount: 4,
@@ -425,20 +570,17 @@ describe("Unit: kill then dispute", function () {
         await slowConstruction.resume();
         await h.rpcStub.waitUntilDisputeMutexIdle(slow.index);
 
-        // the in-flight kill and dispute and the queued replacement were
-        // built; both uploads were refused and neither stopped the node
-        expect(await slowConstruction.uploadConstructions()).to.equal(2);
-        const [multicall, replacement] = await slowSubmissions.submissions();
-        expect(multicall.method).to.equal("multicallBestEffortLast");
-        expect(multicall.revert?.name).to.equal(
-            "RaceConditionDisputeEvidencePeriodExpired"
-        );
-        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
-            replacement.method
-        );
-        expect(replacement.revert?.name).to.equal(
-            "RaceConditionDisputeEvidencePeriodExpired"
-        );
+        // the in-flight kill and dispute and the queued replacement were sent
+        // and refused; only the first carried the kill
+        const submissions = await slowSubmissions.submissions();
+        expect(
+            submissions.map((submission) =>
+                submission.innerMethods.includes("applyDisputeFraudProofs")
+            )
+        ).to.deep.equal([true, false]);
+        expect(
+            submissions.map((submission) => submission.revert?.name)
+        ).to.deep.equal([EVIDENCE_PERIOD_EXPIRED, EVIDENCE_PERIOD_EXPIRED]);
         expect(
             await h.execOnHost(
                 slow,
@@ -450,5 +592,118 @@ describe("Unit: kill then dispute", function () {
             failedBlocks: 0,
             isDisposed: false
         });
+    });
+
+    it("the chain refuses the upload of a kill-and-dispute bundle with a custom error no dispute handler takes (ErrorDisputerNotMsgSender) → dispute() rejects fatally with our proof still frozen; the kill of the bundle landed and none goes alone", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageRefusedKillAndDispute(
+            h,
+            "unhandledCustomError"
+        );
+        const { spammer } = staged;
+
+        const {
+            rejected,
+            disputed,
+            recorded,
+            applies,
+            slashed,
+            commitments,
+            isKilled
+        } = await runRefusedKillAndDispute(h, staged);
+
+        expect(rejected).to.include("ErrorDisputerNotMsgSender");
+        expect(disputed).to.equal(true);
+        expect(recorded).to.have.length(1);
+        expect(recorded[0].innerMethods[0]).to.equal("applyDisputeFraudProofs");
+        expect(recorded[0].revert?.name).to.equal("ErrorDisputerNotMsgSender");
+        // the kill landed, the upload did not
+        expect(slashed).to.include(spammer.address);
+        expect(isKilled).to.deep.equal([true]);
+        expect(commitments).to.not.include(hash(recorded[0].encodedDispute));
+        expect(applies).to.deep.equal([]);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: "ErrorDisputerNotMsgSender"
+        });
+    });
+
+    it("the upload of a kill-and-dispute bundle reverts without revert data → the chain cannot tell it from a lack of gas and reverts the whole bundle: dispute() rejects fatally, nothing of the bundle landed and no kill goes alone", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageRefusedKillAndDispute(h, "emptyRevert");
+        const { spammer } = staged;
+
+        const {
+            rejected,
+            disputed,
+            recorded,
+            applies,
+            slashed,
+            commitments,
+            isKilled
+        } = await runRefusedKillAndDispute(h, staged);
+
+        expect(rejected).to.not.equal("");
+        expect(disputed).to.equal(true);
+        expect(recorded).to.have.length(1);
+        expect(recorded[0]).to.include({ waited: false, revert: null });
+        expect(slashed).to.not.include(spammer.address);
+        expect(isKilled).to.deep.equal([false]);
+        expect(commitments).to.not.include(hash(recorded[0].encodedDispute));
+        expect(applies).to.deep.equal([]);
+        await TestSession.settleDetached({ expectedErrorIncludes: rejected });
+    });
+
+    it("the upload of a kill-and-dispute bundle reverts with a reason string (Error(string)), which no dispute handler takes → dispute() rejects fatally with our proof still frozen; the kill of the bundle landed and none goes alone", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageRefusedKillAndDispute(
+            h,
+            "reasonStringRevert"
+        );
+        const { spammer } = staged;
+
+        const {
+            rejected,
+            disputed,
+            recorded,
+            applies,
+            slashed,
+            commitments,
+            isKilled
+        } = await runRefusedKillAndDispute(h, staged);
+
+        const reason = "Only self (facet) can call this (diamond) function";
+        expect(rejected).to.equal(`Error (args: ${reason})`);
+        expect(disputed).to.equal(true);
+        expect(recorded).to.have.length(1);
+        expect(recorded[0].innerMethods[0]).to.equal("applyDisputeFraudProofs");
+        expect(recorded[0].revert).to.deep.equal({
+            name: "Error",
+            args: [reason]
+        });
+        // the kill landed, the upload did not
+        expect(slashed).to.include(spammer.address);
+        expect(isKilled).to.deep.equal([true]);
+        expect(commitments).to.not.include(hash(recorded[0].encodedDispute));
+        expect(applies).to.deep.equal([]);
+        await TestSession.settleDetached({ expectedErrorIncludes: rejected });
+    });
+
+    it("an auditor that keeps no provable proof of the fork kills an invalid dispute inside the evidence period → its own dispute is required and cannot be built: dispute() rejects fatally, nothing is uploaded and the kill does not go alone", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageKillWithoutProvableProof(h);
+        const { forkId, spammer } = staged;
+
+        const { rejected, recorded, applies, slashed, commitments, isKilled } =
+            await runRefusedKillAndDispute(h, staged);
+
+        const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: no provable proof of this fork is kept, or this view is behind the chain's anchor`;
+        expect(rejected).to.equal(fatal);
+        expect(recorded).to.deep.equal([]);
+        expect(applies).to.deep.equal([]);
+        // the spam stays as it was: not killed, its submitter not slashed
+        expect(slashed).to.not.include(spammer.address);
+        expect(commitments).to.have.length(1);
+        expect(isKilled).to.deep.equal([false]);
+        await TestSession.settleDetached({ expectedErrorIncludes: fatal });
     });
 });

@@ -23,12 +23,15 @@ import {
     answerMethodsWithout,
     isLightClientMethod
 } from "@test/fixtures/node/RpcNodeWithoutLightClient";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { toBeHex, type Interface, type Provider } from "ethers";
 import { ethers } from "hardhat";
 
 /** A channel id, which the partition contract logs as its second topic. */
 export const CHANNEL_A = toBeHex(0xa1, 32);
+/** How often the node seals a block. */
+const NODE_BLOCK_TIME_MS = 2_000;
 /** A slot the partition contract writes to make a block, which no test reads. */
 export const FILLER_SLOT = 99;
 
@@ -85,16 +88,13 @@ export class LightClientProviderFixture {
             withoutPlacement?: boolean;
             /** The application's precompiles, which the light client's EVM runs. */
             customPrecompiles?: EvmCustomPrecompileManifest[];
-            /** The chain the clock measures its block time on; the node when unset. */
-            clockChain?: Provider;
         } = {}
     ): Promise<LightClientProviderFixture> {
         const node = await LightClientNodeFixture.start();
         try {
             await node.firstBlockSealed();
-            await LightClientProviderFixture.startClock(
-                options.clockChain ?? node.provider
-            );
+            // as a runtime's Clock measures it on this chain, without its reads through the provider
+            await stageBlockTime(NODE_BLOCK_TIME_MS);
             const proxies: RpcNodeProxy[] = [];
             for (let index = 0; index < (options.endpoints ?? 1); index++)
                 proxies.push(await node.proxyToNode());
@@ -141,26 +141,16 @@ export class LightClientProviderFixture {
             );
         } catch (error) {
             await node.stop();
+            await restoreClock();
             throw error;
         }
-    }
-
-    /**
-     * Starts the clock on `chain`, as the runtime starts it on its chain, so
-     * that the provider's waits last the block time the clock measures. The
-     * clock measures between blocks 1 and 2 at the earliest.
-     */
-    private static async startClock(chain: Provider): Promise<void> {
-        await waitFor(async () => (await chain.getBlockNumber()) >= 2);
-        await Clock.init(chain);
-        if (!Clock.getAverageOnChainBlockTime())
-            throw new Error("The clock measured no block time");
     }
 
     async stop(): Promise<void> {
         this.provider.destroy();
         this.disposeLogger();
         await this.node.stop();
+        await restoreClock();
     }
 
     /** Deploys `SimpleNumberStorage`; its lowercase address. */
@@ -281,6 +271,18 @@ export class LightClientProviderFixture {
         const pushed = this.nextPushedBlock();
         this.provider.followContract(contract);
         return pushed;
+    }
+
+    /**
+     * Runs `read` with the number of the node's newest block. The node seals
+     * blocks on its own: a run during which one was sealed is repeated.
+     */
+    async readAtOneBlock<T>(read: (at: number) => Promise<T>): Promise<T> {
+        for (;;) {
+            const at = await this.node.headNumber();
+            const result = await read(at);
+            if ((await this.node.headNumber()) === at) return result;
+        }
     }
 
     /** Resolves with the number of the next block pushed to the provider's socket. */

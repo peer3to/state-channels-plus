@@ -152,7 +152,7 @@ Transition pipeline atomicity
 
 State lifecycle
 
-- Setup: Read `diamondStateMachine.getState()` around a `setState` store/restore, a fork switch through `stateApplicationService.unsafeApplyReductionGenesis`, a `peekNextToWrite` inspection, a predecessor replay through `onBlockConfirmation`, a malformed `setState` and its retry.
+- Setup: Read `diamondStateMachine.getState()` around a `setState` store/restore, a fork switch through `stateApplicationService.installReductionGenesis`, a `peekNextToWrite` inspection, a predecessor replay through `onBlockConfirmation`, a malformed `setState` and its retry.
 - Oracle: After each operation the live state bytes equal the expected state (the restored state, the new fork's genesis state, or the unchanged pre-state); a malformed encoding throws from `setState` and the prior bytes stay in place.
 - Specification: [`INV-SM-2-0FTJ2T` (getState/\_setState exact inverses)](../../../../specification/protocol-model/state-machines.md#inv-sm-2-0ftj2t)
 - Specification tests: [`INV-SM-2-0FTJ2T.T1`](../../../../specification/protocol-model/state-machines.md#inv-sm-2-0ftj2t.t1)

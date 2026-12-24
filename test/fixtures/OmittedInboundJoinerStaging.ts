@@ -43,6 +43,11 @@ export type OmittedInboundJoinerHistory = {
     charlieIndex: number;
     anchorHeight: number;
     predecessor: PrivatePredecessor;
+    /**
+     * Alice's confirmation of the anchor block, read when it was posted:
+     * once a later block is final every peer prunes it.
+     */
+    encodedAnchorConfirmation: string;
     /** The private block the forged hop re-signs with a forged snapshot. */
     hopSource: {
         encodedBlock: string;
@@ -85,6 +90,11 @@ export async function stageOmittedInboundJoinerHistory(
     const forkId = h.activeForkId!;
     const anchor = await h.transition.postSnapshotWait();
     if (!anchor) throw new Error("No finalized snapshot to anchor on chain");
+    const anchorBundle = await h
+        .control(h.getPeer(ALICE_INDEX))
+        .query.getBlockByHeight(forkId, anchor.blockHeight)
+        .request();
+    if (!anchorBundle) throw new Error("Alice holds no anchor block");
 
     const { peer: charlie } = await h.join.addSpectatorAuthoring({
         authoringPeerIndices: [ALICE_INDEX, BOB_INDEX],
@@ -97,15 +107,37 @@ export async function stageOmittedInboundJoinerHistory(
     await h.rpcStub.suppressDisputeKill(ALICE_INDEX);
     await h.rpcStub.suppressDisputeKill(BOB_INDEX);
 
-    // Charlie stops receiving blocks: Alice and Bob author privately
+    // Charlie stops receiving blocks: Alice and Bob author privately. The
+    // first private block (the hop's predecessor) is read while it is
+    // Alice's head: once the next one is final she prunes it.
     await h.rpcStub.dropNetworkConfirmations(charlie.index);
+    const alice = h.control(h.getPeer(ALICE_INDEX));
     await h.transition.advanceState({
-        count: 2,
+        count: 1,
+        waitForPeers: [ALICE_INDEX, BOB_INDEX],
+        waitForFinalization: true
+    });
+    const predecessorBlock = await alice.query
+        .getLatestBlockInfo(forkId)
+        .request();
+    if (!predecessorBlock) throw new Error("Alice lacks the predecessor");
+    const predecessorSnapshot = await alice.query
+        .getStateSnapshotStructByHash(
+            predecessorBlock.stateSnapshotHash as Hash
+        )
+        .request();
+    if (!predecessorSnapshot)
+        throw new Error("Alice lacks the predecessor snapshot");
+    const predecessorHeight = Number(
+        Codec.decode(predecessorSnapshot.encodedSnapshot, Type.StateSnapshot)
+            .blockHeight
+    );
+    await h.transition.advanceState({
+        count: 1,
         waitForPeers: [ALICE_INDEX, BOB_INDEX],
         waitForFinalization: true
     });
 
-    const alice = h.control(h.getPeer(ALICE_INDEX));
     const inboundBeforeJoin = await alice.query
         .getLatestInboundMessageHash()
         .request();
@@ -140,17 +172,8 @@ export async function stageOmittedInboundJoinerHistory(
     if (!encodedState) throw new Error("Alice lacks the private state");
 
     const hopHeight = Number(snapshot.blockHeight);
-    const predecessorBlock = await alice.query
-        .getBlockByHeight(forkId, hopHeight - 1)
-        .request();
-    if (!predecessorBlock) throw new Error("Alice lacks the predecessor");
-    const predecessorSnapshot = await alice.query
-        .getStateSnapshotStructByHash(
-            predecessorBlock.stateSnapshotHash as Hash
-        )
-        .request();
-    if (!predecessorSnapshot)
-        throw new Error("Alice lacks the predecessor snapshot");
+    if (predecessorHeight !== hopHeight - 1)
+        throw new Error("The predecessor must be the block below the hop");
 
     return {
         forkId,
@@ -158,9 +181,10 @@ export async function stageOmittedInboundJoinerHistory(
         bobIndex: BOB_INDEX,
         charlieIndex: charlie.index,
         anchorHeight: anchor.blockHeight,
+        encodedAnchorConfirmation: anchorBundle.encodedBlockConfirmation,
         predecessor: {
             hash: predecessorBlock.hash as Hash,
-            height: predecessorBlock.height,
+            height: predecessorHeight,
             stateSnapshotHash: predecessorBlock.stateSnapshotHash as Hash,
             stateMachineStateHash: Codec.decode(
                 predecessorSnapshot.encodedSnapshot,
@@ -231,14 +255,9 @@ export async function postOmittedInboundJoinerDispute(
     if (!author || !coSigner)
         throw new Error("The private block's signers are not Alice and Bob");
 
-    const anchorBundle = options.anchorRunFirst
-        ? await h
-              .control(alice)
-              .query.getBlockByHeight(history.forkId, history.anchorHeight)
-              .request()
+    const encodedAnchorConfirmation = options.anchorRunFirst
+        ? history.encodedAnchorConfirmation
         : undefined;
-    if (options.anchorRunFirst && !anchorBundle)
-        throw new Error("Alice holds no anchor block");
     h.contextApi.markMaliciousPeer({ maliciousPeerIndex: history.bobIndex });
     await h.control(alice).dispute.setForceExit(true).request();
     h.event.resetEventSpies();
@@ -289,6 +308,8 @@ export async function postOmittedInboundJoinerDispute(
                     ...sourceBlock.transaction,
                     header: { ...sourceBlock.transaction.header, timestamp }
                 },
+                // a block's inbound height is its snapshot's: the JOIN's
+                inboundHeight: join.blockHeight,
                 stateSnapshotHash: forgedSnapshot.hash
             };
             const hopBlock = await Block.fromBlockStruct(
@@ -304,12 +325,12 @@ export async function postOmittedInboundJoinerDispute(
             };
             dispute.input.latestStateSnapshotHash = forgedSnapshot.hash;
             auditingData.milestoneSnapshots = [forgedSnapshot.toStruct()];
-            if (anchorBundle) {
+            if (encodedAnchorConfirmation) {
                 // the run holding the anchor proves no hop: its snapshot entry is not read
                 dispute.input.stateProof.milestones.unshift({
                     blockConfirmations: [
                         Codec.decode(
-                            anchorBundle.encodedBlockConfirmation,
+                            encodedAnchorConfirmation,
                             Type.BlockConfirmation
                         )
                     ]
@@ -457,7 +478,7 @@ export async function readDisputeKill(
     const manager = h.channelManager.interface;
     const parsed = manager.parseTransaction({ data: tx.data });
     const calls: string[] =
-        parsed?.name === "multicallBestEffortLast"
+        parsed?.name === "multicallIndependent"
             ? [...parsed.args[0]]
             : [tx.data];
     const appliedProofTypes: DisputeFraudProofType[] = [];

@@ -69,6 +69,16 @@ const MAX_PROVEN_BLOCK_HASHES = 256;
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
 
+/** What the chain access tells the light client as it changes. */
+export type ServingState = {
+    /** The node the chain access sends its requests to now. */
+    node?: NodeId;
+    /** The highest block that node has shown the chain access. */
+    blockFloor?: number;
+    /** The chain's block time: the longest a read waits for that node to push the block at the floor. */
+    blockTimeMs: number;
+};
+
 /** The state one subscription on a socket of the node `node` pushed, for the contract it follows. */
 type Subscription = {
     contract: ContractAddress;
@@ -280,8 +290,6 @@ export type LightClientOptions = {
     /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
     ethereumPrecompiles: readonly string[];
     getChainId: () => Promise<bigint>;
-    /** The longest a read waits for the serving node to push the block at the block floor. */
-    pushWaitMs: number;
     logger: Logger;
 };
 
@@ -333,7 +341,7 @@ export class LightClient {
      * cannot move the block a read is made at. Told by
      * {@link servingChanged}; other nodes' blocks do not count.
      */
-    private serving: { node?: NodeId; blockFloor?: number } = {};
+    private serving?: ServingState;
     /**
      * What the node proved on request at each block a read runs at, and at
      * the blocks the states are held at.
@@ -379,11 +387,12 @@ export class LightClient {
     }
 
     /**
-     * The chain access sends its requests to `node` now, and `node` has
-     * shown it blocks up to `blockFloor`. A read made after this sees them.
+     * The chain access sends its requests to `serving.node` now, and that
+     * node has shown it blocks up to `serving.blockFloor`. A read made after
+     * this sees them.
      */
-    servingChanged(node: NodeId | undefined, blockFloor: number | undefined) {
-        this.serving = { node, blockFloor };
+    servingChanged(serving: ServingState) {
+        this.serving = serving;
     }
 
     /** Subscription `key` on a socket of `node` follows the contract at `contract`: its pushes go to a partition of its own. */
@@ -713,7 +722,7 @@ export class LightClient {
         // the block read at is never below the floor or the newest push, so an older number cannot match
         if (blockNumber !== undefined) {
             const lowest = Math.max(
-                this.serving.blockFloor ?? -1,
+                this.serving?.blockFloor ?? -1,
                 this.newestPushedBlock()?.block.number ?? -1
             );
             if (blockNumber < lowest)
@@ -985,18 +994,18 @@ export class LightClient {
     /**
      * The newest block the serving node pushed, once it is not below the
      * block floor: a push that has not reached the floor yet is waited for,
-     * at most {@link LightClientOptions.pushWaitMs}, and not again until a
+     * at most one block time, and not again until a
      * subscription on that node pushes again. Undefined when none reaches it,
      * and the read is then made at the node's best block.
      */
     private async pushedBlockAtFloor(): Promise<PushedBlock | undefined> {
-        const floor = this.serving.blockFloor;
+        const floor = this.serving?.blockFloor;
         const isAtFloor = (pushed: PushedBlock | undefined) =>
             pushed !== undefined &&
             (floor === undefined || pushed.block.number >= floor);
         const pushed = this.newestPushedBlock();
         if (pushed === undefined || isAtFloor(pushed)) return pushed;
-        const serving = this.serving.node;
+        const serving = this.serving?.node;
         // the serving node's pushes stopped: waiting again only delays the read
         if (serving && this.stalledNodes.has(serving)) return undefined;
         return await new Promise<PushedBlock | undefined>((resolve) => {
@@ -1012,7 +1021,7 @@ export class LightClient {
             const timer = setTimeout(() => {
                 if (serving) this.stalledNodes.add(serving);
                 finish(undefined);
-            }, this.options.pushWaitMs);
+            }, this.serving?.blockTimeMs);
             this.pushWaiters.add(check);
         });
     }
@@ -1024,7 +1033,7 @@ export class LightClient {
      */
     private async headAtFloor(): Promise<ProvenBlock> {
         const head = await this.bestBlock();
-        const floor = this.serving.blockFloor;
+        const floor = this.serving?.blockFloor;
         if (floor !== undefined && head.number < floor)
             throw new LightClientUnavailableError(
                 `The endpoint's best block ${head.number} is below the block floor ${floor}`
@@ -1038,8 +1047,8 @@ export class LightClient {
      * since the node may then have shown a block its answer predates.
      */
     private bestBlock(): Promise<ProvenBlock> {
-        const node = this.serving.node;
-        const floor = this.serving.blockFloor;
+        const node = this.serving?.node;
+        const floor = this.serving?.blockFloor;
         const pending = this.headLookup;
         if (pending && pending.node === node && pending.floor === floor)
             return pending.head;
@@ -1113,7 +1122,7 @@ export class LightClient {
 
     /** The partitions of the subscriptions on the node the chain access sends its requests to now. */
     private servingPartitions(): APushedPartition[] {
-        const serving = this.serving.node;
+        const serving = this.serving?.node;
         return [...this.subscriptions.values()]
             .filter(({ node }) => node === serving)
             .map(({ partition }) => partition);

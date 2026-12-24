@@ -14,7 +14,7 @@ through this system.
 
 - **Owned state.** Peer sessions: transport bindings, authenticated peer identities and their
   profiles/blacklist state, pending request correlation, per-service session state (handshake
-  progress, in-flight sync, dispute-acknowledgement rounds).
+  progress, the initial sync, dispute-acknowledgement rounds).
 - **Public inputs.** Wire frames from any connected transport — untrusted by definition; local typed
   calls from the node's own services and application (trusted loopback).
 - **Public outputs.** Dispatched, validated calls into the owning systems (block ingress, join
@@ -33,7 +33,7 @@ through this system.
   block progression and hand validated input to the owning system, which enforces its own ordering.
 - **Invariants (owned).** [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](rpc.md#inv-rpc-1-sjs2t6), [`REQ-RPC-1-FF89Z0` (Typed wire contract)](rpc.md#req-rpc-1-ff89z0)–[`REQ-RPC-8-44XECF` (Compatibility before protected calls)](rpc.md#req-rpc-8-44xecf) ([rpc.md](./rpc.md)), plus the
   per-service requirements: `INV-AUTH-*`/`REQ-AUTH-*`, `REQ-GOSSIP-*`, `INV-JOINSIG-*`/`REQ-JOINSIG-*`,
-  `REQ-DACK-*`, `INV-SYNC-*`/`REQ-SYNC-*`, `INV-LOBBY-*`/`REQ-LOBBY-*`,
+  `REQ-DACK-*`, `INV-SYNC-*`/`REQ-SYNC-*`/`REQ-SPC-*`, `INV-LOBBY-*`/`REQ-LOBBY-*`,
   `INV-NEG-*`/`REQ-NEG-*`, `INV-TJOIN-*`/`REQ-TJOIN-*`, `INV-UPG-*`/`REQ-UPG-*`.
 - **Failure and recovery outcomes.** Every endpoint failure has a defined consequence class —
   disconnect, blacklist, request error, silent ignore, or escalation — and a peer-controlled failure
@@ -63,8 +63,8 @@ with its algorithm, system interactions, failure outcomes, and test plan.
 | [handshake.md](./handshake.md) | Mutual identity authentication: challenge/response under a versioned domain tag, completion, timeout/penalty rules. |
 | [block-gossip.md](./block-gossip.md) | Block-confirmation gossip: thin attributed ingress into block progression, verdict-mapped consequences, re-broadcast on growth. |
 | [join-authorization.md](./join-authorization.md) | Unanimous join-signature collection: pinned-state authorization, identity triple-binding, all-or-nothing assembly. |
-| [dispute-acknowledgment.md](./dispute-acknowledgment.md) | One-round dispute acknowledgment: bilateral records that gate dead-fork consequences on proven knowledge. |
-| [synchronization.md](./synchronization.md) | Verifiable state sync (spectate): exact-target proving and the requester's full verification chain before any effect. |
+| [dispute-acknowledgment.md](./dispute-acknowledgment.md) | One-round dispute acknowledgment: bilateral records of who knows about a disputed fork. |
+| [synchronization.md](./synchronization.md) | Verifiable state sync (spectate): request targets, detached verification with one verdict, canonical merge, and the initial sync. |
 | [lobby-matching.md](./lobby-matching.md) | Caller-topic discovery: authenticated availability, convergent roles, exclusive pair selection, and mutual commitment. |
 | [channel-negotiation.md](./channel-negotiation.md) | Guarded two-party opening: transcript-derived channel identity, negotiated-terms-only signing, deterministic submission, and chain-observed completion. |
 | [targeted-channel-join.md](./targeted-channel-join.md) | Fixed-ID pre-open matching, authoritative-open handoff, exact-channel synchronization, optional membership, and phase-specific failure. |

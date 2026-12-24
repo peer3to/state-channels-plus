@@ -37,8 +37,5 @@ export async function chainAcceptsDisputeProof(
         milestoneSnapshots: auditingData.milestoneSnapshots
     });
     if (!walk.valid) return false;
-    return contract.isCorrectLatestState.staticCall(
-        dispute,
-        auditingData.genesisStateSnapshotData
-    );
+    return contract.isCorrectLatestState.staticCall(dispute);
 }

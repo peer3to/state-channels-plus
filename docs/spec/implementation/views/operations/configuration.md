@@ -21,4 +21,4 @@
 - [`REQ-CONFIG-2-JA2SKN` (Cross-layer compatibility)](../../../specification/runtime/configuration.md#req-config-2-ja2skn)
   Missing: `createConfig` carries no protocol version, and no step checks protocol compatibility with the deployment or peers before protocol work begins ([`OQ-34-FY08V2` (RPC boundary decisions)](../../../specification/open-questions.md#oq-34-fy08v2)).
 - [`REQ-CONFIG-3-J4H12F` (Safe bounds)](../../../specification/runtime/configuration.md#req-config-3-j4h12f)
-  Partial: `createConfig` range-checks only `LOG_QUERY_MAX_BLOCKS` (`assertLogQueryMaxBlocks`), and `coerceEnvValue` silently drops an unparseable environment value ([`FIND-CONFIG-1-WZM0W0`](../../../audit/open-findings.md#find-config-1-wzm0w0)).
+  Partial: `createConfig` makes no range check; only `LOG_QUERY_MAX_BLOCKS` (`assertLogQueryMaxBlocks`) and `MAX_BLOCK_BYTES` (`resolveMaxBlockBytes`) are checked, at the runtime start, and `coerceEnvValue` silently drops an unparseable environment value ([`FIND-CONFIG-1-WZM0W0`](../../../audit/open-findings.md#find-config-1-wzm0w0)).

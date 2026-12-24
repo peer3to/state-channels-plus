@@ -9,9 +9,18 @@ import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
 import { gasUsageReadSettleMs } from "@/rpc/internal/services/chainSigner/ChainSignerService";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import type { MessageBlockStorage } from "@/storage/MessageBlockStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { BlockHeight, ForkId } from "@/types/types";
+import type {
+    Address,
+    BlockHeight,
+    ForkId,
+    Hash,
+    Signature
+} from "@/types/types";
 import { Codec, Type } from "@/utils";
+import { buildOwnProofThrough } from "@test/fixtures/OwnProofThrough";
+import { ethers } from "ethers";
 
 /**
  * Read-only peer-state queries exposed to the test harness. Accessors live here
@@ -85,10 +94,130 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
         };
     }
 
+    /**
+     * Heights of the retained blocks of `forkId` whose snapshot changes the
+     * participant set against the point before it, ascending: the block's
+     * stored predecessor, else the last retained point below it (from the
+     * fork genesis). A change point the proof pruned (e.g. a join hop the
+     * minimal proof elides) is not reported.
+     */
     getParticipantChangeHeights(forkId: ForkId): BlockHeight[] {
-        return this.storage.participantSetChanges
-            .getChangePointsInRange(forkId)
-            .map(Number);
+        const stateProof = this.sm.stateProof;
+        const heights: BlockHeight[] = [];
+        const participants = (snapshot: StateSnapshot) =>
+            snapshot.snapshotData.participants.map(String).sort().join();
+        let previous = stateProof.getGenesis(forkId);
+        const next = stateProof.getNextBlockHeight(forkId);
+        for (let height = 1; height < next; height++) {
+            const block = stateProof.getBlock(forkId, height);
+            if (!block) continue;
+            const snapshot = stateProof.getSnapshot(block.stateSnapshotHash);
+            if (!snapshot) continue;
+            const before =
+                stateProof.getPrevious(block.coordinates).snapshot ?? previous;
+            if (before && participants(snapshot) !== participants(before))
+                heights.push(block.height);
+            previous = snapshot;
+        }
+        return heights;
+    }
+
+    /** The latest retained block of `forkId` that `participant` signed, linked back from the tip. */
+    findLatestSignedBlock(
+        forkId: ForkId,
+        participant: Address
+    ): { block: Block; signature: Signature } | undefined {
+        const stateProof = this.sm.stateProof;
+        for (
+            let block = stateProof.getTip(forkId)?.block;
+            block;
+            block = stateProof.getBlock(block.previousBlockHash)
+        ) {
+            const signature = block.findSignature(participant);
+            if (signature) return { block, signature: signature as Signature };
+        }
+        return undefined;
+    }
+
+    /** Whether every member of the block's participant union (from the held snapshots) signed it. */
+    didEveryoneSign(block: Block): boolean {
+        return block.didEveryoneSign(
+            this.sm.stateProof.getParticipantsUnion(
+                block.coordinates,
+                block.stateSnapshotHash
+            )
+        );
+    }
+
+    /** The snapshot the retained block at `height` results in (0: the fork genesis); none when pruned. */
+    snapshotAt(forkId: ForkId, height: BlockHeight): StateSnapshot | undefined {
+        const stateProof = this.sm.stateProof;
+        if (height === 0) return stateProof.getGenesis(forkId);
+        const block = stateProof.getBlock(forkId, height);
+        return block && stateProof.getSnapshot(block.stateSnapshotHash);
+    }
+
+    /** The latest stored block of a message chain, or null before any block. */
+    messageHead(
+        messages: MessageBlockStorage
+    ): { hash: Hash; height: BlockHeight } | null {
+        const head = messages.headNotBehind(ethers.ZeroHash, 0);
+        return head.hash === ethers.ZeroHash ? null : head;
+    }
+
+    /**
+     * The fork this peer's reduction of `forkId` installed. The reduction
+     * manager drops a completion at the fork's cleanup boundary: the active
+     * fork's genesis then still names the fork it was reduced from.
+     */
+    async getCompletedReductionForkId(forkId: ForkId): Promise<ForkId | null> {
+        const { reductionManager, stateProof } = this.sm;
+        const completion = reductionManager["completions"].get(forkId);
+        if (completion?.settled)
+            return completion.promise.then(
+                (completed) => completed?.reducedForkId ?? null,
+                // a fatal attempt completes no reduction
+                () => null
+            );
+        const activeForkId = this.sm.forkId;
+        return reductionManager.isDeletedReducedFork(forkId) &&
+            stateProof.getGenesis(activeForkId)?.snapshotData.originForkId ===
+                forkId
+            ? activeForkId
+            : null;
+    }
+
+    /**
+     * Hash of the head block of `forkId` (block zero at the fork genesis), or
+     * of the retained block below `height` when provided.
+     */
+    previousBlockHash(forkId: ForkId, height?: BlockHeight | null): Hash {
+        const stateProof = this.sm.stateProof;
+        // an RPC caller's omitted height arrives as null
+        if (height != null)
+            return stateProof.getPrevious({ forkId, height }).block!.hash;
+        return (stateProof.getTip(forkId)?.block.hash ??
+            stateProof.getGenesis(forkId)?.hash ??
+            ethers.ZeroHash) as Hash;
+    }
+
+    /**
+     * State-snapshot hash to build the next block on top of: the head block's
+     * snapshot hash, else the fork's genesis snapshot hash.
+     */
+    stateSnapshotHash(forkId: ForkId): Hash {
+        const stateProof = this.sm.stateProof;
+        return (stateProof.getTip(forkId)?.block.stateSnapshotHash ??
+            stateProof.getGenesis(forkId)?.hash ??
+            ethers.ZeroHash) as Hash;
+    }
+
+    /** Hash of the latest state-machine state held for `forkId`, or null for a fork not held. */
+    latestStateMachineStateHash(forkId: ForkId): Hash | null {
+        return (
+            this.sm.stateProof.getTip(forkId)?.snapshot.stateMachineStateHash ??
+            null
+        );
     }
 
     async buildStateProofVerification(
@@ -97,15 +226,20 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
     ): Promise<StateProofVerification | null> {
         const sm = this.sm;
         const agreementManager = sm.agreementManager;
-        const genesis =
-            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+        const genesis = sm.stateProof.getGenesis(forkId);
         if (!genesis) return null;
-
-        // a fork without blocks proves height 0, not the -1 genesis marker
-        const height =
-            blockHeight ??
-            Math.max(0, this.storage.blocks.getLatestBlockHeight(forkId));
-        const built = await agreementManager.buildStateProof(forkId, height);
+        const built = buildOwnProofThrough(sm.stateProof, forkId, blockHeight);
+        // read before the chain walk: blocks keep landing during it and the
+        // module prunes the snapshots this copy of the proof refers to
+        const latestSnapshot = agreementManager.getLatestSnapshotFromStateProof(
+            built.stateProof,
+            forkId
+        );
+        if (!latestSnapshot)
+            throw new Error(
+                `buildStateProofVerification: the latest snapshot of fork ${forkId}'s own proof is not held`
+            );
+        const height = built.blockHeight;
         const proof = built.stateProof;
 
         const chainWalk = await agreementManager.walkFromChainAnchor(
@@ -119,7 +253,7 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
             const { isFinal: milestoneIsFinal, finalizedSnapshotHash } =
                 await sm.stateChannelManagerContract.isMilestoneFinal.staticCall(
                     forkId,
-                    built.startSnapshot.snapshotData,
+                    chainWalk.start.snapshotData,
                     proof.milestones[0]
                 );
             isFinal = milestoneIsFinal;
@@ -144,12 +278,10 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
             chainReplayBlockIndex: chainWalk.replayBlockIndex,
             isFinal,
             onChainFinalizedSnapshotHash,
-            latestSnapshotHash: String(
-                agreementManager.getLatestSnapshotFromStateProof(proof, forkId)
-                    .hash
-            ),
+            latestSnapshotHash: String(latestSnapshot.hash),
             finalizedSnapshotHash: String(built.finalizedSnapshot.hash),
-            startSnapshotHash: String(built.startSnapshot.hash),
+            startSnapshotHash: String(chainWalk.start.hash),
+            startHeight: chainWalk.start.blockHeight,
             genesisSnapshotHash: String(genesis.hash)
         };
     }

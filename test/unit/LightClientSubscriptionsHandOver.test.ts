@@ -5,6 +5,7 @@ import type { LogEntry } from "@/utils/logging/Logger";
 import { HeldPushes } from "@test/fixtures/lightClient/HeldPushes";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -22,6 +23,7 @@ describe("LightClientSubscriptions hand-over", function () {
     let entries: () => LogEntry[];
 
     beforeEach(async function () {
+        await stageBlockTime(RETRY_DELAY_MS);
         node = await ScriptedLightClientNode.start();
         const recorded = recordingLogger("error");
         const { logger } = recorded;
@@ -32,7 +34,6 @@ describe("LightClientSubscriptions hand-over", function () {
         subscriptions = new LightClientSubscriptions(
             [provider],
             logger,
-            () => RETRY_DELAY_MS,
             listener
         );
         subscriptions.follow(CONTRACT, TOPIC);
@@ -42,6 +43,7 @@ describe("LightClientSubscriptions hand-over", function () {
     });
 
     afterEach(async function () {
+        await restoreClock();
         subscriptions.close();
         provider.destroy();
         await node.close();

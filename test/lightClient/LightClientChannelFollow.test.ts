@@ -1,5 +1,6 @@
 // @distributed-requires: lightClient
 import { channelKey } from "@/utils/channelKey";
+import { assertReadAfterEventSeesItsBlock } from "@test/fixtures/lightClient/ChannelEventReadStaging";
 import {
     assertLightClientSlotNode,
     followRequests,
@@ -127,5 +128,15 @@ describe("Light client channel follow on a peer3 node", function () {
                 topics: [channelKey(other)]
             }
         ]);
+    });
+
+    it("reads the chain at the block of a channel event it received, though no new head and no pushed block arrived", async function () {
+        await assertReadAfterEventSeesItsBlock(TestSession.getHarness(), PEER);
+    });
+
+    it("reads the chain at the block of a channel event a reopened socket delivered, though no new head and no pushed block arrived", async function () {
+        await assertReadAfterEventSeesItsBlock(TestSession.getHarness(), PEER, {
+            isReconnected: true
+        });
     });
 });

@@ -6,9 +6,10 @@
 
 - [`REQ-STOR-3-4RJGER` (Restart recovery without trust)](../../../specification/storage/durability.md#req-stor-3-4rjger)
 - [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../../../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
-- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-TRUST-2-X8GCZ7` (A client MUST have at least one available, honest RPC connection through which…)](../../../specification/security/trust-model.md#req-trust-2-x8gcz7)
 - [`REQ-IX-7-A004VZ` (Chain observation)](../../../specification/interactions.md#req-ix-7-a004vz)
+- [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
 - [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 
 ## UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW

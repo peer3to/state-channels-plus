@@ -62,7 +62,7 @@ declaration. On the distributed runner RpcNodes passed 58 of 58, Clock 12 of 12,
 28 of 28, StateManagerAbort 12 of 12 and DisputeManager 111 of 112; the one is "a capped kill whose
 preflight at its limit passes…", which fails the same way on `dev` under Hardhat. The light client
 suites passed 105 of 105 locally (run-141). The replay requirement stays read by the dispute manager
-on its first replaying send, as [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9) P10-P13 specify (engineer's
+on its first replaying send, as [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](../implementation/source/src/disputeManager/DisputeBundleSender.ts.md#unit-test-dispute-manager-6-yrbgq9) P10, P12 and P13 specify (engineer's
 decision, 2026-11-23).
 
 ## Light client reads share proofs and best-block lookups — 2026-11-23
@@ -109,8 +109,8 @@ declarations passed with the source restored. The recorded blocks were the sidec
 declarations, added 2026-11-18) is the first suite that starts a peer3 node: each declaration runs the
 binary `PEER3_NODE_BIN` names with the sidecar in front of it, and the runner discovers the file only with
 `--lc-tests`. Its declarations cover the three live cases of [`REQ-STPROOF-3-NVJGR0.T2`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t2) with the node's own
-receipt, block hash and storage read as oracles; they run outside CI
-([`OQ-47-8W9VT0` (Live light client evidence outside CI)](../verification/open-questions.md#oq-47-8w9vt0)). `test/lightClient/LightClientEndpoints.test.ts`
+receipt, block hash and storage read as oracles; they ran outside CI
+then; CI's gate passes `--lc-tests` since 2026-12-23. `test/lightClient/LightClientEndpoints.test.ts`
 (3 declarations, local only) is marked out of specification scope: two declarations check the endpoint
 behaviour the sidecar stands in for, a block without a subscribed topic and a removed subscription, which no
 requirement states yet; one checks the failure "RPC node doesn't support LC endpoints" (Luka, 2026-11-18)
@@ -122,11 +122,9 @@ its node output in the error, and the removal of a dead node's database. Each of
 failed a declaration: topic filter off, unsubscribe kept, endpoint check off, missing-binary check off,
 discovery filter off, flag ignored, socket rejection off, closed-socket check off, dead-node sweep off,
 output tail off, skip-notice wording, `rpc_methods` fallback off, an unreadable or invalid process id swept,
-and the nodes directory ignored; all passed with the code restored. Not covered on the current pin: a distributed
-worker, because CI's distributed gate does not pass `--lc-tests` and, on 2026-12-09, no worker host runs protocol 17,
-which advertises `lightClient` for the node pinned by `PEER3_NODE_IMAGE` in `runner-image.Dockerfile`, so the orchestrator skips these tasks with a warning.
-The 2026-11-28 farm runs above used protocol 16 hosts with hand-built images on a private pool, before protocol 16's
-advertisement was withdrawn. Also not covered: a node that leaves a write out of a
+and the nodes directory ignored; all passed with the code restored. A distributed worker and
+CI were not covered then; since 2026-12-23 workers on protocol 17 run these tasks and CI passes `--lc-tests`, and
+the orchestrator skips them with a warning only when no such worker connects. Not covered: a node that leaves a write out of a
 pushed block; the node's own endpoint, which does not exist yet.
 
 Changed on 2026-11-28, after the review of the `dev` merge: `startPeer3Node` is the one launcher of the
@@ -220,8 +218,8 @@ pushed-state declaration; a fault that drops early pushes failed six declaration
 none: using a lost connection's pushes, and ignoring the endpoint's end of a subscription. Not covered:
 those two, the endpoint ending a lagging subscription
 ([`REQ-LC-7-W8WDN3.T1.P4`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p4), a gap), [`REQ-LC-8-BBYC51.T1`](../specification/runtime/light-client.md#req-lc-8-bbyc51.t1), which needs a runtime on a peer3 node with the
-channel contract deployed, and the full SDK suite on peer3 nodes with the light client on; the
-`--lc-tests` suites in CI, because no distributed worker has the node binary.
+channel contract deployed, and the full SDK suite on peer3 nodes with the light client on. The
+`--lc-tests` suites were not in CI then; CI passes the flag since 2026-12-23.
 
 Follow-up on 2026-11-20 and 2026-11-21: the two faults that failed none are now caught.
 [`REQ-LC-7-W8WDN3.T1.P4`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p4) has its declaration (the endpoint ends a subscription), which also checks the warning that names the
@@ -234,7 +232,7 @@ refused or ended subscription opened again after one block time
 ([`REQ-LC-7-W8WDN3.T1.P5`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p5)), an endpoint without the light client endpoints among two ([`REQ-LC-4-E29Y46.T1.P7`](../specification/runtime/light-client.md#req-lc-4-e29y46.t1.p7)), a call
 reading the blob base fee ([`REQ-LC-23-SBA62Q.T1.P6`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p6)), the block floor after a receipt and with the pushes stopped
 ([`REQ-LC-1-JT5PKT.T1.P17`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p17), [`P18`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p18)), an earlier pushed block refused ([`REQ-STPROOF-3-NVJGR0.T1.P28`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t1.p28)), and the replay at
-the receipt's block in the default tier ([`UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P45`](../implementation/source/src/utils/evmErrorHandler.ts.md#unit-test-evm-error-handler-1-dp1mjf), `P46`; renumbered from P42 and P43 when dev was merged in, whose own P42 to P44 came first). The light client
+the receipt's block in the default tier (in the EVM error handler suite). The light client
 suites passed 68 of 68 locally against the node built from peer3-parachain PR #3 with that day's fixes.
 The bot review that followed added three declarations, and each failed with its fix removed: new heads
 a million blocks ahead from the endpoint that does not serve the requests keep no read off the pushed
@@ -494,7 +492,7 @@ Cases, with the command and result on this branch:
 | [`REQ-LC-23-SBA62Q.T1.P7`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p7), `sends the node a read at a number other than the block it proves at`                                                                                                                             | same                                                                                                                     | 1 passing              |
 | [`REQ-LC-11-MTCBF9.T1.P15`](../specification/runtime/light-client.md#req-lc-11-mtcbf9.t1.p15), `compares a read at the number of the block that proved it`                                                                                                                                     | same                                                                                                                     | 1 passing              |
 | [`REQ-MIRROR-6-0WSB4V.T3.P11`](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v.t3.p11), `Light client replicated reads` (now asserts that a call recorded at a number names a block below the proven block at that time, and that each call name has a `{blockHash}` compare) | same, `--grep 'Light client replicated reads'`, 3 runs                                                                   | 1 passing, 3 of 3      |
-| [`INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P18`](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75.t1.p18) and `.P19` (FY2: a recheck after a failed pinned read past the deadline), all of `MembershipService.test.ts` and `BotConnectionFixes.test.ts`     | `yarn test:parallel:distributed --no-forge --mocha-test-pattern 'unit/@(MembershipService\|BotConnectionFixes).test.ts'` | 121 passing, 0 failing |
+| All of `MembershipService.test.ts` and `BotConnectionFixes.test.ts`                                                                                                                                                                                                                            | `yarn test:parallel:distributed --no-forge --mocha-test-pattern 'unit/@(MembershipService\|BotConnectionFixes).test.ts'` | 121 passing, 0 failing |
 
 Faults injected, each restored afterwards:
 
@@ -510,11 +508,11 @@ Limits: the 100-passing run covers two unit files, not the full gate. The three 
 
 Branch `fix604-r1` (PR #604, head da15a8ef3 plus the round 1 fixes). FO1 is the engineer's decision of 2026-11-29: re-pin, plus a doubling recheck delay.
 
-| Case                                                                                                                                                                                                                                          | Command                                                                                                                                            | Result                                                                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15`](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75.t1.p15) to `.P17` (FO1), and every unit, e2e and RPC file the round touched, `RpcNodes.test.ts` included | `yarn test:parallel:distributed --no-forge --mocha-test-pattern '**/@(<the 15 touched files>).test.ts'`                                            | 605 passing, 1 failing (O27, known on dev)                                                                                                                 |
-| [`REQ-LC-23-SBA62Q.T1.P8`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p8) (PY1) and the light client suite                                                                                                                  | `PEER3_NODE_BIN=... yarn test:parallel --lc-tests`                                                                                                 | 154 passing; 6 failing are the cases that need `--parachain`, 1 forge suite failed under a Homebrew forge 1.10 and passes 39 of 39 under the pinned v1.7.1 |
-| The six cases that need a light client on the slot nodes                                                                                                                                                                                      | `PEER3_NODE_BIN=... PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --grep 'Light client replicated reads\|follow'` | 74 passing, 0 failing                                                                                                                                      |
+| Case                                                                                                                          | Command                                                                                                                                            | Result                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The recheck after a failed pinned read (FO1), and every unit, e2e and RPC file the round touched, `RpcNodes.test.ts` included | `yarn test:parallel:distributed --no-forge --mocha-test-pattern '**/@(<the 15 touched files>).test.ts'`                                            | 605 passing, 1 failing (O27, known on dev)                                                                                                                 |
+| [`REQ-LC-23-SBA62Q.T1.P8`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p8) (PY1) and the light client suite  | `PEER3_NODE_BIN=... yarn test:parallel --lc-tests`                                                                                                 | 154 passing; 6 failing are the cases that need `--parachain`, 1 forge suite failed under a Homebrew forge 1.10 and passes 39 of 39 under the pinned v1.7.1 |
+| The six cases that need a light client on the slot nodes                                                                      | `PEER3_NODE_BIN=... PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --grep 'Light client replicated reads\|follow'` | 74 passing, 0 failing                                                                                                                                      |
 
 Faults injected for FO1, each restored afterwards: removing the re-pin failed the re-pin case; a warning on every failed read, a fixed 1 s delay, a 64 s cap, and dropping the reset after an answer each failed the backoff case.
 
@@ -545,16 +543,20 @@ Stage B, on the node binary that stores the stub at `0x…0800` and `0x…0101` 
 
 Limits: the real verifier's local run is not covered here; it is the farm's poker flows. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
-## Test timing inputs — 2026-11-23
+## Test timing inputs — 2026-12-24
 
-Approved by Luke 2026-11-23: the E36 case "omitted data,
-a heavy middle block followed by a block that does not link to it in an earlier milestone, every
-auditor's first kill sent with 13/32 of its estimate" in `E2E-MilestoneProofStart.test.ts` stages its
-chain anchor with `evidenceTime` 30 instead of the default 12. Every auditor's first kill is mined
-and reverts by design, and the mined revert plus the resend took about 15 s on the farm, which
-overran 12 s. No oracle changed. The case now reads "sent with 39/64 of its estimate": the send
-headroom fell from 50 to 30 percent on `dev`, and the test keeps the gas it sends (13/32 of the
-estimate plus 50 percent) by dividing the 30 percent out.
+Engineer decision (Luka, 2026-12-24): `evidenceTime` 6 → 10 in "should kill a spam dispute with no legitimate
+enforcement basis" of [E2E-DisputeManager.test.ts](../../../test/e2e/E2E-DisputeManager.test.ts); the file's other
+tests keep their values. Under full-gate load the audit took about 3 s, and building and sending the kill about 3 s
+more, so the kill reached the chain less than 1 s after the 6 s evidence period. Most of that time the light client
+was busy; [the follow-up](https://trello.com/c/LXIQHBTF) makes its reads faster. This is a protocol input chosen for
+the test host's load, not a wait budget; no oracle changed.
+
+Engineer decision (Luka, 2026-12-24, PR #651): `evidenceTime` 4 → 10 in `stagePendingJoinerOnDisputedFork`
+([SpectatorPostDisputeSyncStaging](../../../test/fixtures/SpectatorPostDisputeSyncStaging.ts)), the staging of the
+locally pending participant whose sync meets a window the chain has not reduced yet. The sync must run while the kill period is
+open, and the responder can serve the window only after its own audit of the dispute. On a loaded test server that audit took about
+3 s, and the 4 s period was over before the sync started. This is a protocol input, not a wait budget; no oracle changed.
 
 ## Test timing inputs — 2026-11-21
 
@@ -591,7 +593,7 @@ Engineer decision (Luka, 2026-10-15): the shared invalid-dispute staging's kill 
 `DEFAULT_INVALID_DISPUTE_EVIDENCE_TIME` (`preDisputeSetup` in `test/harness/actions/math/MathScenarioActions.ts`)
 goes 8 → 12, the harness default plus two seconds. Its purpose is headroom over the default; after the default became
 10 it sat two seconds below it. In the full gate an honest auditor's audit, own-dispute build and kill estimate took
-about 7–8 s on the farm and the kill was refused with `RaceConditionDisputeKillPeriodExpired` (no starvation; peak
+about 7–8 s on the farm and the kill was refused after the kill period (no starvation; peak
 event-loop delay 381 ms). This is a protocol input, not a wait budget; the kill barriers scale with it.
 
 ## Test timing inputs — 2026-10-14

@@ -1,13 +1,15 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import ChainReadsRpcMethods from "./ChainReadsRpcMethods";
+import { getCarriedCallIndices } from "./multicallCalls";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type RpcContractExecutor from "@/evm/contractExecutor/RpcContractExecutor";
 import type EvmDiamondStateMachine from "@/evm/EvmDiamondStateMachine";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import { reportFatal } from "@/utils/reportFatal";
 import type {
     LocalDisputeExecutor,
     StateChannelManagerInterface,
@@ -29,7 +31,7 @@ import {
 export const CHAIN_READS = [
     "isAuditingDataOmissionAllowed",
     "isCorrectLatestState",
-    "verifyBalanceInvariantCheckSnapshot",
+    "isBalanceInvariantBroken",
     "validateTimeoutCalldataPostedProof",
     "isDisputeInboundHashValid",
     "hasStateProofHeaderMismatch",
@@ -60,6 +62,7 @@ export const REPLICATED_READS = [
     "isForkDisputed",
     "getOnChainSlashedParticipants",
     "getStateSnapshot",
+    "getStateSnapshotAndForkDispute",
     "getDisputeWindowCreationTimestamp",
     "getBlockCallDataCommitment",
     "getOnChainThresholdSet",
@@ -79,11 +82,15 @@ const OBSERVABLE_READS: readonly ObservableRead[] = [
     ...REPLICATED_READS
 ];
 
+/** The message prefix of a chain read no RPC provider answered (`ChainReadFailedError`). */
+export const CHAIN_READ_FAILED_MESSAGE = "chain read failed";
+
 /**
  * How the next chain read fails. `revert`: the real contract runs the same
  * function with its ABI arguments cut off, so the EVM reverts in the ABI
  * decoder. `transport`: the call never gets a verdict - it goes to an RPC
- * endpoint that refuses the connection.
+ * endpoint that refuses the connection, and fails fatally as the provider
+ * fails a read no node answers.
  */
 export type ChainReadFault = "revert" | "transport";
 
@@ -110,7 +117,7 @@ export type ChainReadObservation = {
 };
 
 /**
- * The chain reads of `readPinnedChainMembership` a fault can fail: the head
+ * The chain reads of `readChainMembership` a fault can fail: the head
  * block read, the multicall (no answer), or the multicall answered by a
  * revert (its ABI arguments cut off, as in `ChainReadFault` `revert`).
  */
@@ -130,8 +137,20 @@ type ObservedRead = {
 // A chain RPC endpoint that refuses connections (port 1 is never served).
 const REFUSING_RPC_URL = "http://127.0.0.1:1";
 
-const isDirectRead = (read: ObservableRead): boolean =>
-    (REPLICATED_READS as readonly ObservableRead[]).includes(read);
+const isDirectRead = (read: string): boolean =>
+    (REPLICATED_READS as readonly string[]).includes(read);
+
+/** A call's selector alone: its ABI arguments cut off, a real EVM revert. */
+const cutArguments = (data: string): string => ethers.dataSlice(data, 0, 4);
+
+/**
+ * The failure of a chain read no provider answered, as the provider makes it
+ * (`MultiRpcProvider.failRead`): reported to the runtime's fatal handler, for
+ * the caller to throw. A read of the runtime is never one the provider leaves
+ * unreported (those are its own gas estimate and proof requests).
+ */
+export const failedChainRead = (cause: unknown): ChainReadFailedError =>
+    reportFatal(new ChainReadFailedError(cause));
 
 const emptySide = (): ChainReadSide => ({
     reads: 0,
@@ -168,9 +187,7 @@ export class ChainReadsService extends ANetworkRpcService<
     P2PManager<HarnessControlRpcShape>
 > {
     private readonly observed = new Map<ObservableRead, ObservedRead>();
-    // eth_blockNumber requests the nodes' sockets sent since counting began
-    private blockNumberRequests = 0;
-    private stopCountingRequests: (() => void)[] = [];
+    private isMulticallObserved = false;
     private restoreMembershipReadFaults: (() => void)[] = [];
 
     constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
@@ -190,7 +207,11 @@ export class ChainReadsService extends ANetworkRpcService<
         return new ChainReadsRpcMethods(transport, this);
     }
 
-    /** Start record-only observation of `read` on both contracts. */
+    /**
+     * Start record-only observation of `read` on both contracts. A chain
+     * multicall that carries the read counts as a read of it; a fault or a
+     * lagging view of a carried read applies to the whole multicall.
+     */
     public observe(read: ObservableRead): void {
         if (!OBSERVABLE_READS.includes(read))
             throw new Error("Invalid chain read selection");
@@ -208,6 +229,7 @@ export class ChainReadsService extends ANetworkRpcService<
                 contract.interface.hasFunction(read)
         );
         const chain: BaseContract = this.sm.stateChannelManagerContract;
+        this.observeMulticall(chain);
         const entry: ObservedRead = {
             observation: { local: emptySide(), chain: emptySide() },
             chainFaultSkips: 0,
@@ -281,105 +303,38 @@ export class ChainReadsService extends ANetworkRpcService<
     }
 
     /**
-     * Count the eth_blockNumber requests the runtime's provider sends to its
-     * nodes, until restored. Each node's own heartbeat does not pass the
-     * provider and is not counted.
-     */
-    public countBlockNumberRequests(): void {
-        this.restoreBlockNumberCount();
-        this.blockNumberRequests = 0;
-        const provider = this.multiRpcProvider;
-        const original = provider._send.bind(provider);
-        provider._send = async (payload) => {
-            for (const { method } of Array.isArray(payload)
-                ? payload
-                : [payload])
-                if (method === "eth_blockNumber") this.blockNumberRequests++;
-            return original(payload);
-        };
-        this.stopCountingRequests.push(() =>
-            Reflect.deleteProperty(provider, "_send")
-        );
-    }
-
-    public getBlockNumberRequestCount(): number {
-        return this.blockNumberRequests;
-    }
-
-    public restoreBlockNumberCount(): void {
-        for (const stop of this.stopCountingRequests.splice(0)) stop();
-    }
-
-    /** The newest head the serving node's own socket pushed, or null. */
-    public servingNodeHead(): number | null {
-        return this.multiRpcProvider.servingNodeHead() ?? null;
-    }
-
-    /** The head the serving node's socket pushed, whatever a stub hides from the runtime. */
-    public pushedServingNodeHead(): number | null {
-        const provider = this.multiRpcProvider;
-        return (
-            MultiRpcProvider.prototype.servingNodeHead.call(provider) ?? null
-        );
-    }
-
-    /** The head the node answers a plain head request with. */
-    public askNodeHead(): Promise<number> {
-        return this.multiRpcProvider.getBlockNumber();
-    }
-
-    /** The head `readAtHead` pinned its read to. */
-    public async readAtHead(atLeast?: number): Promise<number> {
-        const { blockNumber } = await this.sm.eventSyncService.readAtHead(
-            async () => 0,
-            atLeast
-        );
-        return blockNumber;
-    }
-
-    /** Resolves once the event handler's read at a head at or past `target` returned. */
-    public async readAtHeadReaching(target: number): Promise<number> {
-        const reaching = Reflect.get(
-            this.sm.eventHandler,
-            "readAtHeadReaching"
-        );
-        const result = await Reflect.apply(reaching, this.sm.eventHandler, [
-            target,
-            async (blockTag: number) => blockTag
-        ]);
-        return result as number;
-    }
-
-    /**
      * The next head request of the runtime's provider fails once, as it does
-     * when the provider has been stopped. The pushed head is hidden until
-     * then, so a read at the head asks the node.
+     * when no node answers it.
      */
     public failNextHeadRead(): void {
         const provider = this.multiRpcProvider;
-        provider.servingNodeHead = () => undefined;
         provider.getBlockNumber = async () => {
-            Reflect.deleteProperty(provider, "servingNodeHead");
             Reflect.deleteProperty(provider, "getBlockNumber");
-            throw new ChainReadFailedError(
-                new Error("stubbed head read failure")
-            );
+            throw failedChainRead(new Error("stubbed head read failure"));
         };
     }
 
+    /** Whether the head read failure `failNextHeadRead` armed is still to fail a read. */
+    public isHeadReadFailurePending(): boolean {
+        return Object.prototype.hasOwnProperty.call(
+            this.multiRpcProvider,
+            "getBlockNumber"
+        );
+    }
+
     /**
-     * The next `times` `read` calls of `readPinnedChainMembership` fail as an
+     * The next `times` `read` calls of `readChainMembership` fail as an
      * RPC outage does (the head block read or its multicall); other reads of
      * the provider and the contract are untouched. Restore with
      * `restoreMembershipReads`.
      */
     public failMembershipReads(read: MembershipRead, times: number): void {
         const service = this.sm.eventSyncService;
-        const readMembership = service.readPinnedChainMembership;
+        const readMembership = service.readChainMembership;
         let isReading = false;
         let remaining = times;
         const fails = () => isReading && remaining-- > 0;
-        service.readPinnedChainMembership = async (...args) => {
+        service.readChainMembership = async (...args) => {
             isReading = true;
             try {
                 return await readMembership.apply(service, args);
@@ -388,13 +343,16 @@ export class ChainReadsService extends ANetworkRpcService<
             }
         };
         this.restoreMembershipReadFaults.push(() => {
-            service.readPinnedChainMembership = readMembership;
+            service.readChainMembership = readMembership;
         });
         if (read === "headBlock") {
             const provider = this.multiRpcProvider;
             const getBlock = provider.getBlock.bind(provider);
             provider.getBlock = async (...args) => {
-                if (fails()) throw new Error("stubbed head block read failure");
+                if (fails())
+                    throw failedChainRead(
+                        new Error("stubbed head block read failure")
+                    );
                 return getBlock(...args);
             };
             this.restoreMembershipReadFaults.push(() =>
@@ -403,37 +361,23 @@ export class ChainReadsService extends ANetworkRpcService<
             return;
         }
         const contract: BaseContract = this.sm.stateChannelManagerContract;
-        const previous = Object.getOwnPropertyDescriptor(contract, "multicall");
-        const original = contract.getFunction("multicall");
-        const method = (...args: StaticCallArgs) => original(...args);
-        const descriptors = Object.getOwnPropertyDescriptors(original);
-        Reflect.deleteProperty(descriptors, "staticCall");
-        Object.defineProperties(method, descriptors);
-        Object.defineProperty(method, "staticCall", {
-            value: async (...args: StaticCallArgs) => {
-                if (fails()) {
+        this.restoreMembershipReadFaults.push(
+            this.wrapStaticCall(
+                contract,
+                "multicall",
+                async (original, args) => {
+                    if (!fails()) return original.staticCall(...args);
                     if (read === "multicall")
-                        throw new Error("stubbed multicall read failure");
+                        throw failedChainRead(
+                            new Error("stubbed multicall read failure")
+                        );
                     return this.runnerOf(contract).call!({
                         to: await contract.getAddress(),
                         data: original.fragment.selector
                     });
                 }
-                return original.staticCall(...args);
-            },
-            configurable: true,
-            writable: true
-        });
-        Object.defineProperty(contract, "multicall", {
-            value: method,
-            configurable: true,
-            writable: true
-        });
-        this.restoreMembershipReadFaults.push(() => {
-            if (previous)
-                Object.defineProperty(contract, "multicall", previous);
-            else Reflect.deleteProperty(contract, "multicall");
-        });
+            )
+        );
     }
 
     public restoreMembershipReads(): void {
@@ -441,16 +385,6 @@ export class ChainReadsService extends ANetworkRpcService<
             .splice(0)
             .reverse())
             restore();
-    }
-
-    /** Close the serving node's open WebSocket; the node reconnects. */
-    public endServingSocket(): void {
-        const provider = this.multiRpcProvider;
-        const node = provider.nodes.find((candidate) => candidate.isConnected);
-        // the node's open socket is private to its provider
-        const connection: { socket: { websocket: { close(): void } } } =
-            Reflect.get(node!, "connection");
-        connection.socket.websocket.close();
     }
 
     get multiRpcProvider(): MultiRpcProvider {
@@ -467,12 +401,24 @@ export class ChainReadsService extends ANetworkRpcService<
     }
 
     /**
+     * Routes every chain multicall through `chainMulticall`, once: with no
+     * observed read carried it only forwards.
+     */
+    private observeMulticall(chain: BaseContract): void {
+        if (this.isMulticallObserved) return;
+        this.isMulticallObserved = true;
+        this.wrapStaticCall(chain, "multicall", (original, args) =>
+            this.chainMulticall(chain, original, args)
+        );
+    }
+
+    /**
      * Replace `contract[read]` with the real method whose `staticCall` goes
      * through `staticCall`. Returns the restore.
      */
     private wrapStaticCall(
         contract: BaseContract,
-        read: ObservableRead,
+        read: ObservableRead | "multicall",
         staticCall: (
             original: BaseContractMethod,
             args: StaticCallArgs
@@ -499,16 +445,19 @@ export class ChainReadsService extends ANetworkRpcService<
 
     /**
      * Install `replacement(original)` as `contract[name]`; the contract's
-     * callers reach it through their usual property access. Returns the
-     * restore.
+     * callers reach it through their usual property access. `original` is the
+     * replacement installed before when it serves `staticCall`, so
+     * replacements stack. Returns the restore.
      */
     private replaceMethod(
         contract: BaseContract,
-        name: ObservableRead,
+        name: ObservableRead | "multicall",
         replacement: (original: BaseContractMethod) => unknown
     ): () => void {
         const previous = Object.getOwnPropertyDescriptor(contract, name);
-        const original = contract.getFunction(name);
+        const original: BaseContractMethod = previous?.value?.staticCall
+            ? previous.value
+            : contract.getFunction(name);
         Object.defineProperty(contract, name, {
             value: replacement(original),
             configurable: true,
@@ -540,16 +489,19 @@ export class ChainReadsService extends ANetworkRpcService<
     ): Promise<unknown> {
         const side = entry.observation.chain;
         side.reads++;
-        let fault = entry.chainFault;
-        if (fault && entry.chainFaultSkips > 0) {
-            entry.chainFaultSkips--;
-            fault = undefined;
-        } else entry.chainFault = undefined;
+        const fault = this.takeChainFault(entry);
         return this.record(side, async () => {
+            const data = contract.interface.encodeFunctionData(
+                read,
+                this.abiArguments(contract, read, args)
+            );
             if (fault === "revert")
-                return this.revertingCall(contract, read, args);
+                return this.runnerOf(contract).call!({
+                    to: await contract.getAddress(),
+                    data: cutArguments(data)
+                });
             if (fault === "transport")
-                return this.refusedChainCall(contract, read, args);
+                return this.refusedChainCall(contract, data);
             if (entry.chainBlockTag === undefined)
                 return original.staticCall(...args);
             return original.staticCall(...args, {
@@ -558,26 +510,106 @@ export class ChainReadsService extends ANetworkRpcService<
         });
     }
 
+    /**
+     * One chain multicall: a read of each observed read it carries. One
+     * carried read's fault fails the whole multicall, so every carried read
+     * records the failure.
+     */
+    private async chainMulticall(
+        contract: BaseContract,
+        original: BaseContractMethod,
+        args: StaticCallArgs
+    ): Promise<unknown> {
+        const calls = args[0] as string[];
+        const carried = [...this.observed].flatMap(([read, entry]) =>
+            getCarriedCallIndices(contract, calls, read).map((index) => ({
+                read,
+                index,
+                blockTag: entry.chainBlockTag,
+                side: entry.observation.chain,
+                fault: this.takeChainFault(entry)
+            }))
+        );
+        for (const { side } of carried) side.reads++;
+        let results: string[];
+        try {
+            if (carried.some(({ fault }) => fault === "transport"))
+                await this.refusedChainCall(
+                    contract,
+                    contract.interface.encodeFunctionData("multicall", [calls])
+                );
+            const cut = new Set(
+                carried
+                    .filter(({ fault }) => fault === "revert")
+                    .map(({ index }) => index)
+            );
+            const blockTags = carried.flatMap(({ blockTag }) => blockTag ?? []);
+            results = (await original.staticCall(
+                calls.map((data, index) =>
+                    cut.has(index) ? cutArguments(data) : data
+                ),
+                ...args.slice(1),
+                ...(blockTags.length > 0
+                    ? [{ blockTag: Math.min(...blockTags) }]
+                    : [])
+            )) as string[];
+        } catch (error) {
+            for (const { side } of carried) this.recordFailure(side, error);
+            throw error;
+        }
+        for (const { read, index, side } of carried) {
+            const decoded = contract.interface.decodeFunctionResult(
+                read,
+                results[index]
+            );
+            this.recordAnswer(
+                side,
+                decoded.length === 1 ? decoded[0] : decoded
+            );
+        }
+        return results;
+    }
+
+    /** The fault of this chain read, once the reads to skip passed. */
+    private takeChainFault(entry: ObservedRead): ChainReadFault | undefined {
+        const fault = entry.chainFault;
+        if (fault && entry.chainFaultSkips > 0) {
+            entry.chainFaultSkips--;
+            return undefined;
+        }
+        entry.chainFault = undefined;
+        return fault;
+    }
+
     private async record(
         side: ChainReadSide,
         run: () => Promise<unknown>
     ): Promise<unknown> {
         try {
             const answer = await run();
-            const value =
-                (answer as { valid?: unknown } | null)?.valid ?? answer;
-            side.answers.push(typeof value === "boolean" ? value : null);
+            this.recordAnswer(side, answer);
             return answer;
         } catch (error) {
-            side.failures.push(
-                error instanceof Error ? error.message : String(error)
-            );
-            const code = ethers.isError(error, "CALL_EXCEPTION")
-                ? error.code
-                : ((error as { code?: unknown } | null)?.code ?? "");
-            side.failureCodes.push(String(code));
+            this.recordFailure(side, error);
             throw error;
         }
+    }
+
+    private recordAnswer(side: ChainReadSide, answer: unknown): void {
+        const value = (answer as { valid?: unknown } | null)?.valid ?? answer;
+        side.answers.push(typeof value === "boolean" ? value : null);
+    }
+
+    /** A read no provider answered records the code of its cause. */
+    private recordFailure(side: ChainReadSide, error: unknown): void {
+        side.failures.push(
+            error instanceof Error ? error.message : String(error)
+        );
+        const coded =
+            error instanceof ChainReadFailedError ? error.cause : error;
+        side.failureCodes.push(
+            String((coded as { code?: unknown } | null)?.code ?? "")
+        );
     }
 
     private runnerOf(contract: BaseContract): ContractRunner {
@@ -598,48 +630,29 @@ export class ChainReadsService extends ANetworkRpcService<
         );
     }
 
-    /** The same function with its ABI arguments cut off: a real EVM revert. */
-    private async revertingCall(
-        contract: BaseContract,
-        read: ObservableRead,
-        args: StaticCallArgs
-    ): Promise<string> {
-        const selector = ethers.dataSlice(
-            contract.interface.encodeFunctionData(
-                read,
-                this.abiArguments(contract, read, args)
-            ),
-            0,
-            4
-        );
-        return this.runnerOf(contract).call!({
-            to: await contract.getAddress(),
-            data: selector
-        });
-    }
-
-    /** Send the read to an RPC endpoint that refuses the connection. */
+    /**
+     * Send `data` to an RPC endpoint that refuses the connection: a contract
+     * read no node answers, which the provider reports itself.
+     */
     private async refusedChainCall(
         contract: BaseContract,
-        read: ObservableRead,
-        args: StaticCallArgs
-    ): Promise<string> {
+        data: string
+    ): Promise<never> {
         const provider = this.runnerOf(contract).provider;
         if (!provider) throw new Error("Chain runner has no provider");
         const network = await provider.getNetwork();
         const refusing = new ethers.JsonRpcProvider(REFUSING_RPC_URL, network, {
             staticNetwork: network
         });
+        let cause: unknown;
         try {
-            return await refusing.call({
-                to: await contract.getAddress(),
-                data: contract.interface.encodeFunctionData(
-                    read,
-                    this.abiArguments(contract, read, args)
-                )
-            });
+            await refusing.call({ to: await contract.getAddress(), data });
+            cause = new Error("the refusing RPC endpoint answered");
+        } catch (error) {
+            cause = error;
         } finally {
             refusing.destroy();
         }
+        throw failedChainRead(cause);
     }
 }

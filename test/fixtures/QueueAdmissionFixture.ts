@@ -9,7 +9,7 @@ import { ethers } from "ethers";
 /** Real signed domain blocks with deterministic identities and nonce variants. */
 export class QueueAdmissionFixture {
     public readonly wallets = Array.from(
-        { length: 6 },
+        { length: 7 },
         (_, index) => new ethers.Wallet(ethers.toBeHex(index + 1, 32))
     );
     public readonly block: Block;
@@ -64,7 +64,10 @@ export class QueueAdmissionFixture {
     }
 
     take() {
-        return this.queue.tryDequeueAt(this.block.forkId, this.block.height)[0];
+        return this.queue.tryDequeuePriority(
+            this.block.forkId,
+            this.block.height
+        )[0];
     }
 
     entry() {

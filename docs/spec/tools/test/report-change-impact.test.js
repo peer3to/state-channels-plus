@@ -629,3 +629,56 @@ test("still blocks a removed test whose report names no planned ID", () =>
         assert.equal(result.status, 1, result.stderr + result.stdout);
         assert.match(result.stdout, /Unmapped changed files/);
     }));
+
+const removeSourceRecord = (f) => {
+    f.remove("src/old.ts");
+    f.remove("docs/spec/implementation/source/src/old.ts.md");
+};
+const retiredSource = new RegExp(
+    `## Removed sources whose IDs were deleted\\n- src/old.ts: ${requirement}`
+);
+
+test("accounts a removed source whose IDs were deleted with it and lists it", () =>
+    fixture((f) => {
+        removeSourceRecord(f);
+        f.write("docs/spec/specification/runtime.md", "# Runtime\n");
+        const result = f.check();
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.match(result.stdout, retiredSource);
+        assert.doesNotMatch(result.stdout, /review blocked/);
+    }));
+
+test("accounts a removed source whose retained ID record is marked deleted and lists it", () =>
+    fixture((f) => {
+        removeSourceRecord(f);
+        f.write(
+            "docs/spec/specification/runtime.md",
+            `# Runtime\n\n<a id="${requirement.toLowerCase()}"></a>\`${requirement}\` **Deleted:** nothing needs the behavior.\n`
+        );
+        const result = f.check();
+        assert.equal(result.status, 0, result.stderr + result.stdout);
+        assert.match(result.stdout, retiredSource);
+    }));
+
+test("blocks a removed source while a live record still names its deleted ID", () =>
+    fixture((f) => {
+        f.write("src/live.ts", "export const live = 1;\n");
+        f.write(
+            "docs/spec/implementation/source/src/live.ts.md",
+            f.sourceReport("src/live.ts")
+        );
+        f.commit();
+        removeSourceRecord(f);
+        f.write(
+            "docs/spec/specification/runtime.md",
+            `# Runtime\n\n<a id="${requirement.toLowerCase()}"></a>\`${requirement}\` **Deleted:** nothing needs the behavior.\n`
+        );
+        const result = f.check();
+        assert.equal(result.status, 1, result.stderr + result.stdout);
+        assert.match(
+            result.stdout,
+            new RegExp(
+                `src/old.ts: deleted ID still referenced: ${requirement} in docs/spec/implementation/source/src/live.ts.md`
+            )
+        );
+    }));

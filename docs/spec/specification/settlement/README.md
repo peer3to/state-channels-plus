@@ -19,7 +19,8 @@ spectate-before-join admission flow.
   messages produced by state transitions; finality proofs or reduced successor forks that advance the
   on-chain snapshot; spectator synchronization requests.
 - **Public outputs.** Inbound message blocks for block authors to include; verified sync payloads for
-  spectators; snapshot-advance submissions with their proven outbound ranges; released withdrawals
+  spectators; snapshot-advance submissions with their proven outbound ranges, posted automatically when the
+  maintained proof grows; released withdrawals
   through the consumer asset adapter.
 - **Calls.** Enforcement (open, join/top-up, snapshot updates, incremental outbound processing);
   protocol model (stream/snapshot commitments, balance algebra); disputes (forced inclusion when
@@ -36,7 +37,7 @@ spectate-before-join admission flow.
   `REQ-LIF-*` ([lifecycle.md](./lifecycle.md)).
 - **Failure and recovery outcomes.** Spectating is fail-closed ([`REQ-MSG-9-BFN9P5`](cross-layer-messages.md#req-msg-9-bfn9p5)); a stalled inbound
   inclusion is recoverable through the forced-inclusion dispute input; a failed snapshot advance
-  leaves the previous snapshot authoritative; withdrawals cannot exceed deposits ([`INV-MSG-4-6E5G7V`](cross-layer-messages.md#inv-msg-4-6e5g7v)).
+  leaves the previous snapshot authoritative; a chain snapshot that breaks the held view is fatal for a member and aborts a spectator ([`REQ-LIF-17-9A230C` (Following chain snapshots)](lifecycle.md#req-lif-17-9a230c)); withdrawals cannot exceed deposits ([`INV-MSG-4-6E5G7V`](cross-layer-messages.md#inv-msg-4-6e5g7v)).
 - **Resource bounds.** Proven ranges are bounded by gas and calldata limits; batch splitting keeps
   each submission within deployable bounds without changing the result.
 - **Verification evidence.** Requirement matrices in the owned documents; the settlement edges are
@@ -48,7 +49,7 @@ spectate-before-join admission flow.
 | Document | Defines |
 | --- | --- |
 | [cross-layer-messages.md](./cross-layer-messages.md) | The mirror-image ordered streams, stream commitments, incremental withdrawal processing, spectate-before-join, join admission, and the channel-balance invariant. |
-| [lifecycle.md](./lifecycle.md) | Opening, the two-transaction minimum lifecycle, the two paths to a snapshot-updating state, and settlement. |
+| [lifecycle.md](./lifecycle.md) | Opening, the two-transaction minimum lifecycle, the two paths to a snapshot-updating state, settlement, automatic snapshot posting, chain-snapshot handling, membership changes, and old-fork cleanup. |
 
 ## Interaction contracts
 

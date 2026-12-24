@@ -110,9 +110,10 @@ contract StateChannelManagerProxyDepositTest is DiamondHarness {
             deadlineTimestamp: block.timestamp + 120,
             balance: Balance({amount: 0, data: ""})
         });
-        JoinChannelConfirmation memory confirmation = _joinConfirmation(join, JOINER_PK, _twoPartyPrivateKeys());
-
         StateSnapshot memory snapshot = diamond.getStateSnapshot(JOIN_CHANNEL_ID);
+        JoinChannelConfirmation memory confirmation =
+            _joinConfirmation(join, JOINER_PK, _twoPartyPrivateKeys(), keccak256(abi.encode(snapshot)));
+
         // the facet submits this single join as index 0 of the batch
         vm.expectRevert(abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(0), join.participant));
         vm.prank(join.participant);
@@ -169,9 +170,8 @@ contract StateChannelManagerProxyDepositTest is DiamondHarness {
         });
         StateSnapshot memory snapshot = diamond.getStateSnapshot(JOIN_CHANNEL_ID);
         vm.prank(join.participant);
-        diamond.joinChannel(
-            _joinConfirmation(join, joinerPk, signerPks), keccak256(abi.encode(snapshot)), snapshot.forkId
-        );
+        bytes32 snapshotHash = keccak256(abi.encode(snapshot));
+        diamond.joinChannel(_joinConfirmation(join, joinerPk, signerPks, snapshotHash), snapshotHash, snapshot.forkId);
     }
 
     function _joins(uint256 firstAmount, uint256 secondAmount) internal view returns (JoinChannel[] memory joins) {

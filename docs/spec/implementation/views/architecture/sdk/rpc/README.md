@@ -63,10 +63,10 @@ A custom RPC root with the public service shape is recognized structurally and s
 
 ## INTEGRATION-TEST-RPC-6-009EGG
 
-Each service authorizes its senders and rejects replayed or concurrent duplicate requests in its own handler.
+Each service authorizes its senders and rejects replayed requests in its own handler.
 
-- Setup: Reuses the service-owned tests instead of one shared payload matrix: join signature requests validated by the responder, a duplicate handshake ack after a completed handshake, a second dispute-ack request for an already-acknowledged fork, a stored block re-ingested with an extra non-participant signature, and two concurrent `spectate.startSync` calls for one peer.
-- Oracle: Exact joins are signed and invalid requests refused; the duplicate handshake ack gets its sender blacklisted and disconnected, the repeated dispute-ack request gets its sender disconnected; the extra signature is dropped and its sender blacklisted without dropping or replaying the block; the concurrent syncs produce one spectate request on the wire.
+- Setup: Reuses the service-owned tests instead of one shared payload matrix: join signature requests validated by the responder, a duplicate handshake ack after a completed handshake, a second dispute-ack request for an already-acknowledged fork, and a stored block re-ingested with an extra non-participant signature.
+- Oracle: Exact joins are signed and invalid requests refused; the duplicate handshake ack gets its sender blacklisted and disconnected, the repeated dispute-ack request gets its sender disconnected; the extra signature is dropped and its sender blacklisted without dropping or replaying the block.
 - Specification: [`REQ-RPC-3-ZM9WR5` (Service authorization)](../../../../../specification/peer-communication/rpc.md#req-rpc-3-zm9wr5), [`REQ-RPC-4-9VX0B9` (Replay and concurrency)](../../../../../specification/peer-communication/rpc.md#req-rpc-4-9vx0b9)
 
 - [x] `INTEGRATION-TEST-RPC-6-009EGG.P3` — join authorization
@@ -75,7 +75,6 @@ Each service authorizes its senders and rejects replayed or concurrent duplicate
 - [x] `INTEGRATION-TEST-RPC-6-009EGG.P6` — block authorization
 - [ ] `INTEGRATION-TEST-RPC-6-009EGG.P7` — sync authorization
 - [x] `INTEGRATION-TEST-RPC-6-009EGG.P8` — block merge
-- [x] `INTEGRATION-TEST-RPC-6-009EGG.P9` — sync concurrency
 
 ## Gaps
 

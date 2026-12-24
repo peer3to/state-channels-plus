@@ -9,20 +9,16 @@ import { expect } from "chai";
 
 export async function readMathPeer(h: MathPeerTestHarness, index: number) {
     const value = await h.execOnHost(h.getPeer(index), async (sm) => {
-        const block = sm.storage.blocks.getLatestBlock(sm.forkId);
-        const snapshot = sm.storage.getStateSnapshot({
-            forkId: sm.forkId,
-            height: block?.height ?? -1
-        });
+        const tip = sm.stateProof.getTip(sm.forkId);
         return {
             encodedState: String(await sm.diamondStateMachine.getState()),
             status: sm.status,
-            height: block?.height ?? -1,
+            height: tip?.block.height ?? -1,
             inbound: String(
-                snapshot?.snapshotData.latestInboundMessageBlockHash
+                tip?.snapshot.snapshotData.latestInboundMessageBlockHash
             ),
             outbound: String(
-                snapshot?.snapshotData.latestOutboundMessageBlockHash
+                tip?.snapshot.snapshotData.latestOutboundMessageBlockHash
             ),
             max: sm.storage.queues.maxChannelParticipants
         };
@@ -137,24 +133,22 @@ export async function assertOffChainPromotion(
                 expect(counts.syncRequests).to.equal(0);
             }
         }
-        await h.transition.advanceState({
-            count: atCapacity ? 1 : 3,
-            waitForPeers: [0, 1, spectator.index],
-            waitForFinalization: true
-        });
-        if (!atCapacity) {
-            const authored = await h.execOnHost(
-                h.getPeer(0),
-                (sm, args) =>
-                    [...sm.storage.blocks.getIterator(sm.forkId)].some(
-                        (block) =>
-                            block.height > args.afterHeight &&
-                            block.author === args.newcomer
-                    ),
-                { afterHeight: after.height, newcomer: spectator.address }
+        // blocks below the final point are pruned: each new block's author
+        // is read while it is the tip
+        const authors: string[] = [];
+        for (let count = 0; count < (atCapacity ? 1 : 3); count++) {
+            await h.transition.advanceState({
+                count: 1,
+                waitForPeers: [0, 1, spectator.index],
+                waitForFinalization: true
+            });
+            authors.push(
+                await h.execOnHost(h.getPeer(0), (sm) =>
+                    String(sm.stateProof.getTip(sm.forkId)!.block.author)
+                )
             );
-            expect(authored).to.equal(true);
         }
+        if (!atCapacity) expect(authors).to.include(spectator.address);
         h.assert.dispute.noDisputes();
     } finally {
         await spectatorControl.stub.releaseAdmissionGossip().request();
@@ -208,14 +202,16 @@ export async function assertVerifiedSyncPromotion() {
                 h.activeForkId!,
                 insertion.height
             )
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(synced).to.equal(true);
         const replay = await h
             .control(spectator)
             .stub.getAdmissionObservation()
             .request();
-        expect(replay.proofEntries).to.be.greaterThan(0);
-        expect(replay.proofSources).to.equal(0);
+        // gossip is dropped: the entries are the sync's dry run, which takes
+        // each tail block from its responder
+        expect(replay.networkEntries).to.be.greaterThan(0);
+        expect(replay.proofEntries).to.equal(0);
         expect(replay.syncRequests).to.equal(1);
         const after = await readMathPeer(h, spectator.index);
         expect(after.status).to.equal(Status.PARTICIPATING);
@@ -353,7 +349,7 @@ export async function assertPromotionBeforeReceiverApplication(
                         .control(receiver)
                         .stub.getAdmissionObservation()
                         .request()
-                ).successfulSyncs
+                ).provenSources
             ).to.equal(0);
             await h.assert.rpc.peerStruckWithoutBlacklist({
                 observer: receiver,

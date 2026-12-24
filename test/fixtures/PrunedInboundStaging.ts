@@ -25,7 +25,9 @@ export async function stagePrunedGenuineInbound() {
         Type.MessageBlock
     );
 
-    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    // one final block consumes the top-up and becomes the posted anchor, so
+    // its carrier stays held as the proof start (blocks below it are pruned)
+    await h.transition.advanceState({ count: 1, waitForFinalization: true });
     await h.transition.postSnapshotWait();
 
     // premise - the posted snapshot consumed the top-up -> it is the snapshot's inbound head S
@@ -59,8 +61,10 @@ export async function findCarrier(forkId: ForkId, inboundHash: string) {
             .control(observer)
             .query.getBlockByHeight(forkId, height)
             .request();
+        // pruned below the final point
+        if (!bundle) continue;
         const signedBlock = Codec.decode(
-            bundle!.encodedSignedBlock,
+            bundle.encodedSignedBlock,
             Type.SignedBlock
         );
         const block = Codec.decode(signedBlock.encodedBlock, Type.Block);
@@ -70,8 +74,8 @@ export async function findCarrier(forkId: ForkId, inboundHash: string) {
         if (carries) {
             return {
                 signedBlock,
-                author: bundle!.author,
-                hash: bundle!.hash
+                author: bundle.author,
+                hash: bundle.hash
             };
         }
     }
@@ -125,4 +129,39 @@ export async function storeForgedInboundProofAboveHead(
         .request();
     expect(probe.firedHooks).to.include("forgedInboundMessageBlockDetected");
     return { author: writer.address, observer };
+}
+
+/**
+ * `observer` stores a forged-inbound proof citing the inbound block at
+ * `inboundHeight` that its retained block `carrierHash` consumed, a genuine
+ * one. Returns the carrier's author and how many proofs it now stores
+ * against that author.
+ */
+export async function storeForgedInboundProof(
+    h: ReturnType<typeof TestSession.getHarness>,
+    observer: ReturnType<typeof h.getPeer>,
+    carrierHash: string,
+    inboundHeight: number
+): Promise<{ author: string; storedCount: number }> {
+    return h.execOnHost(
+        observer,
+        (sm, args) => {
+            const block = sm.stateProof.getBlock(args.carrierHash)!;
+            sm.fraudProofService.createForgedInboundMessageBlockProof(
+                block,
+                block.messageBlocks.find(
+                    (messageBlock) =>
+                        Number(messageBlock.blockHeight) === args.inboundHeight
+                )!
+            );
+            return {
+                author: String(block.author),
+                storedCount:
+                    sm.storage.fraudProofs.getFraudProofsForParticipant(
+                        block.author
+                    ).length
+            };
+        },
+        { carrierHash, inboundHeight }
+    );
 }

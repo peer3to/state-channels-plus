@@ -36,15 +36,15 @@ describe("E2E: dispute validation / futureBlock", function () {
 
         await h.transition.peerWrite({ peer: 3, waitForPeers: [3] });
 
-        // Verify the asymmetric storage state: peer 3 has block 3,
-        // honest peers still at block 2.
+        // Verify the asymmetric storage state: peer 3 has block 4,
+        // honest peers still at block 3 (blocks 1-3 follow block zero).
         const peer3Height = await h
             .control(h.getPeer(3))
             .query.getLatestBlockHeight(forkId)
             .request();
-        if (peer3Height !== 3) {
+        if (peer3Height !== 4) {
             throw new Error(
-                `expected peer 3 to have height 3 after suppressed write, got ${peer3Height}`
+                `expected peer 3 to have height 4 after suppressed write, got ${peer3Height}`
             );
         }
         for (const honestIndex of [0, 1, 2]) {
@@ -52,15 +52,15 @@ describe("E2E: dispute validation / futureBlock", function () {
                 .control(h.getPeer(honestIndex))
                 .query.getLatestBlockHeight(forkId)
                 .request();
-            if (honestHeight !== null && honestHeight > 2) {
+            if (honestHeight !== null && honestHeight > 3) {
                 throw new Error(
-                    `expected honest peer ${honestIndex} at height == 2, got ${honestHeight} (broadcast suppression failed)`
+                    `expected honest peer ${honestIndex} at height == 3, got ${honestHeight} (broadcast suppression failed)`
                 );
             }
         }
         h.event.resetEventSpies();
 
-        // Peer 3 files a self-removal dispute. the lastest block in the state proof is block 3.
+        // Peer 3 files a self-removal dispute. the lastest block in the state proof is block 4.
         // The self-removal is set before construction, so the dispute's
         // output hash covers it.
         await h.control(h.getPeer(3)).dispute.setForceExit(true).request();
@@ -75,7 +75,7 @@ describe("E2E: dispute validation / futureBlock", function () {
                 );
         });
 
-        // confirm the latest block in the state proof is block 3
+        // confirm the latest block in the state proof is block 4
         const tampered = h.context.tamperedDisputes.at(-1)!;
         const proofTop = await h
             .control(h.getPeer(0))
@@ -86,9 +86,9 @@ describe("E2E: dispute validation / futureBlock", function () {
                 ) as string
             )
             .request();
-        if (!proofTop.hasBlock || proofTop.height !== 3) {
+        if (!proofTop.hasBlock || proofTop.height !== 4) {
             throw new Error(
-                `dispute state proof must reference block 3 (got hasBlock=${
+                `dispute state proof must reference block 4 (got hasBlock=${
                     proofTop.hasBlock
                 }, height=${proofTop.height ?? "n/a"})`
             );
@@ -99,7 +99,7 @@ describe("E2E: dispute validation / futureBlock", function () {
             expectedCount: 1
         });
 
-        // confirm other peers did not modify their local state forward, their tip is at block height 2
+        // confirm other peers did not modify their local state forward, their tip is at block height 3
         for (const honestIndex of [0, 1, 2]) {
             const latestHeight = await h
                 .control(h.getPeer(honestIndex))
@@ -110,9 +110,9 @@ describe("E2E: dispute validation / futureBlock", function () {
                     `peer ${honestIndex} has no latest block on the original fork`
                 );
             }
-            if (latestHeight > 2) {
+            if (latestHeight > 3) {
                 throw new Error(
-                    `peer ${honestIndex} fast-forwarded on original fork: height ${latestHeight} > 2 — height-above attack succeeded (PROTOCOL GAP)`
+                    `peer ${honestIndex} fast-forwarded on original fork: height ${latestHeight} > 3 — height-above attack succeeded (PROTOCOL GAP)`
                 );
             }
         }

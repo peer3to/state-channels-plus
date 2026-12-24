@@ -12,7 +12,8 @@ import type {
     NodeId,
     LocalCallOutcome,
     LocalEstimateOutcome,
-    ProvenAnswer
+    ProvenAnswer,
+    ServingState
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import {
     type EncodedLocalCall,
@@ -41,8 +42,6 @@ import type { ExecResult, PrecompileInput } from "@ethereumjs/evm";
 export type LightClientInitialization = {
     /** The {@link LightClientChain.name} of the chain the nodes serve. */
     chain: string;
-    /** The chain's block time when the root started, measured by the provider's clock: the worker has no clock. */
-    blockTimeMs: number;
     /** The application's precompiles, which the light client's EVM runs. */
     customPrecompiles: ContractExecutorInitialization["customPrecompiles"];
 };
@@ -106,7 +105,6 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                 decodeQuantity(
                     (await host().chainId().request()).encodedChainId
                 ),
-            pushWaitMs: request.blockTimeMs,
             logger: this.logger
         });
     }
@@ -202,11 +200,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             : { status: "refused", error: serializeError(result.error) };
     }
 
-    public servingChanged(
-        nodeId: NodeId | undefined,
-        blockFloor: number | undefined
-    ): void {
-        this.getLightClient().servingChanged(nodeId, blockFloor);
+    public servingChanged(serving: ServingState): void {
+        this.getLightClient().servingChanged(serving);
     }
 
     /** Rejects every admitted read at once and admits no more. */

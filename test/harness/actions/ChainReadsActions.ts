@@ -66,6 +66,13 @@ export class ChainReadsActions<
         await this.chainReads(peerIndex).failNextHeadRead().request();
     }
 
+    /** Whether the peer's head read failure from `failNextHeadRead` is still to fail a read. */
+    async isHeadReadFailurePending(peerIndex: number): Promise<boolean> {
+        return await this.chainReads(peerIndex)
+            .isHeadReadFailurePending()
+            .request();
+    }
+
     /**
      * Serve the peer's chain `read` calls from the chain state one block
      * before the channel's latest `event` log. Returns that block.

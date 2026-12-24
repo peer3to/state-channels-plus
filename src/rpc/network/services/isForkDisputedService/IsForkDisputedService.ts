@@ -35,8 +35,9 @@ class IsForkDisputedService extends ANetworkRpcService<IsForkDisputedRpcMethods>
      * This should be called when a dispute window is created on-chain.
      *
      * Each peer is asked directly via request/response: the reply resolves to
-     * `true` once the peer confirms the fork is disputed (recorded for later
-     * Byzantine-build detection). A peer that rejects (fork not disputed),
+     * `true` once the peer confirms the fork is disputed (recorded: a second
+     * acknowledgment of the same fork blacklists the peer). A peer that
+     * rejects (fork not disputed),
      * errors, or doesn't answer within the window is disconnected.
      */
     public requestDisputeAcknowledgment(

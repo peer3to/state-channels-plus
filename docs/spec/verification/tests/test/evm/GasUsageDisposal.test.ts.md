@@ -20,4 +20,4 @@ value, not an oracle here.
 
 ## Tests
 
-- `reports the gas usage aggregate once when the participant is disposed`: REQ-SDK-ARCH-6-8DE4ER.T1.P8, REQ-RUNTIME-3-VQXW59.T1.P95
+- `reports the gas usage aggregate once when the participant is disposed`: REQ-SDK-ARCH-6-8DE4ER.T1.P8

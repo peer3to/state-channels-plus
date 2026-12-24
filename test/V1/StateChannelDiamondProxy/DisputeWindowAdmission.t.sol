@@ -5,7 +5,10 @@ import "../../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol";
 import {DisputeWindowSeeding} from "../harness/DisputeWindowSeeding.sol";
 import {InboundSeeding} from "../harness/InboundSeeding.sol";
 import {CanonicalMutations} from "../harness/CanonicalMutations.sol";
-import {ErrorNonCanonicalEncoding} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
+import {
+    ErrorNonCanonicalEncoding,
+    ErrorDisputeThrottled
+} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 
 contract DisputeWindowAdmissionHarness is DisputeManagerFacet, DisputeWindowSeeding, InboundSeeding {
     constructor() {
@@ -20,8 +23,16 @@ contract DisputeWindowAdmissionHarness is DisputeManagerFacet, DisputeWindowSeed
 
     function seedWindow(bytes32 channelId, bytes32 forkId, uint256 created, bool populated, bool finalized) external {
         DisputeWindow storage window = _seedDisputeWindow(channelId, forkId, created, created);
-        if (populated) window.evidence.disputeCommitments.push(keccak256("prior commitment"));
+        if (populated) {
+            window.evidence.disputeCommitments.push(keccak256("prior commitment"));
+            window.evidence.isKilled.push(false);
+        }
         if (finalized) window.reducedResult.forkId = keccak256("reduced fork");
+    }
+
+    /// marks the window's commitment `index` killed and slashes nobody
+    function kill(bytes32 channelId, bytes32 forkId, uint256 index) external {
+        disputeData[channelId].disputeWindowMap[forkId].evidence.isKilled[index] = true;
     }
 
     function setInboundBoundary(bytes32 channelId, bytes32 hash) external {
@@ -62,16 +73,24 @@ contract DisputeWindowAdmissionTest is Test {
     DisputeWindowAdmissionHarness internal target;
     bytes32 internal constant CHANNEL = keccak256("channel");
     bytes32 internal constant FORK = keccak256("fork");
+    bytes32 internal constant OTHER_FORK = keccak256("other fork");
+    bytes32 internal constant THIRD_FORK = keccak256("third fork");
     uint256 internal constant KEY = 12345;
+    uint256 internal constant OTHER_KEY = 67890;
+    address internal constant CHARLIE = address(0xC4A511E);
+    address internal constant DAVE = address(0xDA7E);
     address internal disputer;
+    uint256 internal disputerKey = KEY;
     bytes32 internal inboundHead;
     uint256 internal inboundHeight;
+    // the slashes the built dispute lists
+    address[] internal claimedSlashes;
 
     function setUp() public {
         vm.warp(100);
         disputer = vm.addr(KEY);
         target = new DisputeWindowAdmissionHarness();
-        target.seedChannel(CHANNEL, disputer, vm.addr(67890));
+        target.seedChannel(CHANNEL, disputer, vm.addr(OTHER_KEY));
     }
 
     function _seedJoin(bytes32 hash, bytes32 previous, address participant) internal {
@@ -85,18 +104,26 @@ contract DisputeWindowAdmissionTest is Test {
         internal
         returns (DisputeConfirmation memory confirmation, DisputeAuditingData memory auditing)
     {
+        return _confirmationOn(FORK, required, withCalldata, anchorHash, anchorHeight);
+    }
+
+    function _confirmationOn(bytes32 forkId, bool required, bool withCalldata, bytes32 anchorHash, uint256 anchorHeight)
+        internal
+        returns (DisputeConfirmation memory confirmation, DisputeAuditingData memory auditing)
+    {
         Dispute memory dispute;
         dispute.input.channelId = CHANNEL;
-        dispute.input.forkId = FORK;
+        dispute.input.forkId = forkId;
         dispute.input.disputer = disputer;
         dispute.input.latestInboundMessageBlockHash = anchorHash;
         dispute.input.lastInboundMessageBlockHeight = anchorHeight;
         dispute.input.requireExistingDisputeWindow = required;
+        dispute.input.onChainSlashes = claimedSlashes;
         dispute.postedAuditingData = withCalldata;
         dispute.input.disputeAuditingDataHash = keccak256(abi.encode(auditing));
         confirmation.signedDispute.encodedDispute = abi.encode(dispute);
         bytes32 digest = keccak256(abi.encodePacked("\x19Ethereum Signed Message:\n32", keccak256(abi.encode(dispute))));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(KEY, digest);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(disputerKey, digest);
         confirmation.signedDispute.signature = abi.encodePacked(r, s, v);
     }
 
@@ -138,6 +165,73 @@ contract DisputeWindowAdmissionTest is Test {
         vm.prank(disputer);
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
         target.uploadDispute(confirmation);
+    }
+
+    function _throttleOf(address account) internal view returns (uint256 throttle) {
+        (,,,, throttle) = target.readAdmissionState(CHANNEL, FORK, account);
+    }
+
+    /// Uploads on `forkId`; a final upload carries the other participant's signature, so the
+    /// whole on-chain threshold set has signed it.
+    function _uploadOn(bytes32 forkId, bool withCalldata, bool isFinal) internal {
+        (DisputeConfirmation memory confirmation, DisputeAuditingData memory auditing) =
+            _confirmationOn(forkId, false, withCalldata, inboundHead, inboundHeight);
+        if (isFinal) {
+            bytes32 digest = keccak256(
+                abi.encodePacked(
+                    "\x19Ethereum Signed Message:\n32", keccak256(confirmation.signedDispute.encodedDispute)
+                )
+            );
+            (uint8 v, bytes32 r, bytes32 s) = vm.sign(OTHER_KEY, digest);
+            confirmation.signatures = new bytes[](1);
+            confirmation.signatures[0] = abi.encodePacked(r, s, v);
+        }
+        vm.prank(disputer);
+        if (withCalldata) target.uploadDisputeWithCalldata(confirmation, auditing);
+        else target.uploadDispute(confirmation);
+    }
+
+    function _expectThrottled(uint256 throttleExpiry) internal {
+        vm.expectRevert(
+            abi.encodeWithSelector(ErrorDisputeThrottled.selector, disputer, throttleExpiry, block.timestamp)
+        );
+    }
+
+    function testFuzz_finalUploadAcceptedDuringActiveCooldown(bool withCalldata) public {
+        _uploadOn(OTHER_FORK, withCalldata, false);
+        assertEq(_throttleOf(disputer), 110, "non-final upload starts the cooldown");
+        vm.warp(105);
+        _uploadOn(FORK, withCalldata, true);
+        (uint256 created,, uint256 count,,) = target.readAdmissionState(CHANNEL, FORK, disputer);
+        // backdated by the evidence time: the kill period is expired at its end
+        assertEq(created, 95, "final upload finalizes its window at once");
+        assertEq(count, 1);
+        assertEq(_throttleOf(disputer), 110, "final upload neither clears nor extends the cooldown");
+    }
+
+    function testFuzz_finalUploadStartsNoCooldown(bool withCalldata) public {
+        _uploadOn(FORK, withCalldata, true);
+        assertEq(_throttleOf(disputer), 0, "final upload starts no cooldown");
+        _uploadOn(OTHER_FORK, withCalldata, false);
+        assertEq(_throttleOf(disputer), 110, "the following non-final upload is admitted and throttles");
+    }
+
+    function testFuzz_nonFinalUploadThrottledDuringCooldown(bool withCalldata) public {
+        _uploadOn(OTHER_FORK, withCalldata, false);
+        vm.warp(109);
+        _expectThrottled(110);
+        _uploadOn(FORK, withCalldata, false);
+        vm.warp(110);
+        _uploadOn(FORK, withCalldata, false);
+        assertEq(_throttleOf(disputer), 120, "upload at expiry is admitted and restarts the cooldown");
+    }
+
+    function testFuzz_finalUploadKeepsEarlierNonFinalCooldown(bool withCalldata) public {
+        _uploadOn(OTHER_FORK, withCalldata, false);
+        vm.warp(105);
+        _uploadOn(FORK, withCalldata, true);
+        _expectThrottled(110);
+        _uploadOn(THIRD_FORK, withCalldata, false);
     }
 
     function _state() internal view returns (bytes32) {
@@ -213,6 +307,53 @@ contract DisputeWindowAdmissionTest is Test {
         assertEq(created, 100);
         assertEq(last, 111);
         assertEq(count, 1);
+    }
+
+    // ---- one dispute per participant and window, also after its kill (the kill slashes nobody here) ----
+
+    function _expectSecondUploadRefused(bool withCalldata, bool isFinal) internal {
+        bytes32 beforeState = _state();
+        vm.expectRevert(abi.encodeWithSelector(ErrorDisputeAlreadyPosted.selector, FORK, disputer));
+        _uploadOn(FORK, withCalldata, isFinal);
+        assertEq(_state(), beforeState, "refusal changes no admission state");
+    }
+
+    // inside the evidence period the throttle refuses a non-final upload first; a threshold-final one skips it
+    function testFuzz_killedDisputersSecondUploadInTheEvidencePeriodRefused(bool withCalldata) public {
+        _upload(false, withCalldata);
+        target.kill(CHANNEL, FORK, 0);
+        vm.warp(109);
+        _expectSecondUploadRefused(withCalldata, true);
+    }
+
+    function testFuzz_killedDisputersSecondUploadInTheReopenedWindowRefused(bool withCalldata) public {
+        _upload(false, withCalldata);
+        target.kill(CHANNEL, FORK, 0);
+        // the evidence period and the throttle end together
+        vm.warp(110);
+        _expectSecondUploadRefused(withCalldata, false);
+    }
+
+    // the window reopens for a participant that did not post, and once that dispute is killed too it is still closed
+    // for both
+    function testFuzz_reopenedWindowTakesOneDisputeOfEachParticipant(bool withCalldata) public {
+        _upload(false, withCalldata);
+        target.kill(CHANNEL, FORK, 0);
+        vm.warp(110);
+        (disputer, disputerKey) = (vm.addr(OTHER_KEY), OTHER_KEY);
+        _upload(false, withCalldata);
+        (uint256 created, uint256 last, uint256 count, uint256 posted,) =
+            target.readAdmissionState(CHANNEL, FORK, disputer);
+        assertEq(created, 100, "the same window");
+        assertEq(last, 110, "the accepted upload restarts the kill period");
+        assertEq(count, 2, "the killed commitment is kept");
+        assertEq(posted, 2, "both participants posted");
+
+        target.kill(CHANNEL, FORK, 1);
+        vm.warp(120);
+        _expectSecondUploadRefused(withCalldata, false);
+        (disputer, disputerKey) = (vm.addr(KEY), KEY);
+        _expectSecondUploadRefused(withCalldata, false);
     }
 
     function testFuzz_currentSnapshotParticipantWithOldJoinCanUpload(bool withCalldata) public {
@@ -300,5 +441,70 @@ contract DisputeWindowAdmissionTest is Test {
         );
         _uploadAnchoredAt(false, withCalldata, keccak256("head"), anchorHeight);
         assertEq(_state(), beforeState, "refusal changes no admission state");
+    }
+
+    // ---- claimed slashes: a subset of the on-chain set at execution ------------------------
+
+    function _claimSlashes(address first, address second) internal {
+        if (first != address(0)) claimedSlashes.push(first);
+        if (second != address(0)) claimedSlashes.push(second);
+    }
+
+    function _slashOnChain(address first, address second) internal returns (address[] memory onChainSlashes) {
+        onChainSlashes = new address[](2);
+        onChainSlashes[0] = first;
+        onChainSlashes[1] = second;
+        target.slash(CHANNEL, first);
+        target.slash(CHANNEL, second);
+    }
+
+    function _expectSlashClaimRefused(bool withCalldata, address[] memory onChainSlashes) internal {
+        bytes32 beforeState = _state();
+        vm.expectRevert(
+            abi.encodeWithSelector(RaceConditionOnChainSlashes.selector, CHANNEL, claimedSlashes, onChainSlashes)
+        );
+        _upload(false, withCalldata);
+        assertEq(_state(), beforeState, "refusal changes no admission state");
+    }
+
+    function _assertUploadCommitted(bool withCalldata) internal {
+        _upload(false, withCalldata);
+        (,, uint256 count,,) = target.readAdmissionState(CHANNEL, FORK, disputer);
+        assertEq(count, 1);
+    }
+
+    function testFuzz_claimedSlashOnAnEmptyChainSetRefused(bool withCalldata) public {
+        _claimSlashes(CHARLIE, address(0));
+        _expectSlashClaimRefused(withCalldata, new address[](0));
+    }
+
+    function testFuzz_oneAbsentClaimedSlashRefused(bool withCalldata) public {
+        address[] memory onChainSlashes = _slashOnChain(vm.addr(OTHER_KEY), DAVE);
+        _claimSlashes(vm.addr(OTHER_KEY), CHARLIE);
+        _expectSlashClaimRefused(withCalldata, onChainSlashes);
+    }
+
+    function testFuzz_claimedSlashesEqualToTheChainSetAccepted(bool withCalldata) public {
+        _slashOnChain(vm.addr(OTHER_KEY), DAVE);
+        _claimSlashes(DAVE, vm.addr(OTHER_KEY));
+        _assertUploadCommitted(withCalldata);
+    }
+
+    function testFuzz_claimedSlashesBelowTheChainSetAccepted(bool withCalldata) public {
+        _slashOnChain(vm.addr(OTHER_KEY), DAVE);
+        _claimSlashes(DAVE, address(0));
+        _assertUploadCommitted(withCalldata);
+    }
+
+    function testFuzz_noClaimedSlashWithChainSlashesAccepted(bool withCalldata) public {
+        _slashOnChain(vm.addr(OTHER_KEY), DAVE);
+        _assertUploadCommitted(withCalldata);
+    }
+
+    function testFuzz_refusedSlashClaimAcceptedOnceTheChainHoldsIt(bool withCalldata) public {
+        _claimSlashes(CHARLIE, address(0));
+        _expectSlashClaimRefused(withCalldata, new address[](0));
+        target.slash(CHANNEL, CHARLIE);
+        _assertUploadCommitted(withCalldata);
     }
 }

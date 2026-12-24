@@ -1,5 +1,5 @@
 // @spec-test-coverage-ignore: test helper that reads the payload of a served spectate response for the sync stagings
-import type { SpectateResponse } from "@/rpc/network/services/spectate/SpectateService";
+import type { SpectateResponse } from "@/rpc/network/services/spectate/syncMessages";
 import type { Bytes } from "@/types/types";
 
 /** The payload of a served sync request; a still-syncing responder fails the test. */

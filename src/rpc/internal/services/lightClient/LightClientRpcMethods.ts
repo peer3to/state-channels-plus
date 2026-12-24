@@ -2,7 +2,8 @@ import type { LightClientService } from "./LightClientService";
 import type {
     LocalCallOutcome,
     LocalEstimateOutcome,
-    NodeId
+    NodeId,
+    ServingState
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
     PushedReply,
@@ -75,10 +76,7 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     ): PushedReply {
         return this.service.pushed(key, message, receivedAt);
     }
-    public servingChanged(
-        nodeId: NodeId | undefined,
-        blockFloor: number | undefined
-    ): void {
-        this.service.servingChanged(nodeId, blockFloor);
+    public servingChanged(serving: ServingState): void {
+        this.service.servingChanged(serving);
     }
 }

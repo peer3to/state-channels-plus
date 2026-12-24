@@ -19,15 +19,14 @@ removal/exit algebra of `computeDisputeOutputState` (self-removal, timeout, both
 slash-suppresses-timeout, sentinel-preserving shrink) with exact `MESSAGE_TYPE_EXIT` messages
 and amounts; `reduceOutputToSnapshotData` participant output under slash/timeout/self-removal
 mixes; strict timestamp-cutoff prefixes of the on-chain slash log; block-structure predicates
-(bad signature, broken link, skipped height); kill-period expiry gating of
-`applyDisputeFraudProofs`/`killDispute` incl. atomic batch revert, one case exactly at the
-period end and the others strictly past it so the reported end and call timestamps differ; the upload timeout-window
+(bad signature, broken link, skipped height); the kill-period end, from which
+`applyDisputeFraudProofs` neither kills nor slashes, also for the expired item of a batch with a live dispute, for
+a dispute its window does not hold and for a fork without a window; the upload timeout-window
 eligibility gate; the timeout-calldata-posted defense with its first-block grace edge; the
 author-not-participant proof family with coordinate-bound snapshots; a full wrong-turn
 `BlockInvalidStateTransition` slash; the inbound message-block walk's failure reporting
-(break index, running hash, reason code) up to the decoded revert payload; the two
-`reduceOutputToSnapshotData` snapshot-linkage gates (genesis fork hash, block-to-snapshot
-hash) with both compared values in the revert; a kill attempt on a dispute the window
+(break index, running hash, reason code) up to the decoded revert payload; the
+`reduceOutputToSnapshotData` block-to-snapshot linkage gate with both compared values in the revert; a kill attempt on a dispute the window
 never committed; the commitment-set gates, where a substituted dispute at equal length, the
 committed set plus an extra dispute and a committed set missing one of its two disputes are each
 rejected by `reduceAndFinalize`, and an extra dispute beyond the committed set by
@@ -39,12 +38,10 @@ message during dispute output generation, placed after a real join so the report
 can only be the seed the walk started from, with a sibling case whose refusal sits at a non-zero
 block index and a different non-zero message index so the two cannot be swapped. The suite also
 covers the reduced-result commit guards on `StateChannelCommon` — a window whose kill period is
-still running, and a second commit against an already-reduced window reporting three distinct
+still running, the exact second in which the commit becomes valid, and a second commit against an already-reduced window reporting three distinct
 forks — plus the reduce-challenge deadline on `challengeDisputeReduction`, the outbound EXIT
 balance-agreement check, and the repeated inbound-block persist, each asserting its full revert
-payload from distinguishable operands. The permutation pool
-has since been atomized into single-scenario IDs (per proof family, per gate revert), and every
-one this suite reaches in full is assigned below; families and gates the suite does not exercise
+payload from distinguishable operands. Each single-scenario ID this suite reaches in full is assigned below; families and gates the suite does not exercise
 stay unassigned.
 
 Two cases deploy a real `LocalDisputeExecutor` over the suite's MathStateMachine (`_deployLocalDisputeExecutor`,
@@ -59,8 +56,8 @@ out-of-gas happens inside the state machine's `setState`, where the facet keeps 
 leaves it; the call still reverts with `ErrorDisputeExecutionOutOfGas`. An inbound message of a type the
 state machine does not handle reverts with the exact `ErrorDisputeStateMachineInboundProcessingFailed`
 bytes. A state the state machine cannot decode reverts with empty data, which stays empty. Three more
-cases call the executor's plain delegations: `reduceOutputToSnapshotData` with a fork id the genesis
-snapshot data does not hash to re-throws `ErrorSnapshotDataForkMismatch` carrying both ids, and
+cases call the executor's plain delegations: `reduceOutputToSnapshotData` with an output
+without a latest block re-throws `ErrorInvalidStateSnapshotHash` carrying the zero hash and the snapshot hash, and
 `isInvalidBlockStructureInStateProof` answers false for a linked two-block proof and true once the
 second block's link is broken.
 
@@ -103,12 +100,13 @@ second block's link is broken.
 - `test_isInvalidBlockStructure_brokenLink_returnsTrue`: none
 - `test_isInvalidBlockStructure_skippedHeight_returnsTrue`: none
 - `test_disputeWindowObservation_distinguishesAbsentActiveAndExpired`: none
-- `test_applyDisputeFraudProofs_expiredDispute_reverts`: REQ-ENFFP-2-JXMYNB.T1.P3
-- `test_applyDisputeFraudProofs_validNonzeroVerdict_killsDisputer`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P2, REQ-DIS-3-C4KYSF.T1.P1
+- `test_applyDisputeFraudProofs_expiredDispute_neitherKillsNorSlashes`: REQ-ENFDIS-1-8CSA6B.T1.P8, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P22
+- `test_applyDisputeFraudProofs_disputeNotCommittedInTheWindow_neitherKillsNorSlashes`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P273
+- `test_applyDisputeFraudProofs_forkWithoutAWindow_neitherKillsNorSlashes`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P274
+- `test_applyDisputeFraudProofs_validNonzeroVerdict_killsDisputer`: REQ-ENFDIS-1-8CSA6B.T1.P5, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P2, REQ-DIS-3-C4KYSF.T1.P1
 - `test_applyDisputeFraudProofs_zeroTargetOnHonestDispute_doesNotKill`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P203
 - `test_applyDisputeFraudProofs_zeroTargetEveryFamily_neverKills`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P204, REQ-DIS-3-C4KYSF.T1.P22
-- `test_killDispute_expiredDispute_reverts`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P22, REQ-ENFDIS-1-8CSA6B.T1.P8
-- `test_applyDisputeFraudProofs_mixedBatchWithExpiredItem_revertsAtomically`: none
+- `test_applyDisputeFraudProofs_mixedBatchWithExpiredItem_killsOnlyTheLiveDispute`: REQ-FP-7-4DD0D7.T10.P3, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P275
 - `test_uploadDispute_timeoutWindowCreatedBeforeEligibility_reverts`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P14
 - `test_validateTimeoutCalldataPostedProof_validProof_returnsTrueAndPreservesOriginForkId`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P11
 - `test_validateTimeoutCalldataPostedProof_wrongOriginForkId_returnsFalse`: none
@@ -128,7 +126,6 @@ second block's link is broken.
 - `test_verifyInboundMessageBlocks_allLinkedButWrongTarget_reportsFinalTargetAtBlockCount`: none
 - `test_verifyInboundMessageBlocks_noBlocks_comparesSnapshotHeadAgainstTarget`: none
 - `test_reduceOutputToSnapshotData_unlinkedInboundBlocks_revertsCarryingComparedHashes`: none
-- `test_reduceOutputToSnapshotData_genesisSnapshotDataNotLinkedToFork_revertsCarryingBothForkIds`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P19
 - `test_reduceOutputToSnapshotData_latestBlockNotLinkedToSnapshot_revertsCarryingBothSnapshotHashes`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P20
 - `test_killDispute_disputeNotInWindowCommitments_revertsCarryingCommitment`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P21
 - `test_reduceAndFinalize_uncommittedDisputeRevertsCarryingBothCommitmentSets`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P23, INV-ENFDIS-1-1K65DT.T1.P6
@@ -141,6 +138,7 @@ second block's link is broken.
 - `test_processOutboundMessage_exitAmountDisagreesWithMessageRevertsCarryingBothAmounts`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P19
 - `test_persistInboundMessageBlock_repeatedBlockRevertsNamingChannelAndBlockHash`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P20
 - `test_commitToDisputeReducedResult_killPeriodStillRunningRevertsCarryingDeadlineAndCurrentTime`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P17, REQ-DIS-4-6J6YYG.T1.P3
+- `test_commitToDisputeReducedResult_revertsTheSecondBeforeTheKillPeriodEndAndCommitsAtIt`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84
 - `test_commitToDisputeReducedResult_windowAlreadyReducedRevertsCarryingAllThreeForkIds`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P18
 - `test_challengeDisputeReduction_afterChallengePeriodRevertsCarryingDeadlineAndCurrentTime`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P27
 - `test_commitToDisputeReducedResult_noDisputeWindow_revertsNamingTheMissingWindow`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P16

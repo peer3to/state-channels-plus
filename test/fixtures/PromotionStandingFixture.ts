@@ -1,10 +1,13 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
+import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { readMathPeer } from "./OffChainPromotionFixture";
 import { Status } from "@/types";
+import type { ForkId } from "@/types/types";
 import { Codec, Type, tryDecodeCustomError } from "@/utils";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { id } from "ethers";
 
 export async function assertPromotionDisputeStanding() {
     const h = MathTestSession.getHarness();
@@ -127,7 +130,7 @@ export async function assertUnpublishedPromotionTimeout() {
                         .control(newcomer)
                         .stub.getDisputeParticipationObservation()
                         .request()
-                ).warnings > 0,
+                ).refusals > 0,
             h.event.protocolEventTimeoutMs()
         );
         const observed = await h
@@ -138,17 +141,12 @@ export async function assertUnpublishedPromotionTimeout() {
         expect(observed.status).to.equal(Status.PARTICIPATING);
         expect(observed.disposed).to.equal(false);
         expect(observed.didDispute).to.equal(false);
-        const unlocked = await h.execOnHost(
+        const hasAcceptedDispute = await h.execOnHost(
             h.getPeer(newcomer.index),
-            async (sm) => {
-                await sm.disputeManager.mutex.lock({
-                    taskName: "verify rejected timeout released mutex"
-                });
-                sm.disputeManager.mutex.unlock();
-                return true;
-            }
+            // waits for the dispute mutex a refused attempt must release
+            (sm) => sm.disputeManager.hasAcceptedDispute(sm.forkId)
         );
-        expect(unlocked).to.equal(true);
+        expect(hasAcceptedDispute).to.equal(false);
         // After the live arrival window, recover the next ordinary authored block
         // through verified sync, whose timestamp policy accepts proven history.
         restoreDelivery = await h.rpcStub.dropNetworkConfirmations(
@@ -168,7 +166,7 @@ export async function assertUnpublishedPromotionTimeout() {
         const synced = await h
             .control(newcomer)
             .spectate.sync(author.address, h.activeForkId!, next.height)
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(synced).to.equal(true);
         const after = await readMathPeer(h, newcomer.index);
         expect(after.height).to.equal(before.height + 1);
@@ -192,6 +190,84 @@ export async function assertUnpublishedPromotionTimeout() {
                 .control(h.getPeer(index))
                 .stub.restoreDisputeInitiation()
                 .request();
+        await publication.release();
+    }
+}
+
+/**
+ * A participant inserted off chain, whose snapshot is not posted, challenges
+ * a reduced result that differs from its own computation: the chain does not
+ * list it and refuses the real challenge, and the participant, still seated
+ * by its local state, keeps its role. Every reduction is held, and one honest
+ * participant does not dispute, so the window stays open.
+ */
+export async function assertRefusedReductionChallengeKeepsRole(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 1, { maxChannelParticipants: 4 });
+    const { peer: newcomer } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: [0, 1, 2],
+        minimumBlocks: 2,
+        maximumBlocks: 20
+    });
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const publication = await h.rpcStub.holdSnapshotPostSend(newcomer.index);
+    try {
+        await h.transition.insertParticipantOffChain(newcomer.address, 5n, {
+            waitForPeers: [0, 1, 2, newcomer.index],
+            waitForFinalization: true
+        });
+        for (const { index } of h.peers)
+            await h.rpcStub.holdReductionRace(index);
+        await h.dispute.suppressDisputeInitiation([2, newcomer.index]);
+        await h.byzantine.submitInvalidStateTransitionBlock(1);
+        await h.assert.dispute.committedWait({
+            peersIndices: [newcomer.index],
+            expectedCount: 1
+        });
+        expect(
+            await h.channelManager.canParticipateInDisputes(
+                h.channelId,
+                newcomer.address
+            ),
+            "premise - the chain does not list the participant"
+        ).to.equal(false);
+
+        const refusal = await h.execOnHost(
+            h.getPeer(newcomer.index),
+            async (sm, { reducedForkId }) => {
+                const { disputeManager } = sm;
+                const endIneligible = disputeManager.endIneligible;
+                const refused = new Promise<string>((resolve) => {
+                    disputeManager.endIneligible = async (ineligible) => {
+                        disputeManager.endIneligible = endIneligible;
+                        try {
+                            await endIneligible.call(
+                                disputeManager,
+                                ineligible
+                            );
+                        } finally {
+                            resolve(ineligible.message);
+                        }
+                    };
+                });
+                await sm.eventHandler["validateDisputeReductionAndChallenge"](
+                    sm.forkId,
+                    reducedForkId
+                );
+                return refused;
+            },
+            { reducedForkId: id("another reduced fork") as ForkId }
+        );
+        expect(refusal).to.include("ErrorCantParticipateInDispute");
+        expect((await readMathPeer(h, newcomer.index)).status).to.equal(
+            Status.PARTICIPATING
+        );
+        expect(newcomer.eventSpies.onLeftChannel?.called ?? false).to.equal(
+            false
+        );
+        expect(newcomer.eventSpies.onAbort?.called ?? false).to.equal(false);
+    } finally {
         await publication.release();
     }
 }

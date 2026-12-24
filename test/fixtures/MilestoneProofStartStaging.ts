@@ -6,7 +6,11 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
-import { hash as randomHash, hexString } from "@test/factory";
+import {
+    blockStructWithTransactionHeader,
+    hash as randomHash,
+    hexString
+} from "@test/factory";
 import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
@@ -17,7 +21,8 @@ import {
 } from "@test/utils/mathHarnessAbi";
 import type {
     MessageBlockStruct,
-    SnapshotDataStruct
+    SnapshotDataStruct,
+    StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeAuditingDataStruct,
@@ -29,6 +34,7 @@ import type {
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
+import { getBytes } from "ethers";
 
 /** Four peers, a posted chain anchor and `blocksAboveAnchor` final blocks above it. */
 export type ChainAnchorStaging = {
@@ -54,6 +60,13 @@ export type SplitStartStaging = ChainAnchorStaging & {
     submitter: number;
     /** gives `earlier` its network confirmations back */
     restoreEarlierGossip: () => Promise<void>;
+    /**
+     * The confirmations of H-1 (as `newer` held it before H) and of H-3 (as
+     * peer 0 held it while it was the head), read before every peer pruned
+     * them below its final point.
+     */
+    hop: BlockConfirmationStruct;
+    belowHop: BlockConfirmationStruct;
 };
 
 /** `disputeHash` is the dispute's window commitment */
@@ -67,7 +80,7 @@ export type PostedDispute = { dispute: DisputeStruct; disputeHash: string };
 export async function stageChainAnchor(
     h: MathPeerTestHarness,
     blocksAboveAnchor: number,
-    options: { transitionCount?: number; evidenceTime?: number } = {}
+    options: { transitionCount?: number } = {}
 ): Promise<ChainAnchorStaging> {
     await h.scenario.preDisputeSetup({
         peerCount: 4,
@@ -75,7 +88,7 @@ export async function stageChainAnchor(
         // An auditor walks every milestone of these proofs before it builds
         // and sends its kill, which has taken about nine seconds on a loaded
         // farm: the kill period keeps headroom over that.
-        timeConfig: { evidenceTime: options.evidenceTime ?? 12 }
+        timeConfig: { evidenceTime: 12 }
     });
     // Pin the anchor before authoring; mining and event delivery must not
     // consume the next writer's window.
@@ -145,7 +158,17 @@ export async function stageChainAnchor(
 export async function stageSplitStartAuditors(
     h: MathPeerTestHarness
 ): Promise<SplitStartStaging> {
-    const anchored = await stageChainAnchor(h, 2);
+    // H-3 is read while it is the head: once H-2 is final it is pruned
+    const base = await stageChainAnchor(h, 1);
+    const belowHop = await getBlockConfirmation(
+        h,
+        0,
+        base.forkId,
+        base.latestHeight
+    );
+    await h.transition.advanceState({ count: 1, waitForFinalization: true });
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const anchored = { ...base, latestHeight: base.latestHeight + 1 };
     const { forkId } = anchored;
     const query = h.control(h.getPeer(0)).query;
     const participants = await query.getParticipants().request();
@@ -215,8 +238,119 @@ export async function stageSplitStartAuditors(
         earlier,
         idle,
         submitter,
-        restoreEarlierGossip
+        restoreEarlierGossip,
+        hop,
+        belowHop
     };
+}
+
+/**
+ * `stageSplitStartAuditors`, then `earlier` receives every signature of the
+ * hop H-1 but none of H: its proof's last milestone starts at H-1 with the
+ * tail H, while every other peer's starts at H and H-1 is pruned there.
+ * `dispute` is `earlier`'s own self-removal dispute, built and not sent.
+ */
+export async function stageDisputeFromEarlierHop(
+    h: MathPeerTestHarness
+): Promise<SplitStartStaging & { dispute: DisputeStruct }> {
+    const staged = await stageSplitStartAuditors(h);
+    const { earlier, hopHeight, hop, forkId } = staged;
+    const { hash: hopHash } = Block.fromBlockConfirmation(hop);
+    const signatures = await Promise.all(
+        h.peers.map((peer) => peer.signer.signMessage(getBytes(hopHash)))
+    );
+    await h.transition.runStoredBlockMerge({
+        peerIndex: earlier,
+        confirmation: { signedBlock: hop.signedBlock, signatures }
+    });
+    expect(
+        await readLocalFinalizedHeight(h, earlier, forkId),
+        "the hop is the earlier-start peer's final point"
+    ).to.equal(hopHeight);
+    await h.control(h.getPeer(earlier)).dispute.setForceExit(true).request();
+    const { dispute } = await h.dispute.fetchConstructedDispute(earlier);
+    return { ...staged, dispute };
+}
+
+/**
+ * `stageChainAnchor` with two final blocks above the anchor, where the
+ * snapshot of the block below the head (and, for `proofOf`, that peer's own
+ * proof and auditing data through it) is read while that block is still the
+ * head: once the head above it is final, every peer prunes it.
+ */
+export async function stageChainAnchorWithEarlierHead(
+    h: MathPeerTestHarness,
+    options: { proofOf?: number } = {}
+): Promise<
+    ChainAnchorStaging & {
+        earlierHead: {
+            snapshot: StateSnapshotStruct;
+            proof?: {
+                stateProof: StateProofStruct;
+                auditingData: DisputeAuditingDataStruct;
+            };
+        };
+    }
+> {
+    const base = await stageChainAnchor(h, 1);
+    const encoded = (await h
+        .control(h.getPeer(0))
+        .query.getStateSnapshotStructAt(base.forkId, base.latestHeight)
+        .request())!.encodedSnapshot;
+    const proof =
+        options.proofOf === undefined
+            ? undefined
+            : await buildOwnProof(
+                  h,
+                  options.proofOf,
+                  base.forkId,
+                  base.latestHeight
+              );
+    await h.transition.advanceState({ count: 1, waitForFinalization: true });
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    return {
+        ...base,
+        latestHeight: base.latestHeight + 1,
+        earlierHead: {
+            snapshot: Codec.decode(encoded, Type.StateSnapshot),
+            proof
+        }
+    };
+}
+
+/**
+ * An author-signed confirmation of a block at `height`: `peerIndex`'s head
+ * block moved to that height, linked to nothing and committing a random
+ * snapshot. Blocks below a peer's final point are pruned, so skipped
+ * history is crafted rather than read back.
+ */
+export async function craftBlockConfirmationAt(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    height: number
+): Promise<{ confirmation: BlockConfirmationStruct; block: Block }> {
+    const head = await h
+        .control(h.getPeer(peerIndex))
+        .query.getLatestBlockBundle(forkId)
+        .request();
+    expect(head, `peer ${peerIndex} must hold a head`).to.not.equal(null);
+    const template = Codec.decode(
+        Codec.decode(head!.encodedSignedBlock, Type.SignedBlock).encodedBlock,
+        Type.Block
+    );
+    const author = h.peers.find((peer) => peer.address === head!.author)!;
+    const block = await Block.fromBlockStruct(
+        {
+            ...blockStructWithTransactionHeader(template, {
+                transactionCnt: height
+            }),
+            previousBlockHash: randomHash(),
+            stateSnapshotHash: randomHash()
+        },
+        author.signer
+    );
+    return { confirmation: block.blockConfirmationStruct, block };
 }
 
 /** The stored confirmation of `forkId:height` on `peerIndex`, with all its signatures. */
@@ -241,7 +375,8 @@ export async function getBlockConfirmation(
 
 /**
  * Malformed history below the chain anchor: an undecodable block, then a
- * forged block at the height just below the anchor, re-signed by its author.
+ * forged block at the height just below the anchor, signed by an author.
+ * Every peer pruned its own block there, so the forged one is crafted.
  */
 export async function buildBelowAnchorJunkMilestone(
     h: MathPeerTestHarness,
@@ -250,41 +385,22 @@ export async function buildBelowAnchorJunkMilestone(
     anchorHeight: number
 ): Promise<{
     milestone: MilestoneProofStruct;
-    originalBlockHash: Hash;
     forgedBlockHash: Hash;
 }> {
-    const original = await h
-        .control(h.getPeer(peerIndex))
-        .query.getBlockByHeight(forkId, anchorHeight - 1)
-        .request();
-    expect(original, "a block below the anchor must exist").to.not.equal(null);
-    const signedBlock = Codec.decode(
-        original!.encodedSignedBlock,
-        Type.SignedBlock
-    );
-    const author = h.peers.find((peer) => peer.address === original!.author)!;
-    const forged = await Block.fromBlockStruct(
-        {
-            ...Codec.decode(signedBlock.encodedBlock, Type.Block),
-            stateSnapshotHash: randomHash()
-        },
-        author.signer
+    const forged = await craftBlockConfirmationAt(
+        h,
+        peerIndex,
+        forkId,
+        anchorHeight - 1
     );
     return {
         milestone: {
             blockConfirmations: [
-                {
-                    signedBlock: {
-                        encodedBlock: hexString(128),
-                        signature: signedBlock.signature
-                    },
-                    signatures: []
-                },
-                forged.blockConfirmationStruct
+                undecodableConfirmation(forged.confirmation),
+                forged.confirmation
             ]
         },
-        originalBlockHash: original!.hash as Hash,
-        forgedBlockHash: forged.hash
+        forgedBlockHash: forged.block.hash
     };
 }
 
@@ -350,7 +466,8 @@ export async function postSelfRemovalDispute(
 
 /**
  * The on-chain counter landed: the dispute was killed, its submitter is
- * slashed and its commitment left the window.
+ * slashed and the window keeps its commitment marked killed (a killed
+ * commitment stays until the cleanup after reduction).
  */
 export async function assertKilledOnChain(
     h: MathPeerTestHarness,
@@ -368,14 +485,16 @@ export async function assertKilledOnChain(
         h.getPeer(options.submitter).address,
         "the dispute submitter must be slashed by the kill"
     );
-    const commitments = await h.channelManager.getWindowCommitments(
-        h.channelId,
+    const [window] = await h.channelManager.getDisputeWindows(h.channelId, [
         options.forkId
-    );
+    ]);
+    const { disputeCommitments, isKilled } = window.evidence;
+    const index = disputeCommitments.indexOf(options.disputeHash);
+    expect(index, "the window keeps the killed commitment").to.not.equal(-1);
     expect(
-        commitments.includes(options.disputeHash),
-        "the killed dispute must leave the window"
-    ).to.equal(false);
+        isKilled[index],
+        "the killed dispute's commitment is marked killed"
+    ).to.equal(true);
 }
 
 /**
@@ -467,43 +586,6 @@ export function otherPeers(
     return h.peers
         .map((peer) => peer.index)
         .filter((index) => index !== peerIndex);
-}
-
-/**
- * `source` rebuilt as a heavy block linked to `previous` and re-signed by its author, no confirmations;
- * 25 message blocks of 10 empty messages -> a decode guard band above the parachain's proof-size floor
- */
-export async function heavyConfirmation(
-    h: MathPeerTestHarness,
-    source: BlockConfirmationStruct,
-    previous: BlockConfirmationStruct
-): Promise<BlockConfirmationStruct> {
-    const block = Codec.decode(source.signedBlock.encodedBlock, Type.Block);
-    const author = h.peers.find(
-        (peer) => peer.address === block.transaction.header.participant
-    );
-    if (!author) throw new Error("heavyConfirmation: author not a peer");
-    const emptyMessage = {
-        messageType: hash("0x"),
-        participant: author.address,
-        balance: { amount: 0n, data: "0x" },
-        data: "0x"
-    };
-    const heavy = await Block.fromBlockStruct(
-        {
-            ...block,
-            previousBlockHash: hash(previous.signedBlock.encodedBlock),
-            messageBlocks: Array.from({ length: 25 }, () => ({
-                previousBlockHash: hash("0x"),
-                blockHeight: 0n,
-                messages: Array.from({ length: 10 }, () => emptyMessage),
-                totalBalance: { amount: 0n, data: "0x" },
-                timestamp: 0n
-            }))
-        },
-        author.signer
-    );
-    return { signedBlock: heavy.signedBlock, signatures: [] };
 }
 
 /** A block confirmation whose block bytes do not decode, carrying `source`'s real author signature. */

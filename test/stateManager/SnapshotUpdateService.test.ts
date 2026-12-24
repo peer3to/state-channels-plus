@@ -1,9 +1,21 @@
 import { StateSnapshot } from "@/models";
+import { Status } from "@/types";
+import { stagePendingWithUnlandedJoin } from "@test/fixtures/ChainAheadStaging";
+import { observeLeftFork } from "@test/fixtures/LeftForkCleanupObservation";
 import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
 import {
+    holdFinalSnapshotPostPreparation,
+    postFinalSnapshotFrom,
     postSnapshotFrom,
-    stageUninstalledFinalReducedFork
+    postStrippedFinalSnapshotFrom,
+    stageUninstalledFinalReducedFork,
+    stripFinalProofSignatures
 } from "@test/fixtures/ProofOwnerStaging";
+import {
+    countSnapshotPosts,
+    finalPointHash,
+    recordFinalSnapshotPosts
+} from "@test/fixtures/SnapshotPostRecording";
 import { MathTestSession as TestSession } from "@test/harness";
 import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
@@ -18,10 +30,11 @@ describe("SnapshotUpdateService", function () {
         const result = await h.execOnHost(
             h.getPeer(0),
             async (sm) => {
-                const prepared =
-                    await sm.snapshotUpdateService[
-                        "prepareUpdateStateSnapshotFork"
-                    ]();
+                const prepared = await sm.snapshotUpdateService[
+                    "prepareUpdateStateSnapshotFork"
+                ](
+                    await sm.agreementManager.readChainSnapshotAndOwnForkDispute()
+                );
                 return {
                     canPost: prepared.canPost,
                     callDataCount: prepared.callData.length
@@ -94,6 +107,384 @@ describe("SnapshotUpdateService", function () {
         expect(refusal).to.equal("RaceConditionSnapshotUpdateDisputedFork");
     });
 
+    it("the proof growth's final snapshot post that loses the race to a dispute committed between preparation and send ends quietly", async function () {
+        const h = TestSession.getHarness();
+        await h.scenario.preDisputeSetup();
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        let refusal: string | null = null;
+        try {
+            const posted = postFinalSnapshotFrom(h, 0);
+            await send.waitUntilHeld();
+            await h.tamper.postTamperedDispute(1, (dispute) => {
+                dispute.input.stateProof.milestones = [];
+            });
+            refusal = await send.release();
+            expect(await posted).to.equal("resolved");
+        } finally {
+            await send.release();
+        }
+        expect(refusal).to.equal("RaceConditionSnapshotUpdateDisputedFork");
+    });
+
+    it("another peer posts the same final snapshot while the proof growth's post is on its way → the refused post ends quietly and the peer goes on from that snapshot", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState({ waitForFinalization: true });
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        let refusal: string | null = null;
+        try {
+            const posted = postFinalSnapshotFrom(h, 0);
+            await send.waitUntilHeld();
+            expect(await postSnapshotFrom(h, 1)).to.equal("posted");
+            refusal = await send.release();
+            expect(await posted).to.equal("resolved");
+        } finally {
+            await send.release();
+        }
+        expect(refusal, "the chain refused the second post").to.not.equal(null);
+        await TestSession.settleDetached();
+        expect(await countSnapshotPosts(h)).to.equal(1);
+        await h.transition.advanceState({ waitForFinalization: true });
+    });
+
+    it("a pending participant's proof growth requests a snapshot post → it posts its final snapshot, and the chain holds it", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await stagePendingWithUnlandedJoin(h);
+        const { query } = h.control(joiner);
+        expect(await query.getStatus().request()).to.equal(
+            Status.PENDING_PARTICIPANT
+        );
+        expect(await countSnapshotPosts(h)).to.equal(0);
+        const finalHash = await finalPointHash(h, joiner.index);
+        const posts = await recordFinalSnapshotPosts(h, joiner.index);
+        try {
+            await posts.request();
+            await posts.endedWait(1);
+        } finally {
+            await posts.restore();
+        }
+
+        const [post, ...others] = await h.channelManager.queryFilter(
+            h.channelManager.filters.StateSnapshotUpdated(h.channelId)
+        );
+        expect(others).to.deep.equal([]);
+        expect((await post.getTransaction()).from).to.equal(joiner.address);
+        expect((await chainSnapshot(h)).hash).to.equal(finalHash);
+        expect(await query.getStatus().request()).to.equal(
+            Status.PENDING_PARTICIPANT
+        );
+    });
+
+    it("the service's snapshot post whose final proof lacks its signatures → the chain refuses it as an invalid state proof: the post rejects with that refusal and the chain keeps its snapshot", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const snapshotBefore = await h.query.getOnChainSnapshotHash();
+
+        expect(await postStrippedFinalSnapshotFrom(h, 0)).to.equal(
+            "ErrorInvalidStateProof"
+        );
+        expect(await h.query.getOnChainSnapshotHash()).to.equal(snapshotBefore);
+    });
+
+    it("the proof growth's snapshot post whose final proof lacks its signatures → the chain refuses it as an invalid state proof: the post ends quietly with no fatal error, the chain keeps its snapshot, and the peer goes on producing blocks and posts its next snapshot", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState({ waitForFinalization: true });
+        const snapshotBefore = await h.query.getOnChainSnapshotHash();
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const restoreProof = await stripFinalProofSignatures(h, 0);
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        let refusal: string | null = null;
+        try {
+            await posts.request();
+            await send.waitUntilHeld();
+            refusal = await send.release();
+            await posts.endedWait(1);
+        } finally {
+            await send.release();
+            await restoreProof();
+        }
+        expect(refusal).to.equal("ErrorInvalidStateProof");
+        expect(await posts.records()).to.deep.equal([
+            { outcome: "resolved", refusal: null, message: null }
+        ]);
+        await posts.restore();
+        await TestSession.settleDetached();
+        expect(await h.query.getOnChainSnapshotHash()).to.equal(snapshotBefore);
+        expect(await countSnapshotPosts(h)).to.equal(0);
+
+        await h.transition.advanceState({ waitForFinalization: true });
+        expect(await postSnapshotFrom(h, 0)).to.equal("posted");
+        expect(await h.query.getOnChainSnapshotHash()).to.not.equal(
+            snapshotBefore
+        );
+    });
+
+    it("repeated proof growth requests while its final snapshot post is on its way share that post; a request after it completed posts again", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const resolved = { outcome: "resolved", refusal: null, message: null };
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        try {
+            await posts.request();
+            await send.waitUntilHeld();
+            await posts.request();
+            await posts.request();
+            expect(
+                (await posts.records()).map((record) => record.outcome),
+                "every request waits for the held post"
+            ).to.deep.equal(["pending", "pending", "pending"]);
+            expect(await send.release(), "the held send is mined").to.equal(
+                null
+            );
+            await posts.endedWait(3);
+            expect(await posts.records()).to.deep.equal([
+                resolved,
+                resolved,
+                resolved
+            ]);
+            expect(await countSnapshotPosts(h), "one post landed").to.equal(1);
+            const firstPosted = await h.query.getOnChainSnapshotHash();
+
+            // a newer final point, then a request after the post completed
+            await h.transition.advanceState();
+            await posts.request();
+            await posts.endedWait(4);
+            expect(await countSnapshotPosts(h)).to.equal(2);
+            expect(await h.query.getOnChainSnapshotHash()).to.not.equal(
+                firstPosted
+            );
+        } finally {
+            await send.release();
+            await posts.restore();
+        }
+    });
+
+    it("a newer final point's request while the older final point's post is on its way shares that post; once it ended, a request posts the newer final point; further requests for the posted final point post nothing", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const firstFinal = await finalPointHash(h, 0);
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        try {
+            await posts.request();
+            await send.waitUntilHeld();
+            await h.transition.advanceState();
+            const secondFinal = await finalPointHash(h, 0);
+            expect(
+                secondFinal,
+                "premise - a newer final point while the first post is held"
+            ).to.not.equal(firstFinal);
+            await posts.request();
+            expect(await send.release(), "the held send is mined").to.equal(
+                null
+            );
+            await posts.endedWait(2);
+            expect(
+                await h.query.getOnChainSnapshotHash(),
+                "both requests ended with the older final point's post"
+            ).to.equal(firstFinal);
+            expect(await countSnapshotPosts(h)).to.equal(1);
+
+            await posts.request();
+            await posts.endedWait(3);
+            expect(
+                await h.query.getOnChainSnapshotHash(),
+                "the newer final point is posted"
+            ).to.equal(secondFinal);
+            expect(await countSnapshotPosts(h)).to.equal(2);
+
+            await posts.request();
+            await posts.endedWait(4);
+            await posts.request();
+            await posts.endedWait(5);
+            expect(
+                (await posts.records()).every(
+                    (record) => record.outcome === "resolved"
+                )
+            ).to.equal(true);
+            expect(
+                await countSnapshotPosts(h),
+                "the already posted final point is not posted again"
+            ).to.equal(2);
+        } finally {
+            await send.release();
+            await posts.restore();
+        }
+    });
+
+    it("a final snapshot post that submitted nothing (its fork is disputed with no reduced result) drops no later request for the same final point", async function () {
+        const h = TestSession.getHarness();
+        await h.scenario.preDisputeSetup({
+            peerCount: 4,
+            timeConfig: { evidenceTime: 8 }
+        });
+        const targetPeer = h.getPeer(0);
+        await h.control(targetPeer).stub.stubHoldReductionTasks().request();
+        await h.byzantine.submitInvalidStateTransitionBlock(1);
+        await h.assert.dispute.initiatedAndCommitedWait({ expectedCount: 1 });
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        // failures 0: every multicall the peer sends is recorded, none fails
+        const sends = await h.rpcStub.failFirstAdoptionPost(0, 0);
+        try {
+            const final = await finalPointHash(h, 0);
+            expect(final, "premise - the fork has a final point").to.not.be
+                .undefined;
+
+            await posts.request();
+            await posts.endedWait(1);
+            expect(
+                await sends.recorded(),
+                "premise - the first post submitted nothing"
+            ).to.deep.equal([]);
+            expect(
+                await finalPointHash(h, 0),
+                "premise - the final point did not move"
+            ).to.equal(final);
+
+            await posts.request();
+            await posts.endedWait(2);
+            expect(
+                await posts.records(),
+                "the request for the same final point ran a new post"
+            ).to.deep.equal([
+                { outcome: "resolved", refusal: null, message: null },
+                { outcome: "resolved", refusal: null, message: null }
+            ]);
+            expect(await sends.recorded()).to.deep.equal([]);
+        } finally {
+            await sends.restore();
+            await posts.restore();
+            await h
+                .control(targetPeer)
+                .stub.restoreReductionTasks(false)
+                .request();
+        }
+    });
+
+    it("a final snapshot post requested at one final point submits the newer final point it finds when it prepares; a later request posts nothing", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const preparation = await holdFinalSnapshotPostPreparation(h, 0);
+        try {
+            const firstFinal = await finalPointHash(h, 0);
+            await posts.request();
+            await preparation.waitUntilHeld();
+            await h.transition.advanceState();
+            const secondFinal = await finalPointHash(h, 0);
+            expect(
+                secondFinal,
+                "premise - a newer final point before the post prepares"
+            ).to.not.equal(firstFinal);
+
+            await preparation.release();
+            await posts.endedWait(1);
+            expect(
+                await h.query.getOnChainSnapshotHash(),
+                "the post submitted the newer final point"
+            ).to.equal(secondFinal);
+
+            await posts.request();
+            await posts.endedWait(2);
+            expect(await countSnapshotPosts(h)).to.equal(1);
+        } finally {
+            await preparation.release();
+            await posts.restore();
+        }
+    });
+
+    it("a final snapshot post whose fork a reduction replaced and cleaned up during its preparation ends quietly: the post resolves, no fatal rejection", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, reducedForkId, release, installedWait } =
+            await stageUninstalledFinalReducedFork(h);
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const preparation = await holdFinalSnapshotPostPreparation(h, 0);
+        try {
+            await posts.request();
+            await preparation.waitUntilHeld();
+            expect(
+                await h.control(h.getPeer(0)).query.getForkId().request(),
+                "premise - the post passed its active-fork check on the left fork"
+            ).to.equal(forkId);
+
+            await release();
+            await installedWait();
+            await waitFor(
+                async () => (await observeLeftFork(h, 0, forkId)).isDeleted,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(
+                await h.control(h.getPeer(0)).query.getForkId().request(),
+                "premise - the reduced fork is active"
+            ).to.equal(reducedForkId);
+            expect(
+                (await observeLeftFork(h, 0, forkId)).holdsFork,
+                "premise - the left fork's proof is deleted"
+            ).to.be.false;
+
+            await preparation.release();
+            await posts.endedWait(1);
+            expect(await posts.records()).to.deep.equal([
+                { outcome: "resolved", refusal: null, message: null }
+            ]);
+        } finally {
+            await preparation.release();
+            await release();
+            await posts.restore();
+        }
+    });
+
+    it("an unrelated preparation failure of a final snapshot post whose fork a reduction replaced and cleaned up stays fatal: the post rejects with it", async function () {
+        const h = TestSession.getHarness();
+        const failure = "unrelated final snapshot post preparation failure";
+        const { forkId, reducedForkId, release, installedWait } =
+            await stageUninstalledFinalReducedFork(h);
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const preparation = await holdFinalSnapshotPostPreparation(
+            h,
+            0,
+            failure
+        );
+        try {
+            await posts.request();
+            await preparation.waitUntilHeld();
+            expect(
+                await h.control(h.getPeer(0)).query.getForkId().request(),
+                "premise - the post passed its active-fork check on the left fork"
+            ).to.equal(forkId);
+
+            await release();
+            await installedWait();
+            await waitFor(
+                async () => (await observeLeftFork(h, 0, forkId)).isDeleted,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(
+                await h.control(h.getPeer(0)).query.getForkId().request(),
+                "premise - the reduced fork is active"
+            ).to.equal(reducedForkId);
+
+            await preparation.release();
+            await posts.endedWait(1);
+            expect(await posts.records()).to.deep.equal([
+                { outcome: "rejected", refusal: null, message: failure }
+            ]);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: failure
+            });
+        } finally {
+            await preparation.release();
+            await release();
+            await posts.restore();
+        }
+    });
+
     it("blocks fork calldata while the current dispute has no final reduced result", async function () {
         const h = TestSession.getHarness();
         await h.scenario.preDisputeSetup({
@@ -109,10 +500,11 @@ describe("SnapshotUpdateService", function () {
             const result = await h.execOnHost(
                 targetPeer,
                 async (sm) => {
-                    const prepared =
-                        await sm.snapshotUpdateService[
-                            "prepareUpdateStateSnapshotFork"
-                        ]();
+                    const prepared = await sm.snapshotUpdateService[
+                        "prepareUpdateStateSnapshotFork"
+                    ](
+                        await sm.agreementManager.readChainSnapshotAndOwnForkDispute()
+                    );
                     const posted =
                         await sm.snapshotUpdateService.postStateSnapshotWait(
                             sm.forkId
@@ -145,19 +537,19 @@ describe("SnapshotUpdateService", function () {
             const result = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, { reducedForkId }) => {
-                    const prepared =
-                        await sm.snapshotUpdateService[
-                            "prepareUpdateStateSnapshotFork"
-                        ]();
+                    const prepared = await sm.snapshotUpdateService[
+                        "prepareUpdateStateSnapshotFork"
+                    ](
+                        await sm.agreementManager.readChainSnapshotAndOwnForkDispute()
+                    );
                     const posted =
                         await sm.snapshotUpdateService.postStateSnapshotWait(
                             sm.forkId
                         );
+                    const isInstalled =
+                        sm.stateProof.getGenesis(reducedForkId) !== undefined;
                     return {
-                        isInstalled:
-                            sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                                reducedForkId
-                            ) !== undefined,
+                        isInstalled,
                         canPost: prepared.canPost,
                         callDataCount: prepared.callData.length,
                         posted: posted !== undefined
@@ -184,10 +576,11 @@ describe("SnapshotUpdateService", function () {
         const recovered = await h.execOnHost(
             h.getPeer(0),
             async (sm) => {
-                const prepared =
-                    await sm.snapshotUpdateService[
-                        "prepareUpdateStateSnapshotFork"
-                    ]();
+                const prepared = await sm.snapshotUpdateService[
+                    "prepareUpdateStateSnapshotFork"
+                ](
+                    await sm.agreementManager.readChainSnapshotAndOwnForkDispute()
+                );
                 const posted =
                     await sm.snapshotUpdateService.postStateSnapshotWait(
                         sm.forkId
@@ -208,7 +601,7 @@ describe("SnapshotUpdateService", function () {
         expect((await chainSnapshot(h)).forkID).to.equal(reducedForkId);
     });
 
-    it("once the channel is closed on chain, the same-fork preparation returns nothing to post without building a state proof or reading local outbound blocks, and the post resolves undefined", async function () {
+    it("once the channel is closed on chain, the same-fork preparation returns nothing to post without reading its state proof or reading local outbound blocks, and the post resolves undefined", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
         // both members exit: the snapshot that lands the last exit has no
@@ -227,30 +620,34 @@ describe("SnapshotUpdateService", function () {
         const result = await h.execOnHost(
             h.getPeer(0),
             async (sm) => {
+                // the exit's own post still settling would be shared below
+                await Promise.allSettled(
+                    sm.snapshotUpdateService["inFlightPosts"].values()
+                );
                 // record-only: each call still runs the real method
                 const outbound = sm.storage.outboundMessages;
                 const agreement = sm.agreementManager;
                 const readRange = outbound.getMessageBlocksInRange;
-                const buildProof = agreement.buildStateProof;
-                const reads = { rangeReads: 0, proofBuilds: 0 };
+                const getFinalProof = agreement.getFinalProof;
+                const reads = { rangeReads: 0, proofReads: 0 };
                 outbound.getMessageBlocksInRange = (...args) => {
                     reads.rangeReads += 1;
                     return readRange.apply(outbound, args);
                 };
-                agreement.buildStateProof = (...args) => {
-                    reads.proofBuilds += 1;
-                    return buildProof.apply(agreement, args);
+                agreement.getFinalProof = (...args) => {
+                    reads.proofReads += 1;
+                    return getFinalProof.apply(agreement, args);
                 };
                 try {
                     const prepared = await sm.snapshotUpdateService[
                         "prepareUpdateSnapshotSameFork"
-                    ](sm.forkId);
+                    ](sm.forkId, await agreement.readChainSnapshot());
                     const posted =
                         await sm.snapshotUpdateService.postStateSnapshotWait(
                             sm.forkId
                         );
                     return {
-                        localBlockCount: sm.storage.blocks.getNextBlockHeight(
+                        localBlockCount: sm.stateProof.getNextBlockHeight(
                             sm.forkId
                         ),
                         canPost: prepared.canPost,
@@ -261,7 +658,7 @@ describe("SnapshotUpdateService", function () {
                 } finally {
                     // the own properties shadow the prototype methods
                     Reflect.deleteProperty(outbound, "getMessageBlocksInRange");
-                    Reflect.deleteProperty(agreement, "buildStateProof");
+                    Reflect.deleteProperty(agreement, "getFinalProof");
                 }
             },
             {}
@@ -276,7 +673,7 @@ describe("SnapshotUpdateService", function () {
             callDataCount: 0,
             posted: false,
             rangeReads: 0,
-            proofBuilds: 0
+            proofReads: 0
         });
     });
 
@@ -347,10 +744,11 @@ describe("SnapshotUpdateService", function () {
         const result = await h.execOnHost(
             h.getPeer(0),
             async (sm) => {
-                const prepared =
-                    await sm.snapshotUpdateService[
-                        "prepareUpdateStateSnapshotFork"
-                    ]();
+                const prepared = await sm.snapshotUpdateService[
+                    "prepareUpdateStateSnapshotFork"
+                ](
+                    await sm.agreementManager.readChainSnapshotAndOwnForkDispute()
+                );
                 const parsed =
                     sm.stateChannelManagerContract.interface.parseTransaction({
                         data: prepared.callData[0]

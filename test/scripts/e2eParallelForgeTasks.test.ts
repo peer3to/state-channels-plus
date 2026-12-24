@@ -272,18 +272,51 @@ function hasWarmForgeArtifacts(
         );
     if (newestSource !== null && newestSource > newestArtifact) return false;
     // the runner builds only the scheduled test files; listing would compile
-    // the rest
-    const testFiles = discoverForgeTasks(path.join(root, "test")).tasks.map(
-        (task) => task.sourceFile
-    );
-    if (
-        testFiles.some(
-            (file) =>
-                !fs.existsSync(path.join(root, "out", path.basename(file)))
+    // the rest. A partial build leaves the newest artifact newer than every
+    // source while the other test files' artifacts predate a source they
+    // import, so each test file is judged against its own imports
+    const testFiles = [
+        ...new Set(
+            discoverForgeTasks(path.join(root, "test")).tasks.map(
+                (task) => task.sourceFile
+            )
         )
-    )
-        return false;
+    ];
+    const cache = path.join(root, "cache_forge", "solidity-files-cache.json");
+    const cachedFiles = fs.existsSync(cache)
+        ? (
+              JSON.parse(fs.readFileSync(cache, "utf8")) as {
+                  files: Record<string, { imports: string[] }>;
+              }
+          ).files
+        : {};
+    const isTestFileWarm = (file: string) => {
+        const built = newestFileMtime(
+            path.join(root, "out", path.basename(file)),
+            () => true
+        );
+        const cached = cachedFiles[path.relative(root, file)];
+        if (built === null || !cached) return false;
+        return [file, ...cached.imports.map((dep) => path.join(root, dep))]
+            .filter((source) => fs.existsSync(source))
+            .every((source) => fs.statSync(source).mtimeMs <= built);
+    };
+    if (!testFiles.every(isTestFileWarm)) return false;
     return forgeAvailable();
+}
+
+/** Writes Foundry's source cache under `root`: each source with its imports. */
+function writeForgeCache(root: string, imports: Record<string, string[]>) {
+    const files = Object.fromEntries(
+        Object.entries(imports).map(([source, deps]) => [
+            source,
+            { imports: deps }
+        ])
+    );
+    fs.writeFileSync(
+        path.join(root, "cache_forge", "solidity-files-cache.json"),
+        JSON.stringify({ files })
+    );
 }
 
 /** Contract names foundry itself reports, flattened across its per-file map. */
@@ -453,6 +486,57 @@ describe("parallel forge task discovery", function () {
                 path.join(root, "out", "Unbuilt.t.sol", "UnbuiltTest.json"),
                 "{}"
             );
+            writeForgeCache(root, {
+                "test/Built.t.sol": [],
+                "test/Unbuilt.t.sol": []
+            });
+            expect(hasWarmForgeArtifacts(root, () => true)).to.equal(true);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("skips parity when a Foundry test file's artifact predates a source it imports, though a partial build left newer artifacts", function () {
+        const root = fs.mkdtempSync(
+            path.join(os.tmpdir(), "partial-rebuild-forge-parity-")
+        );
+        const at = (secondsAgo: number) =>
+            new Date(Date.now() - secondsAgo * 1000);
+        const write = (relative: string, secondsAgo: number) => {
+            const file = path.join(root, relative);
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(
+                file,
+                relative.endsWith(".t.sol")
+                    ? `contract ${path.basename(relative, ".t.sol")}Test { function test_x() public {} }`
+                    : "{}"
+            );
+            fs.utimesSync(file, at(secondsAgo), at(secondsAgo));
+        };
+        let probes = 0;
+        try {
+            fs.mkdirSync(path.join(root, "cache_forge"));
+            write("contracts/Lib.sol", 30);
+            write("test/Scheduled.t.sol", 60);
+            write("test/Other.t.sol", 60);
+            // the other test file was built before the import changed
+            write("out/Other.t.sol/OtherTest.json", 50);
+            // a later partial build of the scheduled test file only
+            write("out/Lib.sol/Lib.json", 10);
+            write("out/Scheduled.t.sol/ScheduledTest.json", 10);
+            writeForgeCache(root, {
+                "contracts/Lib.sol": [],
+                "test/Scheduled.t.sol": ["contracts/Lib.sol"],
+                "test/Other.t.sol": ["contracts/Lib.sol"]
+            });
+            expect(
+                hasWarmForgeArtifacts(root, () => {
+                    probes++;
+                    return true;
+                })
+            ).to.equal(false);
+            expect(probes).to.equal(0);
+            write("out/Other.t.sol/OtherTest.json", 5);
             expect(hasWarmForgeArtifacts(root, () => true)).to.equal(true);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
@@ -463,23 +547,34 @@ describe("parallel forge task discovery", function () {
         const { tasks } = discoverForgeTasks(REPO_TEST_DIR);
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
             "AStateMachineStipendTest",
+            "UnchangedStateBlockTest",
+            "ReplayedBlockInboundHeightValidityTest",
+            "ConflictingHistoriesProofTest",
             "DepartedTimeoutCalldataPostedTest",
-            "DecodeOutOfGasVerdictTest",
+            "DisputeBalanceAtCommittedHeadTest",
             "DisputeConflictsWithFinalStateTest",
             "DisputeFinalPointRegressionTest",
             "DisputeFraudProofFacetPayloadsTest",
+            "DisputeInvalidFinalizedStateTest",
             "DisputeInvalidOutboundRunTest",
+            "DisputeLifecycleTest",
+            "DisputeMilestoneBoundTest",
+            "DisputeReductionChallengeTest",
+            "DisputeSizeCapTest",
+            "DisputeUtilsTest",
             "DisputeVerificationFacetTest",
             "DisputeWindowAdmissionTest",
-            "DisputeUtilsTest",
             "FraudProofFacetPrunedInboundTest",
             "FraudProofFacetTest",
             "FraudProofFacetWrongGenesisPastGenesisTest",
+            "HopInboundHeightValidityTest",
             "InboundHeadPruningTest",
             "InvalidStateProofStepTest",
             "JoinChannelFacetTest",
             "JoinChannelSnapshotGuardTest",
+            "KillSlashIndependenceTest",
             "MilestoneFinalityFreezeTest",
+            "ReductionRankingTest",
             "SameForkSnapshotKillPeriodTest",
             "StateChannelManagerProxyDepositTest",
             "StateChannelManagerProxyMulticallTest",
@@ -491,10 +586,13 @@ describe("parallel forge task discovery", function () {
             "StateSnapshotFacetSameForkTest",
             "StateSnapshotFacetUpdateForkTest",
             "StateSnapshotProofTargetTest",
+            "TimeoutDeadlineTest",
+            "TimeoutPairOrderingTest",
             "TimeoutSupersededByFinalStateTest",
+            "UtilityFacetChannelViewTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(31);
+        expect(tasks).to.have.lengthOf(45);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {
@@ -863,7 +961,13 @@ describe("forge warm-up build", function () {
             require("../../scripts/e2e-parallel/shared/taskRunners.js") as {
                 forgeBuildFailure: (tasks: object[]) => Error | null;
             };
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), "forge-warm-"));
+        // canonical: forge resolves the project root to its real path, and a
+        // scheduled file named through a symlinked temp directory (macOS
+        // `/var` → `/private/var`) is another source name, compiled again by
+        // the task's own build
+        const root = fs.realpathSync(
+            fs.mkdtempSync(path.join(os.tmpdir(), "forge-warm-"))
+        );
         const write = (relative: string, content: string) => {
             fs.mkdirSync(path.dirname(path.join(root, relative)), {
                 recursive: true
@@ -1354,7 +1458,7 @@ describe("parallel forge tier selection", function () {
             "--dry-run",
             "--forge-only",
             "--forge-test-pattern",
-            "V1/StateChannelDiamondProxy/UtilityFacet.t.sol"
+            "V1/StateChannelDiamondProxy/TimeoutPairOrdering.t.sol"
         ]);
         expect(result.status, result.stderr).to.equal(0);
         expect(result.stdout).to.include("1 forge");

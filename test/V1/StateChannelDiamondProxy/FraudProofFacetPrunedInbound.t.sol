@@ -148,7 +148,11 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
 
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL, bob), "disputer carrying the forgery killed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL, alice), "killer kept");
-        assertEq(diamond.getWindowCommitments(CHANNEL, dispute.input.forkId).length, 0, "dispute removed");
+        bytes32[] memory forkIds = new bytes32[](1);
+        forkIds[0] = dispute.input.forkId;
+        DisputeWindowEvidence memory evidence = diamond.getDisputeWindows(CHANNEL, forkIds)[0].evidence;
+        assertEq(evidence.disputeCommitments.length, 1, "the killed commitment is kept");
+        assertTrue(evidence.isKilled[0], "dispute killed");
     }
 
     // the walk ends on the kept snapshot head -> the output carries the snapshot's inbound height
@@ -229,7 +233,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
-            participant: dispute.input.disputer,
+            slashes: _addressSet(dispute.input.disputer),
             dispute: dispute,
             encodedProof: abi.encode(
                 DisputeInvalidBlockInStateProofApplyFraudProof({
@@ -248,7 +252,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
     {
         return FraudProof({
             proofType: FraudProofType.ForgedInboundMessageBlock,
-            participant: vm.addr(authorPk),
+            slashes: _addressSet(vm.addr(authorPk)),
             encodedProof: abi.encode(
                 ForgedInboundMessageBlockProof({
                     invalidBlock: _blockCarrying(authorPk, inbound), forgedInboundMessageBlock: inbound
@@ -326,6 +330,11 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         forged.messages[0].participant = alice;
         forged.messages[0].balance = Balance({amount: amount, data: ""});
         forged.totalBalance = Balance({amount: amount, data: ""});
+    }
+
+    function _addressSet(address participant) internal pure returns (address[] memory set) {
+        set = new address[](1);
+        set[0] = participant;
     }
 
     function _pks() internal pure returns (uint256[] memory pks) {

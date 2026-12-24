@@ -92,7 +92,6 @@ describe("ContractCaller and ContractErrors", () => {
     it("should decode  contract errors correctly", async () => {
         const testCases = [
             "RaceConditionJoinChannelExpired",
-            "RaceConditionDisputeKillPeriodExpired",
             "RaceConditionDisputeTimeoutWindowCreatedTooEarly",
             "ErrorDisputeAlreadyPosted",
             "ErrorBlockCalldataAlreadyPosted"
@@ -361,32 +360,12 @@ describe("encodedCustomErrorRevert", () => {
 });
 
 describe("replayMinedCall", () => {
-    it("runs the call again at the block its failed receipt names", async () => {
-        const { increment, receipt } = await incrementThenSet();
-        const failure = ethers.makeError("mined and failed", "CALL_EXCEPTION", {
-            action: "sendTransaction",
-            data: null,
-            reason: null,
-            transaction: { to: increment.to, data: increment.data },
-            invocation: null,
-            revert: null,
-            receipt
-        });
-
-        const replayed = await replayMinedCall(increment, failure);
-
-        // the state after the receipt's block holds the first increment
-        expect(BigInt(replayed)).to.equal(2n);
-    });
-
-    it("runs the call again at the latest block when the error names no receipt", async () => {
+    it("runs the call again at the latest block, not at the block that mined it", async () => {
         const { increment } = await incrementThenSet();
 
-        const replayed = await replayMinedCall(
-            increment,
-            new Error("the socket closed")
-        );
+        const replayed = await replayMinedCall(increment);
 
+        // the state after the later transaction holds 10
         expect(BigInt(replayed)).to.equal(11n);
     });
 });

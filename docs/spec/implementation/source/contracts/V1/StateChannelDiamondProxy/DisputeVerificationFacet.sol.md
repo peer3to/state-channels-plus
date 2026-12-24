@@ -5,12 +5,11 @@
 ## Requirements
 
 - [`REQ-CONTRACT-SIZE-1-881Q6E` (Deployment size enforcement)](../../../../../specification/enforcement/contracts.md#req-contract-size-1-881q6e)
-  Contradicts: `verifyBalanceInvariantCheckSnapshot` imports the development console and keeps eight live logging calls in a production facet ([`FIND-CONTRACT-DEVLOG-1-S97S2H`](../../../../../audit/open-findings.md#find-contract-devlog-1-s97s2h)).
+  Contradicts: the facet imports the development console, and `_isBalanceInvariantValid` keeps eight live logging calls in a production facet ([`FIND-CONTRACT-DEVLOG-1-S97S2H`](../../../../../audit/open-findings.md#find-contract-devlog-1-s97s2h)).
 - [`INV-ENFDIS-1-1K65DT` (Commitment-exact reduction)](../../../../../specification/enforcement/dispute-window.md#inv-enfdis-1-1k65dt)
-- [`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
+- [`REQ-DIS-4-6J6YYG` (Reduction runs only from the kill-period end on and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
 - [`INV-DIS-7-9GGZSD` (In a fork whose reduction applies an on-chain slash of a participant of the…)](../../../../../specification/disputes/disputes.md#inv-dis-7-9ggzsd)
-- [`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout, targeting the participant at the lowest…)](../../../../../specification/disputes/disputes.md#inv-dis-8-1gy6q5)
-  Contradicts: Empty-timeout struct (height 0) suppresses real timeouts. Slash-carrying case intended (slash precedence, decision 2026-08-14); slash-free case still cancels order-dependently — open per [`OQ-9-XR1MFS` (Timeout precedence edge rules)](../../../../../specification/open-questions.md#oq-9-xr1mfs).
+- [`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout)](../../../../../specification/disputes/disputes.md#inv-dis-8-1gy6q5)
 - [`REQ-SM-8-8CHSQ8` (A successful slash or removal MUST return and record exactly one corresponding…)](../../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8)
 - [`REQ-SM-10-JD8TSF` (Slashing or removal of a participant absent from the state being transformed…)](../../../../../specification/protocol-model/state-machines.md#req-sm-10-jd8tsf)
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
@@ -25,21 +24,22 @@
 - [`INV-FIN-8-G6V1M1` (Valid transitions that lacked finality when a dispute began are not reverted)](../../../../../specification/protocol-model/finality.md#inv-fin-8-g6v1m1)
 - [`REQ-FP-1-9PD823` (Fraud-proof enforcement is separate from the dispute game)](../../../../../specification/disputes/fraud-proofs.md#req-fp-1-9pd823)
 - [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
-- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
+- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied before the kill-period end marks the…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 - [`REQ-LIF-4-SW8GVY` (Every initiated dispute runs through the dispute game and produces a canonical…)](../../../../../specification/settlement/lifecycle.md#req-lif-4-sw8gvy)
 - [`REQ-DIS-11-WQK8P2` (A dispute MUST list on-chain slashes only of participants of its latest state…)](../../../../../specification/disputes/disputes.md#req-dis-11-wqk8p2)
+- [`REQ-DIS-18-46V55N` (Reduction ranks the surviving views by the highest final block, then by the…)](../../../../../specification/disputes/disputes.md#req-dis-18-46v55n)
 
 ## UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3
 
 Reduction algebra
 
-- Setup: Reduce permuted committed sets incl. kills, empty timeouts, tie-breaks, precedence cases
-- Oracle: Deterministic per-field folds; precedence rules hold; divergences documented (empty-timeout, order permutation)
+- Setup: Reduce permuted surviving sets with conflicting views, killed disputes, absent and ineligible timeouts, tie-breaks and slash precedence
+- Oracle: The highest final block wins, then the highest tip whose last milestone holds it, then the lower hash; only a view that holds the winning final block gives a timeout, and the lowest pair applies; every input order gives the same result
 
-- [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P1` — latest-block tie-break
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P1` — two views at one tip pair: the lower tip hash wins
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P2` — slash union + filtering
-- [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P3` — lowest-height timeout
-- [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P4` — empty-timeout cancellation (slash case intended; slash-free case documents [`OQ-9-XR1MFS` (Timeout precedence edge rules)](../../../../../specification/open-questions.md#oq-9-xr1mfs))
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P3` — the lowest timeout pair is selected, inbound height first
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P4` — a dispute without a timeout is skipped and does not cancel a timeout
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P5` — slashes-suppress-timeout
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P6` — order permutations (documents [`OQ-4-JGDCNX` (Dispute-reduction order-independence)](../../../../../verification/open-questions.md#oq-4-jgdcnx))
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P7` — idempotent finalize
@@ -48,7 +48,6 @@ Reduction algebra
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P10` — test_computeDisputeOutputState_absentSlashPreservesStateAndEmitsNoExit
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P11` — test_computeDisputeOutputState_absentRemovalPreservesStateAndEmitsNoExit
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P18` — a stale-admitted departed signer receives a real chain slash record; applying that recorded slash to absent local state preserves balances and emits no exit
-- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P19` — a genesis reduction whose snapshot data does not hash to the disputed fork reverts naming the required fork and the hash actually computed
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P20` — a block-bearing reduction whose latest block does not link to the supplied snapshot reverts naming the claimed and computed snapshot hashes
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P21` — killing a dispute the window never committed reverts naming the channel, fork and absent commitment, leaving the committed set untouched
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P23` — `reduceAndFinalize` with one submitted dispute the window never committed reverts naming both commitment hash arrays, distinguishing the substituted dispute at equal length
@@ -63,6 +62,49 @@ Reduction algebra
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P32` — `reduce` after a same-fork prune whose walk stops on a stored inbound block above the snapshot's inbound head: the output carries that block's hash and its own height
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P33` — `reduce` after a same-fork prune where an inbound block newer than the window's expiry landed: the walk steps over it and ends on the kept head, with the snapshot's inbound height
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P34` — `reduce` after an open-channel storage clearing reports the snapshot's inbound head with its real height, not zero
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P35` — a view that conflicts with a threshold-final block is not killed and loses the reduction to it, in both input orders
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P36` — a longer side history that bypasses a later JOIN loses the reduction to the final history that consumed it, and the joiner's final outcomes are kept
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P37` — `reduceAndFinalize` takes exactly the surviving disputes: an added killed dispute and a missing surviving dispute revert
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P38` — a threshold-final window keeps the final output as its reduced result; a reduction to another fork and a challenge revert
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P39` — a slash recorded one second before the kill-period end removes its participant in the reduction
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P40` — `reduceAndFinalize` one second before the kill-period end reverts naming the end and the call time
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P41` — a slash recorded at the kill-period end leaves the reduction result unchanged
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P42` — a slash recorded after the finalization leaves the reduced result unchanged
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P43` — retained slash records remove their participants in the next fork's reduction, listed or not
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P44` — a retained slash record removes its address again after a rejoin
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P45` — a timeout on a branch the final history prunes removes nobody when its dispute is uploaded first
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P46` — a timeout on a branch the final history prunes removes nobody when its dispute is uploaded last
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P47` — a timeout above the shared final block removes its target when its dispute is uploaded first
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P48` — a timeout above the shared final block removes its target when its dispute is uploaded last
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P49` — a double-sign slash applies instead of the timeout when the timeout dispute is uploaded first
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P50` — a double-sign slash applies instead of the timeout when the timeout dispute is uploaded last
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P51` — a final block at a higher inbound height ranks above a higher final block
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P52` — at an equal final inbound height the higher final block wins over a higher tip
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P53` — at an equal final block a tip at a higher inbound height ranks above a higher tip
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P54` — at an equal final block and tip inbound height the higher tip wins
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P55` — conflicting final blocks at one pair select the higher tip before any hash
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P56` — three views select the same block in every input order
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P57` — the higher tip wins when its last milestone holds the exact higher final block of another view
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P58` — a higher tip whose last milestone holds another block at the final height loses
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P59` — identical views reduce to their common tip
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P60` — views final at block zero reduce to the highest tip, and rank below a higher final block that their tail holds
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P61` — the chain anchor inside a last milestone is the final block of that view
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P62` — more retained blocks give a view no rank
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P63` — at an equal timeout inbound height the lower timeout height is selected
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P64` — two timeouts at one pair select the same timeout in either input order
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P65` — disputes without any timeout select none
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P66` — a timeout on a branch that the winning final history prunes is ignored
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P67` — an eligible timeout is selected over a lower ineligible one
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P68` — a timeout of a view with a lower final block is eligible when its last milestone holds the winning final block
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P69` — a timeout of a last milestone that ends below the winning final block is ignored
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P70` — at an equal final pair only a view that holds the winning final block gives a timeout
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P71` — a timeout of a history below a final block that consumed a JOIN is ignored
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P72` — histories that diverge above the shared final block both give timeouts
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P73` — at equal final and tip pairs the timeout follows the lower tip hash
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P74` — among three histories only the view that holds the winning final block gives its timeout
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P75` — a timeout of a run below the chain anchor is ignored
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P76` — a timeout of a run that holds the chain anchor is eligible
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P77` — an honest timeout dispute that loses to a final side history is not killed and its submitter is not slashed
 
 ## UNIT-TEST-SM-DISPUTE-VERIFICATION-1-ZAJQV6
 

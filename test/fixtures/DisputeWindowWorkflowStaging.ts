@@ -8,7 +8,12 @@ import { Codec, Type, hash } from "@/utils";
 import { stripDisputeReasons } from "@test/fixtures/DisputeAuditStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { waitFor } from "@test/utils/waitFor";
-import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import type {
+    DisputeAuditingDataStruct,
+    DisputeStruct
+} from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { expect } from "chai";
+import { ZeroHash } from "ethers";
 
 /** The window commitment of `dispute`, as the chain stores it. */
 export function commitmentOf(dispute: DisputeStruct): Hash {
@@ -84,34 +89,49 @@ export async function committedDisputeLogs(h: MathPeerTestHarness) {
     const withData = await manager.queryFilter(
         manager.filters.DisputeCommittedWithAuditingData(h.channelId)
     );
-    const project = (
-        encodedDispute: string,
-        log: { transactionHash: string; blockNumber: number; index: number }
-    ) => {
-        const dispute = Codec.decode(encodedDispute, Type.Dispute);
-        return {
-            disputer: dispute.input.disputer,
-            forkId: dispute.input.forkId,
-            commitment: commitmentOf(dispute),
-            transactionHash: log.transactionHash,
-            blockNumber: log.blockNumber,
-            logIndex: log.index
-        };
-    };
-    return [
-        ...plain.map((log) =>
-            project(
-                log.args.disputeConfirmation.signedDispute.encodedDispute,
-                log
-            )
-        ),
-        ...withData.map((log) =>
-            project(
-                log.args.disputeConfirmation.signedDispute.encodedDispute,
-                log
-            )
-        )
-    ].sort((a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex);
+    return [...plain, ...withData]
+        .map((log) => {
+            const { signedDispute, signatures } = log.args.disputeConfirmation;
+            const dispute = Codec.decode(
+                signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            return {
+                disputer: dispute.input.disputer,
+                forkId: dispute.input.forkId,
+                commitment: commitmentOf(dispute),
+                confirmation: {
+                    signedDispute: {
+                        encodedDispute: signedDispute.encodedDispute,
+                        signature: signedDispute.signature
+                    },
+                    signatures: [...signatures]
+                },
+                transactionHash: log.transactionHash,
+                blockNumber: log.blockNumber,
+                logIndex: log.index
+            };
+        })
+        .sort(
+            (a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex
+        );
+}
+
+/** The auditing data `dispute` was committed with; its log alone holds it. */
+export async function postedAuditingDataOf(
+    h: MathPeerTestHarness,
+    dispute: DisputeStruct
+): Promise<DisputeAuditingDataStruct | undefined> {
+    const manager = h.channelManager;
+    const encodedDispute = Codec.encode(dispute, Type.Dispute);
+    const logs = await manager.queryFilter(
+        manager.filters.DisputeCommittedWithAuditingData(h.channelId)
+    );
+    return logs.find(
+        ({ args }) =>
+            args.disputeConfirmation.signedDispute.encodedDispute ===
+            encodedDispute
+    )?.args.disputeAuditingData;
 }
 
 /** The channel's DisputeKilled logs, in chain order, with their block time. */
@@ -133,6 +153,130 @@ export async function killedDisputeLogs(h: MathPeerTestHarness) {
 }
 
 /**
+ * A window settled directly by a threshold-final dispute after an ordinary
+ * one: peer 1 double-signs, peers 0 and 2 dispute it, then peer 3 uploads
+ * the threshold-final dispute. Every peer's reduction entry points and
+ * adoption post are held until the session ends: the window stays on chain
+ * and its disputes in storage. Waits until peer 0 stores the final dispute,
+ * or, with `observerLosesFinalEvent`, until peer 0 loses the final
+ * DisputeCommitted delivery (it holds the ordinary disputes only). The
+ * window's fork and its commitments, in order (the final one last).
+ */
+export async function stageFinalDisputeAfterOrdinary(
+    h: MathPeerTestHarness,
+    options: { observerLosesFinalEvent?: boolean } = {}
+): Promise<{ forkId: ForkId; commitments: Hash[] }> {
+    await h.scenario.preDisputeSetup({
+        peerCount: 4,
+        // the ordinary window stays open while the final payload is built
+        timeConfig: { evidenceTime: 15 }
+    });
+    // no peer reduces, deletes the fork at the final reduced result's
+    // cleanup boundary, or adopts the successor (its post would clear the
+    // window on chain)
+    for (const peer of h.peers) {
+        await h.rpcStub.holdReductionRace(peer.index);
+        await h.rpcStub.holdSnapshotPostSend(peer.index, {
+            adoptionOnly: true
+        });
+    }
+    const forkId = await h.dispute.openOrdinaryDisputeWindow({
+        maliciousPeerIndex: 1,
+        excludedPeerIndex: 3
+    });
+    if (options.observerLosesFinalEvent)
+        await h.rpcStub.holdDisputeCommittedEvents(0, { passFirst: false });
+    const { disputeConfirmation } =
+        await h.dispute.submitFinalDisputeFromStoredEvidence({
+            forkId,
+            finalAuthorPeerIndex: 3
+        });
+    const commitments = (
+        await h.channelManager.getWindowCommitments(h.channelId, forkId)
+    ).map((commitment) => String(commitment) as Hash);
+    const final = hash(
+        disputeConfirmation.signedDispute.encodedDispute
+    ) as Hash;
+    expect(commitments.at(-1), "the final upload is the last").to.equal(final);
+    const observer = h.control(h.getPeer(0)).query;
+    await waitFor(
+        async () =>
+            options.observerLosesFinalEvent
+                ? (await h.rpcStub.getHeldDisputeCommittedCount(0)) > 0
+                : await observer.hasDisputeConfirmation(final).request(),
+        h.event.protocolEventTimeoutMs()
+    );
+    return { forkId, commitments };
+}
+
+/**
+ * An ordinary window reduced on chain and kept there: peer 1 double-signs,
+ * peers 0 and 2 dispute it, the reduction commits its result, peer 0 stays
+ * on the fork (its reduction entry points are held until the session ends)
+ * and every peer's adoption post is held (its post would clear the window). The
+ * window's fork, its surviving commitments in order and the release of the
+ * held posts.
+ */
+export async function stageReducedOrdinaryWindow(h: MathPeerTestHarness) {
+    await h.scenario.preDisputeSetup({ peerCount: 4 });
+    // peer 0 does not adopt the reduction: a node that left the fork deletes
+    // it, with its disputes, once the reduction is final on chain
+    await h.rpcStub.holdReductionRace(0);
+    const adoptions = await Promise.all(
+        h.peers.map((peer) =>
+            h.rpcStub.holdSnapshotPostSend(peer.index, { adoptionOnly: true })
+        )
+    );
+    const forkId = await h.dispute.openOrdinaryDisputeWindow({
+        maliciousPeerIndex: 1,
+        excludedPeerIndex: 3
+    });
+    const readWindow = async () =>
+        (await h.channelManager.getDisputeWindows(h.channelId, [forkId]))[0];
+    await waitFor(
+        async () =>
+            String((await readWindow()).reducedResult.forkId) !== ZeroHash,
+        h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+    );
+    const window = await readWindow();
+    const { disputeCommitments, isKilled } = window.evidence;
+    const commitments = disputeCommitments
+        .filter((_, index) => !isKilled[index])
+        .map((commitment) => String(commitment) as Hash);
+    return {
+        forkId,
+        commitments,
+        /** Release every parked adoption post: none is left in flight. */
+        releaseAdoptions: async () => {
+            for (const adoption of adoptions) await adoption.release();
+        }
+    };
+}
+
+/**
+ * `loadSynchronizedWindow` on the peer, with its real storage: the
+ * commitments it returns (null when the window is unreadable).
+ */
+export async function loadWindowCommitments(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<string[] | null> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) =>
+            (
+                await sm.eventSyncService.loadSynchronizedWindow(
+                    sm.channelId,
+                    args.forkId
+                )
+            )?.commitments.map(String) ?? null,
+        { forkId },
+        { timeoutMs: h.event.hostExecTimeoutMs() }
+    );
+}
+
+/**
  * The reduction `peerIndex` computes from its own storage for the committed
  * window of `forkId` (the same computation its reduction submits). Fails
  * when the peer lacks the data the reduction needs.
@@ -145,15 +289,15 @@ export async function computeLocalReduction(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const commitments =
-                await sm.eventSyncService.loadSynchronizedWindowCommitments(
-                    sm.channelId,
-                    args.forkId
-                );
-            if (!commitments)
+            const window = await sm.eventSyncService.loadSynchronizedWindow(
+                sm.channelId,
+                args.forkId
+            );
+            if (!window)
                 throw new Error("The window commitments are not available");
-            const disputes =
-                await sm.agreementManager.getForkDisputes(commitments);
+            const disputes = sm.agreementManager.getForkDisputes(
+                window.commitments
+            );
             const computation = await sm.reductionManager.computeReduction(
                 args.forkId,
                 disputes
@@ -186,7 +330,7 @@ export async function computeLocalReduction(
 /**
  * E49: four peers. Spammer 1 opens the window with a spam dispute. Peer 0 is
  * the only peer in the kill race: it audits the spam, and its kill rides in
- * front of its own dispute in one multicall. The multicall is recorded and
+ * front of its own dispute in one transaction. That bundle is recorded and
  * forwarded; with `holdReplacement` it parks at its send (built, estimated
  * and signed inside the kill window) and every reduction is held. Peer 0's
  * lone kills (the fallback when no upload carried the kill) are recorded.
@@ -222,7 +366,7 @@ const SPAM_AFTER_OWN_DISPUTE_EVIDENCE_TIME = 12;
 /**
  * E22: four peers, reductions held. Peer 0 opens the window with its own
  * self-removal dispute, so it audits the later spam dispute of peer 1 as a
- * peer that already disputed: its kill goes alone (`killDispute`). The other
+ * peer that already disputed: its kill goes alone. The other
  * peers neither dispute nor kill. Peer 0's kill is recorded and forwarded;
  * with `holdKill` it parks at its send, after the audit and the kill-period
  * pre-check passed inside the window.

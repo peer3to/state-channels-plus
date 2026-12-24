@@ -3,6 +3,7 @@ pragma solidity ^0.8.8;
 import "./StateChannelCommon.sol";
 import "./Errors.sol";
 import "../types/FraudProofTypes.sol";
+import "./UtilityFacet.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 contract FraudProofFacet is StateChannelCommon {
@@ -12,25 +13,81 @@ contract FraudProofFacet is StateChannelCommon {
         FraudProofVerificationContext memory fraudProofVerificationContext
     ) public {
         FraudProof[] memory proofs = fraudProofs;
+        bytes32 channelId = fraudProofVerificationContext.channelId;
         for (uint256 i = 0; i < proofs.length; i++) {
-            if (!_isParticipantSlashedOnChain(fraudProofVerificationContext.channelId, proofs[i].participant)) {
-                address slashedParticipant = runFraudProof(proofs[i], fraudProofVerificationContext);
-                if (slashedParticipant == address(0) || slashedParticipant != proofs[i].participant) {
-                    // slash the disputer
-                    slashedParticipant = msg.sender;
-                }
+            // a proof that names no slash is invalid: it slashes the sender below
+            if (proofs[i].slashes.length > 0 && _areAllSlashedOnChain(channelId, proofs[i].slashes)) continue;
+            address[] memory slashed = runFraudProof(proofs[i], fraudProofVerificationContext);
+            // an invalid proof, or one that slashes other addresses than it names, slashes the sender
+            if (slashed.length == 0 || !_isSameAddressSet(slashed, proofs[i].slashes)) slashed = _toArray(msg.sender);
+            for (uint256 j = 0; j < slashed.length; j++) {
                 // if in (participants || pendingParticipants) && !slashedOnChain
-                if (_canParticipateInDisputesNow(fraudProofVerificationContext.channelId, slashedParticipant)) {
-                    addOnChainSlashedParticipant(fraudProofVerificationContext.channelId, slashedParticipant);
+                if (_canParticipateInDisputesNow(channelId, slashed[j])) {
+                    addOnChainSlashedParticipant(channelId, slashed[j]);
                 }
             }
         }
     }
 
+    /**
+     * The addresses that support both histories, empty when the proof is invalid. Each history is a linked run under
+     * the state-proof walk's per-block rules, both on one channel and fork, and their first blocks have the same height
+     * and differ. A history's supporters are the authors and confirmation signers of its blocks: signing a later
+     * linked block supports the earlier ones. Signers of one side only are never included.
+     */
+    function getConflictingHistoriesSigners(ConflictingHistoriesProof memory proof)
+        public
+        view
+        returns (address[] memory signers)
+    {
+        if (proof.historyA.length == 0 || proof.historyB.length == 0) return signers;
+        bytes memory encodedA = proof.historyA[0].signedBlock.encodedBlock;
+        bytes memory encodedB = proof.historyB[0].signedBlock.encodedBlock;
+        (bool decodedA, Block memory firstA) = UtilityFacet(utilityFacetAddress).tryDecodeBlock(encodedA);
+        (bool decodedB, Block memory firstB) = UtilityFacet(utilityFacetAddress).tryDecodeBlock(encodedB);
+        if (
+            !decodedA || !decodedB || !_areBlocksSameChannel(firstA, firstB) || !_areBlocksSameFork(firstA, firstB)
+                || _getBlockHeight(firstA) != _getBlockHeight(firstB) || keccak256(encodedA) == keccak256(encodedB)
+        ) return signers;
+        // the walk holds every later block of a run to its first block's channel and fork
+        bytes32 channelId = _getBlockChannel(firstA);
+        bytes32 forkId = _getBlockFork(firstA);
+        (bool isLinkedA,,,) =
+            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyA), 0, false, new address[](0));
+        (bool isLinkedB,,,) =
+            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyB), 0, false, new address[](0));
+        if (!isLinkedA || !isLinkedB) return signers;
+        address[] memory supportersA = _getRunSigners(proof.historyA);
+        address[] memory supportersB = _getRunSigners(proof.historyB);
+        signers = new address[](supportersA.length);
+        uint256 count = 0;
+        for (uint256 i = 0; i < supportersA.length; i++) {
+            if (_isAddressInArray(supportersB, supportersA[i])) signers[count++] = supportersA[i];
+        }
+        return _shrinkAddressArray(signers, count);
+    }
+
+    /// The distinct authors and confirmation signers of a walked run.
+    function _getRunSigners(BlockConfirmation[] memory run) internal view returns (address[] memory signers) {
+        for (uint256 i = 0; i < run.length; i++) {
+            bytes memory encodedBlock = run[i].signedBlock.encodedBlock;
+            bytes[] memory signatures = UtilityFacet(utilityFacetAddress)
+                .insertBytesInByteArray(run[i].signedBlock.signature, run[i].signatures);
+            address[] memory blockSigners =
+                UtilityFacet(utilityFacetAddress).retrieveSignerAddresses(encodedBlock, signatures);
+            signers = UtilityFacet(utilityFacetAddress).concatAddressArraysNoDuplicates(signers, blockSigners);
+        }
+    }
+
+    function _toArray(address adr) internal pure returns (address[] memory array) {
+        array = new address[](1);
+        array[0] = adr;
+    }
+
     function runFraudProof(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) public returns (address) {
+    ) public returns (address[] memory) {
         return _getHandle(fraudProof.proofType)(fraudProof, fraudProofVerificationContext);
     }
 
@@ -87,15 +144,20 @@ contract FraudProofFacet is StateChannelCommon {
                 _applyInboundMessages(encodedModifiedState, _block.messageBlocks, newSnapshotData.totalDeposits);
             encodedModifiedState = stateMachineImplementation.getState();
         }
+        // the block's inbound height is its snapshot's
+        if (_getBlockInboundHeight(_block) != newSnapshotData.latestInboundMessageBlockHeight) return false;
 
-        newSnapshotData.stateMachineStateHash = keccak256(encodedModifiedState);
+        bytes32 newStateHash = keccak256(encodedModifiedState);
+        // the next writer comes from the state: a block that changes nothing would leave the turn with its author, who
+        // could stall the channel with such blocks
+        if (newStateHash == newSnapshotData.stateMachineStateHash) return false;
+        newSnapshotData.stateMachineStateHash = newStateHash;
         newSnapshotData.participants = stateMachineImplementation.getParticipants();
 
         StateSnapshot memory newStateSnapshot = StateSnapshot({
             snapshotData: newSnapshotData,
             forkId: previousStateSnapshot.forkId,
-            // a first block's snapshot keeps the genesis height 0, as clients build it
-            blockHeight: _block.transaction.header.transactionCnt == 0 ? 0 : previousStateSnapshot.blockHeight + 1,
+            blockHeight: previousStateSnapshot.blockHeight + 1,
             timestamp: _block.transaction.header.timestamp
         });
         return _block.stateSnapshotHash == keccak256(abi.encode(newStateSnapshot));
@@ -104,39 +166,53 @@ contract FraudProofFacet is StateChannelCommon {
     function _getHandle(FraudProofType proofType)
         internal
         pure
-        returns (function(FraudProof memory, FraudProofVerificationContext memory) internal returns (address))
+        returns (function(FraudProof memory, FraudProofVerificationContext memory) internal returns (address[] memory))
     {
         if (proofType == FraudProofType.BlockDoubleSign) return _handleBlockDoubleSign;
         if (proofType == FraudProofType.BlockInvalidStateTransition) return _handleBlockInvalidStateTransition;
         if (proofType == FraudProofType.WrongGenesis) return _handleWrongGenesis;
         if (proofType == FraudProofType.InvalidTimestamp) return _handleInvalidTimestamp;
         if (proofType == FraudProofType.ForgedInboundMessageBlock) return _handleForgedInboundMessageBlock;
+        if (proofType == FraudProofType.ConflictingHistories) return _handleConflictingHistories;
         return _handleInvalidFraudProofType;
     }
 
-    function _valid(address adr) internal pure returns (address) {
-        return adr;
+    function _valid(address adr) internal pure returns (address[] memory) {
+        return _toArray(adr);
     }
 
-    function _invalid() internal pure returns (address) {
-        return address(0);
+    function _invalid() internal pure returns (address[] memory) {
+        return new address[](0);
     }
 
     function _handleInvalidFraudProofType(FraudProof memory, FraudProofVerificationContext memory)
         internal
         pure
-        returns (address)
+        returns (address[] memory)
     {
         return _invalid();
     }
 
     // ******************************* FRAUD PROOF IMPLEMENTATION *******************************
 
+    /// The supporters of both conflicting histories (`getConflictingHistoriesSigners`), in the context's channel.
+    function _handleConflictingHistories(
+        FraudProof memory fraudProof,
+        FraudProofVerificationContext memory fraudProofVerificationContext
+    ) internal view returns (address[] memory) {
+        ConflictingHistoriesProof memory proof = abi.decode(fraudProof.encodedProof, (ConflictingHistoriesProof));
+        if (proof.historyA.length == 0) return _invalid();
+        (bool decoded, Block memory firstBlock) =
+            UtilityFacet(utilityFacetAddress).tryDecodeBlock(proof.historyA[0].signedBlock.encodedBlock);
+        if (!decoded || _getBlockChannel(firstBlock) != fraudProofVerificationContext.channelId) return _invalid();
+        return getConflictingHistoriesSigners(proof);
+    }
+
     // ------------------------------- Block Fraud Proofs ---------------------------------------
     function _handleBlockDoubleSign(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) internal view returns (address) {
+    ) internal view returns (address[] memory) {
         BlockDoubleSignProof memory blockDoubleSignProof = abi.decode(fraudProof.encodedProof, (BlockDoubleSignProof));
 
         Block memory block1 = abi.decode(blockDoubleSignProof.block1.encodedBlock, (Block));
@@ -155,12 +231,10 @@ contract FraudProofFacet is StateChannelCommon {
             return _invalid();
         }
 
-        (address signer1,) = _recoverSigner(
-            _eip191SignedHash(blockDoubleSignProof.block1.encodedBlock), blockDoubleSignProof.block1.signature
-        );
-        (address signer2,) = _recoverSigner(
-            _eip191SignedHash(blockDoubleSignProof.block2.encodedBlock), blockDoubleSignProof.block2.signature
-        );
+        (address signer1,) = UtilityFacet(utilityFacetAddress)
+            .retrieveSignerAddress(blockDoubleSignProof.block1.encodedBlock, blockDoubleSignProof.block1.signature);
+        (address signer2,) = UtilityFacet(utilityFacetAddress)
+            .retrieveSignerAddress(blockDoubleSignProof.block2.encodedBlock, blockDoubleSignProof.block2.signature);
         if (signer1 != signer2) {
             return _invalid();
         }
@@ -170,39 +244,34 @@ contract FraudProofFacet is StateChannelCommon {
     function _handleBlockInvalidStateTransition(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) internal returns (address) {
+    ) internal returns (address[] memory) {
         BlockInvalidStateTransitionProof memory
             blockInvalidSTProof = abi.decode(fraudProof.encodedProof, (BlockInvalidStateTransitionProof));
         Block memory fraudBlock = abi.decode(blockInvalidSTProof.invalidBlock.encodedBlock, (Block));
         StateSnapshot memory previousStateSnapshot = blockInvalidSTProof.previousBlockStateSnapshot;
         bytes memory previousStateStateMachineState = blockInvalidSTProof.previousStateStateMachineState;
 
-        (address signer,) = _recoverSigner(
-            _eip191SignedHash(blockInvalidSTProof.invalidBlock.encodedBlock), blockInvalidSTProof.invalidBlock.signature
-        );
+        (address signer,) = UtilityFacet(utilityFacetAddress)
+            .retrieveSignerAddress(
+                blockInvalidSTProof.invalidBlock.encodedBlock, blockInvalidSTProof.invalidBlock.signature
+            );
 
         if (fraudProofVerificationContext.channelId != fraudBlock.transaction.header.channelId) {
             return _invalid();
         }
 
-        if (fraudBlock.transaction.header.transactionCnt == 0) {
-            if (fraudBlock.previousBlockHash != keccak256(abi.encode(previousStateSnapshot))) return _invalid();
-            if (previousStateSnapshot.snapshotData.stateMachineStateHash != keccak256(previousStateStateMachineState)) {
-                return _invalid();
-            }
-        } else {
-            Block memory previousBlock = abi.decode(blockInvalidSTProof.previousBlock.encodedBlock, (Block));
-            // Hashing canonical encoded bytes is equivalent to hashing the decoded block.
-            if (fraudBlock.previousBlockHash != keccak256(blockInvalidSTProof.previousBlock.encodedBlock)) {
-                return _invalid();
-            }
+        // the previous block of block one is block zero, which commits to the genesis like any block to its snapshot
+        Block memory previousBlock = abi.decode(blockInvalidSTProof.previousBlock.encodedBlock, (Block));
+        // Hashing canonical encoded bytes is equivalent to hashing the decoded block.
+        if (fraudBlock.previousBlockHash != keccak256(blockInvalidSTProof.previousBlock.encodedBlock)) {
+            return _invalid();
+        }
 
-            if (
-                previousStateSnapshot.snapshotData.stateMachineStateHash != keccak256(previousStateStateMachineState)
-                    || previousBlock.stateSnapshotHash != keccak256(abi.encode(previousStateSnapshot))
-            ) {
-                return _invalid();
-            }
+        if (
+            previousStateSnapshot.snapshotData.stateMachineStateHash != keccak256(previousStateStateMachineState)
+                || previousBlock.stateSnapshotHash != keccak256(abi.encode(previousStateSnapshot))
+        ) {
+            return _invalid();
         }
 
         // fork verdict only after the snapshot is bound to the signed block -> unlinked evidence never slashes
@@ -218,7 +287,7 @@ contract FraudProofFacet is StateChannelCommon {
     function _handleInvalidTimestamp(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) internal view returns (address) {
+    ) internal view returns (address[] memory) {
         InvalidTimestampProof memory proof = abi.decode(fraudProof.encodedProof, (InvalidTimestampProof));
 
         if (!_hasInvalidTimestamp(proof)) return _invalid();
@@ -236,24 +305,22 @@ contract FraudProofFacet is StateChannelCommon {
         uint256 fraudTimestamp = fraudBlock.transaction.header.timestamp;
         uint256 p2pTime = _getP2pTime();
 
-        if (fraudBlock.transaction.header.transactionCnt == 0) {
-            if (fraudBlock.previousBlockHash != keccak256(abi.encode(proof.previousStateSnapshot))) {
-                return false;
-            }
-            uint256 prevSnapshotTimestamp = proof.previousStateSnapshot.timestamp;
-            (bool ok, uint256 maxValidTimestamp) = Math.tryAdd(prevSnapshotTimestamp, _getEvidenceTime() + p2pTime);
-            return fraudTimestamp < prevSnapshotTimestamp || (ok && fraudTimestamp > maxValidTimestamp);
-        }
-
-        if (!_isBlockAuthentic(proof.previousBlock)) return false;
         Block memory previousBlock = abi.decode(proof.previousBlock.encodedBlock, (Block));
         if (fraudBlock.previousBlockHash != keccak256(abi.encode(previousBlock))) return false;
+        if (previousBlock.transaction.header.transactionCnt == 0) {
+            // block zero carries the genesis timestamp and no signature; the first produced block gets the evidence
+            // time on top (a reduced fork starts when its origin's kill period ends)
+            uint256 genesisTimestamp = previousBlock.transaction.header.timestamp;
+            (bool isSum, uint256 maxFirstTimestamp) = Math.tryAdd(genesisTimestamp, _getEvidenceTime() + p2pTime);
+            return fraudTimestamp < genesisTimestamp || (isSum && fraudTimestamp > maxFirstTimestamp);
+        }
+        if (!_isBlockAuthentic(proof.previousBlock)) return false;
 
         // forfeit-of-extra-time: if author signed the previous block, they can't claim extra p2p time
         bool hasForfeited = false;
         if (proof.participantSignatureOnPreviousBlock.length > 0) {
-            (address signerAddr, bool isValid) =
-                _recoverSigner(_eip191SignedHash(abi.encode(previousBlock)), proof.participantSignatureOnPreviousBlock);
+            (address signerAddr, bool isValid) = UtilityFacet(utilityFacetAddress)
+                .retrieveSignerAddress(abi.encode(previousBlock), proof.participantSignatureOnPreviousBlock);
             hasForfeited = isValid && signerAddr == fraudBlock.transaction.header.participant;
         }
 
@@ -285,12 +352,13 @@ contract FraudProofFacet is StateChannelCommon {
     function _handleWrongGenesis(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) internal view returns (address) {
+    ) internal view returns (address[] memory) {
         WrongGenesisProof memory proof = abi.decode(fraudProof.encodedProof, (WrongGenesisProof));
         SignedBlock memory signedBlock = proof.invalidBlock;
         if (!_isBlockAuthentic(signedBlock)) return _invalid();
         Block memory _block = abi.decode(signedBlock.encodedBlock, (Block));
-        if (_block.transaction.header.transactionCnt != 0) return _invalid();
+        // block one must link to block zero of the fork's genesis
+        if (_block.transaction.header.transactionCnt != 1) return _invalid();
 
         bytes32 channelId = _block.transaction.header.channelId;
         // judged in one channel, slashed in the context's: another channel's block proves nothing here
@@ -302,13 +370,15 @@ contract FraudProofFacet is StateChannelCommon {
         StateSnapshot memory onChainSnapshot = _getStateSnapshot(channelId);
 
         if (onChainSnapshot.forkId == forkId) {
-            // past genesis on its fork the chain no longer holds the genesis to judge block 0 against -> revert,
+            // past genesis on its fork the chain no longer holds the genesis to judge block one against -> revert,
             // never slash the prover
             require(
-                _isGenesisSnapshotWithoutTimeCheck(onChainSnapshot),
+                UtilityFacet(utilityFacetAddress).isGenesisSnapshotWithoutTimeCheck(onChainSnapshot),
                 RaceConditionBlockHeightTooOld(onChainSnapshot.blockHeight, _block.transaction.header.transactionCnt)
             );
-            if (_block.previousBlockHash != keccak256(abi.encode(onChainSnapshot))) return _valid(blockAuthor);
+            if (_block.previousBlockHash != _getBlockHash(_getGenesisBlock(channelId, onChainSnapshot))) {
+                return _valid(blockAuthor);
+            }
         }
 
         // not onChainSnapshot -> need dispute window
@@ -325,17 +395,19 @@ contract FraudProofFacet is StateChannelCommon {
         (bool isAvailable, uint256 timestamp) = _getGenesisTimestamp(channelId, originForkId, forkId);
         require(isAvailable, RaceConditionGenesisTimestampNotAvailable(channelId, originForkId, forkId));
         if (timestamp != correctGenesisSnapshot.timestamp) return _invalid();
-        if (!_isGenesisSnapshotWithoutTimeCheck(correctGenesisSnapshot)) {
+        if (!UtilityFacet(utilityFacetAddress).isGenesisSnapshotWithoutTimeCheck(correctGenesisSnapshot)) {
             return _invalid();
         }
-        if (_block.previousBlockHash != keccak256(abi.encode(correctGenesisSnapshot))) return _valid(blockAuthor);
+        if (_block.previousBlockHash != _getBlockHash(_getGenesisBlock(channelId, correctGenesisSnapshot))) {
+            return _valid(blockAuthor);
+        }
         return _invalid();
     }
 
     function _handleForgedInboundMessageBlock(
         FraudProof memory fraudProof,
         FraudProofVerificationContext memory fraudProofVerificationContext
-    ) internal view returns (address) {
+    ) internal view returns (address[] memory) {
         ForgedInboundMessageBlockProof memory proof =
             abi.decode(fraudProof.encodedProof, (ForgedInboundMessageBlockProof));
 

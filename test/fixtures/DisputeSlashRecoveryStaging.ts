@@ -1,12 +1,21 @@
 // @spec-test-coverage-ignore: real kill and authoritative event recovery staging
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import {
+    type PresignedJoin,
+    assertPresignedJoinAdmitsNoOne,
+    presignOwnJoinWhileMember
+} from "./PresignedJoinStaging";
+import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
 import { Codec, Type, hash } from "@/utils";
+import { killSpamDispute } from "@test/fixtures/EvidenceComparisonStaging";
+import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+
+type MathTestPeer = MathPeerTestHarness["peers"][number];
 
 export async function assertKilledOpenerSubmissionRace(
     h: MathPeerTestHarness,
@@ -59,21 +68,7 @@ export async function assertKilledOpenerSubmissionRace(
             await recording.release();
             await attempt;
         }
-        await h.execOnHost(
-            killer,
-            async (sm, args) => {
-                const dispute = sm.storage.disputeFraudProofs
-                    .getDisputeFraudProofs()
-                    .find(
-                        (proof) =>
-                            proof.dispute.input.disputer === args.spammer &&
-                            proof.dispute.input.forkId === args.forkId
-                    )?.dispute;
-                if (!dispute) throw new Error("The opener dispute is missing");
-                await sm.disputeManager.killDispute(dispute);
-            },
-            { spammer: spammer.address, forkId }
-        );
+        await killSpamDispute(h, killer.index, spammer.address, forkId);
         await dropped?.waitUntilDropped();
         expect(
             await h.query.onChainSlashedParticipants(killer.index)
@@ -178,7 +173,7 @@ export async function assertKilledOpenerSubmissionRace(
                 proofType: toSolidityDisputeFraudProofType(
                     DisputeFraudProofType.InvalidDisputeReason
                 ),
-                participant: target.address,
+                slashes: [target.address],
                 dispute: last,
                 encodedProof: Codec.encode(
                     {
@@ -272,11 +267,15 @@ export async function assertDirectSlashRecovery(
  * target) loses the slash and kill logs, so the target has not handled the
  * slash.
  */
-async function killSpammerWhileTargetLosesSlashLogs(h: MathPeerTestHarness) {
+async function killSpammerWhileTargetLosesSlashLogs(
+    h: MathPeerTestHarness,
+    whileSpammerIsMember?: () => Promise<void>
+) {
     const { forkId, spammer, killer } =
         await h.scenario.stageUnkilledSpamDispute({
             killerIndex: 2,
             beforeDispute: async () => {
+                await whileSpammerIsMember?.();
                 for (const peer of h.peers) {
                     await h.dispute.suppressDisputeInitiation([peer.index]);
                     await h
@@ -289,22 +288,7 @@ async function killSpammerWhileTargetLosesSlashLogs(h: MathPeerTestHarness) {
     const target = h.getPeer(0);
     const dropped = await h.rpcStub.dropSlashLogs(0);
     try {
-        await h.execOnHost(
-            killer,
-            async (sm, args) => {
-                const proof = sm.storage.disputeFraudProofs
-                    .getDisputeFraudProofs()
-                    .find(
-                        (candidate) =>
-                            candidate.dispute.input.disputer === args.spammer &&
-                            candidate.dispute.input.forkId === args.forkId
-                    );
-                if (!proof)
-                    throw new Error("The invalid opener proof is missing");
-                await sm.disputeManager.killDispute(proof.dispute);
-            },
-            { spammer: spammer.address, forkId }
-        );
+        await killSpamDispute(h, killer.index, spammer.address, forkId);
         await dropped.waitUntilDropped();
     } catch (error) {
         await dropped.release();
@@ -327,6 +311,9 @@ export async function assertRecoveredSlashQueriesExhausted(
                     sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
                 )
             ).to.be.rejectedWith("did not recover the authoritative set");
+            await MathTestSession.settleDetached({
+                expectedErrorIncludes: "did not recover the authoritative set"
+            });
             expect(
                 await h.control(target).stub.getChainLogQueryCount().request()
             ).to.equal(3);
@@ -335,8 +322,10 @@ export async function assertRecoveredSlashQueriesExhausted(
         }
     } finally {
         await dropped.release();
+        // every dispute is killed and ours are suppressed: a reduction run here
+        // would wait for a dispute that never comes
         for (const peer of h.getActiveHonestPeers())
-            await h.control(peer).stub.restoreReductionTasks(true).request();
+            await h.control(peer).stub.dropHeldReductionTasks().request();
     }
 }
 
@@ -399,33 +388,37 @@ export async function assertRecoveredSlashTimestampAndDedup(
         ).to.have.length(1);
     } finally {
         await dropped.release();
+        // every dispute is killed and ours are suppressed: a reduction run here
+        // would wait for a dispute that never comes
         for (const peer of h.getActiveHonestPeers())
-            await h.control(peer).stub.restoreReductionTasks(true).request();
+            await h.control(peer).stub.dropHeldReductionTasks().request();
     }
 }
 
 /**
  * The target recovers the lost slash, so its handled slashes hold it. The
- * peers then reduce the spam fork away and post a same-fork snapshot on the
- * undisputed successor: the chain clears the channel's storage
- * (`ChannelStorageCleared`), and the target's handled slashes are emptied.
+ * peers then reduce the spam fork away and adopt the reduced fork on chain:
+ * the spammer is out of the channel. `afterEviction` runs before the lost
+ * slash logs are delivered again.
  */
-export async function assertHandledSlashesClearedWithStorage(
-    h: MathPeerTestHarness
+async function evictSpammerAfterRecoveredSlash(
+    h: MathPeerTestHarness,
+    afterEviction: (
+        spammer: MathTestPeer,
+        target: MathTestPeer
+    ) => Promise<void>,
+    whileSpammerIsMember?: () => Promise<void>
 ): Promise<void> {
     const { forkId, spammer, target, dropped } =
-        await killSpammerWhileTargetLosesSlashLogs(h);
+        await killSpammerWhileTargetLosesSlashLogs(h, whileSpammerIsMember);
     try {
-        // private: the slashes this node's event pipeline handled
-        const handledSlashes = () =>
-            h.execOnHost(target, (sm) => [
-                ...sm.eventSyncService["getHandledSlashes"](sm.channelId)
-            ]);
-        expect(await handledSlashes()).to.not.include(spammer.address);
+        expect(await readHandledSlashes(h, target)).to.not.include(
+            spammer.address
+        );
         await h.execOnHost(target, (sm) =>
             sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
         );
-        expect(await handledSlashes()).to.include(spammer.address);
+        expect(await readHandledSlashes(h, target)).to.include(spammer.address);
 
         // an honest peer adds its dispute to the window, so the fork is reduced
         const honest = h.getActiveHonestPeers();
@@ -440,6 +433,33 @@ export async function assertHandledSlashesClearedWithStorage(
         await h.dispute.resolveDisputeWait({ forkId });
         // the peers' adoption post moves the chain to the reduced fork
         await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
+        await afterEviction(spammer, target);
+    } finally {
+        await dropped.release();
+    }
+}
+
+/** The slashes the event pipeline of `peer` handled. */
+function readHandledSlashes(
+    h: MathPeerTestHarness,
+    peer: MathTestPeer
+): Promise<string[]> {
+    // private: only the event pipeline reads them
+    return h.execOnHost(peer, (sm) => [
+        ...sm.eventSyncService["getHandledSlashes"](sm.channelId)
+    ]);
+}
+
+/**
+ * After the eviction the peers post a same-fork snapshot on the undisputed
+ * successor: the chain clears the channel's storage
+ * (`ChannelStorageCleared`) with the removed spammer's record, and the
+ * target drops the slash too.
+ */
+export async function assertHandledSlashesClearedWithStorage(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await evictSpammerAfterRecoveredSlash(h, async (_, target) => {
         await h.transition.advanceState({
             count: 2,
             waitForFinalization: true
@@ -453,8 +473,34 @@ export async function assertHandledSlashesClearedWithStorage(
             h.channelManager.filters.ChannelStorageCleared(h.channelId)
         );
         expect(cleared.length).to.be.greaterThan(0);
-        await waitFor(async () => (await handledSlashes()).length === 0);
-    } finally {
-        await dropped.release();
-    }
+        await waitFor(
+            async () => (await readHandledSlashes(h, target)).length === 0
+        );
+    });
+}
+
+/**
+ * The spammer presigns its own join while it is still a member. After its
+ * slash and eviction the join countersigned before them admits no one.
+ */
+export async function assertJoinPresignedBeforeEvictionAdmitsNoOne(
+    h: MathPeerTestHarness
+): Promise<void> {
+    // stageUnkilledSpamDispute's default spammer; the peers exist once the hook runs
+    const spammerIndex = 1;
+    let presigned: PresignedJoin | undefined;
+    await evictSpammerAfterRecoveredSlash(
+        h,
+        async (spammer) => {
+            expect(spammer.index).to.equal(spammerIndex);
+            if (!presigned) throw new Error("the join was not presigned");
+            await assertPresignedJoinAdmitsNoOne(h, spammer, presigned);
+        },
+        async () => {
+            presigned = await presignOwnJoinWhileMember(
+                h,
+                h.getPeer(spammerIndex)
+            );
+        }
+    );
 }

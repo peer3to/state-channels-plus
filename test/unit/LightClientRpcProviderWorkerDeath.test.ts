@@ -1,3 +1,4 @@
+import Clock from "@/Clock";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
@@ -17,6 +18,7 @@ import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/Scripte
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { HANG_AFTER_ANSWER_MS } from "@test/fixtures/workerAnswerPrecompile";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -83,15 +85,17 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         nodeProvider = new RpcNodeProvider(node.url, logger);
         await nodeProvider.firstAttempt;
         captured = CapturedWorkers.start();
+        await stageBlockTime(START_BLOCK_MS);
         provider = new LightClientRpcProvider(
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => START_BLOCK_MS, dedicatedThread: true }
+            { dedicatedThread: true }
         );
     });
 
     afterEach(async function () {
+        await restoreClock();
         captured.stop();
         provider.destroy();
         await node.close();
@@ -183,7 +187,10 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => START_BLOCK_MS, dedicatedThread: true, owner }
+            {
+                dedicatedThread: true,
+                owner
+            }
         );
         let ended = false;
         watch((entry) => {
@@ -213,6 +220,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     });
 
     it("starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next", async function () {
+        await stageBlockTime(WAIT_BLOCK_MS);
         const owner = await startOwnerRoot(logger);
         const ownedNode = new RpcNodeProvider(node.url, logger);
         await ownedNode.firstAttempt;
@@ -221,7 +229,10 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => WAIT_BLOCK_MS, dedicatedThread: true, owner }
+            {
+                dedicatedThread: true,
+                owner
+            }
         );
         // every start fails: the worker dies as the root hands itself over
         watch((entry) => {
@@ -263,40 +274,32 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     /**
      * A provider whose root has started, runs `customPrecompiles` and has
      * answered a read, with a block time of {@link PING_BLOCK_MS} from then on.
-     * Each time the provider asks for the block time, `onBlockTime` runs.
      */
     async function pingingProvider({
         customPrecompiles = [],
         dedicatedThread = true,
-        owner,
-        onBlockTime
+        owner
     }: {
         customPrecompiles?: EvmCustomPrecompileManifest[];
         dedicatedThread?: boolean;
         owner?: AInternalRpcRoot;
-        onBlockTime?: () => void;
     } = {}): Promise<LightClientRpcProvider> {
         // destroying the provider closes its node provider too
         provider.destroy();
         const ownedNode = new RpcNodeProvider(node.url, logger);
         await ownedNode.firstAttempt;
-        let blockTimeMs = START_BLOCK_MS;
         const started = new LightClientRpcProvider(
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
             {
-                blockTimeMs: () => {
-                    onBlockTime?.();
-                    return blockTimeMs;
-                },
                 dedicatedThread,
                 owner,
                 customPrecompiles
             }
         );
         await started.send("eth_getStorageAt", STORAGE_READ);
-        blockTimeMs = PING_BLOCK_MS;
+        await stageBlockTime(PING_BLOCK_MS);
         return started;
     }
 
@@ -412,13 +415,11 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         provider.destroy();
         const ownedNode = new RpcNodeProvider(node.url, logger);
         await ownedNode.firstAttempt;
-        let blockTimeMs = HUNG_START_BLOCK_MS;
         provider = new LightClientRpcProvider(
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
             {
-                blockTimeMs: () => blockTimeMs,
                 dedicatedThread: true,
                 rootStartMinBoundMs: START_MIN_BOUND_MS
             }
@@ -432,12 +433,12 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             ).to.equal(NODE_ANSWER);
 
         for (const start of [1, 2]) {
-            blockTimeMs = HUNG_START_BLOCK_MS;
+            await stageBlockTime(HUNG_START_BLOCK_MS);
             const startedAt = Date.now();
             await readsFromTheNode();
             expect(captured.workers).to.have.length(start);
             // a failed start is measured in the block time of the moment it fails
-            blockTimeMs = WAIT_BLOCK_MS;
+            await stageBlockTime(WAIT_BLOCK_MS);
             await waitFor(() => hungStarts() === start);
             expect(Date.now() - startedAt).to.be.at.least(
                 START_MIN_BOUND_MS - 1
@@ -452,7 +453,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         expect(captured.workers).to.have.length(2);
 
         captured.holdsStarts = false;
-        blockTimeMs = START_BLOCK_MS;
+        await stageBlockTime(START_BLOCK_MS);
         await sleep(WAIT_BLOCK_MS);
         await readsFromTheNode();
 
@@ -532,6 +533,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     });
 
     it("answers reads from the node once a root has not started in four block times, says so once, and waits no more for that start", async function () {
+        await stageBlockTime(HELD_START_BLOCK_MS);
         provider.destroy();
         const ownedNode = new RpcNodeProvider(node.url, logger);
         await ownedNode.firstAttempt;
@@ -539,7 +541,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => HELD_START_BLOCK_MS, dedicatedThread: true }
+            { dedicatedThread: true }
         );
         captured.holdsStarts = true;
         const startedAt = Date.now();
@@ -596,21 +598,8 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     async function assertStalledThreadKeepsRoot(
         dedicatedThread: boolean
     ): Promise<void> {
-        let isArmed = false;
         let stalls = 0;
-        provider = await pingingProvider({
-            dedicatedThread,
-            onBlockTime: () => {
-                if (!isArmed) return;
-                isArmed = false;
-                stalls++;
-                // runs once the ping is sent and its timer is set
-                queueMicrotask(() => {
-                    const until = Date.now() + 2 * PING_BLOCK_MS;
-                    while (Date.now() < until);
-                });
-            }
-        });
+        provider = await pingingProvider({ dedicatedThread });
         const headersBefore = node.requestCount("chain_getHeader");
         const release = node.holdRequests("chain_getHeader");
         const inFlight = provider.send("eth_getStorageAt", STORAGE_READ);
@@ -618,9 +607,23 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             () => node.requestCount("chain_getHeader") === headersBefore + 1
         );
         // the read's own wait has its block time: the next one asked for is the ping's
-        isArmed = true;
+        const getBlockSpanMs = Clock.getBlockSpanMs;
+        Clock.getBlockSpanMs = (blocks) => {
+            Clock.getBlockSpanMs = getBlockSpanMs;
+            stalls++;
+            // runs once the ping is sent and its timer is set
+            queueMicrotask(() => {
+                const until = Date.now() + 2 * PING_BLOCK_MS;
+                while (Date.now() < until);
+            });
+            return getBlockSpanMs(blocks);
+        };
 
-        await waitFor(() => stalls === 1);
+        try {
+            await waitFor(() => stalls === 1);
+        } finally {
+            Clock.getBlockSpanMs = getBlockSpanMs;
+        }
         await sleep(3 * PING_BLOCK_MS);
         release();
 

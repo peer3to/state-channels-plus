@@ -1,0 +1,14 @@
+{
+  "hardhat|test/e2e/disputeValidation/disputeInputFields/selfRemoval.test.ts|E2E: dispute validation / disputeInputFields / selfRemoval an honest leaver's exit block is finalized off-chain and its exit post is refused → its self-removal dispute on a state that already excludes it; the reduced fork pays its exit exactly once at the exit block amount, the balance invariant holds, it is not slashed, and it gets onLeftChannel once": {
+    "cores": 4,
+    "comment": "Five peers audit three disputes at once inside a 12 s evidence period. The average over the whole test hides that peak, and a crowded host then lets the leaver miss the period."
+  },
+  "hardhat|test/e2e/disputeValidation/disputeInputFields/selfRemoval.test.ts|E2E: dispute validation / disputeInputFields / selfRemoval an honest leaver's exit post inside a kill period is refused → self-removal dispute, no proof, no slash": {
+    "cores": 4,
+    "comment": "Five peers audit three disputes at once inside a 12 s evidence period. The average over the whole test hides that peak, and a crowded host then lets the leaver miss the period."
+  },
+  "hardhat|test/e2e/E2E-BlockQueueManager.test.ts|E2E: BlockQueueManager committed dispute on the current fork learning the dispute freezes the fork at once: both queued blocks of the fork stay queued while the fork is still current, before any queue timeout or reduction": {
+    "cores": 3,
+    "comment": "Four peers audit three disputes at once inside the evidence period. The average over the whole test hides that peak, and a crowded host then lets a peer miss the period with its own evidence."
+  }
+}

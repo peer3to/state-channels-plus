@@ -26,10 +26,10 @@ describe("test time config", () => {
         expect(MIN_TEST_TIME_CONFIG.p2pTime).to.equal(5);
     });
 
-    it("includes first-block grace only at height zero", () => {
+    it("includes first-block grace only at height one", () => {
         const config = resolveTestTimeConfig();
-        expect(participantTimeoutWaitMs(config, 0)).to.equal(22000);
-        expect(participantTimeoutWaitMs(config, 1)).to.equal(12000);
+        expect(participantTimeoutWaitMs(config, 1)).to.equal(22000);
+        expect(participantTimeoutWaitMs(config, 2)).to.equal(12000);
         expect(evidencePeriodWaitMs(config)).to.equal(11000);
         expect(protocolEventTimeoutMs(config)).to.equal(25000);
         expect(

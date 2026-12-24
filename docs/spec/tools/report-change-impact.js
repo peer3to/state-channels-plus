@@ -223,8 +223,86 @@ function replacementOwners(graph, sourcePath) {
     return owners;
 }
 
-function priorSourceReasons(graph, change, directReasons, accountedFiles) {
+// The marker that keeps a deleted record in its document: `**Deleted:** reason`.
+const DELETED_MARKER = "**Deleted:**";
+
+function rootId(id) {
+    return id.split(".")[0];
+}
+
+// The IDs of the selected side that are gone or explicitly marked deleted. An
+// undefined ID counts only when the old side defined it: a missing link alone
+// is no deletion.
+function deletedRecords(graph, change) {
+    const marked = new Set();
+    const referencesById = new Map();
+    const documents = graph.documents.allDocs.filter((document) => {
+        const file = relative(graph.roots.spec, document);
+        return !/^(?:generated|audit)\//.test(file);
+    });
+    for (const document of documents)
+        for (const record of fs
+            .readFileSync(document, "utf8")
+            .split(/\n|<br>|\|/)) {
+            const ids = allIdsIn(record);
+            if (record.includes(DELETED_MARKER)) {
+                if (ids.length) marked.add(ids[0]);
+                continue;
+            }
+            for (const id of ids)
+                referencesById.set(
+                    id,
+                    (referencesById.get(id) || new Set()).add(
+                        relative(graph.roots.repo, document)
+                    )
+                );
+        }
+    const wasDefined = (id) => {
+        if (!REQUIREMENT_ID_RE.test(rootId(id))) return true;
+        try {
+            git(graph.roots.repo, [
+                "grep",
+                "-q",
+                "-F",
+                `<a id="${id.toLowerCase()}"></a>`,
+                change.oldSide,
+                "--",
+                "docs/spec/specification"
+            ]);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    return {
+        isDeleted: (id) =>
+            marked.has(id) ||
+            marked.has(rootId(id)) ||
+            (!graph.nodes.has(id) && wasDefined(id)),
+        references: (id) => sorted(referencesById.get(id) || [])
+    };
+}
+
+function allIdsIn(value) {
+    return (
+        value.match(
+            new RegExp(
+                `${IMPLEMENTATION_TEST_PATTERN}(?:\\.P\\d+)?|${SPECIFICATION_PLAN_PATTERN}(?:\\.P\\d+)?|${REQUIREMENT_PATTERN}`,
+                "g"
+            )
+        ) || []
+    );
+}
+
+function priorSourceReasons(
+    graph,
+    change,
+    directReasons,
+    accountedFiles,
+    retiredSources
+) {
     const issues = [];
+    const records = deletedRecords(graph, change);
     for (const sourcePath of change.removedSources) {
         const reportPath = `docs/spec/implementation/source/${sourcePath}.md`;
         let report;
@@ -275,12 +353,26 @@ function priorSourceReasons(graph, change, directReasons, accountedFiles) {
                 new RegExp(`${IMPLEMENTATION_TEST_PATTERN}(?:\\.P\\d+)?`, "g")
             ) || [])
         ]);
+        // A deleted source whose every ID was deleted too is accounted for,
+        // and listed for the reviewer, unless a live record still names one.
+        if (owners.size && [...owners].every(records.isDeleted)) {
+            const active = [...owners].flatMap((id) =>
+                records.references(id).map((file) => `${id} in ${file}`)
+            );
+            if (active.length)
+                issues.push(
+                    `${sourcePath}: deleted ID still referenced: ${active.join(", ")}`
+                );
+            accountedFiles.add(sourcePath);
+            retiredSources.push({ file: sourcePath, ids: sorted(owners) });
+            continue;
+        }
         if (!owners.size)
             for (const id of replacementOwners(graph, sourcePath))
                 owners.add(id);
         let recovered = false;
         for (const id of owners) {
-            if (!graph.nodes.has(id)) continue;
+            if (!graph.nodes.has(id) || records.isDeleted(id)) continue;
             addReason(directReasons, id, sourcePath);
             recovered = true;
         }
@@ -339,11 +431,13 @@ function main() {
     const changed = new Set(change.files);
     const directReasons = new Map();
     const accountedFiles = new Set();
+    const retiredSources = [];
     const deletedSourceIssues = priorSourceReasons(
         graph,
         change,
         directReasons,
-        accountedFiles
+        accountedFiles,
+        retiredSources
     );
 
     // A removed support file cannot receive an inline ignore in this revision.
@@ -598,6 +692,12 @@ function main() {
         );
         for (const { testPath, ids } of retiredTests)
             process.stdout.write(`- ${testPath}: ${ids.join(", ")}\n`);
+        process.stdout.write("\n");
+    }
+    if (retiredSources.length) {
+        process.stdout.write("## Removed sources whose IDs were deleted\n");
+        for (const { file, ids } of retiredSources)
+            process.stdout.write(`- ${file}: ${ids.join(", ")}\n`);
         process.stdout.write("\n");
     }
     if (deletedSourceIssues.length) {

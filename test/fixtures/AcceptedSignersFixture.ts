@@ -11,7 +11,8 @@ export async function authoredConfirmedBlock(
     confirmers: ethers.HDNodeWallet[]
 ): Promise<Block> {
     const authored = blockFactory({
-        header: { participant: author.address as Address }
+        // block one: block zero is the genesis block, signed by no one
+        header: { participant: author.address as Address, transactionCnt: 1 }
     });
     const block = Block.fromSignedBlock(await authored.signBlock(author));
     block.expandSignatures(

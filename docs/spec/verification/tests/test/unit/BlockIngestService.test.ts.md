@@ -7,9 +7,9 @@ Exercises: [BlockIngestService.ts](../../../../implementation/source/src/stateMa
 
 The suite drives the ingest boundary with real confirmations from a teleported session: stale-fork
 recognition (current fork, zero hash, invented fork, the fork left behind by a dispute, non-current forks
-known through a genesis snapshot or a held block), an already stored block confirmed twice, the on-chain
+whose genesis and proof the node holds), an already stored block confirmed twice, the on-chain
 timestamp recorded on the stored block, a sourceless bad confirmation, carried inbound message runs that
-advance or hold the store head, and the reject paths of the full pipeline. The mapped timestamp case waits
+the chain confirms, completes or cannot establish, and the reject paths of the full pipeline. The mapped timestamp case waits
 for the store to hold the timestamp instead of reading the block right after the confirmation returns:
 the ingest reply lands before the store write, so an immediate read raced the recording. Oracles are the
 queue storage, the stored block's timestamp, the peer cut set, and the harness hooks.
@@ -49,8 +49,7 @@ its nonce is unchanged and a rebuilt runtime for its signer engages.
 - `fresh signer validation reads the resulting participant union before persisting the snapshot`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P3
 - `current fork, zero hash and an invented fork → all not stale`: none
 - `the fork we left behind after a dispute → stale`: none
-- `a non-current fork whose genesis snapshot we hold → stale`: none
-- `a non-current fork we hold a block of → stale`: none
+- `a non-current fork whose genesis and proof we hold → stale`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P18
 - `the same confirmation ingested twice → accepted, signatures unchanged`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P4
 - `a confirmation carrying an on-chain timestamp → the stored block records it`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P2
 - `stray signatures on a stored block → stripped and supplier cut`: none
@@ -58,9 +57,10 @@ its nonce is unchanged and a rebuilt runtime for its signer engages.
 - `an undecodable replayed block whose state-proof structure is valid → true, no proof, no throw`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P8
 - `a block one peer's local EVM refuses to run throws out of its ingest with no fraud proof, no dispute and the VM restored, while another peer commits it`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P9, REQ-ENFSM-1-DKJCY2.T1.P13
 - `a run linked to a held inbound block → the store head advances with the snapshot`: UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8.P1
-- `runs with no reachable ancestor → persisted, the head never moves above the gap`: UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8.P2
+- `runs above an inbound block this peer never got → recovered from the chain, and the next block starts at the snapshot`: UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8.P2
+- `a valid block parked on the state mutex when the runtime is disposed → nothing leaves the runtime once the mutex frees`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P15
 - `a linked writer block with a wrong snapshot hash → invalid transition, VM turn restored`: none
 - `a linked writer block with a wrong snapshot hash whose restore fails → invalid transition, the runtime aborts`: UNIT-TEST-SNAPSHOT-ASSEMBLY-1-4G64J7.P14
 - `a forged inbound message block → forged hook fires, block rejected`: UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P28
-- `a rejected block carrying a real inbound run → the run is not stored, the head stays put`: none
-- `a valid block parked on the state mutex when the runtime is disposed → nothing leaves the runtime once the mutex frees`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P15
+- `a rejected block carrying a real inbound run → the run recovered from the chain stays stored`: UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8.P3
+- `a block whose real inbound run the chain logs cannot establish here → not accepted with no verdict, the run not stored and the head stays put`: UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8.P4

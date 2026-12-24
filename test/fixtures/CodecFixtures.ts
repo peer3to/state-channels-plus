@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: shared factory-built Codec inputs; no executable test behavior
 import * as factory from "../factory";
+import type { SyncPayload } from "@/types";
 import { Codec, Type } from "@/utils/Codec";
 import type { BlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
@@ -32,6 +33,13 @@ export const codecValues = {
             Type.JoinChannel
         ),
         signature: factory.signature()
+    }),
+    joinChannelCountersignData: () => ({
+        encodedJoinChannel: Codec.encode(
+            factory.joinChannel(),
+            Type.JoinChannel
+        ),
+        expectedSnapshotHash: factory.hash()
     }),
     joinChannelConfirmation: () => ({
         signedJoinChannel: codecValues.signedJoinChannel(),
@@ -89,16 +97,23 @@ export const codecValues = {
     syncPayload: () => ({
         disputeWindows: [
             {
-                disputeConfirmations: [codecValues.disputeConfirmation()],
                 forkId: factory.hash(),
-                latestStateSnapshot: snapshot(),
-                latestEncodedStateMachineState: factory.hexString(4),
-                inboundMessageBlocksAppliedInReduce: [factory.messageBlock()],
-                reducedForkId: factory.hash()
+                reducedForkId: factory.hash(),
+                reduction: [
+                    {
+                        disputeConfirmations: [
+                            codecValues.disputeConfirmation()
+                        ],
+                        latestStateSnapshot: snapshot(),
+                        latestEncodedStateMachineState: factory.hexString(4),
+                        inboundMessageBlocksAppliedInReduce: [
+                            factory.messageBlock()
+                        ]
+                    }
+                ]
             }
         ],
         latestForkGenesisSnapshot: snapshot(),
-        latestForkGenesisEncodedState: factory.hexString(4),
         stateProof: codecValues.stateProof(),
         milestoneSnapshots: [snapshot()],
         latestFinalizedEncodedState: factory.hexString(4),
@@ -144,9 +159,12 @@ export const codecValues = {
     invalidTimestampProof: () => ({
         invalidBlock: factory.signedBlock(),
         previousBlock: factory.signedBlock(),
-        previousStateSnapshot: snapshot(),
         participantSignatureOnPreviousBlock: factory.signature(),
         previousBlockOnChainTimestamp: 71n
+    }),
+    conflictingHistoriesProof: () => ({
+        historyA: [factory.blockConfirmation()],
+        historyB: [factory.blockConfirmation()]
     }),
     wrongGenesisProof: () => ({
         invalidBlock: factory.signedBlock(),
@@ -172,7 +190,8 @@ export const codecValues = {
     }),
     disputeInvalidBalanceInvariantProof: () => ({
         latestStateSnapshot: snapshot(),
-        latestStateMachineState: factory.hexString(4)
+        latestStateMachineState: factory.hexString(4),
+        laterOutboundMessageBlocks: [factory.messageBlock()]
     }),
     booleanProof: () => ({ __: true }),
     timeoutThresholdProof: () => ({
@@ -181,7 +200,6 @@ export const codecValues = {
         thresholdStateSnapshot: snapshot()
     }),
     timeoutCalldataPostedProof: () => ({
-        genesisStateSnapshotData: factory.snapshotData(),
         latestStateSnapshot: snapshot(),
         latestStateStateMachineState: factory.hexString(4),
         postedBlock: factory.signedBlock(),
@@ -194,13 +212,13 @@ export const codecValues = {
         latestStateStateMachineState: factory.hexString(4)
     }),
     timeoutTooEarlyProof: () => ({
-        genesisStateSnapshotData: factory.snapshotData(),
-        previousBlockOnChainTimestamp: 83n
+        previousBlockOnChainTimestamp: 83n,
+        previousBlockcalldata: factory.signedBlock()
     }),
     disputeInvalidBlockApplyFraudProof: () => ({
         fraudProof: {
             proofType: 1n,
-            participant: factory.randomAddress(),
+            slashes: [factory.randomAddress()],
             encodedProof: factory.hexString(4)
         },
         blockIndex: 2n
@@ -228,12 +246,10 @@ export const codecValues = {
     timeoutSupersededByFinalStateProof: () => ({
         finalProof: codecValues.proofWalkInput()
     }),
-    disputeConflictsWithFinalStateProof: () => ({
-        finalProof: codecValues.proofWalkInput(),
-        milestoneIndex: 1n,
-        blockIndex: 2n
-    }),
     disputeInvalidOutboundRunProof: () => ({
+        auditingData: auditingData()
+    }),
+    disputeInvalidFinalizedStateProof: () => ({
         auditingData: auditingData()
     })
 };
@@ -280,6 +296,112 @@ export function canonicalBlockCorpus() {
         encodedTruncated: encodedCanonical.slice(0, -2),
         encodedEmpty: "0x"
     };
+}
+
+/**
+ * `payload`, encoded so that its last list, the outbound message blocks of the
+ * latest fork, names one block's bytes `times` times: the second entry's offset
+ * is the first that no canonical encoding has.
+ */
+export function encodeSyncPayloadRepeatingBlock(
+    payload: SyncPayload,
+    times: number
+): string {
+    const { encodedStart, encodedBlock } = splitAtLastBlock(payload);
+    return encodedStart + encodeListReusing(encodedBlock, times);
+}
+
+/**
+ * `payload`, encoded so that its last list, the outbound message blocks of the
+ * latest fork, names one block's bytes `times` times, and that block's list
+ * names one message's bytes `times` times: small bytes that describe
+ * `times` * `times` messages. No canonical encoding.
+ */
+export function encodeSyncPayloadReusingBytes(
+    payload: SyncPayload,
+    times: number
+): string {
+    return encodeSyncPayloadReusingBlock(payload, times, (encodedMessage) =>
+        encodeListReusing(encodedMessage, times)
+    );
+}
+
+/**
+ * `payload`, encoded so that its last list names one block's bytes `times`
+ * times, and that block's list claims `claimedMessages` messages whose first
+ * offset cannot be used: a decoder that prepares each claimed message before
+ * it reads the first one prepares `times` * `claimedMessages`. No canonical
+ * encoding.
+ */
+export function encodeSyncPayloadClaimingMessages(
+    payload: SyncPayload,
+    times: number,
+    claimedMessages: number
+): string {
+    return encodeSyncPayloadReusingBlock(
+        payload,
+        times,
+        () =>
+            encodeWord(claimedMessages) +
+            "ff".repeat(32) +
+            encodeWord(0).repeat(claimedMessages - 1)
+    );
+}
+
+function encodeSyncPayloadReusingBlock(
+    payload: SyncPayload,
+    times: number,
+    encodeMessages: (encodedMessage: string) => string
+): string {
+    const wordAt = (bytes: string, index: number) =>
+        Number("0x" + bytes.slice(index * 64, (index + 1) * 64));
+
+    const { encodedStart, encodedBlock: block } = splitAtLastBlock(payload);
+    // the block's third word points at its messages, the fourth at the balance behind them
+    const message = block.slice(
+        (wordAt(block, 2) + 64) * 2,
+        wordAt(block, 3) * 2
+    );
+    const blockWithMessages =
+        block.slice(0, 2 * 64) +
+        encodeWord(block.length / 2) +
+        block.slice(3 * 64) +
+        encodeMessages(message);
+    return encodedStart + encodeListReusing(blockWithMessages, times);
+}
+
+/** `payload` with one outbound message block, its last value, cut off with its list. */
+function splitAtLastBlock(payload: SyncPayload): {
+    encodedStart: string;
+    encodedBlock: string;
+} {
+    const messageBlock = codecValues.messageBlock();
+    const encoded = Codec.encode(
+        { ...payload, outboundMessageBlocksOfTheLatestFork: [messageBlock] },
+        Type.SyncPayload
+    ) as string;
+    // a lone block's encoding: the word that points at it, then its bytes
+    const encodedBlock = (
+        Codec.encode(messageBlock, Type.MessageBlock) as string
+    ).slice(2 + encodeWord(0).length);
+    const listOfOne = encodeListReusing(encodedBlock, 1);
+    if (!encoded.endsWith(listOfOne))
+        throw new Error("the list is not at the end of the encoding");
+    return {
+        encodedStart: encoded.slice(0, -listOfOne.length),
+        encodedBlock
+    };
+}
+
+/** A list whose `times` entries all name the bytes of one `encodedItem`. */
+function encodeListReusing(encodedItem: string, times: number): string {
+    return (
+        encodeWord(times) + encodeWord(times * 32).repeat(times) + encodedItem
+    );
+}
+
+function encodeWord(value: number): string {
+    return ethers.toBeHex(value, 32).slice(2);
 }
 
 export function expectCodecRoundTrip(

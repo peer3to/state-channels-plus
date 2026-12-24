@@ -9,6 +9,7 @@ import {
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { expect } from "chai";
 import { toQuantity } from "ethers";
 
@@ -45,15 +46,17 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
         logged = entries;
         nodeProvider = new RpcNodeProvider(node.url, logger);
         await nodeProvider.firstAttempt;
+        await stageBlockTime(BLOCK_MS);
         provider = new LightClientRpcProvider(
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => BLOCK_MS, dedicatedThread: false }
+            { dedicatedThread: false }
         );
     });
 
     afterEach(async function () {
+        await restoreClock();
         provider.destroy();
         await node.close();
     });
@@ -188,7 +191,6 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
             {
-                blockTimeMs: () => BLOCK_MS,
                 dedicatedThread: false,
                 // a pass that finds state missing calls it first, the pass at
                 // Ethereum's prices second and the one at the chain's third

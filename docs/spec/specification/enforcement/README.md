@@ -59,7 +59,7 @@ semantics to their owning protocol systems without restating their algorithms.
 | [snapshot-adoption.md](./snapshot-adoption.md) | Everything leaving the channel: the canonical snapshot, both advance paths, incremental outbound processing, withdrawal release. |
 | [proof-verification.md](./proof-verification.md) | The side-effect-free verification predicates every other module and the local mirror share. |
 | [dispute-window.md](./dispute-window.md) | Dispute windows on-chain: upload bookkeeping, throttles, commitment-exact reduction, challenge, kill. |
-| [fraud-slashing.md](./fraud-slashing.md) | Fraud-proof application and the append-only on-chain slash set. |
+| [fraud-slashing.md](./fraud-slashing.md) | Fraud-proof application and the timestamped on-chain slash records. |
 | [execution-and-consumer.md](./execution-and-consumer.md) | Contract-side deterministic replay and the consumer-adapter delegation boundary. |
 | [local-mirror.md](./local-mirror.md) | Dual execution: the same contract logic as the client's local check engine — equivalence constraints, and channel state read from the chain. |
 

@@ -87,6 +87,7 @@ describe("peer3 node launcher", function () {
             peer3NodeStartFailure(freshNodesDir())
         );
         expect(argumentGivenTo(binary, "--rpc-port")).to.equal("0");
+        expect(argumentGivenTo(binary, "--log")).to.equal("sc_rpc_server=info");
     });
 
     it("starts two nodes at once without a port on two different ports that both answer", async function () {

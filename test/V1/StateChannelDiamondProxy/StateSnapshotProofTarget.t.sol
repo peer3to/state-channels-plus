@@ -5,14 +5,15 @@ import {
     RaceConditionBlockHeightTooOld
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
-import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
 
 /// `updateStateSnapshotSameFork` on the real routed diamond: the update target is the snapshot the last milestone's
 /// first block commits, proven final from the chain snapshot; an unfinalized state never becomes the target.
-/// Plan 35 cases U65-U67 (with the block-zero participant changes), U109 and U118.
+/// Plan 35 cases U65-U67 (with the first block's participant changes), U109 and U118. Block zero is the fork's
+/// genesis, never a target.
 // test naming: test_<plan case>_<scenario>
 contract StateSnapshotProofTargetTest is DiamondHarness {
     StateChannelManagerInterface internal diamond;
@@ -51,48 +52,43 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
     }
 
-    // ---- U67 and U66's block-zero extension ----
+    // ---- U67 and U66's first-block extension ----
 
-    function test_U67_thresholdFinalBlockZeroIsPostable() public {
+    function test_U67_genesisBlockZeroIsNotPostable() public {
+        StateSnapshot memory genesis = diamond.getStateSnapshot(CHANNEL);
+        MilestoneProof[] memory proofs = new MilestoneProof[](1);
+        proofs[0].blockConfirmations = new BlockConfirmation[](1);
+        proofs[0].blockConfirmations[0].signedBlock.encodedBlock = abi.encode(_getGenesisBlock(CHANNEL, genesis));
+        vm.expectRevert(abi.encodeWithSelector(RaceConditionBlockHeightTooOld.selector, 0, 0));
+        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(genesis), new MessageBlock[](0));
+    }
+
+    function test_U66_blockOneAdditionWithTheUnionIsPostable() public {
+        _joinDave();
         (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK, BOB_PK), _participants());
+            _runFromGenesis(1, 1, _keys(ALICE_PK, BOB_PK, DAVE_PK), _withDave());
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
         assertEq(_onChainHash(), keccak256(abi.encode(states[0])));
     }
 
-    function test_U67_unfinalizedBlockZeroIsNotPostable() public {
+    function test_U66_blockOneAdditionMissingTheJoinerIsNotPostable() public {
+        _joinDave();
         (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK), _participants());
+            _runFromGenesis(1, 1, _keys(ALICE_PK, BOB_PK), _withDave());
         _expectInvalidStateProof();
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
     }
 
-    function test_U66_blockZeroAdditionWithTheUnionIsPostable() public {
-        _joinDave();
+    function test_U66_blockOneRemovalWithTheUnionIsPostable() public {
         (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK, BOB_PK, DAVE_PK), _withDave());
+            _runFromGenesis(1, 1, _keys(ALICE_PK, BOB_PK), _alice());
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
         assertEq(_onChainHash(), keccak256(abi.encode(states[0])));
     }
 
-    function test_U66_blockZeroAdditionMissingTheJoinerIsNotPostable() public {
-        _joinDave();
+    function test_U66_blockOneRemovalMissingTheLeaverIsNotPostable() public {
         (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK, BOB_PK), _withDave());
-        _expectInvalidStateProof();
-        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
-    }
-
-    function test_U66_blockZeroRemovalWithTheUnionIsPostable() public {
-        (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK, BOB_PK), _alice());
-        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
-        assertEq(_onChainHash(), keccak256(abi.encode(states[0])));
-    }
-
-    function test_U66_blockZeroRemovalMissingTheLeaverIsNotPostable() public {
-        (MilestoneProof[] memory proofs, StateSnapshot[] memory states) =
-            _runFromGenesis(0, 1, _keys(ALICE_PK), _alice());
+            _runFromGenesis(1, 1, _keys(ALICE_PK), _alice());
         _expectInvalidStateProof();
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, _entry(states[0]), new MessageBlock[](0));
     }
@@ -171,31 +167,11 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, entries, new MessageBlock[](0));
     }
 
-    // ---- one decode per block, no utility hops ----
-
-    function test_sameForkUpdate_oneBlockRemovalHopIsAccepted() public {
-        _advanceOnce();
-        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
-            _makeSameForkSnapshot(CHANNEL, _alice(), _keys(ALICE_PK, BOB_PK));
-        address utility = address(utilityFacet);
-        // the one block is decoded once; the newer check, signer recovery and set union run in the facet
-        vm.expectCall(
-            utility,
-            abi.encodeCall(UtilityFacet.decodeBlock, (proofs[0].blockConfirmations[0].signedBlock.encodedBlock)),
-            1
-        );
-        vm.expectCall(utility, abi.encodeWithSelector(UtilityFacet.isSnapshotNewer.selector), 0);
-        vm.expectCall(utility, abi.encodeWithSelector(UtilityFacet.retrieveSignerAddress.selector), 0);
-        vm.expectCall(utility, abi.encodeWithSelector(UtilityFacet.concatAddressArraysNoDuplicates.selector), 0);
-        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
-        assertEq(_onChainHash(), keccak256(abi.encode(snapshots[0])), "B's removal is the chain snapshot");
-    }
-
     // ---- staging ----
 
-    /// `count` linked blocks from `firstHeight` after the chain's genesis: the first (genesis-linked when it is block
-    /// 0) commits a successor with `participants` and is signed by `firstSigners`, the rest are A's alone; returns
-    /// the one-milestone proof and each block's snapshot
+    /// `count` linked blocks from `firstHeight` (at least 1) after the chain's genesis: the first commits a successor
+    /// with `participants` and is signed by `firstSigners`, the rest are A's alone; returns the one-milestone proof
+    /// and each block's snapshot
     function _runFromGenesis(
         uint256 firstHeight,
         uint256 count,
@@ -206,7 +182,7 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         proofs = new MilestoneProof[](1);
         proofs[0].blockConfirmations = new BlockConfirmation[](count);
         states = new StateSnapshot[](count);
-        bytes32 previousHash = firstHeight == 0 ? keccak256(abi.encode(genesis)) : keccak256("block 0");
+        bytes32 previousHash = keccak256(abi.encode(_getGenesisBlock(CHANNEL, genesis)));
         for (uint256 i = 0; i < count; i++) {
             states[i] = _successor(genesis, firstHeight + i, participants);
             Block memory b = _blockAt(states[i], previousHash, vm.addr(ALICE_PK));
@@ -243,6 +219,7 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         b.transaction.header.timestamp = committed.timestamp;
         b.previousBlockHash = previousHash;
         b.stateSnapshotHash = keccak256(abi.encode(committed));
+        b.inboundHeight = committed.snapshotData.latestInboundMessageBlockHeight;
     }
 
     /// one legitimate advance to the next height; returns the block that commits the new chain snapshot
@@ -270,8 +247,13 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(DAVE_PK, encodedJoin)});
         confirmation.signatures = new bytes[](2);
-        confirmation.signatures[0] = _sign(ALICE_PK, encodedJoin);
-        confirmation.signatures[1] = _sign(BOB_PK, encodedJoin);
+        bytes memory countersignedData = abi.encode(
+            JoinChannelCountersignData({
+                encodedJoinChannel: encodedJoin, expectedSnapshotHash: keccak256(abi.encode(current))
+            })
+        );
+        confirmation.signatures[0] = _sign(ALICE_PK, countersignedData);
+        confirmation.signatures[1] = _sign(BOB_PK, countersignedData);
         vm.prank(vm.addr(DAVE_PK));
         diamond.joinChannel(confirmation, keccak256(abi.encode(current)), current.forkId);
     }

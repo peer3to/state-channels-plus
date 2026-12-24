@@ -19,15 +19,16 @@
 - [`REQ-LIF-2-Z3Z9Y3` (Exactly two paths lead to a state that can update the on-chain snapshot and…)](../../../../../specification/settlement/lifecycle.md#req-lif-2-z3z9y3)
 - [`INV-LIF-5-ENQB91` (Settlement conserves value)](../../../../../specification/settlement/lifecycle.md#inv-lif-5-enqb91)
 - [`REQ-MSG-8-N1ECJ5` (Exits MUST be withdrawable only through snapshot advance)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-8-n1ecj5)
-- [`REQ-SP-5-MTE4RV` (The final block of the last milestone commits the latest claimed state)](../../../../../specification/disputes/state-proofs.md#req-sp-5-mte4rv)
+- [`REQ-SP-5-MTE4RV` (The last block of the last milestone commits the latest claimed state)](../../../../../specification/disputes/state-proofs.md#req-sp-5-mte4rv)
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
+- [`REQ-ENFSNAP-6-6DZKKE` (Dispute-data cleanup on a same-fork advance)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-6-6dzkke)
 
 ## UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB
 
 Advance paths
 
 - Setup: Advance same-fork/successor-fork with valid, split, overlapping, gapped ranges and failing withdrawals
-- Oracle: At-most-once release; batch splits converge; regressions/contestable links revert; inbound gate holds
+- Oracle: At-most-once release; batch splits converge; regressions/contestable links revert; inbound gate holds; a same-fork post deletes the dispute data of earlier forks and the slash records of departed participants
 
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P1` — both paths valid
 - [ ] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P2` — batch-split convergence
@@ -57,25 +58,27 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P34` — A valid last milestone adopts its first finalized block rather than the evidence tail
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P35` — An unfinalized tail snapshot cannot be the adoption target
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P36` — An insufficient threshold cannot promote a milestone first block
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P37` — Threshold-final genesis block zero can be adopted
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P38` — Unfinalized genesis block zero cannot be adopted
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P39` — Block-zero addition with its complete membership union can be adopted
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P40` — Block-zero addition missing the joiner signature cannot be adopted
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P41` — Block-zero removal with its complete membership union can be adopted
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P42` — Block-zero removal missing the leaver signature cannot be adopted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P38` — Genesis block zero cannot be adopted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P39` — A block-one addition with its complete membership union can be adopted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P40` — A block-one addition missing the joiner signature cannot be adopted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P41` — A block-one removal with its complete membership union can be adopted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P42` — A block-one removal missing the leaver signature cannot be adopted
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P43` — An anchor-only proof cannot advance to the same anchor again
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P44` — An unfinalized block after the anchor cannot be adopted
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P45` — An overlapping last milestone targets its separate later final point
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P46` — The preceding change-point snapshot cannot replace the final snapshot in an overlapping proof
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P47` — a snapshot post whose new snapshot has its outbound head at an overflowing block right above the anchor reverts `ErrorOutboundMessageBlocksInvalid` (invalid run), not an arithmetic panic
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P48` — a same-fork height-0 snapshot that still passes the genesis test (block 0 left the state data unchanged) is refused `RaceConditionBlockHeightTooOld(0, 0)`; the chain keeps the genesis
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P48` — a same-fork height-0 snapshot is refused `RaceConditionBlockHeightTooOld(0, 0)`; the chain keeps the genesis
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P49` — storage clearing on an open channel keeps the snapshot's inbound head with its height, deletes the blocks below it and keeps the blocks above it; `ChannelStorageCleared` names the first deleted block
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P50` — storage clearing on a closing channel deletes the snapshot's inbound head too; `ChannelStorageCleared` names the head
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P51` — the next storage clearing on an open channel deletes the head the previous clearing kept and keeps the new snapshot head
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P52` — storage clearing on an open channel with no inbound block deletes nothing and names the zero hash
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P53` — a routed same-fork final close (zero participants) deletes the snapshot's inbound head and the blocks below it and emits exactly one `ChannelStorageCleared`, naming the head
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P54` — a second open-channel storage clearing at the same snapshot head names the block the first one deleted, deletes nothing and keeps the head with its height
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P55` — a same-fork update with a one-block removal hop is accepted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P55` — a killed commitment and its marker stay through the reduction and the successor's adoption, and the successor's first same-fork post deletes them
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — the successor's first same-fork post deletes the slash record of a departed participant and keeps the records of the seated ones in time order
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P57` — the post that seats a slashed joiner keeps its record and deletes the record of a leaver
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P58` — closing the channel deletes every slash record
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 

@@ -85,10 +85,17 @@ describe("MessageBlockStorage - outbound behavior", () => {
                 previousBlockHash: baseHash,
                 blockHeight: 2n
             };
-            storage.store(newerBlock);
+            const newerHash = storage.store(newerBlock);
 
-            const latestBlock = storage.getLatestMessageBlock();
-            expect(latestBlock).to.deep.equal(newerBlock);
+            const latest = storage.headNotBehind(ethers.ZeroHash, 0);
+            expect(latest).to.deep.equal({ hash: newerHash, height: 2 });
+            expect(storage.getMessageBlock(latest.hash)).to.deep.equal(
+                newerBlock
+            );
+            expect(storage.getMessageBlocks()).to.deep.equal([
+                mockExitBlock,
+                newerBlock
+            ]);
         });
     });
 });

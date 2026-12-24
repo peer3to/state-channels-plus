@@ -27,7 +27,7 @@ function _getLatestBlock(StateProof memory stateProof) pure returns (bool hasBlo
     return (_hasBlock, _block);
 }
 
-/// The last block of the last milestone; none for an empty proof.
+/// The last block of the last milestone; none for an empty proof, which is invalid (a proof holds at least block zero).
 function _getLatestSignedBlock(StateProof memory stateProof) pure returns (bool hasBlock, SignedBlock memory) {
     SignedBlock memory signedBlock;
     MilestoneProof[] memory milestones = stateProof.milestones;
@@ -42,6 +42,33 @@ function _getLatestSignedBlock(StateProof memory stateProof) pure returns (bool 
     return (true, signedBlock);
 }
 
+/// The part of the last milestone the state-proof walk authenticates: from the block at `anchorHeight` when the run
+/// holds the same-fork anchor (`useAnchor`), else from its first block (at the fork genesis, block zero). Blocks before
+/// `fromIndex` are history below the anchor the walk never checks. `hasBlock` is false for an empty proof or a run
+/// that does not reach the anchor.
+function _getCheckedLastRun(StateProof memory stateProof, bool useAnchor, uint256 anchorHeight)
+    pure
+    returns (bool hasBlock, BlockConfirmation[] memory run, uint256 fromIndex)
+{
+    MilestoneProof[] memory milestones = stateProof.milestones;
+    if (milestones.length == 0) return (false, run, 0);
+    run = milestones[milestones.length - 1].blockConfirmations;
+    if (run.length == 0) return (false, run, 0);
+    if (useAnchor) {
+        uint256 firstHeight = abi.decode(run[0].signedBlock.encodedBlock, (Block)).transaction.header.transactionCnt;
+        if (firstHeight <= anchorHeight) fromIndex = anchorHeight - firstHeight;
+    }
+    return (fromIndex < run.length, run, fromIndex);
+}
+
+/// Some block of `run` from `fromIndex` hashes (`keccak256(encodedBlock)`) to `encodedBlockHash`.
+function _hasRunBlock(BlockConfirmation[] memory run, uint256 fromIndex, bytes32 encodedBlockHash) pure returns (bool) {
+    for (uint256 j = fromIndex; j < run.length; j++) {
+        if (keccak256(run[j].signedBlock.encodedBlock) == encodedBlockHash) return true;
+    }
+    return false;
+}
+
 function _isEvidencePeriodExpired(DisputeWindow storage disputeWindow, uint256 evidenceTime)
     view
     returns (bool, uint256 periodEnd)
@@ -51,6 +78,8 @@ function _isEvidencePeriodExpired(DisputeWindow storage disputeWindow, uint256 e
     return (isExpired, evidencePeriodEnd);
 }
 
+/// The kill period is expired at its end second: a kill must land strictly before `killPeriodEnd`, and the
+/// reduction may run at it.
 function _isKillPeriodExpired(DisputeWindow storage disputeWindow, uint256 evidenceTime) view returns (bool, uint256) {
     uint256 killPeriodEnd = disputeWindow.evidence.lastEvidenceSubmissionTimestamp + evidenceTime;
     bool isExpired = block.timestamp >= killPeriodEnd && _isDisputeWidnowCreated(disputeWindow);
@@ -85,14 +114,44 @@ function _disputeCommitmentHashes(Dispute[] memory disputes) pure returns (bytes
     }
 }
 
+/// Where `commitment` was submitted in the window, killed or not.
+function _findDisputeCommitment(DisputeWindow storage disputeWindow, bytes32 commitment)
+    view
+    returns (bool isFound, uint256 index)
+{
+    bytes32[] storage commitments = disputeWindow.evidence.disputeCommitments;
+    for (uint256 i = 0; i < commitments.length; i++) {
+        if (commitments[i] == commitment) return (true, i);
+    }
+    return (false, 0);
+}
+
+/// The window's commitments not marked killed, in submission order.
+function _getSurvivingDisputeCommitments(DisputeWindow storage disputeWindow)
+    view
+    returns (bytes32[] memory surviving)
+{
+    bytes32[] memory commitments = disputeWindow.evidence.disputeCommitments;
+    bool[] memory isKilled = disputeWindow.evidence.isKilled;
+    surviving = new bytes32[](commitments.length);
+    uint256 count = 0;
+    for (uint256 i = 0; i < commitments.length; i++) {
+        if (!isKilled[i]) surviving[count++] = commitments[i];
+    }
+    assembly ("memory-safe") {
+        mstore(surviving, count)
+    }
+}
+
+/// `disputes` are exactly the window's surviving commitments, in order; killed disputes need no data.
 function areDisputesCommitted(DisputeWindow storage disputeWindow, Dispute[] memory disputes) view returns (bool) {
-    if (disputes.length != disputeWindow.evidence.disputeCommitments.length) {
+    bytes32[] memory surviving = _getSurvivingDisputeCommitments(disputeWindow);
+    if (disputes.length != surviving.length) {
         return false;
     }
     for (uint256 i = 0; i < disputes.length; i++) {
-        bytes32 commitment = _disputeCommitmentHash(disputes[i]);
         // off-chain client puts the disputes in correct order - save on gas
-        if (disputeWindow.evidence.disputeCommitments[i] != commitment) {
+        if (surviving[i] != _disputeCommitmentHash(disputes[i])) {
             return false;
         }
     }
@@ -127,11 +186,7 @@ function _isSnapshotLinkedToLatestBlock(Dispute memory dispute, StateSnapshot me
     bytes32 snapshotHash = keccak256(abi.encode(latestStateSnapshot));
 
     (bool hasBlock, Block memory latestBlock) = _getLatestBlock(dispute.input.stateProof);
-    if (hasBlock) {
-        return latestBlock.stateSnapshotHash == snapshotHash;
-    }
-
-    return dispute.input.forkId == keccak256(abi.encode(latestStateSnapshot.snapshotData));
+    return hasBlock && latestBlock.stateSnapshotHash == snapshotHash;
 }
 
 function _isDisputeInboundAnchorBehindLatestState(Dispute memory dispute, StateSnapshot memory latestStateSnapshot)

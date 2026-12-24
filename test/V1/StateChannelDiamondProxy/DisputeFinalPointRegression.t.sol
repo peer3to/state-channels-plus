@@ -2,28 +2,10 @@ pragma solidity ^0.8.8;
 
 import {StateProofStaging} from "../harness/StateProofStaging.sol";
 import {MathState} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
-import {DisputeConflictsWithFinalState} from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
-
-/// The proof proposed in FIND-DISPUTE-6-E2YJ9X (docs/spec/audit/open-findings.md). It does not exist in the contracts
-/// yet; replace it with the real struct when `DisputeFinalPointRegression` lands.
-struct ProposedDisputeFinalPointRegression {
-    ProofWalkInput finalProof;
-    uint256 milestoneIndex;
-    StateSnapshot gSnapshot;
-}
-
-/// `DisputeFraudProof` with its type as a raw number: the same ABI encoding, so the test can name a proof type the
-/// enum does not have yet
-struct RawDisputeFraudProof {
-    uint8 proofType;
-    address participant;
-    Dispute dispute;
-    bytes encodedProof;
-}
 
 /// The side-chain bypass of a later joiner. The chain anchor is 50 {A, B, C, D, E}. L posts a JOIN on chain. The honest
 /// history X consumes it in the join hop at 60 (signed by A to E and L) and reaches the threshold-final point F = 100,
@@ -31,19 +13,13 @@ struct RawDisputeFraudProof {
 /// whose inbound head stays below L's JOIN. Y's walk counts the joiners inside its own inbound interval only, so L is
 /// never required. L disputes with X, A disputes with Y, both in one window.
 ///
-/// Today no kill removes Y: its proof walks valid from the anchor and it holds no block at F's height, so
-/// `DisputeConflictsWithFinalState` cannot be built. `reduce` then picks Y by longest chain, and L's final outcomes on
-/// X are rolled back (its deposit is carried, because the reduction consumes the pending JOIN). FIND-DISPUTE-6-E2YJ9X
-/// proposes `DisputeFinalPointRegression`: F = 100 is final with inbound height 2, Y's final point G = 1000' is above F
-/// with inbound height 1. The test fails today on the last assertion and passes once that kill exists.
+/// No kill removes Y: its proof walks valid from the anchor. Reduction ranks the disputes' final blocks by
+/// `(inboundHeight, height)`, inbound first: X's final block F = 100 at inbound height 2 is above Y's final block
+/// 1000' at inbound height 1, so the reduction keeps X and L's final outcomes on it (FIND-DISPUTE-6-E2YJ9X).
 // test naming: test_<case>_<scenario>
 contract DisputeFinalPointRegressionTest is StateProofStaging {
     uint256 internal constant ERIN_KEY = 0xE121;
     uint256 internal constant JOINER_KEY = 0x10E1;
-    /// the slot the proposed kill takes when appended to `DisputeFraudProofType` (today's last,
-    /// DisputeInvalidOutboundRun, is 21); replace with `DisputeFraudProofType.DisputeFinalPointRegression` when it
-    /// lands
-    uint8 internal constant FINAL_POINT_REGRESSION_TYPE = 22;
 
     address internal erin = vm.addr(ERIN_KEY);
     address internal joiner = vm.addr(JOINER_KEY);
@@ -65,12 +41,9 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     }
 
     function test_K1_sideChainBypassingALaterJoinerLosesTheReductionToTheJoinersFinalHistory() public {
-        // Skipped until the `DisputeFinalPointRegression` kill lands (FIND-DISPUTE-6-E2YJ9X,
-        // docs/spec/audit/open-findings.md).
-        vm.skip(true);
         // ---- the honest history X: the join hop at 60, then F = 100 where L won 30 from A ----
         (StateSnapshot memory joinHop,) = _mathSnapshot(60, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
-        (StateSnapshot memory finalPoint,) =
+        (StateSnapshot memory finalPoint, bytes memory finalState) =
             _mathSnapshot(100, _joinedSet(), _balances(70, 100, 80), joinInboundHash, 2);
         MilestoneProof[] memory honestMilestones =
             _two(_hopRun(joinHop, 1, _joinedKeys()), _hopRun(finalPoint, 1, _joinedKeys()));
@@ -79,7 +52,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _postedDisputeBy(joiner, honestMilestones, honestSnapshots, finalPoint);
 
         // ---- the side chain Y: one compact hop from the anchor to 1000', below L's JOIN ----
-        (StateSnapshot memory sideFinal, bytes memory sideState) =
+        (StateSnapshot memory sideFinal,) =
             _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         (Dispute memory side, DisputeAuditingData memory sideData) =
             _postedDisputeBy(alice, _one(_hopRun(sideFinal, 1, _anchorKeys())), _entries(sideFinal), sideFinal);
@@ -93,70 +66,33 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         ProofWalkInput memory honestProof = _finalProof(forkId, honestMilestones, honestSnapshots);
         assertEq(_diamond().verifyMilestones(honestProof).finalizedSnapshot.blockHeight, 100, "premise: F is 100");
 
-        // premise: DisputeConflictsWithFinalState cannot be built, Y has no checked block at F's height
-        for (uint256 i = 0; i < side.input.stateProof.milestones.length; i++) {
-            for (uint256 j = 0; j < side.input.stateProof.milestones[i].blockConfirmations.length; j++) {
-                assertFalse(
-                    _diamond()
-                        .isDisputeConflictingWithFinalState(side, DisputeConflictsWithFinalState(honestProof, i, j)),
-                    "premise: no block of Y conflicts with F"
-                );
-            }
-        }
-
-        // premise: reduced together, Y wins by longest chain; the reduction consumes L's JOIN, so L's deposit is
-        // carried into the new fork, but the new fork starts from Y's state: L's outcomes 60-100 on X are lost
+        // the property: reduced together in either order, X's final block F (inbound 2) ranks above Y's 1000'
+        // (inbound 1), so the new fork continues X with L's final outcomes
         Dispute[] memory both = new Dispute[](2);
         both[0] = honest;
         both[1] = side;
-        ReduceOutput memory reduced = harness.reduce(both);
-        assertEq(reduced.latestBlock.transaction.header.transactionCnt, 1000, "premise: reduce picks Y's 1000'");
-        assertEq(reduced.latestInboundMessageBlockHash, joinInboundHash, "premise: the reduction consumes L's JOIN");
-        (SnapshotData memory nextFork, bytes memory nextState,) =
-            harness.reduceOutputToSnapshotData(forkId, reduced, sideFinal, sideState, _inbound(joinInbound));
-        MathState memory next = abi.decode(nextState, (MathState));
-        assertEq(nextFork.participants.length, 6, "premise: L is a participant of the new fork");
-        assertEq(nextFork.participants[5], joiner, "premise: L joins the new fork");
-        assertEq(nextFork.totalDeposits.amount, 550, "premise: L's deposit is carried");
-        assertEq(next.number, 1000, "premise: the new fork continues Y's state");
-        assertEq(next.balances[0], 100, "premise: A's loss to L on X is undone");
-        assertEq(next.balances[5], 50, "premise: L holds its bare deposit, not its final 80 on X");
-
-        // the defense: L, online in the kill period, proves F = 100 final (inbound 2) and Y's final point
-        // G = 1000' above it (inbound 1). Today the proof type does not exist and the call reverts.
-        _submitFinalPointRegression(side, honestProof, sideFinal);
-
-        // the property: reduce over the disputes the kill period leaves keeps the joiner's final history
-        Dispute[] memory survivors = harness.commitmentCount(CHANNEL, forkId) == 2 ? both : _only(honest);
+        Dispute[] memory reversed = new Dispute[](2);
+        reversed[0] = side;
+        reversed[1] = honest;
         assertEq(
-            harness.reduce(survivors).latestBlock.transaction.header.transactionCnt,
+            harness.reduce(reversed).latestBlock.transaction.header.transactionCnt, 100, "input order does not matter"
+        );
+        ReduceOutput memory reduced = harness.reduce(both);
+        assertEq(
+            reduced.latestBlock.transaction.header.transactionCnt,
             100,
             "side chain Y wins reduce: L's final outcomes 60-100 on X are rolled back"
         );
-    }
-
-    // ---- the proposed kill ----
-
-    /// L submits the proposed `DisputeFinalPointRegression` against `dispute` with F from `finalProof` and G as the
-    /// first block of the dispute's milestone 0, whose snapshot is `gSnapshot`
-    function _submitFinalPointRegression(
-        Dispute memory dispute,
-        ProofWalkInput memory finalProof,
-        StateSnapshot memory gSnapshot
-    ) internal {
-        RawDisputeFraudProof[] memory proofs = new RawDisputeFraudProof[](1);
-        proofs[0] = RawDisputeFraudProof({
-            proofType: FINAL_POINT_REGRESSION_TYPE,
-            participant: dispute.input.disputer,
-            dispute: dispute,
-            encodedProof: abi.encode(
-                ProposedDisputeFinalPointRegression({finalProof: finalProof, milestoneIndex: 0, gSnapshot: gSnapshot})
-            )
-        });
-        vm.prank(joiner);
-        (bool applied,) =
-            address(harness).call(abi.encodeWithSelector(harness.applyDisputeFraudProofs.selector, proofs));
-        if (!applied) emit log("DisputeFinalPointRegression is not a DisputeFraudProofType yet: the kill reverted");
+        assertEq(reduced.latestBlock.inboundHeight, 2, "the reduced block is at L's JOIN");
+        assertEq(reduced.latestInboundMessageBlockHash, joinInboundHash, "the reduction holds L's JOIN");
+        (SnapshotData memory nextFork, bytes memory nextState,) =
+            harness.reduceOutputToSnapshotData(forkId, reduced, finalPoint, finalState, new MessageBlock[](0));
+        MathState memory next = abi.decode(nextState, (MathState));
+        assertEq(nextFork.participants.length, 6, "L is a participant of the new fork");
+        assertEq(nextFork.participants[5], joiner, "L joins the new fork");
+        assertEq(next.number, 100, "the new fork continues X's state");
+        assertEq(next.balances[0], 70, "A's loss to L on X stays");
+        assertEq(next.balances[5], 80, "L keeps its final 80 on X");
     }
 
     // ---- staging ----
@@ -269,10 +205,5 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             keys[i] = anchorKeys[i];
         }
         keys[5] = JOINER_KEY;
-    }
-
-    function _only(Dispute memory dispute) internal pure returns (Dispute[] memory disputes) {
-        disputes = new Dispute[](1);
-        disputes[0] = dispute;
     }
 }

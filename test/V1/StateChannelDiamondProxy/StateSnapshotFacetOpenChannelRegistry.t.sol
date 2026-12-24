@@ -45,6 +45,18 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         _assertRegistry(_twoIds(CHANNEL_A, CHANNEL_B));
     }
 
+    // the close deletes the channel's inbound records: an absent block proves nothing about its author any more
+    function test_isUncommittedInboundMessageBlock_finalCloseGivesNoVerdict() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        MessageBlock memory absent;
+        absent.blockHeight = diamond.getStateSnapshot(CHANNEL_A).snapshotData.latestInboundMessageBlockHeight + 1;
+        assertTrue(diamond.isUncommittedInboundMessageBlock(CHANNEL_A, absent), "open: never committed");
+
+        _closeChannel(CHANNEL_A);
+
+        assertFalse(diamond.isUncommittedInboundMessageBlock(CHANNEL_A, absent), "closed: no verdict");
+    }
+
     function test_updateStateSnapshotSameFork_repeatedFinalCloseDoesNotChangeRegistry() public {
         _openChannel(CHANNEL_A, _privateKeys());
         (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =

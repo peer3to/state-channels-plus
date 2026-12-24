@@ -1,7 +1,11 @@
-import SpectateService, {
+import type SpectateService from "./SpectateService";
+import {
+    findAnswerSizeViolation,
+    isResponderSyncingResponse,
+    RESPONDER_SYNCING,
     type SpectateResponse,
     type SyncRequest
-} from "./SpectateService";
+} from "./syncMessages";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import { NetworkTransport } from "@/transport";
@@ -17,13 +21,17 @@ class SpectateServiceRpcMethods extends ANetworkRpcMethods<SpectateService> {
      * Request/response: prove the latest possible snapshot for the requested
      * channel and return it encoded to the spectator's `.request(...)`. p2p sync
      * is mutual-cooperation: a request must be answerable with a valid proof. A
-     * missing peer address, or a target we can't prove (bad/above-latest height,
-     * unknown fork), disconnects and blacklists the requester and throws, so its
+     * missing peer address, or a target we can't prove (a bad or above-latest
+     * height), disconnects and blacklists the requester and throws, so its
      * `.request(...)` rejects and it takes a counted close of us. A responder
      * whose own initial sync has not finished (OPENED) answers
      * `isResponderSyncing` at once: it has no state to prove yet, and the
-     * requester syncs from another peer. A target our own lagging state can't
-     * prove yet fails the request with no verdict on the requester.
+     * requester syncs from another peer. So does a responder whose held
+     * signatures do not prove its proof, or whose answer is above the size a
+     * requester takes. A target our own lagging state can't
+     * prove yet fails the request with no verdict on the requester. A request
+     * pinned to a fork other than the derived latest one is answered with the
+     * latest view: the requester judges the fork mismatch.
      */
     public async onSpectateRequest(
         syncRequest: SyncRequest
@@ -44,15 +52,12 @@ class SpectateServiceRpcMethods extends ANetworkRpcMethods<SpectateService> {
             this.service.logger.debug(
                 "onSpectateRequest - own initial sync not finished"
             );
-            return { isResponderSyncing: true };
+            return RESPONDER_SYNCING;
         }
         // Generate payload to prove the latest possible snapshot
         // (but don't send it on-chain - send it to the spectator)
-        const syncPayload = await this.service.generateSyncPayload(
-            syncRequest.channelId,
-            syncRequest.forkId,
-            syncRequest.blockHeight
-        );
+        const syncPayload = await this.service.generateSyncPayload(syncRequest);
+        if (isResponderSyncingResponse(syncPayload)) return syncPayload;
 
         if (!syncPayload) {
             // Couldn't prove the requested target: the requester failed to
@@ -63,10 +68,18 @@ class SpectateServiceRpcMethods extends ANetworkRpcMethods<SpectateService> {
             throw new Error("onSpectateRequest - no sync payload to prove");
         }
 
+        const encodedSyncPayload = Codec.encode(syncPayload, Type.SyncPayload);
+        const sizeViolation = findAnswerSizeViolation(encodedSyncPayload);
+        if (sizeViolation) {
+            this.service.logger.warn(
+                "onSpectateRequest - own answer above the sync size limit: answering still syncing",
+                { sizeViolation }
+            );
+            return RESPONDER_SYNCING;
+        }
+
         this.service.logger.debug(`onSpectateRequest - done`);
-        return {
-            encodedSyncPayload: Codec.encode(syncPayload, Type.SyncPayload)
-        };
+        return { encodedSyncPayload };
     }
 }
 

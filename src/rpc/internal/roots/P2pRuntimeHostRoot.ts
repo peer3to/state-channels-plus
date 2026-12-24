@@ -158,6 +158,8 @@ export class P2pRuntimeHostRoot<
     // The deployed contract's participant maximum. The queue's retention bound
     // is sized from it, so the chain stays authoritative for both.
     private maxChannelParticipants!: number;
+    private maxEncodedDisputeBytes!: number;
+    private maxMilestoneBlocks!: number;
     private signerAddress!: string;
     private readonly context: HostContext;
     private readonly payload: SetupPayload;
@@ -264,7 +266,8 @@ export class P2pRuntimeHostRoot<
         );
         this.sdkSetup = new SdkSetupService(
             this.router,
-            (local, diamond) => this.buildRuntime(local, diamond),
+            (local, diamond, dryRun) =>
+                this.buildRuntime(local, diamond, dryRun),
             logger
         );
         this.contractExecutor = await executorCreation;
@@ -467,8 +470,9 @@ export class P2pRuntimeHostRoot<
         );
 
         // Sync clock to DLT before the first chain read: the light client root,
-        // which following the contract starts, takes its block time once, and
-        // before the sync a block counts as one second.
+        // which following the contract starts, has its start and its answers
+        // bounded in block times, and before the sync a block counts as one
+        // second. Decided 22 Dec 2026.
         await Clock.init(signer.provider!);
 
         // The SCM's subscription is kept from here on, so that the keys its
@@ -479,12 +483,16 @@ export class P2pRuntimeHostRoot<
             configTimes,
             disputeExecutionGasLimit,
             stateTransitionReplayGas,
-            maxChannelParticipants
+            maxChannelParticipants,
+            maxEncodedDisputeBytes,
+            maxMilestoneBlocks
         ] = await Promise.all([
             connectedScmContract.getAllTimes(),
             connectedScmContract.getGasLimit(),
             connectedScmContract.getStateTransitionReplayGas(),
-            connectedScmContract.getMaxChannelParticipants()
+            connectedScmContract.getMaxChannelParticipants(),
+            connectedScmContract.getMaxEncodedDisputeBytes(),
+            connectedScmContract.getMaxMilestoneBlocks()
         ]);
         const timeConfig: TimeConfig = (this.timeConfig = {
             p2pTime: Number(configTimes[0]),
@@ -494,6 +502,8 @@ export class P2pRuntimeHostRoot<
         });
         this.disputeExecutionGasLimit = Number(disputeExecutionGasLimit);
         this.maxChannelParticipants = Number(maxChannelParticipants);
+        this.maxEncodedDisputeBytes = Number(maxEncodedDisputeBytes);
+        this.maxMilestoneBlocks = Number(maxMilestoneBlocks);
         if (
             !Number.isSafeInteger(this.maxChannelParticipants) ||
             this.maxChannelParticipants < 1
@@ -526,7 +536,8 @@ export class P2pRuntimeHostRoot<
 
     private async buildRuntime(
         localStateMachineAddress: string,
-        diamondStateMachineAddress: string
+        diamondStateMachineAddress: string,
+        dryRunStateMachineAddress: string
     ): Promise<void> {
         const payload = this.payload;
         const contractExecutor = this.contractExecutor;
@@ -559,6 +570,10 @@ export class P2pRuntimeHostRoot<
                 disputeExecutionGasLimit
             );
         steps.mark("stateMachine");
+        const dryRunStateMachine =
+            evmDiamondStateMachine.withStateMachineAddress(
+                dryRunStateMachineAddress
+            );
 
         const storage = new Storage(this.maxChannelParticipants);
 
@@ -570,7 +585,10 @@ export class P2pRuntimeHostRoot<
             signerAddress,
             connectedScmContract,
             evmDiamondStateMachine,
+            dryRunStateMachine,
             timeConfig,
+            this.maxMilestoneBlocks,
+            this.maxEncodedDisputeBytes,
             // The app's hooks live on the main thread; the worker realm
             // publishes through the bus and the bridge tap below forwards
             // every event over the port.
@@ -589,6 +607,9 @@ export class P2pRuntimeHostRoot<
                 this.webRTCConnectionFactory
             );
         evmDiamondStateMachine.setStateManager(stateManager);
+        // a dry run's contract events are published on the same bus, once
+        // its block is merged into the canonical proof
+        dryRunStateMachine.setStateManager(stateManager);
 
         // The single port bridge: every bus emission crosses as one
         // uniform payload. It runs after all local listeners; a clone

@@ -1,12 +1,9 @@
 // @spec-test-coverage-ignore: harness handshake controls exercised by owning mapped test declarations
 import type { HandshakeService } from "./HandshakeService";
-import Block from "@/models/Block";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
-import { BlockOrigin } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { TransportType } from "@/transport/TransportType";
 import type { Address, ChannelId, ForkId, Hash } from "@/types/types";
-import { Codec, Type } from "@/utils";
 
 /**
  * White-box driver for the handshake / dispute-acknowledgment RPC flows,
@@ -141,31 +138,6 @@ export class HandshakeRpcMethods extends ANetworkRpcMethods<HandshakeService> {
     /** Size of the local `disputedForks` set (for duplicate-request assertions). */
     public getDisputedForksCount(): number {
         return this.service.isForkDisputed.disputedForks.size;
-    }
-
-    /**
-     * Replay block-fork-dispute validation for a block built by `buildingAddress`
-     * (its latest block confirmation, fetched from the building peer). The
-     * strategy resolves suppliers from the entry's source attribution, so
-     * build the entry with the building peer as the sender of this copy.
-     */
-    public async simulateBlockForkIsDisputed(
-        encodedBlockConfirmation: string,
-        buildingAddress: Address
-    ): Promise<boolean> {
-        const block = Block.fromBlockConfirmation(
-            Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
-        );
-        const entry = this.service.sm.storage.queues.createEntry(block, {
-            origin: BlockOrigin.NETWORK,
-            senderAddress: String(buildingAddress)
-        });
-
-        await this.service.sm.blockValidationStrategy.blockForkIsDisputed(
-            entry
-        );
-
-        return true;
     }
 }
 

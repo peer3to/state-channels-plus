@@ -2,10 +2,10 @@
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import {
     clientRootFor,
+    recordClientErrorLogs,
     runtimeEndpointFor,
     runtimeIsClosed
 } from "./RuntimeRootObservation";
-import { isEngagedStatus } from "@/types/flags";
 import { DetachedPromises, sleep } from "@/utils";
 import { MathTestSession as TestSession } from "@test/harness";
 import { CUT_GRACE_MS } from "@test/harness/core/peerErrorAttribution";
@@ -48,15 +48,120 @@ export async function assertDisposeCutsHeldBlockWork(
 }
 
 /**
+ * A participant's queued execution of the writer's block is held at its
+ * validation and runs on after the disposal ended the contract executor. The
+ * failure is the disposal's outcome: the client gets no error report.
+ */
+export async function assertQueuedWorkCutByDisposalReportsNothing(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 0);
+    const writer = h.getPeer((await h.query.getNextPeerToWrite()).index);
+    const peer = h.peers.find((candidate) => candidate !== writer)!;
+    const held = await h.rpcStub.holdBlockWork(
+        peer.index,
+        "confirmationValidation"
+    );
+    await h.transition.submit(writer, (contract) => contract.add(1), {
+        waitForSync: false
+    });
+    await held.waitUntilEntered();
+
+    await expectCutWorkReportsNothing(h, peer, () => held.release());
+}
+
+/**
+ * Background work of a participant is held when its runtime is disposed and
+ * runs on after the disposal ended the contract executor. Its failure is the
+ * disposal's outcome: the work rejects and the client gets no error report.
+ * A queued join or leave check (`joinCheck`, `leaveCheck`) is replaced by a
+ * read of the participants; `disputeConstruction` holds the real one.
+ */
+export async function assertBackgroundWorkCutByDisposalReportsNothing(
+    h: MathPeerTestHarness,
+    work: "joinCheck" | "leaveCheck" | "disputeConstruction"
+): Promise<void> {
+    await h.lifecycle.start(3, 0);
+    const peer = h.getPeer(0);
+    await h.execOnHost(
+        peer,
+        (sm, args) => {
+            const gate = new Promise<void>((resolve) =>
+                Reflect.set(sm, "releaseHeldWork", resolve)
+            );
+            const hold = async () => {
+                Reflect.set(sm, "isWorkHeld", true);
+                await gate;
+            };
+            let running: Promise<unknown>;
+            if (args.work === "disputeConstruction") {
+                const builder = Reflect.get(
+                    sm.disputeManager,
+                    "disputeBuilder"
+                );
+                const construct = builder.constructDispute.bind(builder);
+                builder.constructDispute = async (...input: unknown[]) => {
+                    await hold();
+                    return construct(...input);
+                };
+                running = sm.disputeManager.dispute(sm.forkId);
+            } else {
+                const isJoin = args.work === "joinCheck";
+                const owner = isJoin
+                    ? sm.channelJoinService
+                    : sm.leaveChannelService;
+                const check = isJoin ? "checkJoin" : "checkLeft";
+                Reflect.set(owner, check, async () => {
+                    await hold();
+                    return sm.getParticipantsCurrent();
+                });
+                Reflect.get(owner, "requestCheck").call(owner);
+                running = Reflect.get(owner, "checks");
+            }
+            const outcome = running.then(
+                () => "fulfilled",
+                () => "rejected"
+            );
+            Reflect.set(sm, "readHeldWorkOutcome", () => outcome);
+            return true;
+        },
+        { work }
+    );
+    await waitFor(
+        () =>
+            h.execOnHost(peer, (sm) => Reflect.get(sm, "isWorkHeld") === true),
+        h.event.protocolEventTimeoutMs()
+    );
+    await expectCutWorkReportsNothing(h, peer, async () =>
+        expect(
+            await h.execOnHost(peer, (sm) => {
+                Reflect.get(sm, "releaseHeldWork")();
+                return Reflect.get(
+                    sm,
+                    "readHeldWorkOutcome"
+                )() as Promise<string>;
+            })
+        ).to.equal("rejected")
+    );
+}
+
+/**
  * A peer's dispute upload waits on its nonce mutex when its runtime is
  * disposed; the mutex is released after the cut. The upload never reaches
  * the chain: no dispute is committed and the peer's nonce is unchanged.
+ * The dispute has a reason of its own (every upload needs one): the peer
+ * times out the next writer, which stays silent; the third peer runs no
+ * timeout check, so no other dispute lands.
  */
 export async function assertDisposeCutsHeldDisputeUpload(
     h: MathPeerTestHarness
 ): Promise<void> {
     await h.lifecycle.start(3, 2);
-    const peer = h.getPeer(0);
+    const writer = (await h.query.getNextPeerToWrite()).index;
+    const [peer, bystander] = h.peers.filter(
+        (candidate) => candidate.index !== writer
+    );
+    await h.rpcStub.suppressTimeoutCheck(bystander.index);
     const control = h.control(peer).stub;
     const committedDisputes = async () =>
         (
@@ -66,10 +171,6 @@ export async function assertDisposeCutsHeldDisputeUpload(
         ).length;
     const disputesBefore = await committedDisputes();
     await control.holdNonceMutex().request();
-    await h.execOnHost(peer, (sm) => {
-        sm.disputeManager.requestDispute(sm.forkId);
-        return true;
-    });
     await waitFor(
         async () => (await control.getNonceMutexWaiterCount().request()) > 0,
         h.event.protocolEventTimeoutMs()
@@ -196,9 +297,8 @@ export async function assertDisposedRuntimeFiresNothing(
 /**
  * Dispose `peer` while it holds work and release the work after the cut.
  * Nothing the peer does after `dispose()` reaches the other peers or the
- * chain, the disposal is not held by the work, and a fresh runtime for the
- * same signer engages again; the session's `afterEach` checks that nothing
- * failed unhandled. The release follows the dispose request on the host's
+ * chain, and the disposal is not held by the work; the session's `afterEach`
+ * checks that nothing failed unhandled. The release follows the dispose request on the host's
  * port, and the disposal is held for `AFTER_CUT_WINDOW_MS` after it, so the
  * released work runs before the port closes.
  */
@@ -246,17 +346,42 @@ export async function disposeAndRelease(
     expect(await h.provider.getTransactionCount(peer.address)).to.equal(nonce);
     for (const other of others)
         await h.control(other).stub.restoreInboundRequestFrames().request();
+}
 
-    // a fresh runtime for the same signer comes back
-    peer.logger.dispose();
-    await h.createPeer(peer.index, peer.signer);
-    const rebuilt = h.getPeer(peer.index);
-    await h.join.connectSpectator(rebuilt);
-    await waitFor(
-        async () =>
-            isEngagedStatus(
-                await h.control(rebuilt).query.getStatus().request()
-            ),
-        h.event.protocolEventTimeoutMs()
+/**
+ * Disposes `peer` and holds the disposal at its provider's release, after
+ * its executor ended, while `release` lets the held work run on and fail.
+ * The client gets no error report.
+ */
+async function expectCutWorkReportsNothing(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    release: () => Promise<unknown>
+): Promise<void> {
+    const errorLogs = recordClientErrorLogs(clientRootFor(peer.p2pInstance));
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+        peer.index,
+        "providerRelease"
     );
+    try {
+        const disposal = peer.p2pInstance.dispose();
+        try {
+            await waitFor(
+                async () =>
+                    (await h
+                        .control(peer)
+                        .stub.getRuntimeDisposalHoldEntered()
+                        .request()) === 1,
+                h.event.protocolEventTimeoutMs()
+            );
+            await release();
+            await sleep(AFTER_CUT_WINDOW_MS);
+        } finally {
+            await releaseDisposal();
+            await disposal;
+        }
+        expect(errorLogs.logged).to.deep.equal([]);
+    } finally {
+        errorLogs.restore();
+    }
 }

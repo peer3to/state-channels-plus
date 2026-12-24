@@ -227,6 +227,29 @@ export class AssertSnapshotActions<
         }
     }
 
+    /**
+     * The full state a peer holds for the current on-chain snapshot. Read it
+     * while the peer still holds it: a peer prunes the state of the chain
+     * anchor (the genesis included) once a later point is final, and the
+     * balance check of that anchor then needs it passed in.
+     */
+    async readOnChainSnapshotState(peerIndex = 0): Promise<string> {
+        const onChainSnapshot = StateSnapshot.from(
+            await this.harness.channelManager.getStateSnapshot(
+                this.harness.channelId
+            )
+        );
+        const encodedState = await this.harness
+            .control(this.harness.getPeer(peerIndex))
+            .query.getStateMachineState(onChainSnapshot.stateMachineStateHash)
+            .request();
+        if (!encodedState)
+            throw new Error(
+                `Peer ${peerIndex} holds no state for on-chain snapshot state hash ${onChainSnapshot.stateMachineStateHash}`
+            );
+        return encodedState;
+    }
+
     async verifyOnChainChannelBalanceInvariant(options?: {
         peerIndex?: number;
         encodedStateMachineState?: string;

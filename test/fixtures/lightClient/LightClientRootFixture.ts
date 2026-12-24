@@ -15,8 +15,6 @@ import {
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 
-/** The block time a root under test waits a push for: peer3's runtime `MILLI_SECS_PER_BLOCK`. */
-const ROOT_BLOCK_TIME_MS = 2_000;
 /** The node the light client is told serves it. */
 export { SERVING_NODE };
 /** Another node, whose pushes are not the serving node's. */
@@ -76,7 +74,6 @@ export async function startLightClientRoot(
             startMaxMs,
             lightClient: {
                 chain,
-                blockTimeMs: ROOT_BLOCK_TIME_MS,
                 customPrecompiles
             }
         },
@@ -87,7 +84,6 @@ export async function startLightClientRoot(
                 repeatedKeys: async () => [],
                 chainId: async () => RECORDED_CHAIN_ID
             },
-            blockTimeMs: () => ROOT_BLOCK_TIME_MS,
             lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
                 started = root;
             },

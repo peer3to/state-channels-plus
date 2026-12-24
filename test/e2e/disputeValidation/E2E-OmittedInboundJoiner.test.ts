@@ -27,12 +27,6 @@ const NOTHING_HELD = {
     snapshot: false,
     state: false
 };
-const EVERYTHING_HELD = {
-    block: true,
-    blockAtHeight: true,
-    snapshot: true,
-    state: true
-};
 
 describe("E2E: dispute validation / omitted inbound joiner", function () {
     it("E38, E44: Charlie, pending without the hop's predecessor state, kills the posted-data dispute that consumes his join without him through the invalid-state-proof counter pointed at that hop", async function () {
@@ -45,10 +39,12 @@ describe("E2E: dispute validation / omitted inbound joiner", function () {
             await readPredecessorHoldings(h, charlie.index, history),
             "Charlie never received the predecessor"
         ).to.deep.equal(NOTHING_HELD);
+        // the predecessor is real colluder history (the staging read it from
+        // Alice); she has pruned it below her final point since
         expect(
             await readPredecessorHoldings(h, alice.index, history),
-            "the predecessor is real colluder history"
-        ).to.deep.equal(EVERYTHING_HELD);
+            "Alice pruned the predecessor below her final point"
+        ).to.deep.equal(NOTHING_HELD);
         expect(history.predecessor.height).to.be.greaterThan(
             history.anchorHeight
         );

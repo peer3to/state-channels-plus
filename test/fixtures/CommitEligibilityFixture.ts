@@ -7,7 +7,11 @@ import { ethers } from "ethers";
 
 export async function assertCommitCachePreserved() {
     const h = MathTestSession.getHarness();
-    await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
+    await h.lifecycle.start(3, 0, { maxChannelParticipants: 4 });
+    // peer 2 signs nothing: block one stays in the unfinalized tail with
+    // its snapshot and state (blocks below the final point are pruned)
+    await h.network.blacklistAndDisconnectPeer(2);
+    await h.transition.advanceState({ count: 1, waitForPeers: [0, 1] });
     const newcomer = ethers.Wallet.createRandom().address;
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [0, 1],
@@ -62,19 +66,14 @@ export async function assertSpectatorCommit(promote: boolean) {
             .request();
         const { encodedState } = await h.execOnHost(
             source,
-            (sm, args) => {
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        args.snapshotHash
-                    )!;
-                return {
-                    encodedState: String(
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            snapshot.stateMachineStateHash
-                        )
+            (sm, args) => ({
+                encodedState: String(
+                    sm.stateProof.getFullState(
+                        sm.stateProof.getSnapshot(args.snapshotHash)!
+                            .stateMachineStateHash
                     )
-                };
-            },
+                )
+            }),
             { snapshotHash: next!.stateSnapshotHash }
         );
         const result = await control.validation

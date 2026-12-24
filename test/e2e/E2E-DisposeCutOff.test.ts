@@ -1,8 +1,10 @@
 import {
+    assertBackgroundWorkCutByDisposalReportsNothing,
     assertDisposeCutsHeldBlockWork,
     assertDisposeCutsHeldDisputeUpload,
     assertDisposedRuntimeFiresNothing,
-    assertInlineSiblingFailureAfterCutSurfaces
+    assertInlineSiblingFailureAfterCutSurfaces,
+    assertQueuedWorkCutByDisposalReportsNothing
 } from "@test/fixtures/DisposeCutOffStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 
@@ -11,6 +13,33 @@ describe("E2E: dispose cut-off", function () {
         await assertDisposeCutsHeldBlockWork(
             TestSession.getHarness(),
             "confirmationValidation"
+        );
+    });
+
+    it("a queued block execution that fails because the disposal ended its executor reports no runtime error (worker)", async function () {
+        await assertQueuedWorkCutByDisposalReportsNothing(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a queued join check that fails because the disposal ended its executor reports no runtime error (worker)", async function () {
+        await assertBackgroundWorkCutByDisposalReportsNothing(
+            TestSession.getHarness(),
+            "joinCheck"
+        );
+    });
+
+    it("a queued leave check that fails because the disposal ended its executor reports no runtime error (worker)", async function () {
+        await assertBackgroundWorkCutByDisposalReportsNothing(
+            TestSession.getHarness(),
+            "leaveCheck"
+        );
+    });
+
+    it("a dispute construction that fails because the disposal ended its executor reports no runtime error (worker)", async function () {
+        await assertBackgroundWorkCutByDisposalReportsNothing(
+            TestSession.getHarness(),
+            "disputeConstruction"
         );
     });
 

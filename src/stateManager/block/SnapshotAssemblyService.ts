@@ -1,9 +1,12 @@
 import type StateManager from "../StateManager";
+import type ADiamondStateMachine from "@/ADiamondStateMachine";
 import { Block, BlockCoordinates, StateSnapshot } from "@/models";
+import type { ParticipantChanges } from "@/stateProof/types";
 
 import { Address, Bytes, Hash, Timestamp } from "@/types/types";
 import { Codec, Type, difference, hash, Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
+import { getParticipantsUnion } from "@/utils/participantUtils";
 import {
     BalanceStruct,
     MessageBlockStruct,
@@ -12,10 +15,15 @@ import {
     TransactionStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 
-// diff of the participant set across one block: who a transition removed and added
-export type ParticipantChanges = {
-    left: Set<Address>;
-    joined: Set<Address>;
+/** A block's assembled transition, as the commit takes it. */
+export type AssembledTransition = {
+    successCallback: () => void;
+    stateAfterInbound: Bytes;
+    participantChanges: ParticipantChanges;
+    stateSnapshot: StateSnapshot;
+    /** the block's participant union: its previous and resulting participants */
+    union: Address[];
+    outboundMessageBlock?: MessageBlockStruct;
 };
 
 /**
@@ -40,55 +48,50 @@ export default class SnapshotAssemblyService {
      * the inbound blocks, diff the participant set and build the resulting
      * snapshot. The authoring and validating side must compute the snapshot
      * identically or every block fails its hash check - this method is the one
-     * owner of that sequence. Happy path only: every guard and failure policy
-     * stays with the caller.
+     * owner of that sequence. No success when the transaction fails or the
+     * whole block leaves the state unchanged; every other guard and the failure
+     * policy stay with the caller.
      */
     public async assembleFromTransaction(
         coordinates: BlockCoordinates,
         tx: TransactionStruct,
         previousStateSnapshot: StateSnapshot,
         inboundMessageBlocks: MessageBlockStruct[],
-        timestamp: Timestamp
-    ): Promise<
-        | { success: false }
-        | {
-              success: true;
-              successCallback: () => void;
-              stateAfterInbound: Bytes;
-              participantChanges: ParticipantChanges;
-              stateSnapshot: StateSnapshot;
-              outboundMessageBlock?: MessageBlockStruct;
-          }
-    > {
-        const {
-            success,
-            encodedState,
-            successCallback,
-            outboundMessages,
-            participantsBefore
-        } = await this.applyTransaction(tx);
+        timestamp: Timestamp,
+        stateMachine: ADiamondStateMachine
+    ): Promise<{ success: false } | ({ success: true } & AssembledTransition)> {
+        const transition = await stateMachine.stateTransition(tx);
+        if (!transition.success) return { success: false };
+        const { outboundMessages } = transition;
 
-        if (!success) {
+        const inboundCallbacks = await this.applyInboundMessageBlocks(
+            inboundMessageBlocks,
+            stateMachine
+        );
+        // the block's contract events, published when it is committed:
+        // the inbound messages' first, then the transaction's
+        const successCallback = () => {
+            for (const callback of inboundCallbacks) callback();
+            transition.successCallback();
+        };
+        const stateAfterInbound = await stateMachine.getState();
+        const stateHash = hash(stateAfterInbound);
+        // the next writer comes from the state: a block that changes nothing
+        // would leave the turn with its author, who could stall the channel
+        // with such blocks. The replay on chain has the same rule
+        if (stateHash === previousStateSnapshot.stateMachineStateHash)
             return { success: false };
-        }
 
-        const { encodedState: stateAfterInbound } =
-            await this.applyInboundMessageBlocksToState(
-                inboundMessageBlocks,
-                previousStateSnapshot.snapshotData.totalDeposits,
-                encodedState
-            );
-
-        const finalParticipants =
-            await this.stateManager.diamondStateMachine.getParticipants();
+        // the state machine starts at the previous snapshot's state
+        const finalParticipants = await stateMachine.getParticipants();
         const participantChanges = this.computeParticipantChanges(
-            participantsBefore,
+            previousStateSnapshot.snapshotData.participants as Address[],
             finalParticipants
         );
 
         const { stateSnapshot, outboundMessageBlock } =
             await this.createStateSnapshot(
-                hash(stateAfterInbound),
+                stateHash,
                 coordinates,
                 previousStateSnapshot,
                 timestamp,
@@ -103,6 +106,7 @@ export default class SnapshotAssemblyService {
             stateAfterInbound,
             participantChanges,
             stateSnapshot,
+            union: getParticipantsUnion(previousStateSnapshot, stateSnapshot),
             outboundMessageBlock
         };
     }
@@ -111,7 +115,7 @@ export default class SnapshotAssemblyService {
         coordinates: BlockCoordinates
     ): StateSnapshot {
         const previousStateSnapshot =
-            this.stateManager.storage.getPreviousStateSnapshot(coordinates);
+            this.stateManager.stateProof.getPrevious(coordinates).snapshot;
         if (!previousStateSnapshot)
             throw new Error(
                 "createStateSnapshot for block - previousStateSnapshot undefined"
@@ -139,10 +143,7 @@ export default class SnapshotAssemblyService {
                 {
                     reason,
                     block: block
-                        ? LoggerUtils.getBlockMetadata(
-                              block,
-                              this.stateManager.storage
-                          )
+                        ? LoggerUtils.getBlockMetadata(block)
                         : undefined
                 }
             );
@@ -152,42 +153,13 @@ export default class SnapshotAssemblyService {
                 {
                     reason,
                     block: block
-                        ? LoggerUtils.getBlockMetadata(
-                              block,
-                              this.stateManager.storage
-                          )
+                        ? LoggerUtils.getBlockMetadata(block)
                         : undefined,
                     error
                 }
             );
             this.stateManager.abort();
         }
-    }
-
-    //Applies a transaction to the state machine and returns the encoded state with a success callback
-    private async applyTransaction(transaction: TransactionStruct): Promise<{
-        success: boolean;
-        encodedState: Bytes;
-        successCallback: () => void;
-        outboundMessages: MessageStruct[];
-        participantsBefore: Address[];
-    }> {
-        const participantsBefore =
-            await this.stateManager.diamondStateMachine.getParticipants();
-        const { success, successCallback, outboundMessages } =
-            await this.stateManager.diamondStateMachine.stateTransition(
-                transaction
-            );
-        const encodedState =
-            await this.stateManager.diamondStateMachine.getState();
-
-        return {
-            success,
-            encodedState,
-            successCallback,
-            outboundMessages,
-            participantsBefore
-        };
     }
 
     private async createStateSnapshot(
@@ -305,20 +277,17 @@ export default class SnapshotAssemblyService {
         };
     }
 
-    private async applyInboundMessageBlocksToState(
+    /**
+     * Applies the inbound messages to the state machine. The snapshot's
+     * deposits come from the last inbound block's `totalBalance`
+     * (`createStateSnapshot`). The publications of their contract events,
+     * in order.
+     */
+    private async applyInboundMessageBlocks(
         inboundMessageBlocks: MessageBlockStruct[],
-        totalDeposits: BalanceStruct,
-        encodedState: Bytes
-    ): Promise<{ encodedState: Bytes; totalDeposits: BalanceStruct }> {
-        let updatedTotalDeposits = totalDeposits;
-
-        if (inboundMessageBlocks.length === 0) {
-            return {
-                encodedState,
-                totalDeposits: updatedTotalDeposits
-            };
-        }
-
+        stateMachine: ADiamondStateMachine
+    ): Promise<(() => void)[]> {
+        const callbacks: (() => void)[] = [];
         for (const messageBlock of inboundMessageBlocks) {
             this.logger.debug(
                 `Applying inbound message block at height ${messageBlock.blockHeight} to state machine`
@@ -327,28 +296,15 @@ export default class SnapshotAssemblyService {
                 this.logger.debug(
                     `Processing inbound message of type ${LoggerUtils.decodeMessageType(String(message.messageType))}`
                 );
-                const processed =
-                    await this.stateManager.diamondStateMachine.processInboundMessage(
-                        message
-                    );
-                if (!processed) {
+                const { success, successCallback } =
+                    await stateMachine.processInboundMessage(message);
+                if (!success) {
                     throw new Error("Failed to process inbound message");
                 }
-                updatedTotalDeposits =
-                    await this.stateManager.diamondStateMachine.addBalance(
-                        updatedTotalDeposits,
-                        message.balance
-                    );
+                callbacks.push(successCallback);
             }
         }
-
-        const updatedEncodedState =
-            await this.stateManager.diamondStateMachine.getState();
-
-        return {
-            encodedState: updatedEncodedState,
-            totalDeposits: updatedTotalDeposits
-        };
+        return callbacks;
     }
 
     private computeParticipantChanges(
@@ -366,11 +322,9 @@ export default class SnapshotAssemblyService {
 
     private async calculateTotalBalance(
         balances: { balance: BalanceStruct }[],
-        initialTotal?: BalanceStruct
+        initialTotal: BalanceStruct
     ): Promise<BalanceStruct> {
-        let total =
-            initialTotal ??
-            (await this.stateManager.diamondStateMachine.getZeroBalance());
+        let total = initialTotal;
 
         for (const balance of balances) {
             total = await this.stateManager.diamondStateMachine.addBalance(

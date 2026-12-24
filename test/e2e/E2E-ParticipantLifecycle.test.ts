@@ -58,16 +58,9 @@ describe("E2E: Participant Lifecycle", function () {
                 const result = await h.execOnHost(
                     observer,
                     async (sm, args, { ethers }) => {
-                        const block = sm.storage.blocks.getLatestBlock(
-                            sm.forkId
-                        );
-                        if (!block) throw new Error("Missing leave block");
-                        const snapshot =
-                            sm.storage.stateSnapshots.getStateSnapshotByHash(
-                                block.stateSnapshotHash
-                            );
-                        if (!snapshot)
-                            throw new Error("Missing leave snapshot");
+                        const tip = sm.stateProof.getTip(sm.forkId);
+                        if (!tip) throw new Error("Missing leave block");
+                        const { snapshot } = tip;
                         const encodedState =
                             await sm.diamondStateMachine.getState();
                         const participants =

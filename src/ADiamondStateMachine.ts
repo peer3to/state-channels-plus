@@ -23,10 +23,14 @@ export type LocalUtilityChecks = Pick<
     (typeof LOCAL_UTILITY_CHECKS)[number]
 >;
 
-type TransitionResponse = {
+/** `successCallback` publishes the call's contract events */
+export type InboundResponse = {
     success: boolean;
-    outboundMessages: MessageStruct[];
     successCallback: () => void;
+};
+
+type TransitionResponse = InboundResponse & {
+    outboundMessages: MessageStruct[];
 };
 
 abstract class ADiamondStateMachine {
@@ -69,7 +73,7 @@ abstract class ADiamondStateMachine {
 
     public abstract processInboundMessage(
         message: MessageStruct
-    ): Promise<boolean>;
+    ): Promise<InboundResponse>;
 
     public abstract getTotalStateBalance(): Promise<BalanceStruct>;
 
@@ -87,7 +91,7 @@ abstract class ADiamondStateMachine {
 
     /**
      * `chainSnapshot`, the channel's on-chain snapshot, is on `forkId` past its genesis by the contract's own genesis
-     * predicate: the chain no longer judges that fork's block 0.
+     * predicate: the chain no longer judges that fork's block one against its block zero.
      */
     public async isForkPastGenesis(
         chainSnapshot: StateSnapshotStruct,

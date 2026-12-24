@@ -5,21 +5,17 @@ Exercises: [StateMachineStateStorage.ts](../../../../implementation/source/src/s
 
 ## Overview
 
-The suite covers `StateMachineStateStorage` round trips — computed keccak key, caller-provided
-key, and absent-key reads over random 64-byte payloads — and then, through the `Storage` facade,
-the `getGenesisStateMachineState` derived read: a genesis snapshot linked to a stored encoded
-state resolves to the exact bytes, while an unknown fork id or a genesis snapshot pointing at an
-unstored state hash returns `undefined`. The atomized facade permutations for this derived read
-(full join, missing encoded state) are assigned below; empty and large state payloads are not
-exercised, and the unknown-fork read has no matching atomized permutation, so those stay
-unassigned.
+The suite calls `StateMachineStateStorage` directly with random 64-byte states. It checks the round
+trip under the state's own hash, the refusal of a state that does not hash to the given key, an absent
+key, and the owner count: a state stays while one owner holds it and goes with the last one. Empty and
+large states are not exercised.
 
 ## Tests
 
-- `should store state with auto-computed hash`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P1, INV-SNAPSTORE-1-DPHPJE.T1.P4
-- `should store state with provided hash`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P2
+- `should store state under its hash for its owner`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P1, INV-SNAPSTORE-1-DPHPJE.T1.P4
+- `should refuse a state that does not hash to the given hash`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P6
 - `should get state by hash`: none
 - `should return undefined for non-existent hash`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P3
-- `should return correct bytes for correct fork ID`: UNIT-TEST-STORAGE-FACADE-1-TF3MZ1.P6
-- `should return undefined for incorrect fork ID`: none
-- `should return undefined when genesis snapshot exists but stateMachineStateHash is not in storage`: REQ-SNAPSTORE-2-Q7E6TQ.T1.P6, UNIT-TEST-STORAGE-FACADE-1-TF3MZ1.P13
+- `a state two owners retain stays when one releases it`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P7
+- `the state goes with its last owner`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P8
+- `releasing an owner that does not hold the state keeps it`: UNIT-TEST-STATE-MACHINE-STATE-STORAGE-1-E4M0K6.P9

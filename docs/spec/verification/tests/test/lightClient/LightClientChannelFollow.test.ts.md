@@ -10,8 +10,10 @@ The suite runs two participants with the light client on over a peer3 slot node 
 reading the chain, then selects, clears, switches and disposes its channel listener through the
 validation probe. The oracle is the subscribes and unsubscribes the proxy forwarded, in order, with
 the contract address and channel key the participant reports: the participant holds one subscription
-of its state channel manager and subscribes it again whenever the followed topics change. It runs only
-with `--lc-tests --parachain --lc-node`, and
+of its state channel manager and subscribes it again whenever the followed topics change. The last two tests keep
+new heads and pushed blocks from the participant while another participant posts a snapshot; its oracle is the
+snapshot the participant then reads from the chain. The suite runs only
+with `--lc-tests --parachain` and `PEER3_NODE_LIGHT_CLIENT=1` (forwarded on a distributed run), and
 fails at once otherwise.
 
 ## Tests
@@ -21,3 +23,5 @@ fails at once otherwise.
 - `ends the channel's subscription when the selection is cleared`: REQ-LC-8-BBYC51.T1.P2
 - `ends the channel's subscription when the channel listener is disposed`: REQ-LC-8-BBYC51.T1.P3
 - `ends the channel's subscription before it subscribes another channel it selects`: REQ-LC-8-BBYC51.T1.P4
+- `reads the chain at the block of a channel event it received, though no new head and no pushed block arrived`: REQ-LC-1-JT5PKT.T1.P30
+- `reads the chain at the block of a channel event a reopened socket delivered, though no new head and no pushed block arrived`: REQ-LC-1-JT5PKT.T1.P31

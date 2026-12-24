@@ -35,7 +35,7 @@ Parent-owned root creation
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P8` — Missing worker URL rejects creation, removes its owned connection and leaves SDK requests usable
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P9` — Standalone executor loading completes before return, waits for actual delayed precompile initialization and creates no parent connection or automatic child
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P10` — A missing precompile export rejects standalone creation, unregisters the partial root and preserves another SDK
-- [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P12` — Client communication starts first and retains the same host connection record; application setup stays pending through a held deployment and deploys two distinct contracts before returning the app instance
+- [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P12` — Client communication starts first and retains the same host connection record; application setup stays pending through a held deployment and deploys three contracts before returning the app instance
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P13` — First deployment failure rejects with the original error and removes client/child connections and registered roots
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P14` — Second deployment failure after the first completed rejects with the original error and removes client/child connections and registered roots
 - [x] `UNIT-TEST-ROOT-CREATION-1-1NWN3V.P15` — An actual root observation callback throws during client initialization; common cleanup removes the root and started children and preserves the original error

@@ -1,13 +1,19 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import {
-    assertColludersKilledByConflict,
     postForgedDepositsHead,
-    stageBlindPendingAuditor,
-    stageParallelHeadAudits,
-    waitUntilAuditorStoredBlockAt
+    recordAuditorDisputeRequests,
+    stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
+import {
+    assertForgedKilledRealHeadReduces,
+    headPoint,
+    readAuditorProofView,
+    stageParallelHeadAudits,
+    waitUntilAuditorKeptHeadState
+} from "@test/fixtures/HeadAuditOrderStaging";
 import { postSelfRemovalDispute } from "@test/fixtures/MilestoneProofStartStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
+import { expectSlashedSignerRefused } from "@test/fixtures/SlashedSignerRefusal";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -33,7 +39,7 @@ describe("E2E: dispute validation / balanceInvariant", function () {
         expect(run.disputeFraudProofCount).to.equal(0);
     });
 
-    it("peer 2 uploads a dispute whose committed snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant, then the colluders' real-head disputes → DisputeConflictsWithFinalState (forged audited first)", async function () {
+    it("peer 2 uploads a dispute whose committed snapshot breaks the balance invariant, audited by a pending auditor without a final block at the forged head before peer 0's real-head dispute → the forged dispute is killed once with DisputeInvalidBalanceInvariant, the real-head dispute stands, the auditor's active proof is unchanged and the channel reduces to peer 1 and the auditor (forged audited first)", async function () {
         const h = TestSession.getHarness();
         // Use the approved balance-invariant evidence window for both audit orders.
         await h.scenario.preDisputeSetup({ timeConfig: { evidenceTime: 15 } });
@@ -43,37 +49,46 @@ describe("E2E: dispute validation / balanceInvariant", function () {
             h,
             [0, 1, 2]
         );
-        // the participants (the submitter's own node too) hold the real
-        // head final: only the auditor's counters may land
+        // the colluders signed both heads: they audit nothing (only the
+        // auditor's counters may land) and upload nothing of their own
+        // before peer 0's dispute
         await Promise.all(
-            [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
+            [0, 1, 2].map((index) => h.rpcStub.recordDisputeAudits(index))
+        );
+        await h.dispute.suppressDisputeInitiation([0, 1, 2]);
+        const realHead = (await h
+            .control(h.getPeer(0))
+            .query.getLatestBlockInfo(forkId)
+            .request())!;
+        const proofBefore = await readAuditorProofView(
+            h,
+            auditorIndex,
+            forkId,
+            headPoint(realHead).height
         );
 
-        await postForgedDepositsHead(h, 2, [auditorIndex]);
-
-        await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
-            disputeFraudProofType:
-                DisputeFraudProofType.DisputeInvalidBalanceInvariant,
-            peerIndices: [auditorIndex]
-        });
-        await h.event.waitForPeers("onDisputeKilled", [0, 1], 1, {
+        const forgedHead = await postForgedDepositsHead(h, 2, [auditorIndex]);
+        await h.event.waitForPeers("onDisputeKilled", [auditorIndex], 1, {
             mode: "atLeast"
         });
-        const kill = await readDisputeKill(h, h.getPeer(2).address);
-        expect(kill.killer).to.equal(h.getPeer(auditorIndex).address);
-        expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeInvalidBalanceInvariant
-        ]);
-        await restoreGossip();
-        await assertColludersKilledByConflict(h, {
+        // peer 0's real-head self-removal dispute comes after the kill; the
+        // pending auditor never signed, so its data is posted
+        const real = await postSelfRemovalDispute(h, 0, () => {}, {
+            malicious: false
+        });
+        expect(real.dispute.postedAuditingData).to.equal(true);
+
+        await assertForgedKilledRealHeadReduces(h, {
             forkId,
             auditorIndex,
-            submitterIndex: 2,
-            colluderIndices: [0, 1]
+            realHead,
+            forgedHead,
+            proofBefore,
+            restoreGossip
         });
     });
 
-    it("the colluders' real-head dispute audited first by the pending auditor, then peer 2's forged-head dispute → the auditor accepts the real head and kills the forged dispute with DisputeConflictsWithFinalState (real audited first)", async function () {
+    it("peer 0's real-head dispute audited first by the pending auditor, then peer 2's forged-head dispute → the forged dispute is killed once with DisputeInvalidBalanceInvariant, the real-head dispute stands, the auditor's active proof is unchanged and the channel reduces to peer 1 and the auditor (real audited first)", async function () {
         const h = TestSession.getHarness();
         // The real audit precedes the forged upload and its follow-up disputes.
         await h.scenario.preDisputeSetup({ timeConfig: { evidenceTime: 15 } });
@@ -82,187 +97,101 @@ describe("E2E: dispute validation / balanceInvariant", function () {
             h,
             [0, 1, 2]
         );
-        // the participants hold the real head final: only the auditor's
-        // counter may land; peer 2 holds back until its forged dispute
+        // the colluders signed both heads: they audit nothing (only the
+        // auditor's counters may land); peer 2 holds back until its forged
+        // dispute
         await Promise.all(
-            [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
+            [0, 1, 2].map((index) => h.rpcStub.recordDisputeAudits(index))
         );
-        await h.dispute.suppressDisputeInitiation([1, 2]);
+        await h.dispute.suppressDisputeInitiation([0, 1, 2]);
+        const realHead = (await h
+            .control(h.getPeer(0))
+            .query.getLatestBlockInfo(forkId)
+            .request())!;
+        const proofBefore = await readAuditorProofView(
+            h,
+            auditorIndex,
+            forkId,
+            headPoint(realHead).height
+        );
 
         // peer 0's real-head self-removal dispute opens the window; the
         // pending auditor never signed, so its data is posted
-        const realHead = await h
-            .control(h.getPeer(0))
-            .query.getLatestBlockInfo(forkId)
-            .request();
         const real = await postSelfRemovalDispute(h, 0, () => {}, {
             malicious: false
         });
         expect(real.dispute.postedAuditingData).to.equal(true);
-        await waitUntilAuditorStoredBlockAt(h, auditorIndex, forkId, realHead);
+        await waitUntilAuditorKeptHeadState(h, auditorIndex, forkId, realHead);
 
-        await postForgedDepositsHead(h, 2, [auditorIndex]);
+        const forgedHead = await postForgedDepositsHead(h, 2, [auditorIndex]);
 
-        await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
-            disputeFraudProofType:
-                DisputeFraudProofType.DisputeConflictsWithFinalState,
-            peerIndices: [auditorIndex]
+        await assertForgedKilledRealHeadReduces(h, {
+            forkId,
+            auditorIndex,
+            realHead,
+            forgedHead,
+            proofBefore,
+            restoreGossip
         });
-        // the counter is stored before its kill transaction lands
-        await h.event.waitForPeers("onDisputeKilled", [auditorIndex], 1, {
-            mode: "atLeast"
-        });
-        const kill = await readDisputeKill(h, h.getPeer(2).address);
-        expect(kill.killer).to.equal(h.getPeer(auditorIndex).address);
-        expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        ]);
-        await restoreGossip();
-        await h.dispute.resolveDisputeWait({ forkId });
-        await h.assert.dispute.slashedOnChainExactly([h.getPeer(2).address]);
     });
 
-    it("the pending auditor audits the forged-head and two real-head disputes at the same time, the forged walk released first → the forged head is stored, its dispute is killed with DisputeInvalidBalanceInvariant, each real-head dispute with DisputeConflictsWithFinalState, and the channel reduces from the auditor's own dispute", async function () {
+    it("the pending auditor audits the forged-head and two real-head disputes at the same time, the forged walk released first → the forged dispute is killed once with DisputeInvalidBalanceInvariant, both real-head disputes stand, the auditor's active proof is unchanged and the channel reduces to peer 1 and the auditor", async function () {
         const h = TestSession.getHarness();
         const staged = await stageParallelHeadAudits(h);
-        const { forkId, auditorIndex, walks, realHead, forgedHead } = staged;
-        const auditor = h.getPeer(auditorIndex);
-        // The auditor kills the other two disputes alone, at once, while its
-        // own kill and dispute is in flight. Its upload lands first here: it
-        // counts one slash, so it is not threshold-final, and the lone kills
-        // then slash the other two disputers before the reduction.
-        const upload = await h.rpcStub.recordDisputeSubmissions(auditorIndex, {
-            forward: true
-        });
-        const loneKills = await h.rpcStub.recordDisputeFraudProofApplies(
-            auditorIndex,
-            { hold: true }
-        );
+        const { walks, realHead, forgedHead } = staged;
 
-        // the forged audit persists its head first; the real audits, already
-        // past their conflict checks, then find the stored forged head
         await walks.release(forgedHead.hash);
-        await waitUntilAuditorStoredBlockAt(
-            h,
-            auditorIndex,
-            forkId,
-            forgedHead
-        );
         await walks.release(realHead.hash);
         await walks.release(realHead.hash);
         await walks.restore();
 
-        await waitFor(
-            async () =>
-                (await upload.submissions()).some(
-                    (submission) =>
-                        submission.waited || submission.revert !== null
-                ),
-            h.event.protocolEventTimeoutMs()
-        );
-        const [landed] = await upload.submissions();
-        expect(landed.revert).to.equal(null);
-        await loneKills.waitUntilHeld(2);
-        await loneKills.release();
-
-        // The concurrent real-head audits can kill a different dispute first.
-        await h.eventCountsBarrier.waitFor(
-            () =>
-                auditor.eventSpies.onDisputeKilled
-                    ?.getCalls()
-                    .some(
-                        ({ args }) =>
-                            args[1] === forkId &&
-                            args[2] === h.getPeer(2).address
-                    ) ?? false,
-            {
-                timeoutMs: h.event.protocolEventTimeoutMs(),
-                timeoutMessage:
-                    "The auditor did not observe the forged submitter's dispute kill"
-            }
-        );
-        const forgedKill = await readDisputeKill(h, h.getPeer(2).address);
-        expect(forgedKill.killer).to.equal(auditor.address);
-        expect(forgedKill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeInvalidBalanceInvariant
-        ]);
-        expect(
-            await h
-                .control(auditor)
-                .query.getBlockHashAt(forkId, staged.headHeight)
-                .request(),
-            "only the forged head is stored"
-        ).to.equal(forgedHead.hash);
-        await staged.restoreGossip();
-        // both real-head disputes are killed with DisputeConflictsWithFinalState,
-        // no fatal error stops the auditor, and the reduction uses its own dispute
-        await assertColludersKilledByConflict(h, {
-            forkId,
-            auditorIndex,
-            submitterIndex: 2,
-            colluderIndices: [0, 1]
-        });
+        await assertForgedKilledRealHeadReduces(h, staged);
     });
 
-    it("the pending auditor audits the forged-head and two real-head disputes at the same time, the real walks released first → the real head is stored and the forged dispute is killed with DisputeConflictsWithFinalState after its walk", async function () {
+    it("the pending auditor audits the forged-head and two real-head disputes at the same time, the real walks released first → the forged dispute is killed once with DisputeInvalidBalanceInvariant, both real-head disputes stand, the auditor's active proof is unchanged and the channel reduces to peer 1 and the auditor", async function () {
         const h = TestSession.getHarness();
         const staged = await stageParallelHeadAudits(h);
         const { forkId, auditorIndex, walks, realHead, forgedHead } = staged;
-        const auditor = h.getPeer(auditorIndex);
 
-        // The two real commitments already supply reduction evidence. Keep
-        // this held-audit case on the kill-only path for the forged dispute.
-        await h.dispute.suppressDisputeInitiation([auditorIndex]);
-
-        // the real audits persist the real head first; the forged audit,
-        // already past its conflict check, then finds it after its walk
         await walks.release(realHead.hash);
         await walks.release(realHead.hash);
-        await waitUntilAuditorStoredBlockAt(h, auditorIndex, forkId, realHead);
+        await waitUntilAuditorKeptHeadState(h, auditorIndex, forkId, realHead);
         await walks.release(forgedHead.hash);
         await walks.restore();
 
-        await h.event.waitForPeers("onDisputeKilled", [auditorIndex], 1, {
-            mode: "atLeast"
-        });
-        const forgedKill = await readDisputeKill(h, h.getPeer(2).address);
-        expect(forgedKill.killer).to.equal(auditor.address);
-        expect(forgedKill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        ]);
-        expect(
-            await h
-                .control(auditor)
-                .query.getBlockHashAt(forkId, staged.headHeight)
-                .request(),
-            "only the real head is stored"
-        ).to.equal(realHead.hash);
-        await staged.restoreGossip();
-        // the real-head disputes stand: peer 0 leaves by its self-removal,
-        // peer 2 is slashed, and peer 1 stays with the auditor
-        await h.dispute.resolveDisputeWait({
-            forkId,
-            honestPeerIndices: [1, auditorIndex]
-        });
-        await h.assert.dispute.slashedOnChainExactly([h.getPeer(2).address]);
+        await assertForgedKilledRealHeadReduces(h, staged);
     });
 
-    it("control: the same forged head audited by participants that hold the real final block at that height → DisputeConflictsWithFinalState kills it", async function () {
+    it("control: the same forged head audited by participants that hold the real final block at that height → DisputeInvalidBalanceInvariant kills it once, and the participants' conflicting-histories proof slashes every signer of both heads", async function () {
         const h = TestSession.getHarness();
         await h.scenario.preDisputeSetup();
-        const forkId = h.activeForkId!;
+        const signers = [0, 1, 2].map((index) => h.getPeer(index).address);
 
+        // the forged head is re-signed with every participant's key, so the
+        // auditors slash themselves too. Their proof goes with their kill: a
+        // dispute sent for the proof alone would end them before the kill
+        await recordAuditorDisputeRequests(h, [0, 1]);
         await postForgedDepositsHead(h, 2, []);
 
         await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
             disputeFraudProofType:
-                DisputeFraudProofType.DisputeConflictsWithFinalState,
+                DisputeFraudProofType.DisputeInvalidBalanceInvariant,
             peerIndices: [0, 1]
         });
         await h.event.waitForPeers("onDisputeKilled", [0, 1], 1, {
             mode: "atLeast"
         });
-        await h.assert.dispute.slashedOnChain(h.getPeer(2).address);
-        await h.dispute.resolveDisputeWait({ forkId });
+        const kill = await readDisputeKill(h, h.getPeer(2).address);
+        expect(kill.appliedProofTypes).to.deep.equal([
+            DisputeFraudProofType.DisputeInvalidBalanceInvariant
+        ]);
+        await waitFor(
+            async () =>
+                (await h.query.onChainSlashedParticipants()).length ===
+                signers.length,
+            h.event.protocolEventTimeoutMs()
+        );
+        await h.assert.dispute.slashedOnChainExactly(signers);
+        await expectSlashedSignerRefused(h);
     });
 });

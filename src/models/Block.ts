@@ -1,5 +1,10 @@
+import type StateSnapshot from "./StateSnapshot";
 import { Codec, Type } from "../utils/Codec";
-import { isContractAcceptedSignature, recoverSigner } from "@/cache";
+import {
+    getFirstSignature,
+    isContractAcceptedSignature,
+    recoverSigner
+} from "@/cache";
 import {
     ForkId,
     BlockHeight,
@@ -51,18 +56,34 @@ export default class Block {
         this.expandSignatures(confirmationSignatures);
     }
 
+    /**
+     * Keeping one signature per signer recovers every confirmation
+     * signature: `maxConfirmations` bounds that work for a copy whose
+     * supplier has an allowance, and the values beyond it are ignored. A
+     * repeated author signature adds no value and does not count.
+     */
     static fromBlockConfirmation(
         blockConfirmation: BlockConfirmationStruct,
-        onChainTimestamp?: Timestamp
+        onChainTimestamp?: Timestamp,
+        maxConfirmations?: number
     ): Block {
         const block = Codec.decode(
             blockConfirmation.signedBlock.encodedBlock,
             Type.Block
         );
+        const originalSignature = SignatureUtils.normalizeSignature(
+            blockConfirmation.signedBlock.signature as Signature
+        );
+        const confirmations = new Set(
+            (blockConfirmation.signatures as Signature[]).map(
+                SignatureUtils.normalizeSignature
+            )
+        );
+        confirmations.delete(originalSignature);
         return new Block(
             block,
-            blockConfirmation.signedBlock.signature as Signature,
-            new Set(blockConfirmation.signatures as Signature[]),
+            originalSignature,
+            new Set([...confirmations].slice(0, maxConfirmations)),
             onChainTimestamp,
             blockConfirmation.signedBlock.encodedBlock as Bytes
         );
@@ -100,14 +121,47 @@ export default class Block {
         return copy;
     }
 
+    /**
+     * Block zero of the fork whose genesis snapshot is `genesis`: the one
+     * deterministic, implicitly final block every fork starts with. It
+     * commits to the genesis and carries its timestamp and inbound height;
+     * it has no author, body, message blocks or previous block, and no
+     * signature at all. The first produced block is block one and links to
+     * it by hash. Mirrors `_getGenesisBlock` (BlockUtils.sol).
+     */
+    static genesis(channelId: ChannelId, genesis: StateSnapshot): Block {
+        return new Block(
+            {
+                transaction: {
+                    header: {
+                        channelId,
+                        participant: ethers.ZeroAddress,
+                        forkId: genesis.forkID,
+                        transactionCnt: 0,
+                        timestamp: genesis.timestamp
+                    },
+                    body: { data: "0x" }
+                },
+                stateSnapshotHash: genesis.hash,
+                previousBlockHash: ethers.ZeroHash,
+                inboundHeight: genesis.latestInboundMessageBlockHeight,
+                messageBlocks: []
+            },
+            "0x" as Signature,
+            new Set()
+        );
+    }
+
     static tryFromBlockConfirmation(
         blockConfirmation: BlockConfirmationStruct,
-        onChainTimestamp?: Timestamp
+        onChainTimestamp?: Timestamp,
+        maxConfirmations?: number
     ): Block | null {
         try {
             return Block.fromBlockConfirmation(
                 blockConfirmation,
-                onChainTimestamp
+                onChainTimestamp,
+                maxConfirmations
             );
         } catch {
             return null;
@@ -178,6 +232,16 @@ export default class Block {
 
     get height(): BlockHeight {
         return Number(this.block.transaction.header.transactionCnt);
+    }
+
+    /** Block zero: a fork's first block, derived from its genesis and signed by no one. */
+    get isGenesis(): boolean {
+        return this.height === 0;
+    }
+
+    /** The inbound message height of the snapshot the block commits to; block progress orders by (inboundHeight, height). */
+    get inboundHeight(): number {
+        return Number(this.block.inboundHeight);
     }
 
     get forkId(): ForkId {
@@ -280,9 +344,9 @@ export default class Block {
             this._originalSignature,
             ...this._confirmationSignatures
         ]) {
-            // a rejected signature counts as no signer, as on chain
-            if (isContractAcceptedSignature(signature))
-                addresses.add(this.signatureToAddress(signature));
+            // a rejected or unrecoverable signature counts as no signer, as on chain
+            const signer = this.tryGetSigner(signature);
+            if (signer) addresses.add(signer);
         }
         return addresses;
     }
@@ -293,11 +357,24 @@ export default class Block {
         );
         return this;
     }
+    /**
+     * Adds confirmation signatures, one per signer: a signature whose signer
+     * already signed the block (as its author or a confirmation) is skipped,
+     * and a double signature is kept as its signer's first (see
+     * getFirstSignature). A signature that names no signer is kept as is.
+     */
     expandSignatures(newSignatures: Signature[] | Set<Signature>): Block {
+        const signers = this.acceptedSignerAddresses;
         for (const signature of newSignatures) {
-            this._confirmationSignatures.add(
+            const kept = getFirstSignature(
+                this.getHashBytes(),
                 SignatureUtils.normalizeSignature(signature)
             );
+            if (this._confirmationSignatures.has(kept)) continue;
+            const signer = this.tryGetSigner(kept);
+            if (signer && signers.has(signer)) continue;
+            this._confirmationSignatures.add(kept);
+            if (signer) signers.add(signer);
         }
         return this;
     }
@@ -306,7 +383,8 @@ export default class Block {
     mergeFrom(incoming: Block): void {
         this.expandSignatures(incoming.confirmationSignatures);
         const timestamp = incoming.onChainTimestamp;
-        if (timestamp !== undefined) this.onChainTimestamp = timestamp;
+        if (timestamp !== undefined && timestamp !== this._onChainTimestamp)
+            this.onChainTimestamp = timestamp;
     }
 
     /** Drop confirmation signatures (the author's original signature is kept). */
@@ -344,11 +422,13 @@ export default class Block {
 
     findSignature(participant: Address): Signature | undefined {
         const expected = getChecksumAddress(participant) as Address;
-        if (this.signatureToAddress(this._originalSignature) === expected) {
+        // a signature that recovers no key (block zero's empty one too)
+        // names no signer
+        if (this.tryGetSigner(this._originalSignature) === expected) {
             return this._originalSignature;
         }
         for (const sig of this._confirmationSignatures) {
-            if (this.signatureToAddress(sig) === expected) return sig;
+            if (this.tryGetSigner(sig) === expected) return sig;
         }
         return undefined;
     }
@@ -364,10 +444,24 @@ export default class Block {
         return isSubset(participantsSet, this.deriveAllSignerAddresses());
     }
 
+    /** Whether `participant` holds a signature on the block, as its author (block zero has none) or a confirmation. */
     didSign(participant: Address): boolean {
-        return this.deriveAllSignerAddresses().has(
+        return this.acceptedSignerAddresses.has(
             getChecksumAddress(participant) as Address
         );
+    }
+
+    /**
+     * The signer of `signature` over the block; undefined for a signature
+     * the contracts reject or one that recovers no key.
+     */
+    tryGetSigner(signature: Signature): Address | undefined {
+        if (!isContractAcceptedSignature(signature)) return undefined;
+        try {
+            return this.signatureToAddress(signature);
+        } catch {
+            return undefined;
+        }
     }
 
     sign(signer: Signer): Promise<Signature> {
@@ -388,7 +482,10 @@ export default class Block {
 
     // Derived on demand — each signatureToAddress hits the global recovery cache.
     private deriveAllSignerAddresses(): Set<Address> {
-        const addresses = new Set<Address>([this.signerAddress]);
+        // block zero has no author signature
+        const addresses = new Set<Address>(
+            this.isGenesis ? [] : [this.signerAddress]
+        );
         for (const sig of this._confirmationSignatures) {
             addresses.add(this.signatureToAddress(sig));
         }

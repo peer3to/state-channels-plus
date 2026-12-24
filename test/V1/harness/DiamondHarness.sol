@@ -98,18 +98,22 @@ abstract contract DiamondHarness is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    /// `join` signed by `joinerPk` and co-signed by each of `signerPks`
-    function _joinConfirmation(JoinChannel memory join, uint256 joinerPk, uint256[] memory signerPks)
-        internal
-        pure
-        returns (JoinChannelConfirmation memory confirmation)
-    {
+    /// `join` signed by `joinerPk` and co-signed by each of `signerPks` for the snapshot `expectedSnapshotHash`
+    function _joinConfirmation(
+        JoinChannel memory join,
+        uint256 joinerPk,
+        uint256[] memory signerPks,
+        bytes32 expectedSnapshotHash
+    ) internal pure returns (JoinChannelConfirmation memory confirmation) {
         bytes memory encodedJoin = abi.encode(join);
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(joinerPk, encodedJoin)});
+        bytes memory countersignedData = abi.encode(
+            JoinChannelCountersignData({encodedJoinChannel: encodedJoin, expectedSnapshotHash: expectedSnapshotHash})
+        );
         confirmation.signatures = new bytes[](signerPks.length);
         for (uint256 i = 0; i < signerPks.length; i++) {
-            confirmation.signatures[i] = _sign(signerPks[i], encodedJoin);
+            confirmation.signatures[i] = _sign(signerPks[i], countersignedData);
         }
     }
 
@@ -157,14 +161,15 @@ abstract contract DiamondHarness is Test {
         return SignedBlock({encodedBlock: enc, signature: _sign(pk, enc)});
     }
 
-    function _makeSignedGenesisBlock(
+    /// the first produced block of a fork: block one, after the fork's unsigned block zero
+    function _makeSignedFirstBlock(
         uint256 pk,
         bytes32 channelId,
         bytes32 forkId,
         uint256 timestamp,
         bytes32 previousBlockHash
     ) internal pure returns (SignedBlock memory) {
-        return _makeSignedBlock(pk, channelId, forkId, 0, timestamp, previousBlockHash);
+        return _makeSignedBlock(pk, channelId, forkId, 1, timestamp, previousBlockHash);
     }
 
     /// An open-channel request signed by every listed participant. `isAtomic`
@@ -241,6 +246,7 @@ abstract contract DiamondHarness is Test {
         nextBlock.transaction.header.transactionCnt = nextSnapshot.blockHeight;
         nextBlock.transaction.header.timestamp = nextSnapshot.timestamp;
         nextBlock.stateSnapshotHash = keccak256(abi.encode(nextSnapshot));
+        nextBlock.inboundHeight = nextSnapshot.snapshotData.latestInboundMessageBlockHeight;
 
         proofs = new MilestoneProof[](1);
         proofs[0].blockConfirmations = new BlockConfirmation[](1);

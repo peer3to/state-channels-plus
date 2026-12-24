@@ -1,17 +1,11 @@
 import { StateSnapshot } from "@/models";
-import type { ParticipantChanges } from "@/stateManager/block/SnapshotAssemblyService";
 import type StateManager from "@/stateManager/StateManager";
+import type { ParticipantChanges } from "@/stateProof/types";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
-import {
-    ChainReadFailedError,
-    readChain,
-    chainReadRecheckDelayMs
-} from "@/utils/chainRead";
 import { config } from "@/utils/config";
-import { errorMessage } from "@/utils/errorMessage";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
@@ -59,11 +53,12 @@ export default class LeaveChannelService {
     // one exit post runs at a time; a finalized block during it posts once more
     private isPosting = false;
     private isPostQueued = false;
+    // finality lags: the self-removal dispute does not wait for a join
+    private isExitForced = false;
     // one membership check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
-    private isCheckQueued = false;
-    // the recheck of the removal read that got no answer; one at a time, the newest snapshot's
-    private removalRecheckTimer?: ReturnType<typeof setTimeout>;
+    // the waiting check: its own outcome, a failure included
+    private queuedCheck?: Promise<void>;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -87,19 +82,33 @@ export default class LeaveChannelService {
             // one: only a pending exit checks it
             if (!this.exit && isListed) return;
             if (!isListed)
-                this.enqueue(() => this.dropIfRemovedWhileAway(snapshot));
+                void this.enqueue(() => this.dropIfRemovedWhileAway(snapshot));
             this.requestCheck();
         });
+        // no check on `onChannelStorageCleared`: the snapshot event of the same
+        // post follows it, and its anchor adoption must see the pending exit
         events.on("eventHandler", "onDisputeReducedResultCommitted", check);
-        events.on("eventHandler", "onChannelStorageCleared", check);
-    }
-
-    private get isLeaving(): boolean {
-        return this.exit?.isLeaveRequested === true;
     }
 
     public get state(): LeaveChannelState | null {
         return this.exit ? { ...this.exit } : null;
+    }
+
+    /**
+     * Whether `anchor` confirms this runtime's exit: a committed block of the
+     * anchor's fork processed the exit (requested, forced or written by the
+     * application), and the anchor no longer lists this signer.
+     */
+    public isExitConfirmedBy(anchor: StateSnapshot): boolean {
+        const exit = this.exit;
+        return (
+            exit !== undefined &&
+            exit.isExitBlockCommitted &&
+            exit.forkId === anchor.forkID &&
+            !this.stateManager.membershipService.includesSigner(
+                anchor.snapshotData.participants
+            )
+        );
     }
 
     public assertOperationAllowed(operation: string): void {
@@ -124,6 +133,35 @@ export default class LeaveChannelService {
         this.requestCheck();
     }
 
+    /**
+     * Finality lags (the last milestone is full at the chain's block bound,
+     * or the proof reached its byte threshold with no final point a post
+     * could advance the anchor to): this member leaves and starts its
+     * self-removal dispute at once, with no authoring pause. Requested on
+     * the side by the proof growth, at every change while it holds: a
+     * forced exit runs once per membership, and a new membership after its
+     * end forces again. Nothing when this node cannot exit the fork now
+     * (not active, not a committed participant).
+     */
+    public forceExit(forkId: ForkId): void {
+        const sm = this.stateManager;
+        if (this.isExitForced) return;
+        if (
+            !sm.isActiveFork(forkId) ||
+            !isCommittedParticipantStatus(sm.status)
+        )
+            return;
+        this.logger.warn(
+            "Finality lags (milestone block bound or proof bytes with nothing to post): force exit",
+            {
+                forkId
+            }
+        );
+        (this.exit ?? this.startExit()).isLeaveRequested = true;
+        this.isExitForced = true;
+        this.armWatchdog(0);
+    }
+
     /** Whether the leaver's turn goes to the application to author its exit. */
     public shouldTakeLeaveTurn(nextToWrite: Address): boolean {
         const exit = this.exit;
@@ -138,21 +176,35 @@ export default class LeaveChannelService {
         return true;
     }
 
-    /** A committed block; the signer's own exit block starts its exit. */
-    public onBlockCommitted(participantChanges: ParticipantChanges): void {
+    /**
+     * A committed block of `forkId`; the signer's own exit block records its
+     * exit on that fork, also an exit requested on an earlier fork.
+     */
+    public onBlockCommitted(
+        participantChanges: ParticipantChanges,
+        forkId: ForkId
+    ): void {
         // a signer that already left has no exit to start
         if (
             !participantChanges.left.has(this.stateManager.signerAddress) ||
             !isCommittedParticipantStatus(this.stateManager.status)
         )
             return;
-        (this.exit ?? this.startExit()).isExitBlockCommitted = true;
+        const exit = this.exit ?? this.startExit(forkId);
+        exit.forkId = forkId;
+        exit.isExitBlockCommitted = true;
     }
 
-    private startExit(): LeaveChannelState {
+    private get isLeaving(): boolean {
+        return this.exit?.isLeaveRequested === true;
+    }
+
+    private startExit(
+        forkId: ForkId = this.stateManager.forkId
+    ): LeaveChannelState {
         const sm = this.stateManager;
         const exit: LeaveChannelState = {
-            forkId: sm.forkId,
+            forkId,
             isLeaveRequested: false,
             isLeaveTurnTaken: false,
             isExitBlockCommitted: false
@@ -165,22 +217,30 @@ export default class LeaveChannelService {
         return exit;
     }
 
+    /** Queues a membership check, unless one is waiting. */
     private requestCheck(): void {
-        if (this.isCheckQueued) return;
-        this.isCheckQueued = true;
-        this.enqueue(() => {
-            this.isCheckQueued = false;
+        if (this.queuedCheck) return;
+        this.queuedCheck = this.enqueue(() => {
+            this.queuedCheck = undefined;
             return this.checkLeft();
         });
     }
 
-    /** Runs `task` after the queued checks; its failure is fatal. */
-    private enqueue(task: () => Promise<void>): void {
-        const check = this.checks.then(task);
-        this.checks = check.catch(() => undefined);
-        DetachedPromises.observe(check, (error) => {
-            throw error;
-        });
+    /**
+     * Runs `task` after the queued checks. A failed check is fatal
+     * (reported once, here), unless this runtime's own disposal caused it:
+     * every later check fails with it unrun, so nothing that waits on a
+     * check, such as the watchdog's dispute, runs.
+     */
+    private enqueue(task: () => Promise<void>): Promise<void> {
+        const check = this.checks.then(() =>
+            task().catch((error) => {
+                throw this.stateManager.toFatal(error);
+            })
+        );
+        this.checks = check;
+        DetachedPromises.observe(check, () => undefined);
+        return check;
     }
 
     /**
@@ -192,8 +252,7 @@ export default class LeaveChannelService {
      * locally is deferred (FIND-RUNTIME-4-5ZZD5T).
      */
     private async dropIfRemovedWhileAway(
-        snapshot: StateSnapshotStruct,
-        failedReads = 0
+        snapshot: StateSnapshotStruct
     ): Promise<void> {
         const sm = this.stateManager;
         // a pending joiner is not listed until its join lands: its join
@@ -205,53 +264,13 @@ export default class LeaveChannelService {
         )
             return;
         const hash = StateSnapshot.from(snapshot).hash;
-        if (sm.storage.stateSnapshots.getStateSnapshotByHash(hash)) return;
-        let isOnChain: boolean;
-        try {
-            isOnChain = await readChain(() =>
-                sm.membershipService.isSignerOnChain()
-            );
-        } catch (error) {
-            // a read with no answer is no verdict on the removal: ask again
-            if (!(error instanceof ChainReadFailedError)) throw error;
-            this.logger.warn(
-                "The removal check got no answer from the chain; checking again",
-                { error: errorMessage(error) }
-            );
-            this.armRemovalRecheck(snapshot, failedReads);
-            return;
-        }
-        if (isOnChain) return;
+        if (sm.stateProof.getSnapshot(hash)) return;
+        if (await sm.membershipService.isSignerOnChain()) return;
         this.logger.warn(
             "Removed by a snapshot this peer never installed: leaving",
             { forkId: sm.forkId, snapshotForkId: snapshot.forkId }
         );
         sm.membershipService.dropMembership();
-    }
-
-    /**
-     * Runs the removal check again after a read that got no answer, with a
-     * doubling delay. The check itself ends the retries: it returns at once
-     * once the runtime has an exit, is no longer PARTICIPATING, or tracks a
-     * join. A newer snapshot's recheck replaces this one.
-     */
-    private armRemovalRecheck(
-        snapshot: StateSnapshotStruct,
-        failedReads: number
-    ): void {
-        const timeoutManager = this.stateManager.timeoutManager;
-        if (this.removalRecheckTimer)
-            timeoutManager.cancelTask(this.removalRecheckTimer);
-        this.removalRecheckTimer = timeoutManager.scheduleTask(
-            () => {
-                this.removalRecheckTimer = undefined;
-                this.enqueue(() =>
-                    this.dropIfRemovedWhileAway(snapshot, failedReads + 1)
-                );
-            },
-            chainReadRecheckDelayMs(failedReads),
-            "removal check recheck"
-        );
     }
 
     /** Ends the membership once it is gone from the local state and the chain. */
@@ -274,8 +293,12 @@ export default class LeaveChannelService {
                 !isCommittedParticipantStatus(sm.status)
             )
                 return;
+            const wasForced = this.isExitForced;
             this.endExit();
             this.startExit().isLeaveRequested = true;
+            // the replaced fork's forced exit ignored the new fork's
+            // request: the new fork forces again while its finality lags
+            if (wasForced) sm.stateProof.recheckGrowth(sm.forkId);
             return;
         }
         if (await membership.isSignerOnChain()) {
@@ -322,7 +345,7 @@ export default class LeaveChannelService {
         this.isPosting = true;
         // scheduled like a block post: the task tracks the post, so disposal
         // bounds its wait. Its own failure is fatal: it is rethrown as an
-        // unhandled rejection. Not DetachedPromises.observe: that also
+        // unhandled rejection. Not DetachedPromises.observeFatal: that also
         // collects the post, and teardown would then wait on a post still
         // waiting for its receipt, past the disposal bound.
         this.stateManager.timeoutManager.scheduleTask(
@@ -360,29 +383,44 @@ export default class LeaveChannelService {
             });
         } finally {
             this.isPosting = false;
-            // a posted snapshot that drops this signer landed the exit
-            const hasExitLanded =
-                posted !== undefined &&
-                !sm.membershipService.includesSigner(
-                    posted.snapshotData.participants as Address[]
-                );
-            if (this.isPostQueued) {
-                this.isPostQueued = false;
-                // one follow-up per queued trigger: an exit block posts
-                // again; a reduction that left no participant posts from the
-                // check
-                if (!hasExitLanded) {
-                    if (this.exit?.isExitBlockCommitted) this.postSnapshot();
-                    else this.requestCheck();
-                }
-            }
         }
+        // only a post that landed or a recognized refusal gets its follow-up:
+        // one queued during this post, or one this post joined that was
+        // prepared before the latest final point (a growth post in flight)
+        if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) return;
+        this.isPostQueued = false;
+        // a posted snapshot that drops this signer landed the exit
+        const hasExitLanded =
+            posted !== undefined &&
+            !sm.membershipService.includesSigner(
+                posted.snapshotData.participants as Address[]
+            );
+        if (hasExitLanded) return;
+        // one follow-up per queued trigger: an exit block posts again; a
+        // reduction that left no participant posts from the check
+        if (this.exit?.isExitBlockCommitted) this.postSnapshot();
+        else this.requestCheck();
+    }
+
+    /** Whether `posted` is older than the active fork's final point. */
+    private isBehindFinalPoint(posted: StateSnapshot | undefined): boolean {
+        const sm = this.stateManager;
+        const finalPoint = sm.stateProof.getFinalPoint(sm.forkId);
+        return (
+            posted !== undefined &&
+            finalPoint !== undefined &&
+            posted.isLower(finalPoint.snapshot)
+        );
     }
 
     /**
      * A member disputes its own removal. A pending join waits another
-     * watchdog: it lands, or its expiry ends it. A dispute that loses the
-     * evidence race waits for that window's reduction.
+     * watchdog (it lands, or its expiry ends it), unless the exit was forced:
+     * a lagging finality is disputed at once. A fork that takes no dispute
+     * of ours any more ends the attempt quietly unless its reduction would miss
+     * our view: the reduction or the exit snapshot continues the leave. An upload of ours in flight is not an
+     * accepted dispute: the dispute manager waits for it and uploads again
+     * unless it landed.
      */
     private async onWatchdog(): Promise<void> {
         this.watchdog = undefined;
@@ -390,14 +428,14 @@ export default class LeaveChannelService {
         if (!exit) return;
         const sm = this.stateManager;
         // a join in progress lands (forced in if needed) or ends first
-        if (sm.channelJoinService.isJoinInProgress())
+        if (!this.isExitForced && sm.channelJoinService.isJoinInProgress())
             return this.armWatchdog(config.LEAVE_CHANNEL_WATCHDOG_MS);
         // the chain can hold the exit before this runtime observed it: the
-        // check ends a settled exit, a restarted one has its own watchdog
+        // check ends a settled exit, a restarted one has its own watchdog. A
+        // failed check is fatal: no dispute follows it
         this.requestCheck();
-        await this.checks;
+        await this.queuedCheck;
         if (this.exit !== exit) return;
-        if (sm.storage.disputes.didIDispute(exit.forkId)) return;
         this.logger.info("Starting the leave's self-removal dispute", {
             forkId: exit.forkId
         });
@@ -407,10 +445,7 @@ export default class LeaveChannelService {
     private armWatchdog(delayMs: number): void {
         this.cancelWatchdog();
         this.watchdog = this.stateManager.timeoutManager.scheduleTask(
-            () =>
-                DetachedPromises.observe(this.onWatchdog(), (error) => {
-                    throw error;
-                }),
+            () => DetachedPromises.observeFatal(this.onWatchdog()),
             delayMs,
             "channel leave watchdog"
         );
@@ -426,6 +461,7 @@ export default class LeaveChannelService {
         if (!this.exit) return;
         this.cancelWatchdog();
         this.exit = undefined;
+        this.isExitForced = false;
     }
 }
 

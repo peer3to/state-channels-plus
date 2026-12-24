@@ -9,7 +9,10 @@ import {DisputeFraudProofFacet} from "../../../contracts/V1/StateChannelDiamondP
 import {DisputeVerificationFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol";
 import {FraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol";
 import {StateProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol";
+import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {_delegatecall} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
+import {_getSurvivingDisputeCommitments} from "../../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol";
 import {MathState, MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import {
     DisputeBlockAuthorNotParticipant,
@@ -18,10 +21,10 @@ import {
     DisputeInvalidBlockStructure,
     DisputeInvalidStateProof,
     DisputeLastMilestoneNotFinalAndNoAuditingData,
+    DisputeNotLatestState,
     DisputeStateProofBelowOnChainAnchor,
     DisputeStateProofHeaderMismatch,
-    TimeoutSupersededByFinalState,
-    DisputeConflictsWithFinalState
+    TimeoutSupersededByFinalState
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import {InvalidTimestampProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
@@ -42,9 +45,12 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         stateMachineImplementation = MathStateMachine(stateMachine);
     }
 
-    /// the routed StateProofFacet reads, answered by the facet the proxy routes them to
+    /// the routed StateProofFacet reads and the `isGenesisSnapshotWithoutTimeCheck` self-call, answered by the facet
+    /// the proxy routes them to
     fallback() external {
-        bytes memory result = _delegatecall(stateProofFacetAddress, msg.data);
+        address facet = stateProofFacetAddress;
+        if (msg.sig == UtilityFacet.isGenesisSnapshotWithoutTimeCheck.selector) facet = utilityFacetAddress;
+        bytes memory result = _delegatecall(facet, msg.data);
         assembly ("memory-safe") {
             return(add(result, 32), mload(result))
         }
@@ -58,6 +64,14 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         channelBalances[channelId].totalWithdrawals = totalWithdrawals;
     }
 
+    /// moves the chain to `snapshot` with its outbound head and withdrawals paid, as an adoption leaves them
+    function seedAdoptedSnapshot(bytes32 channelId, StateSnapshot memory snapshot) external {
+        stateSnapshots[channelId] = snapshot;
+        channelBalances[channelId].totalWithdrawals = snapshot.snapshotData.totalWithdrawals;
+        channelBalances[channelId].latestOutboundMessageBlockHeight =
+        snapshot.snapshotData.latestOutboundMessageBlockHeight;
+    }
+
     /// stores `inbound` under its hash, as the chain's new inbound head
     function seedInboundBlock(bytes32 channelId, MessageBlock memory inbound) external returns (bytes32 hash) {
         hash = keccak256(abi.encode(inbound));
@@ -69,6 +83,7 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         DisputeWindow storage window =
             _seedDisputeWindow(dispute.input.channelId, dispute.input.forkId, block.timestamp, block.timestamp);
         window.evidence.disputeCommitments.push(keccak256(abi.encode(dispute)));
+        window.evidence.isKilled.push(false);
         window.evidence.hasPosted.push(dispute.input.disputer);
     }
 
@@ -84,28 +99,26 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         addOnChainSlashedParticipant(channelId, participant);
     }
 
+    /// the commitments the fork's window holds, killed or not: a kill keeps its commitment
     function commitmentCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
         return disputeData[channelId].disputeWindowMap[forkId].evidence.disputeCommitments.length;
+    }
+
+    /// the commitments of the fork's window that are not killed
+    function survivingCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
+        return _getSurvivingDisputeCommitments(disputeData[channelId].disputeWindowMap[forkId]).length;
     }
 
     function isSlashed(bytes32 channelId, address participant) external view returns (bool) {
         return _isParticipantSlashedOnChain(channelId, participant);
     }
 
-    /// the participant `fraudProof` proves guilty on `channelId` (zero when it proves nothing), judged by the
+    /// the participants `fraudProof` proves guilty on `channelId` (none when it proves nothing), judged by the
     /// FraudProofFacet the dispute pipeline delegates to
-    function judgeFraudProof(bytes32 channelId, FraudProof memory fraudProof) external returns (address) {
+    function judgeFraudProof(bytes32 channelId, FraudProof memory fraudProof) external returns (address[] memory) {
         Dispute memory context;
         context.input.channelId = channelId;
         return runFraudProof(fraudProof, context);
-    }
-}
-
-/// `count` x `messagesEach` empty messages: decode cost grows with element count, not bytes
-function _emptyMessageBlocks(uint256 count, uint256 messagesEach) pure returns (MessageBlock[] memory blocks) {
-    blocks = new MessageBlock[](count);
-    for (uint256 i = 0; i < count; i++) {
-        blocks[i].messages = new Message[](messagesEach);
     }
 }
 
@@ -124,8 +137,6 @@ abstract contract StateProofStaging is DiamondHarness {
     bytes internal constant GENESIS_STATE = "genesis state";
 
     StateProofHarness internal harness;
-    /// the deployed UtilityFacet the pipeline decodes blocks through
-    address internal utility;
     SnapshotData internal genesisData;
     /// the fork ID hashes the genesis data, so a dispute's genesis reference links to it
     bytes32 internal forkId;
@@ -140,12 +151,11 @@ abstract contract StateProofStaging is DiamondHarness {
         vm.warp(1_000_000);
         // deployCode deploys the built artifacts instead of embedding them in every
         // test contract that extends this staging
-        utility = vm.deployCode("UtilityFacet.sol:UtilityFacet");
         harness = StateProofHarness(
             vm.deployCode(
                 "StateProofStaging.sol:StateProofHarness",
                 abi.encode(
-                    utility,
+                    vm.deployCode("UtilityFacet.sol:UtilityFacet"),
                     vm.deployCode("StateProofFacet.sol:StateProofFacet"),
                     vm.deployCode("FraudProofFacet.sol:FraudProofFacet"),
                     vm.deployCode("MathStateMachine.sol:MathStateMachine", abi.encode(uint256(3_000_000), uint256(32)))
@@ -303,7 +313,7 @@ abstract contract StateProofStaging is DiamondHarness {
         }
     }
 
-    /// `_run` whose first block commits `firstSnapshot` instead
+    /// `_run` whose first block commits `firstSnapshot` instead; every block carries that snapshot's inbound height
     function _hopRun(StateSnapshot memory firstSnapshot, uint256 count, uint256[] memory signers)
         internal
         view
@@ -311,7 +321,34 @@ abstract contract StateProofStaging is DiamondHarness {
     {
         uint256 firstHeight = firstSnapshot.blockHeight;
         milestone = _run(firstHeight, count, keccak256(abi.encode("predecessor", firstHeight)), signers);
+        uint256 inboundHeight = firstSnapshot.snapshotData.latestInboundMessageBlockHeight;
+        // blocks carry inbound height 0 by default: relink only when it differs
+        if (inboundHeight != 0) _setInboundHeight(milestone, inboundHeight, signers);
         _commitAt(milestone, 0, keccak256(abi.encode(firstSnapshot)), signers);
+    }
+
+    /// every block of `milestone` carries `inboundHeight`; the first is signed by `firstSigners`, later blocks by
+    /// their authors and relinked
+    function _setInboundHeight(MilestoneProof memory milestone, uint256 inboundHeight, uint256[] memory firstSigners)
+        internal
+        view
+    {
+        for (uint256 i = 0; i < milestone.blockConfirmations.length; i++) {
+            Block memory b = _decode(milestone, i);
+            b.inboundHeight = inboundHeight;
+            _replaceBlock(milestone, i, b, i == 0 ? firstSigners : _signers(_keyOf(b.transaction.header.participant)));
+        }
+    }
+
+    /// the hop to 7 {A, B} signed by A and B whose blocks claim inbound height `claimed`
+    function _hopToSevenClaiming(uint256 claimed)
+        internal
+        view
+        returns (MilestoneProof memory hop, StateSnapshot memory snapshot)
+    {
+        snapshot = _snapshot(7, genesisData.participants);
+        hop = _hopRun(snapshot, 2, _signers(ALICE_KEY, BOB_KEY));
+        if (claimed != 0) _setInboundHeight(hop, claimed, _signers(ALICE_KEY, BOB_KEY));
     }
 
     /// `_run` whose first block commits the snapshot at `firstHeight` with `participants`
@@ -323,23 +360,32 @@ abstract contract StateProofStaging is DiamondHarness {
         return _hopRun(_snapshot(firstHeight, participants), count, signers);
     }
 
-    /// a genesis-linked run of `count` blocks whose block 0 commits `zeroSnapshot`
-    function _genesisRunTo(StateSnapshot memory zeroSnapshot, uint256 count, uint256[] memory zeroSigners)
-        internal
-        view
-        returns (MilestoneProof memory milestone)
-    {
-        milestone = _run(0, count, keccak256(abi.encode(genesis)), zeroSigners);
-        _commitAt(milestone, 0, keccak256(abi.encode(zeroSnapshot)), zeroSigners);
+    /// block zero of this fork: derived from the genesis, without any signature
+    function _genesisBlockConfirmation() internal view returns (BlockConfirmation memory confirmation) {
+        confirmation.signedBlock.encodedBlock = abi.encode(_getGenesisBlock(CHANNEL, genesis));
     }
 
-    /// a genesis-linked run of `count` blocks whose block 0 commits the snapshot with `participants`
-    function _genesisRun(uint256 count, address[] memory participants, uint256[] memory zeroSigners)
+    /// the run holding the fork genesis: block zero, then `count - 1` A-authored blocks from height 1 linked to it,
+    /// committing the default snapshots
+    function _genesisRun(uint256 count) internal view returns (MilestoneProof memory milestone) {
+        BlockConfirmation memory zero = _genesisBlockConfirmation();
+        MilestoneProof memory produced =
+            _run(1, count - 1, keccak256(zero.signedBlock.encodedBlock), _signers(ALICE_KEY));
+        milestone.blockConfirmations = new BlockConfirmation[](count);
+        milestone.blockConfirmations[0] = zero;
+        for (uint256 i = 1; i < count; i++) {
+            milestone.blockConfirmations[i] = produced.blockConfirmations[i - 1];
+        }
+    }
+
+    /// `_genesisRun` of `count` (at least 2) blocks whose block one commits `oneSnapshot`, signed by `oneSigners`
+    function _genesisRunTo(StateSnapshot memory oneSnapshot, uint256 count, uint256[] memory oneSigners)
         internal
         view
         returns (MilestoneProof memory milestone)
     {
-        return _genesisRunTo(_snapshot(0, participants), count, zeroSigners);
+        milestone = _genesisRun(count);
+        _commitAt(milestone, 1, keccak256(abi.encode(oneSnapshot)), oneSigners);
     }
 
     /// replaces block `blockIndex` by `b` signed by `signers` (the first as the block signature) and relinks every
@@ -362,6 +408,12 @@ abstract contract StateProofStaging is DiamondHarness {
                 signatures: new bytes[](0)
             });
         }
+    }
+
+    /// block zero of `milestone` is replaced by `zero`, still without any signature; later blocks are relinked
+    function _forgeBlockZero(MilestoneProof memory milestone, Block memory zero) internal view {
+        _replaceBlock(milestone, 0, zero, _signers(ALICE_KEY));
+        milestone.blockConfirmations[0].signedBlock.signature = "";
     }
 
     /// block `blockIndex` now commits `stateSnapshotHash`, signed by `signers`; later blocks are relinked
@@ -440,6 +492,13 @@ abstract contract StateProofStaging is DiamondHarness {
 
     // ---- disputes ----
 
+    /// A's dispute holding block zero and a block one whose link to it is broken: an invalid structure
+    function _brokenLinkDispute() internal view returns (Dispute memory dispute) {
+        MilestoneProof memory run = _genesisRun(2);
+        _breakLinkAt(run, 1);
+        dispute = _dispute(_one(run));
+    }
+
     /// A's dispute without posted auditing data; its latest state is what the last block commits
     function _dispute(MilestoneProof[] memory milestones) internal view returns (Dispute memory dispute) {
         return _disputeBy(alice, milestones);
@@ -487,17 +546,6 @@ abstract contract StateProofStaging is DiamondHarness {
         _applyBy(bob, dispute, proofType, encodedProof);
     }
 
-    /// `_apply` with exactly `gasLimit` for the challenge
-    function _applyWithGas(
-        Dispute memory dispute,
-        DisputeFraudProofType proofType,
-        bytes memory encodedProof,
-        uint256 gasLimit
-    ) internal {
-        vm.prank(bob);
-        harness.applyDisputeFraudProofs{gas: gasLimit}(_oneProof(dispute, proofType, encodedProof));
-    }
-
     /// `challenger` submits one dispute fraud proof against `dispute`
     function _applyBy(
         address challenger,
@@ -505,32 +553,26 @@ abstract contract StateProofStaging is DiamondHarness {
         DisputeFraudProofType proofType,
         bytes memory encodedProof
     ) internal {
-        vm.prank(challenger);
-        harness.applyDisputeFraudProofs(_oneProof(dispute, proofType, encodedProof));
-    }
-
-    /// one dispute fraud proof against `dispute`, as `applyDisputeFraudProofs` takes it
-    function _oneProof(Dispute memory dispute, DisputeFraudProofType proofType, bytes memory encodedProof)
-        internal
-        pure
-        returns (DisputeFraudProof[] memory proofs)
-    {
-        proofs = new DisputeFraudProof[](1);
+        DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
-            proofType: proofType, participant: dispute.input.disputer, dispute: dispute, encodedProof: encodedProof
+            proofType: proofType, slashes: _set(dispute.input.disputer), dispute: dispute, encodedProof: encodedProof
         });
+        vm.prank(challenger);
+        harness.applyDisputeFraudProofs(proofs);
     }
 
-    /// the allegation held: the dispute is killed and its disputer slashed, the challenger B keeps its seat
+    /// the allegation held: the dispute is killed (its commitment kept, marked killed) and its disputer slashed, the
+    /// challenger B keeps its seat
     function _assertKilled(Dispute memory dispute) internal view {
-        assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 0, "dispute killed");
+        assertEq(harness.survivingCount(CHANNEL, dispute.input.forkId), 0, "dispute killed");
+        assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 1, "the killed commitment is kept");
         assertTrue(harness.isSlashed(CHANNEL, dispute.input.disputer), "disputer slashed");
         assertFalse(harness.isSlashed(CHANNEL, bob), "challenger keeps its seat");
     }
 
     /// the allegation failed: the dispute stays, its submitter is not punished, the challenger B pays
     function _assertRejected(Dispute memory dispute) internal view {
-        assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 1, "dispute stays committed");
+        assertEq(harness.survivingCount(CHANNEL, dispute.input.forkId), 1, "dispute stays committed");
         assertFalse(harness.isSlashed(CHANNEL, dispute.input.disputer), "dispute submitter not punished");
         assertTrue(harness.isSlashed(CHANNEL, bob), "the unsupported allegation costs the challenger");
     }
@@ -546,16 +588,35 @@ abstract contract StateProofStaging is DiamondHarness {
             abi.encode(DisputeInvalidBlockInStateProofApplyFraudProof({fraudProof: fraudProof, blockIndex: blockIndex}));
     }
 
+    /// the balance allegation of a chain whose outbound head is not above the latest state's
     function _balanceProof(StateSnapshot memory latestStateSnapshot, bytes memory latestStateMachineState)
         internal
         pure
         returns (bytes memory)
     {
+        return _balanceProof(latestStateSnapshot, latestStateMachineState, new MessageBlock[](0));
+    }
+
+    function _balanceProof(
+        StateSnapshot memory latestStateSnapshot,
+        bytes memory latestStateMachineState,
+        MessageBlock[] memory laterOutboundMessageBlocks
+    ) internal pure returns (bytes memory) {
         return abi.encode(
             DisputeInvalidBalanceInvariant({
-                latestStateSnapshot: latestStateSnapshot, latestStateMachineState: latestStateMachineState
+                latestStateSnapshot: latestStateSnapshot,
+                latestStateMachineState: latestStateMachineState,
+                laterOutboundMessageBlocks: laterOutboundMessageBlocks
             })
         );
+    }
+
+    /// the not-latest-state allegation: a block of this fork A signed at `height` with `inboundHeight`
+    function _notLatestStateProof(uint256 height, uint256 inboundHeight) internal view returns (bytes memory) {
+        Block memory b = _block(height, keccak256(abi.encode("predecessor", height)), _hashAt(height));
+        b.inboundHeight = inboundHeight;
+        bytes memory encoded = abi.encode(b);
+        return abi.encode(DisputeNotLatestState({encodedBlock: encoded, signature: _sign(ALICE_KEY, encoded)}));
     }
 
     function _belowAnchorProof() internal pure returns (bytes memory) {
@@ -603,16 +664,6 @@ abstract contract StateProofStaging is DiamondHarness {
         returns (bytes memory)
     {
         return abi.encode(TimeoutSupersededByFinalState(_finalProof(proofForkId, milestones, snapshots)));
-    }
-
-    /// the conflict allegation: the challenger's final proof and the dispute's block at `blockIndex` of milestone
-    /// `milestoneIndex`
-    function _conflictProof(ProofWalkInput memory finalProof, uint256 milestoneIndex, uint256 blockIndex)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return abi.encode(DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex));
     }
 
     /// the omitted-data invalid-state-proof allegation at milestone `milestoneIndex`: the challenger's genesis data
@@ -678,21 +729,19 @@ abstract contract StateProofStaging is DiamondHarness {
         );
     }
 
-    /// the invalid-timestamp block proof for `invalidBlock`, dated before `previousBlock` (or before the genesis
-    /// `previousStateSnapshot` at height 0)
-    function _invalidTimestamp(
-        SignedBlock memory invalidBlock,
-        SignedBlock memory previousBlock,
-        StateSnapshot memory previousStateSnapshot
-    ) internal view returns (FraudProof memory) {
+    /// the invalid-timestamp block proof for `invalidBlock`, dated against `previousBlock` (block zero for block one)
+    function _invalidTimestamp(SignedBlock memory invalidBlock, SignedBlock memory previousBlock)
+        internal
+        view
+        returns (FraudProof memory)
+    {
         return FraudProof({
             proofType: FraudProofType.InvalidTimestamp,
-            participant: alice,
+            slashes: _set(alice),
             encodedProof: abi.encode(
                 InvalidTimestampProof({
                     invalidBlock: invalidBlock,
                     previousBlock: previousBlock,
-                    previousStateSnapshot: previousStateSnapshot,
                     participantSignatureOnPreviousBlock: "",
                     previousBlockOnChainTimestamp: 0
                 })
@@ -706,11 +755,9 @@ abstract contract StateProofStaging is DiamondHarness {
         view
         returns (FraudProof memory)
     {
-        StateSnapshot memory unused;
         return _invalidTimestamp(
             milestone.blockConfirmations[blockIndex].signedBlock,
-            milestone.blockConfirmations[blockIndex - 1].signedBlock,
-            unused
+            milestone.blockConfirmations[blockIndex - 1].signedBlock
         );
     }
 
@@ -746,7 +793,7 @@ abstract contract StateProofStaging is DiamondHarness {
                     auditingData.milestoneSnapshots
                 )
             );
-        return walk.valid && _diamond().isCorrectLatestState(dispute, auditingData.genesisStateSnapshotData);
+        return walk.valid && _diamond().isCorrectLatestState(dispute);
     }
 
     /// the shared walk of `milestones` from the chain's start

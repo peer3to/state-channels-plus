@@ -1,6 +1,9 @@
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
+import { Codec, hash, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
     forgedOutboundBlock,
     stageAnchoredSyncPayload,
@@ -17,13 +20,14 @@ import {
 import {
     applyAfterConsumedTopUp,
     withHeldFreshRequester,
-    holdCanonicalProofWalk,
+    holdChainRead,
     applyOnFreshRequester,
     applyPayloads,
     craftProofBlock,
-    servedBlock,
     servingConflictAt,
     stageAnchoredHistory,
+    stageSpectatorBelowFinalPoint,
+    stageTopMilestonePastUnpostedLeave,
     syncAboveHeldQueuedBlock
 } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -39,10 +43,19 @@ import { ethers } from "ethers";
 describe("Unit: SpectateService sync proof verification order", function () {
     it("RR1: sync persists only the checked region when the chain anchor advances across malformed skipped history", async function () {
         const h = TestSession.getHarness();
+        // blocks 1 and 2, the anchor at 2, then final block 3
         const { forkId } = await stageFinalBlocks(h, {
             postAnchor: true,
-            finalBlocks: 2
+            finalBlocks: 1
         });
+        // block 3 is read while it is peer 0's final point: once block 4 is
+        // final, peer 0 prunes it
+        const [skipped] = await storedConfirmations(h, 0, [3]);
+        await h.transition.advanceState({
+            count: 1,
+            waitForFinalization: true
+        });
+        await h.assert.sync.peersInSyncWait();
         const payload = await servedPayload(h, h.getPeer(0), forkId);
         payload.stateProof.milestones.unshift({
             blockConfirmations: [
@@ -50,18 +63,18 @@ describe("Unit: SpectateService sync proof verification order", function () {
                     signedBlock: { encodedBlock: "0x", signature: "0x" },
                     signatures: []
                 },
-                (await storedConfirmations(h, 0, [2]))[0]
+                skipped
             ]
         });
         payload.milestoneSnapshots.unshift(payload.milestoneSnapshots[0]);
         await withHeldFreshRequester(h, async (requester) => {
-            const hold = await holdCanonicalProofWalk(h, requester);
+            const hold = await holdChainRead(h, requester, "verifyMilestones");
             const applying = applyPayloads(
                 h,
                 requester,
                 String(forkId),
                 [payload],
-                { inspect: { heights: [0, 1, 2, 3] }, reconstruct: true }
+                { inspect: { heights: [1, 2, 3, 4] }, reconstruct: true }
             );
             applying.catch(() => undefined);
             try {
@@ -70,7 +83,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 await hold.release();
                 const outcome = await applying;
                 expect(outcome.outcomes).to.deep.equal([
-                    { accepted: true, threw: "", head: 3 }
+                    { accepted: true, threw: "", head: 4 }
                 ]);
                 expect(outcome.blocks.slice(0, 3)).to.deep.equal([
                     null,
@@ -108,13 +121,12 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.walks!.storage.chain.reads).to.equal(0);
     });
 
-    it("U26: the local finalized tier accepts the proof but a forged latest-fork outbound block still fails its independent check → rejected, latest-fork outbound blocks invalid", async function () {
+    it("U26: the local finalized tier accepts a proof that ends at the requester's own final point → the served outbound run is neither needed nor kept: accepted, its forged block not stored", async function () {
         const h = TestSession.getHarness();
-        const { forkId, requester, payload } =
+        const { forkId, requester, payload, latestHeight } =
             await stageAnchoredSyncPayload(h);
-        payload.outboundMessageBlocksOfTheLatestFork.push(
-            forgedOutboundBlock(payload)
-        );
+        const forged = forgedOutboundBlock(payload);
+        payload.outboundMessageBlocksOfTheLatestFork.push(forged);
         const outcome = await applyPayloads(
             h,
             h.getPeer(requester.index),
@@ -122,14 +134,84 @@ describe("Unit: SpectateService sync proof verification order", function () {
             [payload],
             { observeWalks: true }
         );
-        expect(outcome.outcomes[0].accepted).to.equal(false);
-        expect(outcome.outcomes[0].threw).to.equal("");
-        expect(outcome.rejections).to.deep.equal([
-            "latest-fork outbound blocks invalid"
+        expect(outcome.outcomes).to.deep.equal([
+            { accepted: true, threw: "", head: latestHeight }
         ]);
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.blacklisted).to.equal(false);
         expect(outcome.walks!.trustedStart.chain.answers).to.include(true);
         expect(outcome.walks!.storage.local.reads).to.equal(0);
         expect(outcome.walks!.storage.chain.reads).to.equal(0);
+        expect(
+            await h.execOnHost(
+                requester,
+                (sm, a) =>
+                    !!sm.storage.outboundMessages.getMessageBlock(a.forgedHash),
+                { forgedHash: hash(Codec.encode(forged, Type.MessageBlock)) }
+            )
+        ).to.equal(false);
+    });
+
+    it("U26: the local finalized tier accepts a proof that passes the requester's own final point above the chain anchor, served with a forged latest-fork outbound block → the served run is checked up to the new final point: rejected, latest-fork outbound blocks invalid, responder blacklisted, nothing stored", async function () {
+        const h = TestSession.getHarness();
+        const {
+            forkId,
+            anchor,
+            spectator,
+            ownFinalHeight,
+            latestHeight,
+            payload
+        } = await stageSpectatorBelowFinalPoint(h);
+        expect(ownFinalHeight).to.be.greaterThan(anchor.blockHeight);
+        const forged = forgedOutboundBlock(payload);
+        payload.outboundMessageBlocksOfTheLatestFork.push(forged);
+        // a spectator that rejects a participant aborts: it is still read
+        // after it
+        const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+            spectator.index
+        );
+        try {
+            const outcome = await applyPayloads(
+                h,
+                spectator,
+                forkId,
+                [payload],
+                {
+                    observeWalks: true,
+                    inspect: { heights: [ownFinalHeight + 1, latestHeight] }
+                }
+            );
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: ownFinalHeight }
+            ]);
+            expect(outcome.rejections).to.deep.equal([
+                "latest-fork outbound blocks invalid"
+            ]);
+            expect(outcome.blacklisted).to.equal(true);
+            // the local tier accepted the proof: the chain's walk never ran
+            expect(outcome.walks!.trustedStart.chain.answers).to.deep.equal([
+                true
+            ]);
+            expect(outcome.walks!.storage.local.reads).to.equal(0);
+            expect(outcome.walks!.storage.chain.reads).to.equal(0);
+            expect(outcome.blocks).to.deep.equal([null, null]);
+            expect(
+                await h.execOnHost(
+                    spectator,
+                    (sm, a) =>
+                        !!sm.storage.outboundMessages.getMessageBlock(
+                            a.forgedHash
+                        ),
+                    {
+                        forgedHash: hash(
+                            Codec.encode(forged, Type.MessageBlock)
+                        )
+                    }
+                )
+            ).to.equal(false);
+        } finally {
+            await releaseDisposal();
+        }
     });
 
     it("U27: a fresh requester with no local finalized state → the tier is skipped, the chain walk accepts, the local diamond is never read", async function () {
@@ -218,7 +300,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
         });
     });
 
-    it("U27: a participant requester whose local finalized walk returns false (an authentic block conflicting with its local final point) → the chain walk accepts the proof; replaying the conflicting block then rejects the sync", async function () {
+    it("U27: a participant requester whose local finalized walk returns false (an authentic block conflicting with its local final point) → the chain walk accepts the proof; its final point below the requester's own then rejects the sync", async function () {
         const h = TestSession.getHarness();
         const { forkId, anchor, payload, latestHeight } =
             await stageAnchoredHistory(h, { blocksAfter: 2 });
@@ -244,8 +326,10 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.outcomes).to.deep.equal([
             { accepted: false, threw: "", head: latestHeight }
         ]);
+        // the proof proves only the anchor final, below the requester's own
+        // final point: rejected before any replay
         expect(outcome.rejections).to.deep.equal([
-            "block confirmation rejected"
+            "served state does not reach the final point"
         ]);
         expect(outcome.blacklisted).to.equal(true);
     });
@@ -264,6 +348,82 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.blacklisted).to.equal(false);
         expect(outcome.walks!.storage.local.reads).to.equal(0);
         expect(outcome.walks!.storage.chain.answers).to.deep.equal([true]);
+    });
+
+    it("a requester below the served final point whose inbound store never takes the top-up the proof consumes → the chain walk accepts, but the consumed inbound run is not available: no install, no verdict, responder not blacklisted", async function () {
+        const h = TestSession.getHarness();
+        const outcome = await applyAfterConsumedTopUp(h, {
+            withoutRequesterInbound: true,
+            observeWalks: true
+        });
+        // premise: the requester does not hold the inbound block the served
+        // final point consumed
+        const consumed =
+            outcome.served!.milestoneSnapshots.at(-1)!.snapshotData
+                .latestInboundMessageBlockHash;
+        expect(
+            await h
+                .control(h.getPeer(3))
+                .query.getInboundMessageBlock(String(consumed))
+                .request()
+        ).to.equal(null);
+        expect(outcome.walks!.storage.chain.answers).to.deep.equal([true]);
+        expect(outcome.outcomes).to.deep.equal([
+            { accepted: false, threw: "", head: 0 }
+        ]);
+        expect(outcome.verdicts).to.deep.equal([SyncVerdict.Abstained]);
+        expect(outcome.stateWrites).to.deep.equal([0]);
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.blacklisted).to.equal(false);
+    });
+
+    it("a spectator past an unposted leave is served the last milestone alone, provable from its own final point but not from the chain anchor → the local tier accepts, the chain tier does not reach that final point: no install, no verdict, responder not blacklisted", async function () {
+        const h = TestSession.getHarness();
+        const {
+            forkId,
+            responder,
+            spectator,
+            ownFinalHeight,
+            latestHeight,
+            payload
+        } = await stageTopMilestonePastUnpostedLeave(h);
+        expect(latestHeight).to.be.greaterThan(ownFinalHeight);
+        const outcome = await applyPayloads(h, spectator, forkId, [payload], {
+            observeWalks: true,
+            responderIndex: responder.index,
+            inspect: { heights: [latestHeight] }
+        });
+        expect(outcome.walks!.trustedStart.chain.answers).to.deep.equal([true]);
+        expect(outcome.walks!.storage.chain.answers).to.deep.equal([false]);
+        expect(outcome.outcomes).to.deep.equal([
+            { accepted: false, threw: "", head: ownFinalHeight }
+        ]);
+        expect(outcome.verdicts).to.deep.equal([SyncVerdict.Abstained]);
+        expect(outcome.stateWrites).to.deep.equal([0]);
+        expect(outcome.blocks).to.deep.equal([null]);
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.blacklisted).to.equal(false);
+    });
+
+    it("a fresh requester is served a valid proof with another full state than its final point commits to → rejected before any install, the responder blacklisted", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, payload } = await stageAnchoredHistory(h, {
+            blocksAfter: 2
+        });
+        const forged = { ...payload };
+        forged.latestFinalizedEncodedState = ethers.hexlify(
+            ethers.randomBytes(32)
+        );
+        const outcome = await applyOnFreshRequester(h, forkId, [forged]);
+        expect(outcome.outcomes[0]).to.deep.include({
+            accepted: false,
+            threw: ""
+        });
+        expect(outcome.stateWrites).to.deep.equal([0]);
+        expect(outcome.rejections).to.deep.equal([
+            "served state does not reach the final point"
+        ]);
+        expect(outcome.blacklisted).to.equal(true);
     });
 
     it("U29: the local finalized and chain tiers walk a proof whose last block does not decode as false → rejected, milestones invalid, responder blacklisted", async function () {
@@ -303,12 +463,15 @@ describe("Unit: SpectateService sync proof verification order", function () {
             { walkFault: "localFinalized" }
         );
         expect(outcome.outcomes[0].accepted).to.equal(false);
-        expect(outcome.outcomes[0].threw).to.contain("ECONNREFUSED");
+        expect(outcome.outcomes[0].threw).to.contain(CHAIN_READ_FAILED_MESSAGE);
         expect(outcome.walks!.trustedStart.chain.failures).to.have.length(1);
         expect(outcome.walks!.storage.local.reads).to.equal(0);
         expect(outcome.walks!.storage.chain.reads).to.equal(0);
         expect(outcome.rejections).to.deep.equal([]);
         expect(outcome.blacklisted).to.equal(false);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 
     it("U30: the chain tier's walk meets a refused RPC connection → the sync throws it, nothing is installed, nobody is rejected or blacklisted", async function () {
@@ -317,12 +480,16 @@ describe("Unit: SpectateService sync proof verification order", function () {
             walkFault: "chain"
         });
         expect(outcome.outcomes[0].accepted).to.equal(false);
-        expect(outcome.outcomes[0].threw).to.contain("ECONNREFUSED");
+        expect(outcome.outcomes[0].threw).to.contain(CHAIN_READ_FAILED_MESSAGE);
         expect(outcome.walks!.storage.local.reads).to.equal(0);
         expect(outcome.walks!.storage.chain.failures).to.have.length(1);
-        expect(outcome.head).to.equal(-1);
+        // the early requester still holds only the genesis block zero
+        expect(outcome.head).to.equal(0);
         expect(outcome.rejections).to.deep.equal([]);
         expect(outcome.blacklisted).to.equal(false);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 
     it("U96: a checked block whose author signature is another participant's real signature over it → rejected, milestones invalid, responder blacklisted, nothing of the proof stored", async function () {
@@ -459,22 +626,28 @@ describe("Unit: SpectateService sync proof verification order", function () {
     });
 
     describe("milestone snapshot envelope", function () {
-        it("U120: a served proof with excess milestone snapshot entries → rejected, milestones invalid, responder blacklisted, nothing of the proof or the excess entries stored", async function () {
+        it("U120: a served proof with excess milestone snapshot entries → rejected before any walk, responder blacklisted, nothing of the proof or the excess entries stored", async function () {
             const h = TestSession.getHarness();
             const { forkId, onChainSnapshot, payload } =
                 await stageAnchoredSyncPayload(h);
             const proofBlockHeights = proofHeights(payload).flat();
-            // real snapshots of blocks below the anchor that the proof never carries
-            const excess = [
-                await servedBlock(h, String(forkId), 0),
-                await servedBlock(h, String(forkId), 1)
+            const milestones = payload.stateProof.milestones.length;
+            // real snapshots the proof never carries: the genesis and the
+            // chain anchor (the blocks between them are pruned on every
+            // peer, so no other real snapshot below the proof remains)
+            const excessSnapshots = [
+                StateSnapshot.from(payload.latestForkGenesisSnapshot),
+                onChainSnapshot
             ];
             expect(onChainSnapshot.blockHeight).to.be.greaterThan(1);
-            const excessSnapshots = excess.map((block) =>
-                StateSnapshot.from(block.snapshot)
+            expect(proofBlockHeights).to.not.include(
+                onChainSnapshot.blockHeight
+            );
+            const excessHeights = excessSnapshots.map(
+                (snapshot) => snapshot.blockHeight
             );
             payload.milestoneSnapshots.push(
-                ...excess.map((block) => block.snapshot)
+                ...excessSnapshots.map((snapshot) => snapshot.toStruct())
             );
             const outcome = await applyOnFreshRequester(
                 h,
@@ -483,7 +656,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 {
                     observeWalks: true,
                     inspect: {
-                        heights: [0, 1, ...proofBlockHeights],
+                        heights: [...excessHeights, ...proofBlockHeights],
                         snapshotHashes: excessSnapshots.map((snapshot) =>
                             String(snapshot.hash)
                         ),
@@ -496,22 +669,25 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.outcomes).to.deep.equal([
                 { accepted: false, threw: "", head: -1 }
             ]);
-            expect(outcome.rejections).to.deep.equal(["milestones invalid"]);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones + excessSnapshots.length} milestone snapshots for ${milestones} milestones`
+            ]);
             expect(outcome.blacklisted).to.equal(true);
             expect(outcome.walks!.storage.local.reads).to.equal(0);
-            expect(outcome.walks!.storage.chain.answers).to.deep.equal([false]);
+            expect(outcome.walks!.storage.chain.answers).to.deep.equal([]);
             expect(outcome.blocks).to.deep.equal(
-                [0, 1, ...proofBlockHeights].map(() => null)
+                [...excessHeights, ...proofBlockHeights].map(() => null)
             );
             expect(outcome.snapshotsStored).to.deep.equal([false, false]);
             expect(outcome.statesStored).to.deep.equal([false, false]);
             expect(outcome.changeHeights).to.deep.equal([]);
         });
 
-        it("U120: a served proof missing a milestone snapshot entry → rejected, milestones invalid, responder blacklisted, nothing of the proof stored", async function () {
+        it("U120: a served proof missing a milestone snapshot entry → rejected, responder blacklisted, nothing of the proof stored", async function () {
             const h = TestSession.getHarness();
             const { forkId, payload } = await stageAnchoredSyncPayload(h);
             const proofBlockHeights = proofHeights(payload).flat();
+            const milestones = payload.stateProof.milestones.length;
             expect(payload.milestoneSnapshots.length).to.be.greaterThan(0);
             payload.milestoneSnapshots.pop();
             const outcome = await applyOnFreshRequester(
@@ -523,7 +699,9 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.outcomes).to.deep.equal([
                 { accepted: false, threw: "", head: -1 }
             ]);
-            expect(outcome.rejections).to.deep.equal(["milestones invalid"]);
+            expect(outcome.rejections).to.deep.equal([
+                `${milestones - 1} milestone snapshots for ${milestones} milestones`
+            ]);
             expect(outcome.blacklisted).to.equal(true);
             expect(outcome.blocks).to.deep.equal(
                 proofBlockHeights.map(() => null)
@@ -553,18 +731,21 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.rebuilt!.chainValid).to.equal(true);
         });
 
-        it("U120: the valid empty genesis proof (no milestones, no snapshot entries) → accepted, the genesis state installed, no block stored", async function () {
+        it("U120: the genesis proof (block zero alone, the genesis snapshot its one entry) → accepted, the genesis state installed, the head at block zero", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
-            // block 0 is due from the genesis on: no timeout dispute meanwhile
+            // block 1 is due from the genesis on: no timeout dispute meanwhile
             for (const index of [0, 1, 2])
                 await h.rpcStub.suppressTimeoutCheck(index);
             const forkId = String(h.activeForkId!);
             const outcome = await applyOnFreshRequester(h, forkId, ["served"]);
-            expect(outcome.served!.stateProof.milestones).to.deep.equal([]);
-            expect(outcome.served!.milestoneSnapshots).to.deep.equal([]);
+            // a proof is never empty: at the genesis it is block zero
+            expect(proofHeights(outcome.served!)).to.deep.equal([[0]]);
+            expect(outcome.served!.milestoneSnapshots).to.deep.equal([
+                outcome.served!.latestForkGenesisSnapshot
+            ]);
             expect(outcome.outcomes).to.deep.equal([
-                { accepted: true, threw: "", head: -1 }
+                { accepted: true, threw: "", head: 0 }
             ]);
             expect(outcome.rejections).to.deep.equal([]);
             expect(outcome.blacklisted).to.equal(false);

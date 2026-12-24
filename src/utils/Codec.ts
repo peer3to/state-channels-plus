@@ -13,6 +13,7 @@ import {
     DisputeConfirmationEthersType,
     JoinChannelEthersType,
     SignedJoinChannelEthersType,
+    JoinChannelCountersignDataEthersType,
     JoinChannelConfirmationEthersType,
     OpenChannelEthersType,
     TransactionEthersType,
@@ -27,6 +28,7 @@ import {
     InvalidTimestampProofEthersType,
     WrongGenesisProofEthersType,
     ForgedInboundMessageBlockProofEthersType,
+    ConflictingHistoriesProofEthersType,
     DisputeAuditingDataEthersType,
     DisputeNotLatestStateProofEthersType,
     DisputeInvalidOutputStateProofEthersType,
@@ -40,7 +42,7 @@ import {
     DisputeStateProofBelowOnChainAnchorProofEthersType,
     InvalidDisputeReasonProofEthersType,
     TimeoutSupersededByFinalStateProofEthersType,
-    DisputeConflictsWithFinalStateProofEthersType,
+    DisputeInvalidFinalizedStateProofEthersType,
     DisputeInvalidOutboundRunProofEthersType,
     TimeoutThresholdProofEthersType,
     TimeoutCalldataPostedProofEthersType,
@@ -62,6 +64,7 @@ import {
     BlockStruct,
     JoinChannelStruct,
     SignedJoinChannelStruct,
+    JoinChannelCountersignDataStruct,
     JoinChannelConfirmationStruct,
     OpenChannelStruct,
     TransactionStruct,
@@ -96,7 +99,7 @@ import {
     DisputeInboundAnchorBehindLatestStateStruct,
     DisputeStateProofBelowOnChainAnchorStruct,
     TimeoutSupersededByFinalStateStruct,
-    DisputeConflictsWithFinalStateStruct,
+    DisputeInvalidFinalizedStateStruct,
     DisputeInvalidOutboundRunStruct
 } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import {
@@ -110,7 +113,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { ethers } from "ethers";
 
@@ -119,7 +123,8 @@ export type FraudStruct =
     | BlockInvalidStateTransitionProofStruct
     | InvalidTimestampProofStruct
     | WrongGenesisProofStruct
-    | ForgedInboundMessageBlockProofStruct;
+    | ForgedInboundMessageBlockProofStruct
+    | ConflictingHistoriesProofStruct;
 
 export type DisputeFraudStruct =
     | DisputeNotLatestStateStruct
@@ -142,8 +147,8 @@ export type DisputeFraudStruct =
     | DisputeInboundAnchorBehindLatestStateStruct
     | DisputeStateProofBelowOnChainAnchorStruct
     | TimeoutSupersededByFinalStateStruct
-    | DisputeConflictsWithFinalStateStruct
-    | DisputeInvalidOutboundRunStruct;
+    | DisputeInvalidOutboundRunStruct
+    | DisputeInvalidFinalizedStateStruct;
 
 type StructType =
     | FraudStruct
@@ -153,6 +158,7 @@ type StructType =
     | BlockConfirmationStruct
     | JoinChannelStruct
     | SignedJoinChannelStruct
+    | JoinChannelCountersignDataStruct
     | JoinChannelConfirmationStruct
     | OpenChannelStruct
     | TransactionStruct
@@ -178,6 +184,7 @@ export enum Type {
     BlockCommitment,
     JoinChannel,
     SignedJoinChannel,
+    JoinChannelCountersignData,
     JoinChannelConfirmation,
     OpenChannel,
     BlockConfirmation,
@@ -199,6 +206,9 @@ export enum Type {
     LightClientQuantity
 }
 
+/** The bytes of one ABI word. */
+const WORD_BYTES = 32;
+
 export class Codec {
     private static readonly abiCoder = ethers.AbiCoder.defaultAbiCoder();
 
@@ -210,6 +220,7 @@ export class Codec {
         [Type.BlockCommitment, BlockCommitmentEthersType],
         [Type.JoinChannel, JoinChannelEthersType],
         [Type.SignedJoinChannel, SignedJoinChannelEthersType],
+        [Type.JoinChannelCountersignData, JoinChannelCountersignDataEthersType],
         [Type.JoinChannelConfirmation, JoinChannelConfirmationEthersType],
         [Type.OpenChannel, OpenChannelEthersType],
         [Type.BlockConfirmation, BlockConfirmationEthersType],
@@ -240,6 +251,10 @@ export class Codec {
         [
             FraudProofType.ForgedInboundMessageBlock,
             ForgedInboundMessageBlockProofEthersType
+        ],
+        [
+            FraudProofType.ConflictingHistories,
+            ConflictingHistoriesProofEthersType
         ],
         // Dispute fraud proofs
         [
@@ -320,12 +335,12 @@ export class Codec {
             TimeoutSupersededByFinalStateProofEthersType
         ],
         [
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            DisputeConflictsWithFinalStateProofEthersType
-        ],
-        [
             DisputeFraudProofType.DisputeInvalidOutboundRun,
             DisputeInvalidOutboundRunProofEthersType
+        ],
+        [
+            DisputeFraudProofType.DisputeInvalidFinalizedState,
+            DisputeInvalidFinalizedStateProofEthersType
         ]
     ]);
 
@@ -407,6 +422,10 @@ export class Codec {
         encoded: Bytes,
         type: Type.SignedJoinChannel
     ): SignedJoinChannelStruct;
+    public static decode(
+        encoded: Bytes,
+        type: Type.JoinChannelCountersignData
+    ): JoinChannelCountersignDataStruct;
     public static decode(
         encoded: Bytes,
         type: Type.JoinChannelConfirmation
@@ -496,6 +515,10 @@ export class Codec {
     ): ForgedInboundMessageBlockProofStruct;
     public static decode(
         encoded: Bytes,
+        type: FraudProofType.ConflictingHistories
+    ): ConflictingHistoriesProofStruct;
+    public static decode(
+        encoded: Bytes,
         type: DisputeFraudProofType.DisputeNotLatestState
     ): DisputeNotLatestStateStruct;
     public static decode(
@@ -576,18 +599,19 @@ export class Codec {
     ): TimeoutSupersededByFinalStateStruct;
     public static decode(
         encoded: Bytes,
-        type: DisputeFraudProofType.DisputeConflictsWithFinalState
-    ): DisputeConflictsWithFinalStateStruct;
-    public static decode(
-        encoded: Bytes,
         type: DisputeFraudProofType.DisputeInvalidOutboundRun
     ): DisputeInvalidOutboundRunStruct;
+    public static decode(
+        encoded: Bytes,
+        type: DisputeFraudProofType.DisputeInvalidFinalizedState
+    ): DisputeInvalidFinalizedStateStruct;
 
     public static decode<T extends StructType>(
         encoded: Bytes,
         type: Type | FraudProofType | DisputeFraudProofType
     ): T {
         const abiTypes = this.getAbiTypes(type);
+        this.requireCanonicalLayout(abiTypes, encoded);
         const decoded = this.abiCoder.decode(abiTypes, encoded);
         const reencoded = ethers
             .hexlify(this.abiCoder.encode(abiTypes, decoded))
@@ -646,5 +670,96 @@ export class Codec {
 
     public static convertEthersResultToObject<T>(result: ethers.Result): T {
         return this.ethersResultToObjectRecursive(result) as T;
+    }
+
+    /**
+     * Throws unless the parts of `encoded` follow each other without a gap up
+     * to its end, each named once, and every list holds the entries it claims,
+     * as in a canonical encoding. It reads each word at most once, before ethers does: ethers
+     * follows any offset and creates an object for each entry a list claims,
+     * so a small input could cost it millions of objects.
+     */
+    private static requireCanonicalLayout(
+        abiTypes: readonly ethers.ParamType[],
+        encoded: Bytes
+    ): void {
+        const bytes = ethers.getBytes(encoded);
+        if (this.endOfParts(abiTypes, bytes, 0) !== bytes.length)
+            this.throwNonCanonicalLayout();
+    }
+
+    /** Where the values of `types`, encoded together from `start`, end. */
+    private static endOfParts(
+        types: readonly ethers.ParamType[],
+        bytes: Uint8Array,
+        start: number
+    ): number {
+        let head = start;
+        let end = start + this.headBytes(types);
+        if (end > bytes.length) this.throwNonCanonicalLayout();
+        for (const type of types) {
+            if (this.isDynamic(type)) {
+                if (start + this.readNumber(bytes, head) !== end)
+                    this.throwNonCanonicalLayout();
+                end = this.endOfDynamicValue(type, bytes, end);
+            }
+            head += this.headBytes([type]);
+        }
+        return end;
+    }
+
+    private static endOfDynamicValue(
+        type: ethers.ParamType,
+        bytes: Uint8Array,
+        start: number
+    ): number {
+        if (type.isTuple())
+            return this.endOfParts(type.components, bytes, start);
+        const count = this.readNumber(bytes, start);
+        const contentStart = start + WORD_BYTES;
+        if (!type.isArray()) {
+            const end =
+                contentStart + Math.ceil(count / WORD_BYTES) * WORD_BYTES;
+            if (end > bytes.length) this.throwNonCanonicalLayout();
+            return end;
+        }
+        // checked before anything is created per claimed entry
+        const headBytes = count * this.headBytes([type.arrayChildren]);
+        if (contentStart + headBytes > bytes.length)
+            this.throwNonCanonicalLayout();
+        return this.endOfParts(
+            new Array<ethers.ParamType>(count).fill(type.arrayChildren),
+            bytes,
+            contentStart
+        );
+    }
+
+    /** The bytes `types` take before the first dynamic value: a dynamic one takes its offset. */
+    private static headBytes(types: readonly ethers.ParamType[]): number {
+        return types.reduce(
+            (total, type) =>
+                total +
+                (type.isTuple() && !this.isDynamic(type)
+                    ? this.headBytes(type.components)
+                    : WORD_BYTES),
+            0
+        );
+    }
+
+    /** The registered types hold no fixed-size array and no `string`. */
+    private static isDynamic(type: ethers.ParamType): boolean {
+        if (type.isTuple())
+            return type.components.some((part) => this.isDynamic(part));
+        return type.isArray() || type.type === "bytes";
+    }
+
+    private static readNumber(bytes: Uint8Array, start: number): number {
+        return Number(
+            ethers.toBigInt(bytes.subarray(start, start + WORD_BYTES))
+        );
+    }
+
+    private static throwNonCanonicalLayout(): never {
+        throw new Error("Non-canonical encoding: unexpected layout");
     }
 }

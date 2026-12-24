@@ -4,9 +4,10 @@
 
 ## Requirements
 
-- [`REQ-SYNC-1-T2589H` (Minimum-target proving)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-1-t2589h)
+- [`REQ-SYNC-1-T2589H` (Request target)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-1-t2589h)
 - [`REQ-RPC-4-9VX0B9` (Replay and concurrency)](../../../../../../../specification/peer-communication/rpc.md#req-rpc-4-9vx0b9)
-- [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../../../../../../../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
+- [`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../../../../../../../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
+- [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)
 
 ## UNIT-TEST-SPECTATE-METHODS-1-ZAB4YH
 

@@ -11,7 +11,7 @@ routed facet, and `errorAbis` contains only `type: "error"` entries (the ABI set
 `evmErrorHandler`'s parser is built from). It also proves the union contains all three reachable ECDSA errors and decodes
 `ECDSAInvalidSignatureS(bytes32)`, and `ErrorDisputeExecutionOutOfGas(uint256,uint256)`, which only the local dispute executor raises, so that the generated artifact list must include the executor. Second, it
 drives `tryDecodeCustomError`/`tryHandleEvmError` with synthetic errors whose revert data is
-encoded from each error's own ABI fragment: five named race-condition/error selectors — a mix of
+encoded from each error's own ABI fragment: four named race-condition/error selectors — a mix of
 argument-less and argument-bearing errors — decode to the right `errorDescription.name`, a plain
 `Error` with no revert data returns `null` and passes through unchanged, and a registered handler
 receives the `CustomEvmError` wrapping the original error.
@@ -28,8 +28,9 @@ mined timestamp rather than reading it back out of the contract. A fourth group 
 data: an argument-less error encodes to a bare 4-byte selector, an argument-bearing error encodes
 one zero value per declared parameter, and an unknown error name throws. Those three declarations
 cover the helper itself, not `evmErrorHandler`, so they carry no permutation.
-`UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF` now defines one permutation per named error; the five
-names this suite decodes are assigned. The distinctive `.P2`/`.P3` scenarios — revert data with
+`UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF` defines one permutation per named error; each
+named error this suite decodes that has a permutation is assigned. One case calls `replayMinedCall` for a mined
+transaction after a later one changed its contract's state, and expects the result of the later state. The distinctive `.P2`/`.P3` scenarios — revert data with
 an unknown selector and malformed revert data — still have no dedicated test (the plain-`Error`
 case exercises the missing-data guard, a different path), and the remaining named-error
 permutations are undecoded here. `ErrorDisputeAlreadyPosted`, `ErrorBlockCalldataAlreadyPosted`,
@@ -47,7 +48,7 @@ and
 - `includes every ECDSA error reachable through manager facets`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P28
 - `decodes ECDSAInvalidSignatureS with its argument`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P29
 - `decodes ErrorDisputeExecutionOutOfGas, which only the local dispute executor raises, with its arguments`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P47
-- `should decode  contract errors correctly`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P7, UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P13, UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P20
+- `should decode  contract errors correctly`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P7, UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P20
 - `should pass through regular errors unchanged`: none
 - `passes the decoded custom error to its handler`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P11
 - `should handle postBlockCalldata success case`: none
@@ -57,5 +58,4 @@ and
 - `encodes an argument-less error as its bare selector`: none
 - `encodes an argument-bearing error with a zero value per parameter`: none
 - `throws for a name that is not a contract error`: none
-- `runs the call again at the block its failed receipt names`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P45
-- `runs the call again at the latest block when the error names no receipt`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P46
+- `runs the call again at the latest block, not at the block that mined it`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P46

@@ -1,4 +1,4 @@
-import { createConfig } from "@/utils/config";
+import { createConfig, resolveMaxBlockBytes } from "@/utils/config";
 import { expect } from "chai";
 import sinon from "sinon";
 
@@ -7,7 +7,8 @@ const ENV_KEYS = [
     "DEBUG_LOCAL_TRANSPORT",
     "LOG_LEVEL",
     "RUN_SDK_IN_THREAD",
-    "LIGHT_CLIENT_DEDICATED_THREAD"
+    "LIGHT_CLIENT_DEDICATED_THREAD",
+    "MAX_BLOCK_BYTES"
 ] as const;
 
 describe("config env parsing", () => {
@@ -98,5 +99,23 @@ describe("config env parsing", () => {
         expect(cfg.HOLEPUNCH_RELAYER_URLS).to.deep.equal([
             "wss://override.example/dht"
         ]);
+    });
+
+    it("MAX_BLOCK_BYTES from env is the block limit; by default the chain's dispute cap is", () => {
+        const chainCap = 50_016;
+        expect(
+            resolveMaxBlockBytes(createConfig({}).MAX_BLOCK_BYTES, chainCap)
+        ).to.equal(chainCap);
+        process.env.MAX_BLOCK_BYTES = "60000";
+        expect(
+            resolveMaxBlockBytes(createConfig({}).MAX_BLOCK_BYTES, chainCap)
+        ).to.equal(60_000);
+    });
+
+    it("a MAX_BLOCK_BYTES that is no whole number of bytes is rejected", () => {
+        for (const configured of [-1, 1.5, Number.NaN])
+            expect(() => resolveMaxBlockBytes(configured, 50_016)).to.throw(
+                "MAX_BLOCK_BYTES must be 0 or a positive integer"
+            );
     });
 });

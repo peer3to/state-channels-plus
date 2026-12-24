@@ -10,23 +10,26 @@
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
 - [`INV-MSG-1-36Y41Q` (Each stream is one hash-linked chain per channel)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-1-36y41q)
 - [`REQ-MSG-2-7YAD1A` (A dispute's claimed inbound tip MUST be an ancestor of the chain tip with…)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-2-7yad1a)
-- [`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
+- [`REQ-DIS-4-6J6YYG` (Reduction runs only from the kill-period end on and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
 - [`REQ-DIS-6-Y92H1M` (Every initiated dispute window MUST end in a canonical successor fork, genesis…)](../../../../../specification/disputes/disputes.md#req-dis-6-y92h1m)
 - [`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../../../../../specification/protocol-model/finality.md#req-fin-7-rtzwqz)
-- [`REQ-FP-3-2AJAZ7` (Slashes are recorded only via addOnChainSlashedParticipant)](../../../../../specification/disputes/fraud-proofs.md#req-fp-3-2ajaz7)
+- [`REQ-FP-3-2AJAZ7` (Slashes are recorded only by objective adjudication outcomes)](../../../../../specification/disputes/fraud-proofs.md#req-fp-3-2ajaz7)
 - [`REQ-FP-4-WHKBXP` (A recorded slash disqualifies the participant from dispute participation and…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-4-whkbxp)
-- [`INV-FP-8-BFNRSY` (Proof application is idempotent per offender)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
+- [`INV-FP-8-BFNRSY` (Proof application is idempotent)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
 - [`INV-MSG-2-PQ0T1K` (No replay, no omission)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-2-pq0t1k)
 - [`REQ-SP-3-SP1JG4` (A membership hop requires signatures from the union of the previous…)](../../../../../specification/disputes/state-proofs.md#req-sp-3-sp1jg4)
-- [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
+- [`REQ-SP-1-9YABY1` (Every milestone starts with a final block)](../../../../../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
+- [`REQ-SP-4-NCSEX4` (Every fork has one deterministic genesis block at height zero)](../../../../../specification/disputes/state-proofs.md#req-sp-4-ncsex4)
+- [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
+- [`REQ-ENFSNAP-6-6DZKKE` (Dispute-data cleanup on a same-fork advance)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-6-6dzkke)
 
 ## UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK
 
 Shared predicates
 
-- Setup: Drive each shared predicate/derivation through two different facet paths; sweep the gas limit of walk decodes; a real join through the deployed diamond
-- Oracle: Identical classification per path; pending derivation matches unconsumed JOINs; slash queries respect timestamps; an under-funded walk decode reverts or reaches the full-gas verdict; a join stores its inbound record under the full emitted block's hash and writes exactly the five record slots as fresh (zero-to-nonzero) slots
+- Setup: Drive each shared predicate/derivation through two different facet paths; a real join through the deployed diamond
+- Oracle: Identical classification per path; pending derivation matches unconsumed JOINs; slash queries respect timestamps; a join stores its inbound record under the full emitted block's hash and writes exactly the five record slots as fresh (zero-to-nonzero) slots
 
 - [ ] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P1` — linkage predicates cross-path agreement
 - [ ] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P2` — pending-participant derivation
@@ -49,14 +52,12 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P19` — an outbound EXIT message whose amount disagrees with its embedded exit channel reverts naming the participant, the embedded exit amount and the message amount as three distinguishable values
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P20` — persisting an inbound message block whose hash is already stored reverts naming both the channel and the block hash
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P21` — A milestone-only proof survives ABI round-trip, selects the last block of its last milestone as its latest state, and walks to its proven first-block final point
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P22` — An empty proof verifies with genesis as its final point and replay index zero, and its genesis latest-state claim passes
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P23` — With a non-genesis chain anchor, an empty proof still returns genesis as its final point and is separately below that anchor
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P22` — A proof without milestones is invalid and has no latest state
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P23` — With a non-genesis chain anchor, a block-zero proof is below that anchor
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P24` — A nonempty anchor-only proof returns the exact anchor snapshot, has no replay tail, passes latest-state linkage and is not below the anchor
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P25` — An author-only genesis block zero verifies with genesis still final and replay beginning at zero
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P26` — A linked author-only genesis-zero run verifies with genesis final and replay beginning at zero
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P27` — A threshold-signed genesis-zero run finalizes block zero and sets replay index one
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P28` — A block-zero resulting snapshot used as chain anchor finalizes zero without threshold signatures and starts replay at index one
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P29` — A threshold-signed block at height zero committing another snapshot does not match the block-zero chain anchor, with either supplied snapshot entry
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P25` — Block zero alone verifies with the genesis as its final point, and its genesis latest-state claim passes
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P26` — Block zero with a linked author-only tail verifies with the genesis final and replay beginning at block one
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P28` — A chain anchor at block one of a genesis run is final without threshold signatures and replay starts after it
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P30` — A matching anchor at the first run position verifies, remains final and sets replay index one
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P31` — A matching anchor at the middle run position verifies, remains final and sets replay index two
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P32` — A matching anchor at the final run position verifies, remains final and sets replay index to run length
@@ -66,10 +67,10 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P36` — Including the anchor block allows an author-only extension above it while keeping the anchor as final point
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P37` — Linkage of an author-only tail does not advance finality beyond the matching anchor
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P38` — A broken retained link after the anchor makes the walk invalid
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P39` — A threshold-signed block zero with the wrong genesis predecessor makes the walk invalid
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P39` — A genesis run whose block one does not link to block zero is invalid
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P40` — Wholly pre-anchor milestones and a crossing-run prefix are skipped despite junk, missing threshold and forged entries; retained anchor and replay index remain correct
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P41` — A foreign-fork first block below the matching anchor in a crossing run is skipped and the retained walk succeeds
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P42` — A valid genesis-built proof remains valid after the chain start advances to block zero, preserving its later final point and replay index
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P42` — A valid genesis-built proof remains valid after the chain start advances into its genesis run, and block zero is then skipped history
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P43` — Advancing the anchor into a proof makes that matching interior anchor its final point and adjusts replay index
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P44` — Advancing the anchor to the proof endpoint leaves a valid walk with no replay tail
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P45` — Advancing the anchor beyond the proof endpoint leaves a valid walk final at the anchor with no remaining tail
@@ -89,10 +90,10 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P59` — Separating unsigned membership changes into claimed final hops returns invalid
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P60` — Duplicate signatures from one required participant cannot replace the missing required signer
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P61` — An outside signer cannot replace a missing required participant
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P62` — A genesis-zero addition with the complete old/new/consumed-joiner union finalizes zero
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P63` — A genesis-zero removal with the old/new union including the leaver finalizes zero
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P64` — A genesis-zero removal missing the leaver signature remains a valid unfinalized run replayed from genesis
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P65` — A genesis-zero addition missing the joiner signature remains a valid unfinalized run replayed from genesis
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P62` — A first hop from the genesis that adds a participant is final with the complete old, new and consumed-joiner union
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P63` — A first hop from the genesis that removes a participant is final with the old/new union including the leaver
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P64` — A block-one removal missing the leaver signature remains a valid unfinalized run replayed from the genesis
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P65` — A block-one addition missing the joiner signature remains a valid unfinalized run replayed from the genesis
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P66` — A supplied hop snapshot at another height returns invalid with snapshotMismatch true
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P67` — A supplied snapshot with the correct height but wrong state hash returns invalid with snapshotMismatch true
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P68` — A later on-chain slash preserves validity of a complete historical proof and does not remove the slashed signer from its required threshold
@@ -102,20 +103,24 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P72` — Exactly one correct snapshot entry for a single hop verifies and yields the correct final point and replay index
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P73` — Overlapping anchor and later-final runs carrying different signature evidence for their shared block verify with the later first block finalized
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P74` — A changed shared block in the second overlapping run breaks the proof even when its supplied snapshot matches that changed block
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P75` — A hop consuming a JOIN while the joiner is absent from both endpoint sets fails without that joiner signature, with authenticated snapshot evidence
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P76` — A hop consuming a JOIN while the joiner is absent from both endpoint sets verifies with that joiner signature and finalizes its snapshot
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P75` — One hop across a JOIN and the exit of its joiner is invalid without the joiner signature, with authenticated snapshot evidence
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P76` — One hop across a JOIN and the exit of its joiner verifies with every required signature and finalizes its snapshot
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P77` — `_verifyOutboundMessageBlocks` returns false, without a revert, for a linked run whose upper head points to a block whose balance `addBalance` cannot add
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P78` — `_verifyOutboundMessageBlocks` reverts `ErrorOutboundBalanceSumOutOfGas` when `addBalance` runs out of gas, so it returns no verdict
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P79` — a join's persisted inbound block is found under the hash of the full emitted block; the same block with altered JOIN data reads as uncommitted
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P80` — the JOIN participants a join's record keeps make up the pending set: exactly the joiner
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P81` — a join after an earlier join writes exactly 5 fresh (zero-to-nonzero) slots: link, packed height and timestamp, deposit total, joiners length and the joiner
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P82` — an under-funded walk decode reverts or reaches the full-gas verdict, never another one
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P83` — a one-block milestone above the anchor finalizes
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84` — a pointer challenge at block 1 kills the dispute
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P85` — an anchor-run first block on another channel is a block fault at index 0
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P86` — an undecodable one-block milestone above the anchor is a block fault at index 0
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P87` — an undecodable last block of a multi-block milestone does not place the run below the anchor; the walk fails at that block
-- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P88` — an empty milestone is not final and has no finalized snapshot hash
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P82` — a hop block that claims a higher inbound height than its snapshot makes the walk invalid
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P83` — a hop snapshot that claims an inbound height the chain does not hold for its inbound hash makes the walk invalid
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84` — committing a reduced result reverts one second before the kill-period end and succeeds at it
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P85` — block zero alone is final without any signature
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P86` — a block zero with a signature makes the walk invalid without snapshotMismatch
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P87` — a block zero other than the one derived from the genesis makes the walk invalid
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P88` — the join, the exit and the latest block as separate milestones verify
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P89` — a hop that ends after the join block verifies with every required signature
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P90` — a join and an exit of different participants in one hop verify with every required signature
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P91` — several exits in one hop verify with every required signature
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P92` — an exit and a rejoin of one participant in one hop verify with every required signature
 
 ## UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7
 

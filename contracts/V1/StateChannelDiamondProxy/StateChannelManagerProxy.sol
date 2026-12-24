@@ -65,8 +65,10 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(DisputeVerificationFacet.reduceOutputToSnapshotData.selector, _disputeVerificationFacet);
         _registerRoute(DisputeVerificationFacet.reduceAndFinalize.selector, _disputeVerificationFacet);
         _registerRoute(DisputeVerificationFacet.verifyBalanceInvariantCheckSnapshot.selector, _disputeVerificationFacet);
+        _registerRoute(DisputeVerificationFacet.isBalanceInvariantBroken.selector, _disputeVerificationFacet);
         _registerRoute(FraudProofFacet.applyFraudProofs.selector, _fraudProofFacet);
         _registerRoute(FraudProofFacet.hasInvalidTimestamp.selector, _fraudProofFacet);
+        _registerRoute(FraudProofFacet.getConflictingHistoriesSigners.selector, _fraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.applyDisputeFraudProofs.selector, _disputeFraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.validateTimeoutCalldataPostedProof.selector, _disputeFraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.isAuditingDataOmissionAllowed.selector, _disputeFraudProofFacet);
@@ -82,8 +84,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(StateProofFacet.isStateProofBelowOnChainAnchor.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isTimeoutSupersededByFinalState.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isStateProofStepInvalid.selector, _stateProofFacet);
-        _registerRoute(StateProofFacet.isDisputeConflictingWithFinalState.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isDisputeOutboundRunInvalid.selector, _stateProofFacet);
+        _registerRoute(StateProofFacet.isDisputeFinalizedStateInvalid.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isInvalidBlockStructureInStateProof.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.verifyMilestones.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.verifyMilestonesFromTrustedStart.selector, _stateProofFacet);
@@ -101,7 +103,9 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(UtilityFacet.getOpenChannelIds.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getChannelBalance.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isChannelOpen.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getBlockTimestamp.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isForkDisputed.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getStateSnapshotAndForkDispute.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getP2pTime.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getAgreementTime.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getChainFallbackTime.selector, _utilityFacet);
@@ -109,6 +113,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(UtilityFacet.getGasLimit.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getStateTransitionReplayGas.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getMaxChannelParticipants.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getMaxEncodedDisputeBytes.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getMaxMilestoneBlocks.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getAllTimes.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getBlockCallDataCommitment.selector, _utilityFacet);
         _registerRoute(UtilityFacet.hasInboundMessageBlock.selector, _utilityFacet);
@@ -367,28 +373,44 @@ contract StateChannelManagerProxy is StateChannelCommon {
         }
     }
 
-    /// @notice `multicall` whose last call is best effort: every earlier call
-    ///     must succeed as in `multicall`, but a revert of the last call keeps
-    ///     the earlier effects and is reported as `MulticallLastCallFailed`
-    ///     with its raw revert data. Its result is then empty.
-    function multicallBestEffortLast(bytes[] calldata calls) external returns (bytes[] memory results) {
-        results = new bytes[](calls.length);
+    /// Runs every call of `calls` in order and keeps the effects of each call that succeeded: a failed call undoes
+    /// only its own effects, and the calls after it still run. `MulticallCallFailed` records each failed call with
+    /// its revert data, so a successful transaction alone does not show that every call succeeded. A failure for
+    /// lack of gas is no answer of the call: it reverts the whole transaction, as `multicall` does, so the sender
+    /// retries with enough gas.
+    function multicallIndependent(bytes[] calldata calls) external {
         for (uint256 i = 0; i < calls.length; i++) {
             (bool success, bytes memory result) = address(this).delegatecall(calls[i]);
-            if (!success) {
-                if (i == calls.length - 1) {
-                    emit MulticallLastCallFailed(result);
-                    break;
-                }
-                assembly ("memory-safe") {
-                    revert(add(result, 32), mload(result))
-                }
-            }
-            results[i] = result;
+            if (success) continue;
+            _requireFundedCall(result);
+            emit MulticallCallFailed(i, result);
         }
     }
 
     // ********** private/internal functions **********
+
+    /// @dev Bubbles up a call failure caused by too little gas: the call ran out of gas (empty returndata, or the
+    /// reasonless revert `_delegatecall` turns it into), or a state-transition replay or an outbound balance sum
+    /// refused to run without its full budget.
+    function _requireFundedCall(bytes memory result) internal pure {
+        bytes4 selector;
+        if (result.length >= 4) {
+            assembly ("memory-safe") {
+                selector := mload(add(result, 32))
+            }
+        }
+        if (
+            result.length == 0
+                || keccak256(result) == keccak256(abi.encodeWithSignature("Error(string)", DELEGATECALL_FAILED))
+                || selector == ErrorStateTransitionFrameOutOfGas.selector
+                || selector == ErrorInsufficientGasForStateTransition.selector
+                || selector == ErrorOutboundBalanceSumOutOfGas.selector
+        ) {
+            assembly ("memory-safe") {
+                revert(add(result, 32), mload(result))
+            }
+        }
+    }
 
     /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
     /// the caller. A machine frame that refused to run without its full stipend, or that ran out

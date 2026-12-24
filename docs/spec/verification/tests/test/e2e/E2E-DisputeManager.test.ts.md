@@ -13,9 +13,9 @@ are protocol events (`onInitiatingDispute`, `onDisputeCommitted`, `onDisputeKill
 settlement via `resolveDisputeWait`, and post-resolution snapshot posting. Both submission paths
 run: a settled fork disputes without auditing calldata, a pending-join fork with it. The
 fraud-proof group kills internally valid but baseless or tampered disputes (`InvalidDisputeReason`,
-`DisputeInvalidStateProof`). The partial-syncing group shows a disconnected peer recovering
-committed disputes and reducing from persisted proof data, and peers storing block/state data
-delivered by a dispute for heights they never received. The pending-join writer-timeout test is
+`DisputeInvalidStateProof`). The partial-syncing group shows a disconnected peer that recovers
+committed disputes and reduces from persisted proof data, and a peer that audits a dispute with a
+latest block it never received while its active proof stays unchanged. The pending-join writer-timeout test is
 skipped on a known product race. Per-field dispute-input and state-proof audits are out of scope
 (`test/e2e/disputeValidation/*`), as are `DisputeManager` branch permutations
 (`test/unit/DisputeManager.test.ts`). The valid-dispute case, the spam and double-fault kills
@@ -48,5 +48,4 @@ State-only contribution checks use the shared real-audit action, including its e
 - `should reject dispute when auditing data is partial and state proof invalid`: INV-DISPUTE-PIPE-1-BN0K81.T1.P2
 - `should reject dispute when full auditing data reconstructed but both commitment and state proof are invalid`: INV-DISPUTE-PIPE-1-BN0K81.T1.P6
 - `recovers an expired posted-data dispute and reduces from persisted proof data`: REQ-DIS-4-6J6YYG.T1.P16, REQ-DISPUTE-PIPE-1-HRBFP7.T1.P4
-- `should have missing state Storage when peer receives dispute with blocks it doesn't have`: none
-- `should handle valid dispute when validating peer is missing snapshot data`: none
+- `a peer that never received the latest block audits a dispute holding it, and its active proof stays unchanged`: none

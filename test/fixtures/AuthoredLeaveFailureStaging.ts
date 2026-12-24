@@ -67,8 +67,6 @@ export async function assertAuthoredLeaveFallback(
                         .request())
             );
             await recorder.restore();
-            await h.control(leaver).stub.restoreStateSnapshotPost().request();
-            restored = true;
             // a committed self-removal stands in for that window; its
             // reduction drops the leaver
             await h.dispute.suppressDisputeInitiation([leaver.index]);
@@ -76,6 +74,10 @@ export async function assertAuthoredLeaveFallback(
                 leaverIndex: leaver.index,
                 forkId
             });
+            // only now: the leave posts its exit snapshot again on its own,
+            // and one landing ahead of the dispute removes the leaver first
+            await h.control(leaver).stub.restoreStateSnapshotPost().request();
+            restored = true;
             await h.dispute.resolveDisputeWait({
                 forkId,
                 honestPeerIndices: [0, 2],
@@ -94,18 +96,14 @@ export async function assertAuthoredLeaveFallback(
                 ).to.equal(false);
             }
         } else {
-            // the unrecognized upload failure is fatal for the runtime, and
-            // no dispute marker stays behind
-            await waitFor(
-                async () =>
-                    !(await h
-                        .control(leaver)
-                        .query.didIDispute(forkId)
-                        .request())
-            );
+            // the unrecognized upload failure is fatal for the runtime:
+            // nothing runs after it, so the dispute marker stays
             await TestSession.settleDetached({
                 expectedErrorIncludes: "Dispute send failed"
             });
+            expect(
+                await h.control(leaver).query.didIDispute(forkId).request()
+            ).to.equal(true);
             expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
         }
     } finally {

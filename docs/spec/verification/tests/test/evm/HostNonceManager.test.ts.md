@@ -11,9 +11,9 @@ oracles are the final on-chain nonce sequence, rejection messages, and a stubbed
 count. The cases prove: a failed middle send's nonce is reused without colliding with concurrent
 sends (the accepted transactions end up with a gap-free consecutive nonce run); `connect` to the
 same provider returns the same manager and reconnecting elsewhere throws, so no second nonce
-owner can exist; and after a transient nonce-query failure leaves the account state
-indeterminate, recovery is lazy — the next send re-queries once, surfaces a further transient
-failure as-is, and the following send reconciles to the true pending nonce.
+owner can exist; and a send whose nonce read fails after a refused broadcast rejects with that
+failure, a second failed read rejects the next send too, and the send after it takes the true pending
+nonce.
 
 Eleven further cases drive the gas usage the manager records. On the shared node, transactions
 carrying a selector the SDK contract surface declares and one it does not are sent through the
@@ -55,11 +55,10 @@ Up to and including the request that carries `eth_sendRawTransaction`, there mus
 broadcast's own read are one request, and the send waits no extra round trip. A start-block read
 awaited before the broadcast would go in an earlier request and fail the case. The second puts a real HTTP proxy between the manager's provider and the node. The
 proxy answers the broadcast's `eth_blockNumber` with a JSON-RPC error and forwards the raw
-transaction sent with it, so the node accepts a transaction whose broadcast rejects. The send must
-still resolve with the transaction the node holds, sent by the manager's wallet; after the 250 ms
-cache of the failed read, the caller's `wait()` must see it mined, and the next send must use the
-following nonce. A recovery that only reused the failed shared read, or read the start block again
-through a new `getBlockNumber()` answered from the cache, rejects with "could not be reconciled".
+transaction sent with it, so the node accepts the transaction. The send must
+reject with the injected failure of the block-number read, and the node must hold one pending
+transaction of the wallet; after the 250 ms cache of the failed read, the next send must use the
+following nonce and mine.
 
 Three cases drive the disposal cut on the shared node, each with a fresh funded wallet; the oracle
 is the wallet's pending nonce and whether each send settles while another signer's transaction
@@ -81,11 +80,11 @@ answer held until after the cut, settles, mines and keeps nonce 0.
 - `records a transaction the node already held when its broadcast failed`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P9
 - `settles and leaves out a recovered transaction once its replacement mines`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P13
 - `sends its replacement-scan start-block read in the same request as the broadcast`: none
-- `recovers a transaction the node accepted when the broadcast's block-number read failed`: none
+- `fails a send with the error of its block-number read although the node accepted the transaction; the next send takes the nonce after it`: none
 - `records nothing for a broadcast the node rejected`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P10, REQ-SDK-ARCH-6-8DE4ER.T1.P10
 - `leaves a deployment out of the table`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P11
 - `cannot create another nonce owner by reconnecting`: none
-- `recovers an indeterminate nonce lazily on the next send`: none
-- `a send after cut takes no nonce and never settles`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
-- `a send holding the nonce mutex before its broadcast at cut, and one queued behind it, take no nonce and never settle`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
-- `a broadcast already sent at cut settles and keeps its nonce`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
+- `fails a send with the error of its nonce read after a refused broadcast; a later send reads the nonce again`: none
+- `a send after cut takes no nonce and never settles`: none
+- `a send holding the nonce mutex before its broadcast at cut, and one queued behind it, take no nonce and never settle`: none
+- `a broadcast already sent at cut settles and keeps its nonce`: none

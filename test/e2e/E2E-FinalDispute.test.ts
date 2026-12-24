@@ -1,8 +1,10 @@
+import { Block } from "@/models";
 import { Status } from "@/types";
 import {
     commitmentOf,
     committedDisputeLogs
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { stageFinalDisputeOverTailTheSlashedPeerLacks } from "@test/fixtures/SlashedPeerFinalTailStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -36,14 +38,14 @@ describe("E2E: final dispute resolution", function () {
             targetPeer,
             async (sm, args) => {
                 const validation = sm.disputeValidationService;
-                const original = validation.validateDispute.bind(validation);
+                const original = validation.audit;
                 let calls = 0;
-                validation.validateDispute = (async () => {
+                validation.audit = async () => {
                     calls += 1;
                     throw new Error(
                         "Late non-final dispute unexpectedly entered validation"
                     );
-                }) as typeof validation.validateDispute;
+                };
                 try {
                     await sm.eventHandler.onDisputeCommitted(
                         args.channelId,
@@ -56,7 +58,7 @@ describe("E2E: final dispute resolution", function () {
                     );
                     return calls;
                 } finally {
-                    validation.validateDispute = original;
+                    validation.audit = original;
                 }
             },
             {
@@ -147,24 +149,15 @@ describe("E2E: final dispute resolution", function () {
                 // writers at one height is a bug, not a race.
                 const reducedForkId = staged.finalResolution.forkId;
                 const views = await Promise.all(
-                    remaining.map(async (index) => {
-                        const control = h.control(h.getPeer(index));
-                        const heightBefore = await control.query
-                            .getLatestBlockHeight(reducedForkId)
-                            .request();
-                        const next = await control.query
-                            .getNextToWrite()
-                            .request();
-                        const heightAfter = await control.query
-                            .getLatestBlockHeight(reducedForkId)
-                            .request();
-                        return { height: heightBefore, next, heightAfter };
-                    })
+                    remaining.map((index) =>
+                        h
+                            .control(h.getPeer(index))
+                            .query.getSettledNextWriter(reducedForkId)
+                            .request()
+                    )
                 );
                 const settled = views.every(
-                    (view) =>
-                        view.height === view.heightAfter &&
-                        view.height === views[0].height
+                    (view) => view.height === views[0].height
                 );
                 if (!settled) return exitPromise !== undefined;
                 const writers = new Set(views.map((view) => view.next));
@@ -208,6 +201,9 @@ describe("E2E: final dispute resolution", function () {
                 leaver.address
             )
         ).to.equal(false);
+        // the settled leave can end the authoring before every peer holds
+        // its last block
+        await h.assert.sync.peersInSyncWait({ peerIndices: remaining });
         await h.transition.advanceState({
             count: 1,
             waitForPeers: remaining,
@@ -260,12 +256,9 @@ describe("E2E: final dispute resolution", function () {
                 [targetPeerIndex],
                 { durationMs: 2000, maxCount: 1 }
             );
-            expect(
-                await h
-                    .control(targetPeer)
-                    .query.getCompletedReductionForkId(staged.forkId)
-                    .request()
-            ).to.equal(staged.finalResolution.forkId);
+            expect((await h.peerForkIds([targetPeer]))[0]).to.equal(
+                staged.finalResolution.forkId
+            );
         } finally {
             await h
                 .control(targetPeer)
@@ -277,16 +270,20 @@ describe("E2E: final dispute resolution", function () {
 
     it("duplicate completion is idempotent", async function () {
         const h = TestSession.getHarness();
-        const targetPeerIndex = 0;
         await h.scenario.preDisputeSetup({
             peerCount: 4,
             timeConfig: { evidenceTime: 3 }
         });
+        const targetPeer = h.getPeer(0);
+        // the fork's final cleanup releases the outcome: its event is held
+        await h
+            .control(targetPeer)
+            .stub.stubHoldReducedCommitEvents()
+            .request();
         const staged = await h.dispute.submitFinalDispute({
             maliciousPeerIndex: 1
         });
         await h.dispute.resolveFinalDispute(staged);
-        const targetPeer = h.getPeer(targetPeerIndex);
 
         expect(
             await h
@@ -307,7 +304,7 @@ describe("E2E: final dispute resolution", function () {
             peerCount: 4,
             // The test posts an ordinary dispute and then assembles a second,
             // threshold-final payload inside the same evidence window.
-            timeConfig: { evidenceTime: 6 }
+            timeConfig: { evidenceTime: 10 }
         });
         const forkId = await h.dispute.openOrdinaryDisputeWindow({
             maliciousPeerIndex: 1,
@@ -333,6 +330,18 @@ describe("E2E: final dispute resolution", function () {
             expect(
                 await h.rpcStub.getHeldDisputeCommittedCount(targetPeerIndex)
             ).to.be.greaterThan(0);
+            // the final upload settles the window directly: the earlier
+            // ordinary disputes stay in it, unkilled
+            const [window] = await h.channelManager.getDisputeWindows(
+                h.channelId,
+                [forkId]
+            );
+            expect(window.evidence.disputeCommitments).to.have.length(3);
+            expect(window.evidence.isKilled).to.deep.equal([
+                false,
+                false,
+                false
+            ]);
             expect(
                 (await h.peerForkIds([h.getPeer(targetPeerIndex)]))[0]
             ).to.equal(staged.finalResolution.forkId);
@@ -380,5 +389,44 @@ describe("E2E: final dispute resolution", function () {
         } finally {
             await restorePreparation().catch(() => {});
         }
+    });
+
+    it("a threshold-final dispute ends at an unfinalized tail the slashed, excluded peer never received → the slashed peer fails fatally on the missing latest state and aborts, the honest peers install the successor and author on it", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, slashed, honest, tailHeight, submitted } =
+            await stageFinalDisputeOverTailTheSlashedPeerLacks(h);
+        // premise: the final dispute's latest state is the tail
+        const lastRun =
+            submitted.dispute.input.stateProof.milestones.at(
+                -1
+            )!.blockConfirmations;
+        expect(Block.fromBlockConfirmation(lastRun.at(-1)!).height).to.equal(
+            tailHeight
+        );
+
+        await h.dispute.resolveFinalDispute(submitted, {
+            honestPeerIndices: honest
+        });
+        await h.assert.dispute.reductionCompletedWait({
+            sourceForkId: forkId,
+            reducedForkId: submitted.finalResolution.forkId,
+            peerIndices: honest
+        });
+        // the final dispute's commit fails the slashed peer's event
+        // pipeline: the latest state is missing, and it aborts
+        await h.event.waitForPeers("onAbort", [slashed.index], 1);
+        await h.event.waitForPeers("onStatusChanged", [slashed.index], 1);
+        expect(slashed.eventSpies.onStatusChanged?.lastCall.args).to.deep.equal(
+            [Status.PARTICIPATING, Status.OPENED]
+        );
+        for (const index of honest)
+            expect(h.event.getEventCallCount(index, "onAbort")).to.equal(0);
+        // the slashed peer's failure does not reach the honest peers
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: honest,
+            waitForFinalization: true
+        });
+        await h.assert.sync.peersInSyncWait({ peerIndices: honest });
     });
 });

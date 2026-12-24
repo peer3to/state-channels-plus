@@ -263,6 +263,27 @@ export function lastMilestoneFirstBlockSigners(
 }
 
 /**
+ * Who the chain counts for the first block of the dispute's last milestone:
+ * its signers and every author of the last milestone. An uploaded proof
+ * omits the confirmation of a signer that authors a block of that run.
+ */
+export function lastMilestoneFirstBlockFinalitySigners(
+    dispute: DisputeStruct
+): Address[] {
+    const run = dispute.input.stateProof.milestones.at(-1)?.blockConfirmations;
+    if (!run?.length) throw new Error("The dispute has no last milestone");
+    return [
+        ...new Set([
+            ...lastMilestoneFirstBlockSigners(dispute),
+            ...run.map(
+                (confirmation) =>
+                    Block.fromBlockConfirmation(confirmation).author
+            )
+        ])
+    ];
+}
+
+/**
  * Wait until `auditorIndex` stored the dispute's confirmation: a committed
  * participant stores it after its audit returned valid, or when a window
  * read recovers the chain's copy of a dispute its handler left unstored.

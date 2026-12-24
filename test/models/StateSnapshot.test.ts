@@ -20,6 +20,8 @@ describe("StateSnapshot Model", () => {
         const genesisStruct = tempGenesis.toStruct();
 
         genesisStruct.forkId = tempGenesis.snapshotDataHash;
+
+        genesisStruct.blockHeight = 0n;
         genesisStateSnapshot = StateSnapshot.from(genesisStruct);
     });
 

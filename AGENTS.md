@@ -1,5 +1,6 @@
 ## Repository Workflow
 
+- Use `gh` for GitHub unless the user explicitly requests another tool.
 - Use `yarn` commands in this repository. Do not use `pnpm verify`.
 - For post-edit validation, run the narrowest relevant test first when available.
 - Run `yarn tsc --noEmit -p tsconfig.json` for TypeScript typechecking.
@@ -22,12 +23,20 @@ These are project rules to follow (and persist any future "remember this" instru
 - Wait until a Human explicitly replies. Elapsed time, silence, a dismissed prompt,
   or a preselected option is never an answer or permission to proceed.
 
+### Exhausted chain access is always fatal
+
+The chain access layer owns failover. If the light client and all fallback RPC providers fail to answer a required chain read, always propagate the failure to the runtime's fatal error handler. This applies to every service and every call site, including existing code. Never catch an exhausted read to retry, reschedule, restore queued work for another attempt, silently drop work, return a default or continue running. Never penalize a peer for this infrastructure failure. A valid chain response, including a deterministic revert, is a separate case. This is a settled repository-wide decision. Apply it without reopening the question for each caller.
+
 ### Design authority
+
+- During design conversations, the recording agent distills the human engineer’s monologues, dialogue, decisions, constraints, and rationale into the relevant questions file and plan as the discussion proceeds. Write self-contained guidance: the implementation agent will not receive the conversation. Record every settled answer explicitly, reconcile superseded wording, and clearly distinguish unresolved questions and unaccepted proposals. Do not repeatedly ask for decisions already recorded.
+- The design-recording role does not implement source changes or run tests unless the human explicitly changes that scope. Its handoff must let another agent implement the stated design without guessing missing intent.
 
 - Follow the human engineer's plan and the specification. The human engineer owns design decisions; agents implement them. No AI agent may make these design decisions.
 - Do not add architecture, processing changes, or abstractions beyond that design.
 - If the plan or specification leaves a design choice unclear, ask the human engineer before implementing that choice.
 - The human engineer's later clarification overrides an earlier plan. Update the affected plan and documentation to match it.
+- While discussing a design plan, update it as the human makes settled decisions, including during voice discussion. Do not wait for a separate request to save those decisions; keep exploratory proposals distinct from decisions.
 
 ### PR reviews (AI agents)
 
@@ -64,12 +73,11 @@ uncertain, and leave final fingerprint approval to the engineer.
 
 ### Canonical test command and parallel run logs
 
-`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser` is the canonical full test gate (also used by CI). Without `--test-parallel-script` and `--test-browser`, parallel-runner self-tests and browser tests are excluded; without `--parachain`, the tests run on Hardhat instead of the parachain dev node. The full gate runs three
+`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser --lc-tests` is the canonical full test gate (also used by CI). Without `--test-parallel-script`, `--test-browser` and `--lc-tests`, parallel-runner self-tests, browser tests and light client tests are excluded. Local and distributed slots use the parachain with light-client endpoints by default. Reserve `--hardhat` for legacy slot tests. The full gate runs three
 tiers across the configured distributed workers: all Mocha tests, the forge
 tests and the browser gates (`test/browser/run-*.mjs`). Mocha files marked
-`@distributed-requires: lightClient` are left out of CI's gate until OQ-47's CI
-job exists. `--lc-tests` discovers them; see the `--lc-tests` item below for
-where they run. Pass `--e2e-only` to
+`@distributed-requires: lightClient` run on protocol 17 workers or locally with a
+peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). Pass `--e2e-only` to
 limit Mocha discovery to `test/e2e`; it also drops the forge and browser tiers.
 
 During development, leave these optional groups disabled unless the changes
@@ -79,13 +87,8 @@ touch their relevant files or dependencies:
   configuration, or their self-tests.
 - Use `--test-browser` when changing browser code, browser build/runtime
   dependencies, or browser tests, including shared code that affects those paths.
-- Use `--lc-tests` when changing light client code or its tests. Until worker
-  hosts run protocol 17 (OQ-47), verify these changes on the local runner with a
-  peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). A
-  distributed `--lc-tests` run hands the files only to protocol 17 hosts and
-  skips them with a warning when none connects, so a green run is not complete
-  until that warning has been checked. The three suites that run on the
-  parachain slot nodes also need `--parachain --lc-node`. See the README's
+- Use `--lc-tests` when changing light client code or its tests. It needs
+  a protocol 17 worker or a local Peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`); see the README's
   [Light client tests](README.md#light-client-tests) section.
 
 Run only the relevant optional group and focused tests for those changes. Do not
@@ -223,8 +226,8 @@ Applies to `src/stateManager/validationStrategy/*` and their call sites
   unstored block at or below the local height on its fork) is deduplicated
   before validation by `BlockQueueManager.isPastBlock` / `settlePastBlock`,
   not through `AValidationStrategy`: the rule is the same for every live
-  pipeline, and dispute replay (no live gates) treats only a stored block as
-  past.
+  pipeline. A detached run (a sync's dry run) has no queue: a block its own
+  proof already holds or is past is skipped in `BlockIngestService`.
 - **The pipeline's unit of work is the `QueuedBlockEntry`, never a bare
   block + ad-hoc sender parameter.** Entries merge signatures and
   `sourcesToSignatures` in QueueStorage until dequeued. Each source has its own

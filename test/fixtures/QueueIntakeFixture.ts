@@ -5,9 +5,32 @@ import type { IngestBlockConfirmationOptions } from "@/stateManager/ingest/Block
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockConfirmationEthersType } from "@/types/ethers";
 import { Codec, Type } from "@/utils";
+import type {
+    ChainReadFault,
+    ChainReadObservation
+} from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
+import type { MembershipReadFailure } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
+import { expect } from "chai";
 import { ethers } from "ethers";
+
+export const INJECTED_MERGE_FAILURE = "injected merge failure";
+
+/** Values a peer can send in place of a block confirmation. */
+export const MALFORMED_CONFIRMATIONS: unknown[] = [
+    null,
+    "0x",
+    {},
+    { signedBlock: null, signatures: [] },
+    { signedBlock: { encodedBlock: "0x12", signature: "0x" } },
+    { signedBlock: { encodedBlock: 7, signature: {} }, signatures: "junk" },
+    { signedBlock: { encodedBlock: "junk", signature: null }, signatures: [1] },
+    {
+        signedBlock: { encodedBlock: ["0x12"], signature: "0x12" },
+        signatures: [null, {}, "junk"]
+    }
+];
 
 /** Real intake with a future signed block, so retention is directly observable. */
 export class QueueIntakeFixture {
@@ -25,11 +48,16 @@ export class QueueIntakeFixture {
             wrongChannel?: boolean;
             forgedAuthor?: boolean;
             holdMembership?: boolean;
-            failMembership?: boolean;
+            failMembership?: MembershipReadFailure;
+            maxBlockBytes?: number;
         } = {}
     ) {
         await this.h.lifecycle.start(2, options.transitionCount ?? 0, {
-            maxChannelParticipants: 2
+            maxChannelParticipants: 2,
+            configOverrides:
+                options.maxBlockBytes === undefined
+                    ? undefined
+                    : { MAX_BLOCK_BYTES: options.maxBlockBytes }
         });
         this.encodedBlockConfirmation = await factory.buildAndEncodeBlock(
             this.h.getPeer(1).signer,
@@ -52,7 +80,7 @@ export class QueueIntakeFixture {
     }
 
     /** Another future block by the same author on the active fork. */
-    async encodeFutureBlock(transactionCnt: number) {
+    async encodeFutureBlock(transactionCnt: number | bigint) {
         const encoded = await factory.buildAndEncodeBlock(
             this.h.getPeer(1).signer,
             {
@@ -89,6 +117,130 @@ export class QueueIntakeFixture {
             .request({ timeoutMs: this.h.event.protocolEventTimeoutMs() });
     }
 
+    /** Each malformed value arrives from its own sender; returns whether each was blacklisted. */
+    async receiveMalformed(): Promise<boolean[]> {
+        const copies = MALFORMED_CONFIRMATIONS.map((confirmation) => ({
+            confirmation,
+            sender: ethers.Wallet.createRandom().address
+        }));
+        await this.ingestRaw(copies);
+        return Promise.all(
+            copies.map(({ sender }) =>
+                this.control.query.isBlacklisted(sender).request()
+            )
+        );
+    }
+
+    /** A copy of the stored tip arrives, and its merge throws an internal error. */
+    async receiveStoredCopyWithFailingMerge(): Promise<void> {
+        await this.h.execOnHost(
+            this.h.getPeer(0),
+            async (sm, args) => {
+                sm.storedBlockMergeService.tryMergeStoredBlockConfirmation =
+                    async () => {
+                        throw new Error(args.failure);
+                    };
+                const tip = sm.stateProof.getTip(sm.forkId);
+                if (!tip) throw new Error("premise - a tip is stored");
+                await sm.blockQueueManager.ingestBlockConfirmation(
+                    tip.block.blockConfirmationStruct,
+                    { origin: args.origin, senderAddress: args.sender }
+                );
+            },
+            {
+                failure: INJECTED_MERGE_FAILURE,
+                origin: BlockOrigin.NETWORK as const,
+                sender: this.h.getPeer(1).address
+            }
+        );
+    }
+
+    /** The author's block arrives with confirmation values that are no signatures. */
+    async receiveWithJunkSignatures(): Promise<boolean> {
+        const { signedBlock } = this.block.blockConfirmationStruct;
+        const [isKept] = await this.ingestRaw([
+            {
+                confirmation: {
+                    signedBlock,
+                    signatures: [7, null, {}, "junk", "0x12"]
+                },
+                sender: this.h.getPeer(1).address
+            }
+        ]);
+        return isKept;
+    }
+
+    /**
+     * The author's future block, its transaction data filled with zero bytes
+     * until it encodes to `blockBytes` bytes, arrives from the author.
+     */
+    async receiveBlockOfSize(
+        blockBytes: number
+    ): Promise<{ isQueued: boolean; isSenderBlacklisted: boolean }> {
+        const { transaction } = this.block.blockStruct;
+        const { data } = transaction.body;
+        const filled = await Block.fromBlockStruct(
+            {
+                ...this.block.blockStruct,
+                transaction: {
+                    ...transaction,
+                    body: {
+                        data: ethers.concat([
+                            data,
+                            new Uint8Array(
+                                blockBytes -
+                                    ethers.dataLength(this.block.encode())
+                            )
+                        ])
+                    }
+                }
+            },
+            this.h.getPeer(1).signer
+        );
+        expect(ethers.dataLength(filled.encode()), "premise").to.equal(
+            blockBytes
+        );
+        const sender = this.h.getPeer(1).address;
+        await this.ingestRaw([
+            { confirmation: filled.blockConfirmationStruct, sender }
+        ]);
+        return {
+            isQueued: await this.control.query
+                .isBlockQueued(filled.hash)
+                .request(),
+            isSenderBlacklisted: await this.control.query
+                .isBlacklisted(sender)
+                .request()
+        };
+    }
+
+    async receiveFutureBlock(height: bigint) {
+        const { encoded, hash } = await this.encodeFutureBlock(height);
+        this.encodedBlockConfirmation = encoded;
+        await this.receive();
+        return { hash };
+    }
+
+    private ingestRaw(
+        copies: { confirmation: unknown; sender: string }[]
+    ): Promise<boolean[]> {
+        return this.h.execOnHost(
+            this.h.getPeer(0),
+            async (sm, args) => {
+                const verdicts: boolean[] = [];
+                for (const { confirmation, sender } of args.copies)
+                    verdicts.push(
+                        await sm.blockQueueManager.ingestBlockConfirmation(
+                            confirmation as never,
+                            { origin: args.origin, senderAddress: sender }
+                        )
+                    );
+                return verdicts;
+            },
+            { copies, origin: BlockOrigin.NETWORK as const }
+        );
+    }
+
     retention() {
         return this.control.query.getQueuedRetention(this.block.hash).request();
     }
@@ -102,50 +254,9 @@ export class QueueIntakeFixture {
 
     async close() {
         await this.h.execOnHost(this.h.getPeer(0), (sm) => {
-            sm.blockQueueManager.clearFork(sm.forkId);
+            sm.storage.queues.clearFork(sm.forkId);
         });
         await this.control.stub.restoreAdmissionObservation().request();
-    }
-}
-
-export async function receiveWithExplicitStrategy(stored: boolean) {
-    const f = new QueueIntakeFixture();
-    await f.start({ transitionCount: stored ? 1 : 0 });
-    try {
-        const result = await f.h.execOnHost(
-            f.h.getPeer(0),
-            async (sm, args, { ethers }) => {
-                const block = args.stored
-                    ? sm.storage.blocks.getLatestBlock(sm.forkId)!
-                          .blockConfirmationStruct
-                    : ethers.AbiCoder.defaultAbiCoder().decode(
-                          [args.blockType],
-                          args.encodedBlockConfirmation
-                      )[0];
-                const accepted =
-                    await sm.blockQueueManager.ingestBlockConfirmation(block, {
-                        origin: args.origin,
-                        senderAddress: args.source,
-                        validationStrategy: sm.spectatingValidationStrategy
-                    });
-                return {
-                    accepted,
-                    storedHeight: sm.storage.blocks.getNextBlockHeight(
-                        sm.forkId
-                    )
-                };
-            },
-            {
-                origin: BlockOrigin.NETWORK as const,
-                stored,
-                source: f.h.getPeer(1).address,
-                encodedBlockConfirmation: f.encodedBlockConfirmation,
-                blockType: BlockConfirmationEthersType
-            }
-        );
-        return { ...result, queued: await f.retention() };
-    } finally {
-        await f.close();
     }
 }
 
@@ -209,17 +320,28 @@ export async function runExecutorWithFailingConfirmation(
                     };
                 }
                 // the drain's own check passes and hands the block over
-                await queue.tryExecuteFromQueue();
+                await queue["tryExecuteFromQueue"](sm.forkId);
                 const dequeued = !sm.storage.queues.getQueuedEntry(args.hash);
                 if (!execute)
                     throw new Error("the drain scheduled no executor");
                 const scheduledBefore = scheduled.length;
-                let threw = false;
-                try {
-                    await execute();
-                } catch {
-                    threw = true;
-                }
+                const run = execute;
+                // through the real scheduler, as its timer would run it
+                const threw = await new Promise<boolean>((resolve) => {
+                    schedule(
+                        async () => {
+                            try {
+                                await run();
+                            } catch (error) {
+                                resolve(true);
+                                throw error;
+                            }
+                            resolve(false);
+                        },
+                        0,
+                        "executor run by hand"
+                    );
+                });
                 return {
                     dequeued,
                     checks,
@@ -242,4 +364,119 @@ export async function runExecutorWithFailingConfirmation(
             failure
         }
     );
+}
+
+/** What the queue timeout's disputed-fork check throws in {@link failQueueTimeoutCheck} for an internal failure. */
+export const INJECTED_QUEUE_CHECK_FAILURE =
+    "injected internal disputed-fork check failure";
+
+/** How a queue work's disputed-fork check fails: an internal error, or a chain read no RPC provider answers. */
+export type QueueCheckFailure = "internal" | "chainRead";
+
+/**
+ * The observer's next disputed-fork check fails with `failure`. A
+ * participant's future block on its current fork is then put back past its
+ * queue window, so its queue timeout runs at once, as a scheduled task, and
+ * makes that check. Returns once the check failed, with the observation of
+ * a failed chain read.
+ */
+export async function failQueueTimeoutCheck(
+    f: QueueIntakeFixture,
+    failure: QueueCheckFailure
+): Promise<ChainReadObservation | undefined> {
+    const observer = f.h.getPeer(0);
+    if (failure === "internal")
+        await f.h.execOnHost(
+            observer,
+            async (sm, args) => {
+                const validation = sm.validationService;
+                const check = validation.isDisputedFork;
+                validation.isDisputedFork = async () => {
+                    validation.isDisputedFork = check;
+                    throw new Error(args.message);
+                };
+            },
+            { message: INJECTED_QUEUE_CHECK_FAILURE }
+        );
+    const observed =
+        failure === "chainRead"
+            ? await f.h.chainReads.observe(observer.index, "isForkDisputed")
+            : undefined;
+    if (observed)
+        await f.h.chainReads.failNextChainRead(
+            observer.index,
+            "isForkDisputed",
+            "transport"
+        );
+    try {
+        await f.control.stub
+            .putBackExpiredNetworkEntry(
+                f.encodedBlockConfirmation,
+                f.h.getPeer(1).address
+            )
+            .request();
+        if (!observed) {
+            await waitFor(
+                async () =>
+                    await f.h.execOnHost(
+                        observer,
+                        (sm) =>
+                            sm.validationService.isDisputedFork ===
+                            Object.getPrototypeOf(sm.validationService)
+                                .isDisputedFork
+                    )
+            );
+            return undefined;
+        }
+        await waitFor(
+            async () => (await observed.observation()).chain.failures.length > 0
+        );
+        return await observed.observation();
+    } finally {
+        await observed?.restore();
+    }
+}
+
+/**
+ * A participant's block at the observer's next height is ingested, and the
+ * queue drain it schedules dequeues the block; the drain's disputed-fork
+ * chain read fails with `fault` (no answer
+ * from any RPC provider, or a revert). Returns once that read failed, with
+ * its observation.
+ */
+export async function failQueueDrainCheck(
+    f: QueueIntakeFixture,
+    fault: ChainReadFault
+): Promise<{ hash: string; observation: ChainReadObservation }> {
+    const observer = f.h.getPeer(0);
+    const nextHeight = await f.control.query
+        .getNextBlockHeight(f.h.activeForkId!)
+        .request();
+    const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+    const observed = await f.h.chainReads.observe(
+        observer.index,
+        "isForkDisputed"
+    );
+    await f.h.chainReads.failNextChainRead(
+        observer.index,
+        "isForkDisputed",
+        fault
+    );
+    try {
+        await f.control.transition
+            .ingestBlockConfirmation(encoded, {
+                origin: BlockOrigin.NETWORK,
+                senderAddress: f.h.getPeer(1).address
+            })
+            .request({ timeoutMs: f.h.event.protocolEventTimeoutMs() });
+        await waitFor(
+            async () => (await observed.observation()).chain.failures.length > 0
+        );
+        return {
+            hash: String(hash),
+            observation: await observed.observation()
+        };
+    } finally {
+        await observed.restore();
+    }
 }

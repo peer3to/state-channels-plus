@@ -3,6 +3,7 @@ import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import { getDoublingDelayMs } from "@/utils/retry";
 import {
+    isError,
     isHexString,
     JsonRpcApiProvider,
     type JsonRpcError,
@@ -83,9 +84,6 @@ const SEND_TRANSACTION_METHOD = "eth_sendRawTransaction";
 /** The method of a log read; the state check of its first block goes with it. */
 const GET_LOGS_METHOD = "eth_getLogs";
 
-/** The errors a node sent as its JSON-RPC answer to a request, of any kind. */
-const nodeAnswerErrors = new WeakSet<Error>();
-
 /** The errors of reads a node could not answer now: no answer about the request. */
 const unansweredErrors = new WeakSet<Error>();
 
@@ -123,19 +121,6 @@ export function isExecutionFailure(error: unknown): boolean {
     return error instanceof Error && executionFailureErrors.has(error);
 }
 
-/**
- * Whether `error` is a node's answer to a read that says more than that it
- * cannot answer now (see {@link isCannotAnswerNow}): the node gives the same
- * answer to the same read again, so reading again cannot help.
- */
-export function isFixedNodeAnswer(error: unknown): boolean {
-    return (
-        error instanceof Error &&
-        nodeAnswerErrors.has(error) &&
-        !unansweredErrors.has(error)
-    );
-}
-
 /** Whether `error` is a node's answer that it does not serve the method. */
 export function isMethodNotServed(error: unknown): boolean {
     return error instanceof Error && methodNotServedErrors.has(error);
@@ -151,6 +136,21 @@ export function isUnlistedNodeAnswer(error: unknown): boolean {
 }
 
 /**
+ * Whether `error` is the chain's revert of a call: ethers makes every node
+ * answer to a call a CALL_EXCEPTION, so a node answer no rule names, an
+ * unserved method and a listed execution failure (out of gas) are no
+ * revert.
+ */
+export function isRevert(error: unknown): boolean {
+    return (
+        isError(error, "CALL_EXCEPTION") &&
+        !isUnlistedNodeAnswer(error) &&
+        !isMethodNotServed(error) &&
+        !isExecutionFailure(error)
+    );
+}
+
+/**
  * Marks `converted`, the error ethers made of the JSON-RPC `error` answering
  * `payload`, as a node's answer of its kind. A read's answer that says the
  * node cannot serve it now marks a node fault, and one that carries a listed
@@ -163,7 +163,6 @@ export function markNodeAnswer(
     converted: Error,
     executionFailureMessages: readonly string[]
 ): void {
-    nodeAnswerErrors.add(converted);
     if (payload.method !== SEND_TRANSACTION_METHOD) {
         const { code, message = "" } = error.error;
         if (code === JSON_RPC_INTERNAL_ERROR && !hasRevertData(error)) {

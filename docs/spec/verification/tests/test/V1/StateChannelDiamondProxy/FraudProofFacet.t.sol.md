@@ -8,8 +8,8 @@ Exercises: [FraudProofFacet.sol](../../../../../implementation/source/contracts/
 A Foundry property suite that drives the `hasInvalidTimestamp` predicate through the deployed
 diamond (`DiamondHarness.deployDiamond()`, typed as `StateChannelManagerInterface` — the
 harness deploys the proxy and hands back its full routed surface), building signed
-`InvalidTimestampProof`s for both branches: genesis (previous state snapshot) and non-genesis
-(previous signed block). The oracles are the boolean verdicts of the predicate: neither branch
+`InvalidTimestampProof`s for both branches: block one (previous block: the unsigned block
+zero) and a later block (previous signed block). The oracles are the boolean verdicts of the predicate: neither branch
 ever reverts on attacker-influenceable timestamps, the valid-timestamp region is one contiguous
 interval (no valid/invalid/valid holes), the verdict is insensitive to `channelId`/`forkId`,
 honest skew up to `evidenceTime + P2P_TIME` is never flagged, the first-block grace boundary and
@@ -33,7 +33,7 @@ facet.
 The last eleven declarations apply invalid-transition proofs through the diamond's routed
 `applyFraudProofs` and `applyDisputeFraudProofs` on a real open channel of three participants. The
 staged blocks are honest `add(1)` blocks built as clients build them: the replayed snapshot keeps
-the parent `originForkId` (asserted) and a first block keeps height 0. The first declaration
+the parent `originForkId` (asserted) and a first block is block one. The first declaration
 checks that genuine predecessors slash only the participant who submitted the false proof. The
 fuzz cases keep honest blocks and give the handler full-range previous snapshots and states, and
 decodable predecessor blocks that are not the real one; each call must succeed. The oracle is the

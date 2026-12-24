@@ -7,8 +7,10 @@
 - [`INV-NEG-1-6FW90P` (Negotiated-terms-only signing)](../../../../../../../specification/peer-communication/channel-negotiation.md#inv-neg-1-6fw90p)
 - [`REQ-NEG-1-RTKPT1` (Deterministic proposer and submitter)](../../../../../../../specification/peer-communication/channel-negotiation.md#req-neg-1-rtkpt1)
 - [`REQ-NEG-2-ED48TZ` (Chain-observed completion)](../../../../../../../specification/peer-communication/channel-negotiation.md#req-neg-2-ed48tz)
-- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../../../../../../../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
+- [`REQ-BLOCK-PIPE-14-64VHKK` (Blocks before the observed opening)](../../../../../../../specification/block-progression/block-processing.md#req-block-pipe-14-64vhkk)
+- [`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../../../../../../../specification/runtime/chain-observation.md#req-chainobs-8-rd871g)
 
 ## UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2
 
@@ -47,6 +49,12 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P28` — a remote abort ends a targeted attempt as targeted-failed with no strike
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P29` — a duplicate abort for an ended attempt is rejected
 - [ ] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P30` — a silent initiator, a committed-peer loss, and an expired signed opening each record one strike and no verdict
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31` — the latest chain block is before the opening deadline: the attempt stays and the opening is read again
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32` — the latest chain block is at the opening deadline: the attempt stays and the opening is read again
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33` — the latest chain block is one second past the opening deadline: the attempt ends and no further read runs
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34` — an `isChannelOpen` read that no provider answers is fatal through the error funnel
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35` — a `getParticipants` read of an observed opening that no provider answers is fatal through the error funnel
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36` — an internal `getParticipants` failure of an observed opening is fatal and the attempt is kept
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

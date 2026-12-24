@@ -8,6 +8,7 @@ import {StateProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/St
 import {StateSnapshotFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {_delegatecall} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
+import {_getSurvivingDisputeCommitments} from "../../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol";
 import {MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import {
     DisputeInvalidStateProof,
@@ -88,6 +89,7 @@ contract MilestoneFinalityFreezeHarness is
         window.evidence.creationTimestamp = block.timestamp;
         window.evidence.lastEvidenceSubmissionTimestamp = block.timestamp;
         window.evidence.disputeCommitments.push(keccak256(abi.encode(dispute)));
+        window.evidence.isKilled.push(false);
         window.evidence.hasPosted.push(dispute.input.disputer);
         disputeData[channelId].disputedForks.push(forkId);
     }
@@ -130,8 +132,9 @@ contract MilestoneFinalityFreezeHarness is
         disputeData[channelId].disputedForks.push(forkId);
     }
 
-    function commitmentCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
-        return disputeData[channelId].disputeWindowMap[forkId].evidence.disputeCommitments.length;
+    /// the commitments of the fork's window that are not killed
+    function survivingCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
+        return _getSurvivingDisputeCommitments(disputeData[channelId].disputeWindowMap[forkId]).length;
     }
 
     function isSlashed(bytes32 channelId, address participant) external view returns (bool) {
@@ -329,7 +332,7 @@ contract MilestoneFinalityFreezeTest is DiamondHarness {
 
         assertFalse(harness.isSlashed(CHANNEL_ID, a), "honest disputer not slashed");
         assertTrue(harness.isSlashed(CHANNEL_ID, b), "invalid proof slashes the submitter");
-        assertEq(harness.commitmentCount(CHANNEL_ID, FORK_ID), 1, "dispute stays committed");
+        assertEq(harness.survivingCount(CHANNEL_ID, FORK_ID), 1, "dispute stays committed");
     }
 
     // a seated submitter names target zero on a failing proof -> its own slash, not the disputer's
@@ -340,13 +343,13 @@ contract MilestoneFinalityFreezeTest is DiamondHarness {
         DisputeLastMilestoneNotFinalAndNoAuditingData memory payload;
         DisputeFraudProof[] memory proofs =
             _proof(DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData, abi.encode(payload), dispute);
-        proofs[0].participant = address(0);
+        proofs[0].slashes = new address[](0);
         vm.prank(b);
         harness.applyDisputeFraudProofs(proofs);
 
         assertFalse(harness.isSlashed(CHANNEL_ID, a), "honest disputer not slashed");
         assertTrue(harness.isSlashed(CHANNEL_ID, b), "zero-target submitter slashed");
-        assertEq(harness.commitmentCount(CHANNEL_ID, FORK_ID), 1, "dispute stays committed");
+        assertEq(harness.survivingCount(CHANNEL_ID, FORK_ID), 1, "dispute stays committed");
     }
 
     function test_disputeInvalidStateProof_noCalldata_frozenSet_slashesDisputer() public {
@@ -581,8 +584,9 @@ contract MilestoneFinalityFreezeTest is DiamondHarness {
         returns (DisputeFraudProof[] memory proofs)
     {
         proofs = new DisputeFraudProof[](1);
-        proofs[0] =
-            DisputeFraudProof({proofType: proofType, participant: a, encodedProof: encodedProof, dispute: dispute});
+        proofs[0] = DisputeFraudProof({
+            proofType: proofType, slashes: _addresses(a), encodedProof: encodedProof, dispute: dispute
+        });
     }
 }
 
@@ -754,7 +758,7 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
         DisputeLastMilestoneNotFinalAndNoAuditingData memory payload;
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData,
-            participant: dispute.input.disputer,
+            slashes: _addresses(dispute.input.disputer),
             encodedProof: abi.encode(payload),
             dispute: dispute
         });
@@ -785,8 +789,13 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
         joinConfirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(PK_D, encodedJoin)});
         joinConfirmation.signatures = new bytes[](2);
-        joinConfirmation.signatures[0] = _sign(PK_A, encodedJoin);
-        joinConfirmation.signatures[1] = _sign(PK_B, encodedJoin);
+        bytes memory countersignedData = abi.encode(
+            JoinChannelCountersignData({
+                encodedJoinChannel: encodedJoin, expectedSnapshotHash: keccak256(abi.encode(current))
+            })
+        );
+        joinConfirmation.signatures[0] = _sign(PK_A, countersignedData);
+        joinConfirmation.signatures[1] = _sign(PK_B, countersignedData);
         vm.prank(dave);
         diamond.joinChannel(joinConfirmation, keccak256(abi.encode(current)), current.forkId);
     }

@@ -1,66 +1,31 @@
 import { Block, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
-import Storage, { SortOrder } from "@/storage";
-import { ReduceData } from "@/types";
 import {
-    Address,
-    BlockHeight,
-    Bytes,
-    ChannelId,
-    ForkId,
-    Hash,
-    Signature
-} from "@/types/types";
-import { Codec, difference, Logger, Type } from "@/utils";
+    ProofScope,
+    type StateProofEvidence,
+    type StateProofModule
+} from "@/stateProof/StateProofModule";
+import Storage from "@/storage";
+import { ReduceData } from "@/types";
+import { isHigher } from "@/types/channelHeight";
+import { ChannelId, ForkId, Hash } from "@/types/types";
+import { Codec, Logger, Type } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import type {
     ProofWalkInputStruct,
     ProofWalkResultStructOutput
 } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
-import {
-    MessageBlockStruct,
-    SnapshotDataStruct,
-    StateSnapshotStruct
-} from "@typechain-types/contracts/V1/types/DataTypes";
+
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeConfirmationStruct,
     DisputeStruct,
     ReduceOutputStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import {
-    MilestoneProofStruct,
-    StateProofStruct
-} from "@typechain-types/contracts/V1/types/ProofTypes";
-import { getAddress, id, ZeroHash } from "ethers";
+import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
-const MESSAGE_TYPE_JOIN = id("JOIN_CHANNEL_MESSAGE");
-// a walk this long without a final point makes the proof grow with the fork
-const UNPROVEN_RUN_WARNING_LENGTH = 32;
-
-/** Where a proof of a fork starts: its same-fork non-genesis anchor, else its genesis. */
-type ProofStart = {
-    canUseOnChainSnapshot: boolean;
-    snapshot: StateSnapshot;
-};
-
-/** The walk inputs besides the proof itself. */
-export type StateProofEvidence = {
-    genesisStateSnapshotData: SnapshotDataStruct;
-    milestoneSnapshots: StateSnapshotStruct[];
-};
-
-/** A locally built proof with the evidence its walk reads and the final point it proves. */
-export type BuiltStateProof = {
-    /** the latest block the proof reaches; -1 for the fork genesis */
-    blockHeight: BlockHeight;
-    stateProof: StateProofStruct;
-    /** the construction anchor: the chain's same-fork anchor, else the fork genesis */
-    startSnapshot: StateSnapshot;
-    evidence: StateProofEvidence;
-    /** the walk's final point: the anchor or the last threshold-proven snapshot */
-    finalizedSnapshot: StateSnapshot;
-};
+export type { StateProofEvidence } from "@/stateProof/StateProofModule";
 
 /** The trusted starts a proof is verified from, in order. */
 export enum ProofTier {
@@ -70,19 +35,11 @@ export enum ProofTier {
     Chain = "chain"
 }
 
-type VerifiedProofOptions = {
-    replayFromIndex?: number;
-    /** sync installs final history; a dispute replay only persists */
-    advanceView?: boolean;
-};
-
 /** One tier's walk of a proof. */
 export type ProofTierWalk = {
     tier: ProofTier;
-    /** the latest locally finalized state this verification used, if any */
-    localFinalized?: StateSnapshot;
-    /** the trusted start the tier walked from; undefined for the fork genesis */
-    start?: StateSnapshot;
+    /** the trusted start the tier walked from: the anchor, else the fork genesis */
+    start: StateSnapshot;
     valid: boolean;
     /** a supplied milestone snapshot is not the one its block commits to */
     snapshotMismatch: boolean;
@@ -96,263 +53,81 @@ export type ProofTierWalk = {
     failedBlockIndex?: number;
 };
 
+/** The chain's snapshot and whether its own fork is disputed, from one chain state. */
+export type ChainSnapshotAndForkDispute = {
+    snapshot: StateSnapshot;
+    isForkDisputed: boolean;
+};
+
 /**
- * AgreementManager owns state proofs: it builds them from the chain's
- * anchor and verifies them from the latest trusted start. It also interprets
- * storage for the other agreement reads.
+ * AgreementManager verifies state proofs from the latest trusted start: this
+ * node's latest final point, then the chain's anchor. The proofs this node
+ * keeps are the state-proof module's. It also
+ * interprets storage for the other agreement reads.
  */
 class AgreementManager {
-    // concurrent audits of one fork share one computation of the local final point
-    private localFinalizedInFlight = new Map<
-        string,
-        Promise<StateSnapshot | undefined>
-    >();
-    // forks already reported by `warnUnprovenRun`: one warning per fork
-    private unprovenRunForkIds = new Set<ForkId>();
-
     constructor(
         private storage: Storage,
         private eventSyncService: EventSyncService,
         private logger: Logger,
         /** the channel is set after construction, so it is read on use */
         private readonly getChannelId: () => ChannelId,
-        private readonly stateChannelManagerContract: StateChannelManagerInterface
+        private readonly stateChannelManagerContract: StateChannelManagerInterface,
+        private readonly stateProof: StateProofModule
     ) {
         this.logger = logger.child({ component: "AgreementManager" });
     }
 
-    public getLatestSignedBlockByParticipant(
-        forkId: ForkId,
-        participantAdr: Address
-    ): { block: Block; signature: Signature } | undefined {
-        const blocks = this.storage.blocks.getIterator(forkId, SortOrder.DESC);
-
-        for (const block of blocks) {
-            const signature = block.findSignature(participantAdr);
-
-            if (signature) {
-                return {
-                    block,
-                    signature: signature as Signature
-                };
+    /**
+     * This peer's proof of its latest final state as a walk input, with that
+     * final point: the counters that rest on this peer's own final state
+     * submit it. Undefined when no hop is above the start, or the fork's
+     * proof is not held or not provable yet.
+     */
+    public getFinalProof(forkId: ForkId):
+        | {
+              finalProof: ProofWalkInputStruct;
+              finalizedSnapshot: StateSnapshot;
+          }
+        | undefined {
+        const built = this.stateProof.getProof(forkId, ProofScope.Final);
+        return (
+            built && {
+                finalProof: this.toWalkInput(
+                    forkId,
+                    built.stateProof,
+                    built.evidence
+                ),
+                finalizedSnapshot: built.finalizedSnapshot
             }
-        }
-
-        return undefined;
-    }
-
-    public didEveryoneSignBlock(block: Block): boolean {
-        const thresholdAddresses = new Set<Address>(
-            this.storage.getParticipantsUnion(
-                block.coordinates,
-                block.stateSnapshotHash
-            )
         );
-
-        return block.didEveryoneSign(thresholdAddresses);
-    }
-
-    /**
-     * The proof of `forkId` through `blockHeight` from the chain's anchor
-     * (the fork genesis when there is none on this fork): one milestone
-     * per finalized participant change, the last milestone found backward
-     * from `blockHeight`, then the unfinalized tail. Without a later final
-     * point the tail extends the previous milestone, or starts at the anchor
-     * block (block 0 at the genesis). `blockHeight` -1 is the empty proof
-     * (the genesis). `finalizedOnly` drops the tail (a snapshot update proves
-     * the final point only). Missing or unlinked required material throws:
-     * an incomplete proof is never returned.
-     */
-    public async buildStateProof(
-        forkId: ForkId,
-        blockHeight: BlockHeight,
-        options?: { finalizedOnly?: boolean }
-    ): Promise<BuiltStateProof> {
-        const built = await this.tryBuildStateProof(
-            forkId,
-            blockHeight,
-            options
-        );
-        if (built) return built;
-        const startHeight = this.getStartHeight(
-            await this.getConstructionStart(forkId)
-        );
-        throw new Error(
-            `Cannot build a state proof for fork ${forkId} at height ${blockHeight}: below its anchor at height ${startHeight}`
-        );
-    }
-
-    /** `buildStateProof`, but undefined when `blockHeight` is below the anchor: this view is behind the chain. */
-    public async tryBuildStateProof(
-        forkId: ForkId,
-        blockHeight: BlockHeight,
-        options?: { finalizedOnly?: boolean }
-    ): Promise<BuiltStateProof | undefined> {
-        const start = await this.getConstructionStart(forkId);
-        const startHeight = this.getStartHeight(start);
-        if (blockHeight !== -1 && blockHeight < startHeight) return undefined;
-        const milestones =
-            blockHeight === -1
-                ? []
-                : await this.buildThresholdMilestones(
-                      forkId,
-                      blockHeight,
-                      start
-                  );
-        if (blockHeight !== -1 && !options?.finalizedOnly) {
-            const last = milestones.at(-1);
-            const lastBlock = last && this.getLastBlockFromMilestone(last)!;
-            const tail = this.collectLinkedRun(
-                forkId,
-                lastBlock ? lastBlock.height + 1 : startHeight,
-                blockHeight,
-                lastBlock
-            ).map((block) => block.blockConfirmationStruct);
-            if (last)
-                last.blockConfirmations = [...last.blockConfirmations, ...tail];
-            else milestones.push({ blockConfirmations: tail });
-        }
-        return this.completeStateProof(forkId, blockHeight, start, milestones);
-    }
-
-    private async completeStateProof(
-        forkId: ForkId,
-        blockHeight: BlockHeight,
-        start: ProofStart,
-        milestones: MilestoneProofStruct[]
-    ): Promise<BuiltStateProof> {
-        const stateProof: StateProofStruct = { milestones };
-        const evidence: StateProofEvidence = {
-            genesisStateSnapshotData:
-                this.getGenesisSnapshot(forkId).snapshotData,
-            milestoneSnapshots: milestones.map((milestone) =>
-                this.getRequiredMilestoneSnapshot(forkId, milestone, start)
-            )
-        };
-        // the start is the chain's anchor (or the fork genesis), so the chain
-        // answers the walk itself: no second walk from the stored anchor
-        const walk =
-            await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
-                this.toWalkInput(forkId, stateProof, evidence),
-                start.snapshot.toStruct()
-            );
-        if (!walk.valid)
-            throw new Error(
-                `Built state proof of fork ${forkId} at height ${blockHeight} does not verify from its anchor`
-            );
-        this.logger.verbose("Constructed state proof", {
-            forkId,
-            requestedBlockHeight: blockHeight,
-            start: LoggerUtils.getSnapshotMetadata(start.snapshot),
-            stateProof: LoggerUtils.getStateProofMetadata(stateProof)
-        });
-        return {
-            blockHeight,
-            stateProof,
-            startSnapshot: start.snapshot,
-            evidence,
-            // an empty proof walks as the genesis; above an anchor its final
-            // point is the anchor
-            finalizedSnapshot:
-                milestones.length === 0
-                    ? start.snapshot
-                    : StateSnapshot.from(walk.finalizedSnapshot)
-        };
-    }
-
-    /**
-     * This peer's proof of its latest final state on `forkId` through
-     * `blockHeight` (default: its view's latest block) as a walk input, with
-     * that final point: the counters that rest on this peer's own final state
-     * submit it.
-     */
-    public async buildFinalProof(
-        forkId: ForkId,
-        blockHeight: BlockHeight = this.storage.blocks.getLatestBlockHeight(
-            forkId
-        )
-    ): Promise<{
-        finalProof: ProofWalkInputStruct;
-        finalizedSnapshot: StateSnapshot;
-    }> {
-        const built = await this.buildStateProof(forkId, blockHeight, {
-            finalizedOnly: true
-        });
-        return {
-            finalProof: this.toWalkInput(
-                forkId,
-                built.stateProof,
-                built.evidence
-            ),
-            finalizedSnapshot: built.finalizedSnapshot
-        };
-    }
-
-    /** Proves exactly this final point, retaining later stored virtual votes without advancing the view. */
-    public async tryBuildFinalProofAt(
-        forkId: ForkId,
-        finalHeight: BlockHeight
-    ): Promise<ProofWalkInputStruct | undefined> {
-        const start = await this.getConstructionStart(forkId);
-        if (
-            start.canUseOnChainSnapshot &&
-            finalHeight <= start.snapshot.blockHeight
-        )
-            return undefined;
-        const milestones = await this.buildThresholdMilestones(
-            forkId,
-            finalHeight,
-            start,
-            true
-        );
-        const last = milestones.at(-1);
-        if (
-            !last ||
-            this.getSnapshotFromMilestone(last)?.blockHeight !== finalHeight
-        )
-            return undefined;
-        const built = await this.completeStateProof(
-            forkId,
-            finalHeight,
-            start,
-            milestones
-        );
-        if (built.finalizedSnapshot.blockHeight !== finalHeight)
-            return undefined;
-        return this.toWalkInput(forkId, built.stateProof, built.evidence);
     }
 
     /**
      * Walks `stateProof` from each trusted start in order: the latest locally
-     * finalized state, then the chain's anchor. A tier without a start is
-     * skipped. The caller stops at the first tier it accepts. Any read error
-     * throws: it is no verdict.
+     * finalized state (`localFinalized`, read with
+     * `getLocalFinalizedSnapshot`), then the chain's anchor. A tier without a
+     * start is skipped. The caller stops at the first tier it accepts. Any
+     * read error throws: it is no verdict.
      */
     public async *walkStateProofTiers(
         forkId: ForkId,
         stateProof: StateProofStruct,
-        evidence: StateProofEvidence
+        evidence: StateProofEvidence,
+        localFinalized: StateSnapshot | undefined
     ): AsyncGenerator<ProofTierWalk> {
-        const input = this.toWalkInput(forkId, stateProof, evidence);
-        const localFinalized = await this.getLocalFinalizedSnapshot(forkId);
         if (localFinalized)
-            yield {
-                ...this.toTierWalk(
-                    ProofTier.LocalFinalized,
-                    await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
-                        input,
-                        localFinalized.toStruct()
-                    )
-                ),
-                localFinalized
-            };
-        yield {
-            ...(await this.walkFromChainAnchor(forkId, stateProof, evidence)),
-            localFinalized
-        };
+            yield this.toTierWalk(
+                ProofTier.LocalFinalized,
+                await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
+                    this.toWalkInput(forkId, stateProof, evidence),
+                    localFinalized.toStruct()
+                )
+            );
+        yield await this.walkFromChainAnchor(forkId, stateProof, evidence);
     }
 
-    /** The chain tier's walk alone. */
+    /** The chain tier's walk alone (`walkStateProofTiers`). */
     public async walkFromChainAnchor(
         forkId: ForkId,
         stateProof: StateProofStruct,
@@ -365,19 +140,29 @@ class AgreementManager {
         return this.toTierWalk(ProofTier.Chain, result);
     }
 
-    /** The first tier whose walk accepts the proof; the chain's walk when none does. */
+    /**
+     * The first tier whose walk accepts the proof; the chain's walk when none
+     * does. `localFinalized` is read with
+     * `getLocalFinalizedSnapshot`. A local tier's walk that skips the whole
+     * proof (its last block is below the start) accepts it only when the
+     * start is higher in progress order (inbound height first): a proof
+     * with more inbound progress falls through to the chain tier.
+     */
     public async verifyStateProof(
         forkId: ForkId,
         stateProof: StateProofStruct,
-        evidence: StateProofEvidence
+        evidence: StateProofEvidence,
+        localFinalized: StateSnapshot | undefined
     ): Promise<ProofTierWalk> {
         let walk: ProofTierWalk | undefined;
         for await (walk of this.walkStateProofTiers(
             forkId,
             stateProof,
-            evidence
+            evidence,
+            localFinalized
         ))
-            if (walk.valid) return walk;
+            if (walk.valid && !this.hasSkippedProgress(walk, stateProof))
+                return walk;
         return walk!;
     }
 
@@ -401,176 +186,52 @@ class AgreementManager {
                         first && Block.tryFromBlockConfirmation(first);
                     const snapshot =
                         block &&
-                        this.storage.stateSnapshots.getStateSnapshotByHash(
-                            block.stateSnapshotHash
-                        );
+                        this.stateProof.getSnapshot(block.stateSnapshotHash);
                     return (snapshot ?? genesis).toStruct();
                 }
             )
         };
     }
 
-    /** The same-fork anchor the chain holds, else undefined. */
-    public getChainAnchor(forkId: ForkId): Promise<StateSnapshot | undefined> {
-        return this.readAnchor(forkId);
-    }
-
-    /**
-     * Persists what `walk` verified of `stateProof`: the start, and the blocks
-     * the walk checked (each kept milestone from its first block, the run
-     * holding the start from the start block, selected by position as the
-     * walk selects them) with the snapshots its threshold hops prove and a
-     * change point where a hop changes the set. The last milestone's blocks
-     * from `replayFromIndex` (the walk's tail by default), by block identity
-     * also where the proof repeats one earlier, are left to their own replay.
-     * When a verified block conflicts with a stored one nothing is stored
-     * (false). Signatures merge into stored blocks; nothing is overwritten.
-     */
-    public persistVerifiedProof(
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk,
-        options?: VerifiedProofOptions
-    ): boolean {
-        return (
-            this.stageVerifiedProof(stateProof, evidence, walk, options)?.() ??
-            false
-        );
-    }
-
-    /**
-     * `persistVerifiedProof` in two steps: the conflict check now (undefined
-     * on a conflict), and the write for later. The write checks again and
-     * stores nothing on a conflict found then (false).
-     */
-    public stageVerifiedProof(
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk,
-        options?: VerifiedProofOptions
-    ): (() => boolean) | undefined {
-        const replayFromIndex =
-            options?.replayFromIndex ?? walk.replayBlockIndex;
-        const start = walk.start;
-        const lastIndex = stateProof.milestones.length - 1;
-        const tail = new Set<Hash>();
-        const kept: Block[] = [];
-        const hops: { block: Block; snapshot: StateSnapshot }[] = [];
-        stateProof.milestones.forEach((milestone, i) => {
-            const blocks = milestone.blockConfirmations.map((confirmation) =>
-                Block.tryFromBlockConfirmation(confirmation)
+    /** The same-fork snapshot the chain holds (a posted anchor or the fork genesis), else undefined. */
+    public async getChainAnchor(
+        forkId: ForkId
+    ): Promise<StateSnapshot | undefined> {
+        const { canUseOnChainSnapshot, onChainSnapshot } =
+            await this.stateChannelManagerContract.getAnchorSnapshot.staticCall(
+                this.channelId,
+                forkId
             );
-            const first = blocks[0];
-            const last = blocks.at(-1);
-            // wholly below the start: dropped by the walk, never verified
-            if (start && (!last || last.height < start.blockHeight)) return;
-            const holdsStart = !!start && first!.height <= start.blockHeight;
-            const fromIndex = holdsStart
-                ? start!.blockHeight - first!.height
-                : 0;
-            blocks.forEach((block, j) => {
-                if (j < fromIndex) return;
-                if (i === lastIndex && j >= replayFromIndex)
-                    tail.add(block!.hash);
-                else kept.push(block!);
-            });
-            const isUnfinalizedGenesisRun =
-                i === lastIndex && walk.replayBlockIndex === 0;
-            if (!holdsStart && !isUnfinalizedGenesisRun)
-                hops.push({
-                    block: first!,
-                    snapshot: StateSnapshot.from(evidence.milestoneSnapshots[i])
-                });
-        });
-        const verified = kept.filter((block) => !tail.has(block.hash));
-        const blocks = this.storage.blocks;
-        const conflicts = () =>
-            verified.some((block) => {
-                const stored = blocks.getBlock(block.forkId, block.height);
-                return stored && !stored.equals(block);
-            });
-        if (conflicts()) return undefined;
-        return () => {
-            if (conflicts()) return false;
-            for (const block of verified)
-                blocks.storeBlock(block, {
-                    hash: block.hash,
-                    coordinates: block.coordinates,
-                    justPersist: !options?.advanceView
-                });
-            if (start) this.storage.stateSnapshots.storeStateSnapshot(start);
-            // each proven hop: its snapshot, and a change point where the set changes
-            let participants = new Set(
-                (
-                    start?.snapshotData ?? evidence.genesisStateSnapshotData
-                ).participants.map(String)
-            );
-            for (const { block, snapshot } of hops) {
-                if (snapshot.hash !== block.stateSnapshotHash) continue;
-                this.storage.stateSnapshots.storeStateSnapshot(snapshot);
-                const next = new Set(
-                    snapshot.snapshotData.participants.map(String)
-                );
-                if (
-                    next.size !== participants.size ||
-                    difference(next, participants).size
-                )
-                    this.storage.participantSetChanges.storeChangePoint(
-                        block.forkId,
-                        block.height
-                    );
-                participants = next;
-            }
-            return true;
-        };
-    }
-
-    /** The resulting snapshot of the milestone's first block. */
-    public getSnapshotFromMilestone(
-        milestone: MilestoneProofStruct
-    ): StateSnapshot | undefined {
-        if (milestone.blockConfirmations.length === 0) {
-            throw new Error("Cannot get snapshot from empty milestone");
-        }
-        return this.storage.stateSnapshots.getStateSnapshotByHash(
-            Block.fromBlockConfirmation(milestone.blockConfirmations[0])
-                .stateSnapshotHash
-        );
+        return canUseOnChainSnapshot
+            ? StateSnapshot.from(onChainSnapshot)
+            : undefined;
     }
 
     public getLatestSnapshotFromStateProof(
         stateProof: StateProofStruct,
-        forkId: ForkId
-    ): StateSnapshot {
+        forkId: ForkId,
+        postedLatestSnapshot?: StateSnapshotStruct
+    ): StateSnapshot | undefined {
+        // a proof is never empty: at the fork genesis its latest block is block zero
         const latestBlock = this.getLatestBlockFromStateProof(stateProof);
-        if (!latestBlock) return this.getGenesisSnapshot(forkId);
+        if (!latestBlock)
+            throw new Error(`Empty state proof of fork ${forkId}`);
+        // posted auditing data carries the latest snapshot: an auditor need
+        // not hold it, auditing leaves its proof unchanged
+        const posted =
+            postedLatestSnapshot && StateSnapshot.from(postedLatestSnapshot);
+        if (posted?.hash === latestBlock.stateSnapshotHash) return posted;
 
-        const latestSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                latestBlock.stateSnapshotHash
-            );
-
-        if (!latestSnapshot) {
-            throw new Error(
-                `Missing latest snapshot for hash ${latestBlock.stateSnapshotHash}`
-            );
-        }
-
-        return latestSnapshot;
+        // undefined when the snapshot is neither posted nor held
+        return this.stateProof.getSnapshot(latestBlock.stateSnapshotHash);
     }
 
-    public getLastBlockFromMilestone(
-        milestone: MilestoneProofStruct
-    ): Block | undefined {
-        const last = milestone.blockConfirmations.at(-1);
-        return last && Block.fromBlockConfirmation(last);
-    }
-
+    /** The proof's last block: the last block of its last milestone. */
     public getLatestBlockFromStateProof(
         stateProof: StateProofStruct
     ): Block | undefined {
-        const last = stateProof.milestones.at(-1);
-        return last && this.getLastBlockFromMilestone(last);
+        const last = stateProof.milestones.at(-1)?.blockConfirmations.at(-1);
+        return last && Block.fromBlockConfirmation(last);
     }
 
     public getForkDisputeConfirmations(
@@ -591,15 +252,28 @@ class AgreementManager {
     public getForkDisputes(
         disputeCommitments: readonly Hash[]
     ): DisputeStruct[] {
-        return this.getForkDisputeConfirmations(disputeCommitments).map(
-            (disputeConfirmation) =>
-                Codec.decode(
-                    disputeConfirmation.signedDispute.encodedDispute,
-                    Type.Dispute
-                )
+        return this.decodeDisputes(
+            this.getForkDisputeConfirmations(disputeCommitments)
         );
     }
 
+    /** The disputes `disputeConfirmations` sign, in their order. */
+    public decodeDisputes(
+        disputeConfirmations: readonly DisputeConfirmationStruct[]
+    ): DisputeStruct[] {
+        return disputeConfirmations.map((disputeConfirmation) =>
+            Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            )
+        );
+    }
+
+    /**
+     * The reduce data for `reducedOutput`. Its start is the state the reduced
+     * latest block commits (block zero: the genesis): this node's frozen
+     * view or an audited dispute's kept result.
+     */
     public async getReduceData(
         forkId: ForkId,
         reducedOutput: ReduceOutputStruct
@@ -609,60 +283,23 @@ class AgreementManager {
             "ReduceOutput",
             LoggerUtils.getReducedOutputMetadata(reducedOutput)
         );
-        let reducedLatestStateSnapshot: StateSnapshot | undefined;
-        let reducedLatestEncodedStateMachineState: Bytes | undefined;
-        if (
-            !reducedOutput.latestBlock ||
-            reducedOutput.latestBlock.transaction.header.forkId === ZeroHash
-        ) {
-            // Genesis state case - use the genesis snapshot for this fork
-            const genesisSnapshot =
-                this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
-            if (!genesisSnapshot) {
-                throw new Error(`No genesis snapshot found for fork ${forkId}`);
-            }
-            reducedLatestStateSnapshot = genesisSnapshot;
-            reducedLatestEncodedStateMachineState =
-                this.storage.stateMachineStates.getStateMachineState(
-                    genesisSnapshot.stateMachineStateHash
-                );
-            if (!reducedLatestEncodedStateMachineState)
-                throw new Error(
-                    "Missing latestEncodedState for reducedOutput in storage for syncing"
-                );
-        } else {
-            // Normal case - use the block's state snapshot
-            reducedLatestStateSnapshot =
-                this.storage.stateSnapshots.getStateSnapshotByHash(
-                    reducedOutput.latestBlock.stateSnapshotHash
-                );
-            // Get the corresponding stateMachineState
-            reducedLatestEncodedStateMachineState =
-                reducedLatestStateSnapshot &&
-                this.storage.stateMachineStates.getStateMachineState(
-                    reducedLatestStateSnapshot.stateMachineStateHash
-                );
-            // a node behind a non-genesis reduced head never received its
-            // snapshot or state -> no reduce data yet, and the caller retries
-            // or follows the chain
-            if (
-                !reducedLatestStateSnapshot ||
-                !reducedLatestEncodedStateMachineState
-            ) {
-                this.logger.warn(
-                    "No reduce data: reduced head state not held",
-                    {
-                        forkId,
-                        reducedOutput:
-                            LoggerUtils.getReducedOutputMetadata(reducedOutput)
-                    }
-                );
-                return undefined;
-            }
+        const selected = this.stateProof.getReductionState(
+            forkId,
+            reducedOutput.latestBlock.stateSnapshotHash as Hash
+        );
+        if (!selected) {
+            this.logger.warn("No reduce data: reduced head state not held", {
+                forkId,
+                reducedOutput:
+                    LoggerUtils.getReducedOutputMetadata(reducedOutput)
+            });
+            return undefined;
         }
+        const reducedLatestStateSnapshot = selected.snapshot;
+        const reducedLatestEncodedStateMachineState = selected.state;
 
         // the run the chain applied in its reduce. we cannot invent blocks whose
-        // log never reached us -> no reduce data yet, and the caller retries
+        // log never reached us, even after recovery -> no reduce data
         const inboundMessageBlocksAppliedInReduce =
             await this.eventSyncService.loadSynchronizedInboundRun(
                 reducedOutput.latestInboundMessageBlockHash as Hash,
@@ -689,6 +326,48 @@ class AgreementManager {
         };
     }
 
+    /** The channel's snapshot on chain: a posted anchor of any fork, or the channel's first genesis. */
+    public async readChainSnapshot(
+        channelId: ChannelId = this.getChannelId()
+    ): Promise<StateSnapshot> {
+        return StateSnapshot.from(
+            await this.stateChannelManagerContract.getStateSnapshot(channelId)
+        );
+    }
+
+    /**
+     * The channel's snapshot on chain and whether its own fork is disputed:
+     * the start of every walk over the channel's reductions, read in one
+     * call so both describe one chain state.
+     */
+    public async readChainSnapshotAndOwnForkDispute(
+        channelId: ChannelId = this.getChannelId()
+    ): Promise<ChainSnapshotAndForkDispute> {
+        const { snapshot, isDisputed: isForkDisputed } =
+            await this.stateChannelManagerContract.getStateSnapshotAndForkDispute(
+                channelId
+            );
+        return { snapshot: StateSnapshot.from(snapshot), isForkDisputed };
+    }
+
+    /**
+     * The latest final point of this node's proof of `forkId` above the
+     * chain's snapshot (`chainSnapshot`, the caller's read); undefined when
+     * nothing above it is final (the chain tier walks from the anchor
+     * itself).
+     */
+    public getLocalFinalizedSnapshot(
+        forkId: ForkId,
+        chainSnapshot: StateSnapshot
+    ): StateSnapshot | undefined {
+        const final = this.stateProof.getFinalPoint(forkId);
+        if (!final || final.snapshot.isGenesis) return undefined;
+        return chainSnapshot.forkID === forkId &&
+            chainSnapshot.blockHeight >= final.snapshot.blockHeight
+            ? undefined
+            : final.snapshot;
+    }
+
     // PRIVATE
 
     private get channelId(): ChannelId {
@@ -709,28 +388,13 @@ class AgreementManager {
         };
     }
 
-    private async readAnchor(
-        forkId: ForkId
-    ): Promise<StateSnapshot | undefined> {
-        const { canUseOnChainSnapshot, onChainSnapshot } =
-            await this.stateChannelManagerContract.getAnchorSnapshot.staticCall(
-                this.channelId,
-                forkId
-            );
-        return canUseOnChainSnapshot
-            ? StateSnapshot.from(onChainSnapshot)
-            : undefined;
-    }
-
     private toTierWalk(
         tier: ProofTier,
         result: ProofWalkResultStructOutput
     ): ProofTierWalk {
         return {
             tier,
-            start: result.usedNonGenesisStart
-                ? StateSnapshot.from(result.startSnapshot)
-                : undefined,
+            start: StateSnapshot.from(result.startSnapshot),
             valid: result.valid,
             snapshotMismatch: result.snapshotMismatch,
             finalizedSnapshot: StateSnapshot.from(result.finalizedSnapshot),
@@ -743,452 +407,28 @@ class AgreementManager {
     }
 
     /**
-     * The anchor of `forkId` the chain holds, else the fork genesis; one read
-     * per operation.
+     * Whether a valid local tier's walk skipped the whole proof (its last
+     * block is below the start) while the proof is higher in progress order
+     * (inbound height first): the walk did not establish that progress.
      */
-    private async getConstructionStart(forkId: ForkId): Promise<ProofStart> {
-        const anchor = await this.readAnchor(forkId);
-        return {
-            canUseOnChainSnapshot: !!anchor,
-            snapshot: anchor ?? this.getGenesisSnapshot(forkId)
-        };
-    }
-
-    /**
-     * The snapshot a built milestone's walk reads: its first block's from
-     * storage. The anchor-holding run's entry is never read; the anchor fills it.
-     */
-    private getRequiredMilestoneSnapshot(
-        forkId: ForkId,
-        milestone: MilestoneProofStruct,
-        start: ProofStart
-    ): StateSnapshotStruct {
-        const snapshot = this.getSnapshotFromMilestone(milestone);
-        if (snapshot) return snapshot.toStruct();
-        const first = Block.fromBlockConfirmation(
-            milestone.blockConfirmations[0]
+    private hasSkippedProgress(
+        walk: ProofTierWalk,
+        stateProof: StateProofStruct
+    ): boolean {
+        // a valid walk decoded the last block
+        const latestBlock = this.getLatestBlockFromStateProof(stateProof)!;
+        return (
+            walk.tier === ProofTier.LocalFinalized &&
+            latestBlock.height < walk.start.blockHeight &&
+            !isHigher(walk.start.channelHeight, latestBlock)
         );
-        if (
-            start.canUseOnChainSnapshot &&
-            first.height <= start.snapshot.blockHeight
-        )
-            return start.snapshot.toStruct();
-        throw new Error(
-            `Cannot build a state proof for fork ${forkId}: missing the snapshot of the milestone block at height ${first.height}`
-        );
-    }
-
-    /**
-     * The latest locally finalized state: the snapshot of the first block of
-     * the last threshold milestone this peer can build from the chain's
-     * anchor over its stored blocks. None when nothing above the anchor is provably final.
-     */
-    public getLocalFinalizedSnapshot(
-        forkId: ForkId
-    ): Promise<StateSnapshot | undefined> {
-        const latestHeight = this.storage.blocks.getLatestBlockHeight(forkId);
-        const key = `${forkId}:${latestHeight}`;
-        let pending = this.localFinalizedInFlight.get(key);
-        if (!pending) {
-            pending = this.computeLocalFinalizedSnapshot(forkId, latestHeight);
-            this.localFinalizedInFlight.set(key, pending);
-            const forget = () => this.localFinalizedInFlight.delete(key);
-            pending.then(forget, forget);
-        }
-        return pending;
-    }
-
-    private async computeLocalFinalizedSnapshot(
-        forkId: ForkId,
-        latestHeight: BlockHeight
-    ): Promise<StateSnapshot | undefined> {
-        if (latestHeight < 0) return undefined;
-        const start = await this.getConstructionStart(forkId);
-        if (latestHeight < this.getStartHeight(start)) return undefined;
-        const milestones = await this.buildThresholdMilestones(
-            forkId,
-            latestHeight,
-            start
-        );
-        if (milestones.length === 0) return undefined;
-        // trusted only when the walk itself proves it from the anchor
-        const evidence: StateProofEvidence = {
-            genesisStateSnapshotData:
-                this.getGenesisSnapshot(forkId).snapshotData,
-            milestoneSnapshots: milestones.map((milestone) =>
-                this.getRequiredMilestoneSnapshot(forkId, milestone, start)
-            )
-        };
-        const walk =
-            await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
-                this.toWalkInput(forkId, { milestones }, evidence),
-                start.snapshot.toStruct()
-            );
-        return walk.valid
-            ? StateSnapshot.from(walk.finalizedSnapshot)
-            : undefined;
-    }
-
-    private getStartHeight(start: ProofStart): BlockHeight {
-        return start.canUseOnChainSnapshot ? start.snapshot.blockHeight : 0;
     }
 
     private getGenesisSnapshot(forkId: ForkId): StateSnapshot {
-        const genesis =
-            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+        const genesis = this.stateProof.getGenesis(forkId);
         if (!genesis)
             throw new Error(`Fork not found: no genesis for ${forkId}`);
         return genesis;
-    }
-
-    /**
-     * Forward: one milestone per participant change above the start while
-     * each builds (its proven set proves the next), each the minimum run that
-     * proves its hop. Backward: the last milestone from `blockHeight` down to
-     * the first block whose finality the collected signatures establish; it
-     * stays separate even when its run overlaps the previous one.
-     */
-    private async buildThresholdMilestones(
-        forkId: ForkId,
-        blockHeight: BlockHeight,
-        start: ProofStart,
-        exactFinalPoint = false
-    ): Promise<MilestoneProofStruct[]> {
-        const fromHeight = start.canUseOnChainSnapshot
-            ? start.snapshot.blockHeight + 1
-            : 0;
-        const participantChangeHeights = this.storage.participantSetChanges
-            .getChangePointsInRange(forkId)
-            .filter((height) => height >= fromHeight && height <= blockHeight);
-
-        const milestones: MilestoneProofStruct[] = [];
-        let previousThresholdSnapshot = start.snapshot;
-        const push = (milestone: MilestoneProofStruct) => {
-            milestones.push(milestone);
-            const newSnapshot = this.getSnapshotFromMilestone(milestone);
-            if (!newSnapshot)
-                throw new Error(
-                    "Milestone built but corresponding snapshot not found"
-                );
-            previousThresholdSnapshot = newSnapshot;
-        };
-
-        for (const changeHeight of participantChangeHeights) {
-            // required evidence: a later hop cannot be proven without it
-            if (!this.storage.blocks.getBlock(forkId, changeHeight)) {
-                throw new Error(
-                    `Cannot build a state proof for fork ${forkId}: missing the participant-change block at height ${changeHeight}`
-                );
-            }
-            const milestone = await this.tryBuildMilestone(
-                this.storedBlocksUp(forkId, changeHeight),
-                previousThresholdSnapshot,
-                exactFinalPoint ? undefined : blockHeight
-            );
-            if (!milestone) break; // finality unprovable beyond this point
-            push(milestone);
-        }
-
-        if (
-            exactFinalPoint &&
-            previousThresholdSnapshot.blockHeight === blockHeight &&
-            milestones.length > 0
-        )
-            return milestones;
-        const latest = await this.tryBuildMilestone(
-            exactFinalPoint
-                ? this.storedBlocksUp(forkId, blockHeight)
-                : this.storedBlocksDown(forkId, blockHeight),
-            previousThresholdSnapshot,
-            exactFinalPoint ? undefined : blockHeight
-        );
-        if (latest) push(latest);
-
-        return milestones;
-    }
-
-    /** A contiguous stored run, including audit evidence above the active view. */
-    private *storedBlocksUp(
-        forkId: ForkId,
-        height: BlockHeight
-    ): Generator<Block, void, unknown> {
-        for (let current = height; ; current++) {
-            const block = this.storage.blocks.getBlock(forkId, current);
-            if (!block) return;
-            yield block;
-        }
-    }
-
-    /**
-     * Stored blocks from `height` down to 0. Unlike the view's iterator it
-     * also starts above the view: a block an audit verified is stored without
-     * moving the view, and it can be the final point a proof proves.
-     */
-    private *storedBlocksDown(
-        forkId: ForkId,
-        height: BlockHeight
-    ): Generator<Block, void, unknown> {
-        for (let current = height; current >= 0; current--) {
-            const block = this.storage.blocks.getBlock(forkId, current);
-            if (block) yield block;
-        }
-    }
-
-    /** Stored blocks `from`..`to` as one linked run; a missing or unlinked block throws. */
-    private collectLinkedRun(
-        forkId: ForkId,
-        from: BlockHeight,
-        to: BlockHeight,
-        previous?: Block
-    ): Block[] {
-        const run: Block[] = [];
-        for (let height = from; height <= to; height++) {
-            const block = this.storage.blocks.getBlock(forkId, height);
-            const error = !block
-                ? `missing the required block at height ${height}`
-                : previous && block.previousBlockHash !== previous.hash
-                  ? `the block at height ${height} does not link to its predecessor`
-                  : undefined;
-            if (error)
-                throw new Error(
-                    `Cannot build a state proof for fork ${forkId}: ${error}`
-                );
-            run.push((previous = block!));
-        }
-        return run;
-    }
-
-    /**
-     * A threshold milestone from the iterator's linked run, never above
-     * `maxHeight`. Stops without one when it reaches the block committing
-     * `previousThresholdSnapshot`: no later final point exists.
-     */
-    private async tryBuildMilestone(
-        blockIterator: Generator<Block, void, unknown>,
-        previousThresholdSnapshot: StateSnapshot,
-        maxHeight?: BlockHeight
-    ): Promise<MilestoneProofStruct | undefined> {
-        const collectedBlocks: Block[] = [];
-        const collectedSigners = new Set<Address>();
-        let thresholdBlock: Block | undefined;
-        let thresholdSigners = new Set<Address>(
-            previousThresholdSnapshot.snapshotData.participants
-        );
-
-        for (const currentBlock of blockIterator) {
-            if (maxHeight !== undefined && currentBlock.height > maxHeight) {
-                break;
-            }
-            // a milestone is one linked run (the iterator runs either way)
-            const previousBlock = collectedBlocks.at(-1);
-            if (previousBlock) {
-                const [lower, upper] =
-                    previousBlock.height < currentBlock.height
-                        ? [previousBlock, currentBlock]
-                        : [currentBlock, previousBlock];
-                if (
-                    upper.height !== lower.height + 1 ||
-                    upper.previousBlockHash !== lower.hash
-                )
-                    break;
-            }
-
-            // the previous final block: no later final point exists, so the
-            // previous milestone is extended instead of starting another here
-            if (
-                currentBlock.stateSnapshotHash ===
-                previousThresholdSnapshot.hash
-            ) {
-                break;
-            }
-
-            collectedBlocks.push(currentBlock);
-
-            // only a block whose resulting snapshot is held can be a final point
-            if (
-                (!thresholdBlock ||
-                    currentBlock.height < thresholdBlock.height) &&
-                this.storage.stateSnapshots.getStateSnapshotByHash(
-                    currentBlock.stateSnapshotHash
-                )
-            ) {
-                thresholdBlock = currentBlock;
-                thresholdSigners = await this.getMilestoneThresholdSigners(
-                    previousThresholdSnapshot,
-                    thresholdBlock
-                );
-            }
-
-            for (const signer of currentBlock.allSignerAddresses) {
-                collectedSigners.add(signer);
-            }
-
-            if (difference(thresholdSigners, collectedSigners).size === 0) {
-                const filteredBlocks = this.filterBlocksForMilestoneThreshold(
-                    collectedBlocks.sort((a, b) => a.height - b.height),
-                    thresholdSigners
-                );
-
-                return {
-                    blockConfirmations: filteredBlocks.map(
-                        (block) => block.blockConfirmationStruct
-                    )
-                };
-            }
-        }
-
-        if (collectedBlocks.length >= UNPROVEN_RUN_WARNING_LENGTH)
-            this.warnUnprovenRun(
-                collectedBlocks,
-                previousThresholdSnapshot,
-                thresholdBlock,
-                thresholdSigners,
-                collectedSigners
-            );
-        return undefined;
-    }
-
-    /** Names the required signers a long run never collected; once per fork. */
-    private warnUnprovenRun(
-        blocks: Block[],
-        previousThresholdSnapshot: StateSnapshot,
-        thresholdBlock: Block | undefined,
-        thresholdSigners: Set<Address>,
-        collectedSigners: Set<Address>
-    ): void {
-        const forkId = blocks[0].forkId;
-        if (this.unprovenRunForkIds.has(forkId)) return;
-        this.unprovenRunForkIds.add(forkId);
-        // the run is linked, so its ends are its lowest and highest heights
-        const ends = [blocks[0].height, blocks[blocks.length - 1].height];
-        const thresholdSnapshot =
-            thresholdBlock &&
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                thresholdBlock.stateSnapshotHash
-            );
-        this.logger.warn(
-            "No final point in a long block run: the state proof carries every block",
-            {
-                forkId,
-                blockCount: blocks.length,
-                lowestHeight: Math.min(ends[0], ends[1]),
-                highestHeight: Math.max(ends[0], ends[1]),
-                previousFinalPoint: {
-                    height: previousThresholdSnapshot.blockHeight,
-                    hash: previousThresholdSnapshot.hash,
-                    isGenesis: previousThresholdSnapshot.isGenesis,
-                    participants:
-                        previousThresholdSnapshot.snapshotData.participants,
-                    latestInboundMessageBlockHash:
-                        previousThresholdSnapshot.snapshotData
-                            .latestInboundMessageBlockHash
-                },
-                thresholdBlock: thresholdBlock && {
-                    height: thresholdBlock.height,
-                    participants: thresholdSnapshot?.snapshotData.participants,
-                    latestInboundMessageBlockHash:
-                        thresholdSnapshot?.snapshotData
-                            .latestInboundMessageBlockHash
-                },
-                thresholdSigners: [...thresholdSigners],
-                collectedSigners: [...collectedSigners],
-                missingSigners: [
-                    ...difference(thresholdSigners, collectedSigners)
-                ]
-            }
-        );
-    }
-
-    /**
-     * The hop's required signers, as the chain counts them: the previous and
-     * resulting participants plus every joiner whose JOIN the hop consumes,
-     * including one that exits within the same hop. A run missing after
-     * event recovery throws: the hop's set cannot be known without it.
-     */
-    private async getMilestoneThresholdSigners(
-        previousThresholdSnapshot: StateSnapshot,
-        thresholdBlock: Block
-    ): Promise<Set<Address>> {
-        const resultingSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                thresholdBlock.stateSnapshotHash
-            )!;
-        const upper = resultingSnapshot.snapshotData
-            .latestInboundMessageBlockHash as Hash;
-        const lower = previousThresholdSnapshot.snapshotData
-            .latestInboundMessageBlockHash as Hash;
-        const consumedRun =
-            upper === lower
-                ? []
-                : await this.eventSyncService.loadSynchronizedInboundRun(
-                      upper,
-                      lower,
-                      previousThresholdSnapshot.timestamp
-                  );
-        if (!consumedRun)
-            throw new Error(
-                `Cannot build a state proof: the inbound run consumed by the hop to block ${thresholdBlock.height} is unavailable`
-            );
-        return new Set<Address>([
-            ...(previousThresholdSnapshot.snapshotData
-                .participants as Address[]),
-            ...(resultingSnapshot.snapshotData.participants as Address[]),
-            ...this.getJoiners(consumedRun)
-        ]);
-    }
-
-    /** The participants of the JOIN messages in `inboundMessageBlocks`. */
-    public getJoiners(inboundMessageBlocks: MessageBlockStruct[]): Address[] {
-        const joiners: Address[] = [];
-        for (const messageBlock of inboundMessageBlocks)
-            for (const message of messageBlock.messages) {
-                if (message.messageType !== MESSAGE_TYPE_JOIN) continue;
-                const join = Codec.decode(
-                    message.data as Bytes,
-                    Type.JoinChannel
-                );
-                joiners.push(getAddress(String(join.participant)) as Address);
-            }
-        return joiners;
-    }
-
-    /** Ascending `blocks` with only the needed signatures, up to the last contributing block. */
-    private filterBlocksForMilestoneThreshold(
-        blocks: Block[],
-        thresholdSigners: Set<Address>
-    ): Block[] {
-        const remainingSigners = new Set<Address>(thresholdSigners);
-        const filteredBlocks: Block[] = [];
-        let lastContributingIndex = 0;
-
-        for (const block of blocks) {
-            const filteredBlock = Block.fromSignedBlock(block.signedBlock);
-            const remainingBefore = remainingSigners.size;
-            remainingSigners.delete(block.author);
-
-            for (const signature of block.confirmationSignatures) {
-                const participantAddress = block.signatureToAddress(signature);
-
-                if (!remainingSigners.has(participantAddress)) {
-                    continue;
-                }
-
-                filteredBlock.expandSignatures([signature]);
-                remainingSigners.delete(participantAddress);
-            }
-
-            if (remainingSigners.size < remainingBefore)
-                lastContributingIndex = filteredBlocks.length;
-            filteredBlocks.push(filteredBlock);
-        }
-
-        if (remainingSigners.size !== 0) {
-            throw new Error(
-                `Not all threshold signers were covered by the provided blocks. Remaining signers: ${[...remainingSigners].join(", ")}`
-            );
-        }
-
-        return filteredBlocks.slice(0, lastContributingIndex + 1);
     }
 }
 

@@ -66,6 +66,8 @@ describe("E2E: State Snapshots", function () {
         // keeps this case's post the only one
         for (const peer of h.peers)
             await h.control(peer).stub.failStateSnapshotPost().request();
+        // the genesis state is pruned once a later point is final
+        const genesisState = await h.assert.snapshot.readOnChainSnapshotState();
 
         await h.transition.advanceState();
         await h.transition.advanceState({ txFn: (c) => c.leaveChannel() });
@@ -74,7 +76,9 @@ describe("E2E: State Snapshots", function () {
         await h.assert.sync.peersInSyncWait();
         h.event.resetEventSpies();
         await h.contextApi.capturePrePostSnapshotContext();
-        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
+        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant({
+            encodedStateMachineState: genesisState
+        });
         await h.transition.postSnapshot();
         await h.event.waitForEventCounts(
             "onStateSnapshotUpdated",
@@ -96,6 +100,10 @@ describe("E2E: State Snapshots", function () {
         // reduced fork once the reduce is mined; the stub below also drops
         // adoption posts, so it must land first
         await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
+        // the reduced genesis state is pruned once a later point is final
+        const genesisState = await h.assert.snapshot.readOnChainSnapshotState(
+            h.getActiveHonestPeers()[0].index
+        );
         // the leaver posts at its exit block's finality; failing its posts
         // keeps this case's post the only one
         for (const peer of h.getActiveHonestPeers())
@@ -110,7 +118,9 @@ describe("E2E: State Snapshots", function () {
         await h.assert.sync.onlyHonestPeersInSync();
         h.event.resetEventSpies();
         await h.contextApi.capturePrePostSnapshotContext();
-        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
+        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant({
+            encodedStateMachineState: genesisState
+        });
         h.event.resetEventSpies();
         await h.transition.postSnapshotWait();
         await h.assert.snapshot.withdrawalDeltaMatchesExpected();
@@ -130,6 +140,10 @@ describe("E2E: State Snapshots", function () {
         // reduced fork once the reduce is mined; the stub below also drops
         // adoption posts, so it must land first
         await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
+        // the reduced genesis state is pruned once a later point is final
+        const genesisState = await h.assert.snapshot.readOnChainSnapshotState(
+            h.getActiveHonestPeers()[0].index
+        );
         // the leaver posts at its exit block's finality; failing its posts
         // keeps this case's post the only one
         for (const peer of h.getActiveHonestPeers())
@@ -144,7 +158,9 @@ describe("E2E: State Snapshots", function () {
         await h.assert.sync.onlyHonestPeersInSync();
         h.event.resetEventSpies();
         await h.contextApi.capturePrePostSnapshotContext();
-        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
+        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant({
+            encodedStateMachineState: genesisState
+        });
         await h.transition.postSnapshotWait();
         await h.assert.snapshot.withdrawalDeltaMatchesExpected();
         await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
@@ -380,7 +396,7 @@ describe("E2E: State Snapshots", function () {
         }
     });
 
-    it("should handle snapshot update at blockHeight = 0 (first snapshot) - edge case since genesis is also height 0", async function () {
+    it("should handle the first snapshot update at block one, the first produced block right above the genesis block zero", async function () {
         const h = TestSession.getHarness();
 
         await h.lifecycle.start(3, 0, { timeConfig: { agreementTime: 4 } });
@@ -388,13 +404,17 @@ describe("E2E: State Snapshots", function () {
         // keeps this case's post the only one
         for (const peer of h.peers)
             await h.control(peer).stub.failStateSnapshotPost().request();
+        // the genesis state is pruned once block one is final
+        const genesisState = await h.assert.snapshot.readOnChainSnapshotState();
         await h.transition.advanceState({ txFn: (c) => c.leaveChannel() });
         await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
 
         h.event.resetEventSpies();
         await h.contextApi.capturePrePostSnapshotContext();
 
-        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
+        await h.assert.snapshot.verifyOnChainChannelBalanceInvariant({
+            encodedStateMachineState: genesisState
+        });
 
         await h.transition.postSnapshot();
 
@@ -408,7 +428,7 @@ describe("E2E: State Snapshots", function () {
         await h.assert.snapshot.withdrawalDeltaMatchesExpected();
         await h.assert.snapshot.verifyOnChainChannelBalanceInvariant();
         await h.assert.snapshot.snapshotMatchesLocal();
-        await h.assert.sync.blockHeight({ expectedHeight: 0 });
+        await h.assert.sync.blockHeight({ expectedHeight: 1 });
     });
 
     it("should update on-chain snapshot to a new fork genesis after dispute resolution", async function () {
@@ -472,9 +492,11 @@ describe("E2E: State Snapshots", function () {
             await h.event.waitForPeers("onDisputeKilled", [0, 2], 1, {
                 mode: "atLeast"
             });
+            // an empty proof has no final last milestone and no auditing
+            // data: the contract's kill for it
             await h.assert.storage.honestPeersStoredDisputeFraudProofDetached({
                 disputeFraudProofType:
-                    DisputeFraudProofType.DisputeInvalidStateProof
+                    DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData
             });
 
             const hostErrors = await h.quiesceHosts();

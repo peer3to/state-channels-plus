@@ -1,8 +1,4 @@
-import Clock from "@/Clock";
-import {
-    ChainReadFailedError,
-    chainReadRecheckMaxDelayMs
-} from "@/utils/chainRead";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import {
     failureOfDestroyedProvider,
     failureOfFixedNodeAnswer,
@@ -15,7 +11,6 @@ import {
     failureOfStoppedProvider,
     failureOfUnknownBlock
 } from "@test/fixtures/node/ChainReadFixture";
-import { createZeroGenesisChain } from "@test/fixtures/node/ZeroGenesisChain";
 import { expect } from "chai";
 import { isError } from "ethers";
 
@@ -88,23 +83,5 @@ describe("Unit: chainRead", function () {
         expect(
             isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")
         ).to.equal(true);
-    });
-
-    it("caps a recheck at four block times as the clock measures them: 12 s on a chain of 3 s blocks", async () => {
-        const chain = await createZeroGenesisChain([3, 3, 3]);
-
-        await Clock.init(chain);
-
-        expect(chainReadRecheckMaxDelayMs()).to.equal(12_000);
-        chain.destroy();
-    });
-
-    it("caps a recheck at four seconds while the clock measures a block time of 0", async () => {
-        const chain = await createZeroGenesisChain([]);
-
-        await Clock.init(chain);
-
-        expect(chainReadRecheckMaxDelayMs()).to.equal(4_000);
-        chain.destroy();
     });
 });

@@ -1,9 +1,14 @@
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
 import { hash as randomHash } from "@test/factory";
-import { tryReduceAfterKillPeriod } from "@test/fixtures/DeferredReductionStaging";
+import {
+    stageUnauditedDisputeAboveHead,
+    stageUnauditedDisputeOverInboundGap,
+    tryReduceAfterKillPeriod
+} from "@test/fixtures/DeferredReductionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
+    stageAdoptionFailedTwice,
     assertSettledAdoptionRefusal,
     type FinalLaterReduction,
     finalizeLaterReduction,
@@ -11,22 +16,20 @@ import {
     stageHeldSuccessorAdoption
 } from "@test/fixtures/SettledAdoptionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import { INBOUND_GAP_TIME_CONFIG } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroHash } from "ethers";
 
 describe("Unit: ReductionExecutor", function () {
     // a reduce whose inbound run or head state this peer lacks yields no reduce
-    // data. a non-participant aborts cleanly on it (it can resync later); a
-    // participant reschedules instead
+    // data: fatal for a committed participant, never rescheduled. A spectator
+    // aborts on the active dispute; one whose attempt runs anyway aborts
+    // there cleanly
     describe("reduce data unavailable", function () {
         it("inbound run unavailable on a spectator → the attempt aborts it cleanly without a throw, and the participants still reduce", async function () {
             const h = TestSession.getHarness();
-            // the reading peer is a synced spectator: it does not audit, so it
-            // holds the window while the run stays unavailable. a
-            // participant's audit of that window throws on the run (fatal),
-            // so a participant never reaches the reduce with it missing
+            // a synced spectator that handles no chain event: it reads the
+            // window from the chain's logs while the run stays unavailable
             const {
                 forkId,
                 disputerIndex,
@@ -52,41 +55,6 @@ describe("Unit: ReductionExecutor", function () {
                 originalForkId: forkId,
                 honestPeerIndices: [disputerIndex]
             });
-        });
-
-        it("someone else's reduction while the run is unavailable → not challenged, no throw", async function () {
-            const h = TestSession.getHarness();
-            // a synced spectator, as above: a participant's audit of the
-            // window throws on the unavailable run
-            const {
-                held,
-                disputerIndex,
-                spectatorIndex: laggingIndex
-            } = await h.scenario.stageSpectatedDisputeOverHeldInboundGap();
-
-            // a reduced fork id that matches nothing locally: with reduce data
-            // the peer would challenge it, without reduce data it must not
-            const claimedReducedForkId = randomHash() as ForkId;
-            const lagging = await h
-                .control(h.getPeer(laggingIndex))
-                .validation.probeDisputeReductionChallenge(claimedReducedForkId)
-                .request();
-
-            expect(lagging.threw).to.equal(null);
-            // true = do not challenge, and follow the chain instead
-            expect(lagging.isValid).to.equal(true);
-            expect(lagging.challengeCalls).to.equal(0);
-
-            // control: a peer that CAN rebuild the run challenges the same
-            // claim, so the probe really does observe challenges
-            const healthy = await h
-                .control(h.getPeer(disputerIndex))
-                .validation.probeDisputeReductionChallenge(claimedReducedForkId)
-                .request();
-            expect(healthy.isValid).to.equal(false);
-            expect(healthy.challengeCalls).to.equal(1);
-
-            await held.release({ replay: false });
         });
 
         it("reduced head the spectator never received → the attempt aborts it cleanly without a throw, and the participants still reduce", async function () {
@@ -130,37 +98,72 @@ describe("Unit: ReductionExecutor", function () {
             });
         });
 
-        it("inbound run unavailable on a participant → the attempt reschedules after chainFallbackTime, the participant keeps its status", async function () {
+        it("someone else's reduction while the run is unavailable → not challenged, no throw", async function () {
             const h = TestSession.getHarness();
-            await h.setup(3, { timeConfig: INBOUND_GAP_TIME_CONFIG });
-            await h.lifecycle.openChannel();
-            await h.transition.advanceState({
-                count: 2,
-                waitForFinalization: true
+            const { disputerIndex, laggingIndex } =
+                await stageUnauditedDisputeOverInboundGap(h);
+
+            // a reduced fork id that matches nothing locally: with reduce data
+            // the peer would challenge it, without reduce data it must not
+            const claimedReducedForkId = randomHash() as ForkId;
+            const lagging = await h
+                .control(h.getPeer(laggingIndex))
+                .validation.probeDisputeReductionChallenge(claimedReducedForkId)
+                .request();
+
+            expect(lagging.threw).to.equal(null);
+            // true = do not challenge, and follow the chain instead
+            expect(lagging.isValid).to.equal(true);
+            expect(lagging.challengeCalls).to.equal(0);
+
+            // control: a peer that CAN rebuild the run challenges the same
+            // claim, so the probe really does observe challenges
+            const healthy = await h
+                .control(h.getPeer(disputerIndex))
+                .validation.probeDisputeReductionChallenge(claimedReducedForkId)
+                .request();
+            expect(healthy.isValid).to.equal(false);
+            expect(healthy.challengeCalls).to.equal(1);
+        });
+
+        it("reduced head a participant never received → the attempt fails fatally, and the others still reduce", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, disputerIndex, laggingIndex } =
+                await stageUnauditedDisputeAboveHead(h);
+            // premise - the window reduces to a head above everything the
+            // lagging participant holds
+            const reducedHeight = await h.query.reducedHeadHeight(
+                forkId,
+                laggingIndex
+            );
+            const laggingHeight = await h
+                .control(h.getPeer(laggingIndex))
+                .query.getLatestBlockHeight(forkId)
+                .request();
+            expect(reducedHeight).to.not.equal(null);
+            expect(reducedHeight).to.be.greaterThan(Number(laggingHeight));
+
+            const outcome = await tryReduceAfterKillPeriod(
+                h,
+                laggingIndex,
+                forkId
+            );
+
+            expect(outcome).to.deep.equal({
+                threw: `Reduction of fork ${forkId}: the reduced head's state or inbound run is missing`,
+                forkIdAfter: forkId,
+                statusAfter: Status.PARTICIPATING
             });
-            await h.assert.sync.peersInSyncWait();
-            // a participant that neither writes the invalid block nor disputes it
-            const offenderIndex = (await h.query.getNextPeerToWrite()).index;
-            const laggingIndex = h.peers
-                .map((peer) => peer.index)
-                .find((index) => index !== offenderIndex)!;
-            // its InboundMessagesProcessed handler is held, so recovery
-            // cannot heal the run either
-            await h.rpcStub.holdInboundMessageEvents(laggingIndex);
-            await h.rpcStub.holdReductionRace(laggingIndex);
-            // its audit of the window would throw on the unavailable run
-            // (fatal) -> record the audit; its own dispute is not under test
-            const audits = await h.rpcStub.recordDisputeAudits(laggingIndex);
-            await h.dispute.suppressDisputeInitiation([laggingIndex]);
-            const { forkId } =
-                await h.scenario.stageCommittedDisputeOverInboundGap({
-                    laggingIndex
-                });
-            await h.assert.dispute.committedWait({
-                peersIndices: [laggingIndex],
-                expectedCount: 1
+            await h.assert.sync.forkChangedWait({
+                originalForkId: forkId,
+                honestPeerIndices: [disputerIndex]
             });
-            expect(await audits.auditCount()).to.be.greaterThan(0);
+        });
+
+        it("inbound run unavailable on a participant → the attempt fails fatally and schedules no retry", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, laggingIndex } =
+                await stageUnauditedDisputeOverInboundGap(h);
             const scheduled =
                 await h.rpcStub.recordScheduledTasks(laggingIndex);
 
@@ -171,32 +174,28 @@ describe("Unit: ReductionExecutor", function () {
             );
 
             expect(outcome).to.deep.equal({
-                threw: "",
+                threw: `Reduction of fork ${forkId}: the reduced head's state or inbound run is missing`,
                 forkIdAfter: forkId,
                 statusAfter: Status.PARTICIPATING
             });
-            // the retry lands chainFallbackTime out (whole seconds: a clock
-            // tick between the reads shaves one)
-            const delays = (await scheduled.tasks())
-                .filter((task) => task.taskName === `reduction-${forkId}`)
-                .map((task) => task.delayMs);
-            const fallbackMs = INBOUND_GAP_TIME_CONFIG.chainFallbackTime * 1000;
-            expect(delays.at(-1)).to.be.within(fallbackMs - 1000, fallbackMs);
+            // missing reduce data is never waited out
             expect(
-                runtimeIsClosed(h.getPeer(laggingIndex).p2pInstance)
-            ).to.equal(false);
+                (await scheduled.tasks()).filter(
+                    (task) => task.taskName === `reduction-${forkId}`
+                )
+            ).to.deep.equal([]);
         });
 
         it("someone else's reduction while the reduced head is not held → not challenged, no throw", async function () {
             const h = TestSession.getHarness();
-            const { disputerIndex, spectatorIndex } =
-                await h.scenario.stageSpectatedDisputeAboveSpectatorHead();
+            const { disputerIndex, laggingIndex } =
+                await stageUnauditedDisputeAboveHead(h);
 
             // a reduced fork id that matches nothing locally: with reduce data
             // the peer would challenge it, without reduce data it must not
             const claimedReducedForkId = randomHash() as ForkId;
             const lagging = await h
-                .control(h.getPeer(spectatorIndex))
+                .control(h.getPeer(laggingIndex))
                 .validation.probeDisputeReductionChallenge(claimedReducedForkId)
                 .request();
 
@@ -477,56 +476,46 @@ describe("Unit: ReductionExecutor", function () {
             }
         });
 
-        it("the adopt-only post and its one retry both fail → no third attempt, the failure surfaces, the reduce stays recorded", async function () {
+        it("the adopt-only post and its one retry both fail, with another request while the retry is pending → that request posts nothing, no third attempt, the failure surfaces, the reduce stays recorded", async function () {
             const h = TestSession.getHarness();
-            const { sourceForkId } =
-                await h.scenario.stageReducibleDisputedFork();
-            // The adoption retry is the subject; an idle successor must not
-            // open another timeout dispute while that retry is pending.
-            await Promise.all(
-                h.peers.map((peer) =>
-                    h.rpcStub.suppressTimeoutCheck(peer.index)
-                )
-            );
-            const reducer = h.getPeer(0);
-            const adoption = await h.rpcStub.failFirstAdoptionPost(
-                reducer.index,
-                2
-            );
-            await h.control(reducer).stub.restoreReductionTasks(true).request();
-            // after the reduction-task restore, which resets scheduleTask
-            const tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
-
-            const adoptionPosts = async () =>
-                (await adoption.recorded()).filter(
-                    (names) =>
-                        names.length === 1 &&
-                        names[0] === "updateStateSnapshotFork"
-                ).length;
+            const failed = await stageAdoptionFailedTwice(h);
             try {
-                await waitFor(
-                    async () => (await adoptionPosts()) === 2,
-                    h.event.protocolEventTimeoutMs()
-                );
-                const retries = (await tasks.tasks()).filter((task) =>
-                    task.taskName.startsWith("adoptReducedFork-")
-                );
                 // one retry scheduled, and nothing after the second failure
-                expect(retries).to.have.length(1);
-                expect(await adoptionPosts()).to.equal(2);
-                await TestSession.settleDetached({
-                    expectedErrorIncludes: "injected adoption post send failure"
-                });
+                expect(await failed.adoptionRetries()).to.equal(1);
+                expect(await failed.adoptionPosts()).to.equal(2);
                 expect(
-                    await h.query.reducedForkOnChain(sourceForkId)
+                    await h.query.reducedForkOnChain(failed.sourceForkId)
                 ).to.not.equal(ZeroHash);
                 expect(
                     (await h.channelManager.getStateSnapshot(h.channelId))
                         .forkId
-                ).to.equal(sourceForkId);
+                ).to.equal(failed.sourceForkId);
             } finally {
-                await tasks.restore();
-                await adoption.restore();
+                await failed.restore();
+            }
+        });
+
+        it("a new adoption request after the post and its retry both failed → one more post, and the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const failed = await stageAdoptionFailedTwice(h);
+            try {
+                const reducedForkId = await h.query.reducedForkOnChain(
+                    failed.sourceForkId
+                );
+
+                await failed.requestAdoption();
+
+                await waitFor(
+                    async () =>
+                        (await h.channelManager.getStateSnapshot(h.channelId))
+                            .forkId === reducedForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await TestSession.settleDetached();
+                expect(await failed.adoptionPosts()).to.equal(3);
+                expect(await failed.adoptionRetries()).to.equal(1);
+            } finally {
+                await failed.restore();
             }
         });
 
