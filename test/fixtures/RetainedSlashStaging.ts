@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: retained-slash staging exercised by the mapped unit declarations
 
 import type { SyncResult } from "@/rpc/network/services/spectate/syncVerdict";
+import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { Status } from "@/types";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import type { ForkId } from "@/types/types";
@@ -11,6 +12,7 @@ import {
     encodePayload,
     latestHeight,
     servedPayload,
+    type SyncFromResponderOutcome,
     syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
@@ -18,6 +20,7 @@ import {
     reduceWindowOnChain
 } from "@test/fixtures/PinnedSyncStaging";
 import { waitFor } from "@test/utils/waitFor";
+import { expect } from "chai";
 
 /**
  * Peer `slashedIndex` sends a conflicting-histories proof without histories:
@@ -201,7 +204,7 @@ export async function stageDisputedForkServedToSync(
     forkId: ForkId;
     successor: ForkId;
     syncerIndex: number;
-    synced: Awaited<ReturnType<typeof syncFromServedPayload>>;
+    synced: SyncFromResponderOutcome;
 }> {
     const staged = await stageSuccessorBehindFourthNode(h, false);
     const { successor, syncerIndex } = staged;
@@ -239,7 +242,7 @@ export async function stageOlderForkServedToSync(
     successor: ForkId;
     slashedIndex: number;
     syncerIndex: number;
-    synced: Awaited<ReturnType<typeof syncFromServedPayload>>;
+    synced: SyncFromResponderOutcome;
 }> {
     let served: string | undefined;
     const staged = await stageSuccessorBehindFourthNode(h, false, {
@@ -335,4 +338,54 @@ export async function stageSlashRetainedThroughThresholdFinal(
         slashedIndex,
         finalUploadTimestamp: finalBlock!.timestamp
     };
+}
+
+/**
+ * Peer 2 records its own slash on an undisputed fork, and a snapshot that was
+ * final before is posted: it still seats peer 2, so the chain clears the
+ * channel's storage and keeps the record. Peer 0, which handled the slash,
+ * still counts it as handled and its participant as slashed, and a repeated
+ * recovery needs no chain log. Every peer's timeout checks and disputes are
+ * off, so nothing disputes the fork before the post.
+ */
+export async function assertKeptSlashSurvivesStorageClearing(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const slashedIndex = 2;
+    await h.lifecycle.start(3, 0);
+    await h.transition.advanceState({ count: 3, waitForFinalization: true });
+    for (const { index } of h.peers) {
+        await h.rpcStub.suppressTimeoutCheck(index);
+        await h.dispute.suppressDisputeInitiation([index]);
+    }
+    const observer = h.getPeer(0);
+    const slashed = h.getPeer(slashedIndex).address;
+    const { query, stub } = h.control(observer);
+    await recordSelfSlashOnChain(h, slashedIndex);
+    await waitFor(
+        async () => observer.eventSpies.onChainSlashed?.called === true,
+        h.event.protocolEventTimeoutMs()
+    );
+    await h.transition.postSnapshot({ peerIndex: observer.index });
+    await waitFor(
+        async () =>
+            observer.eventSpies.onChannelStorageCleared?.called === true,
+        h.event.protocolEventTimeoutMs()
+    );
+    // premise - the chain kept the record through the clearing
+    expect(await h.query.onChainSlashedParticipants()).to.deep.equal([slashed]);
+
+    expect(await query.getSourceEligibility(slashed).request()).to.equal(
+        SourceEligibility.SLASHED
+    );
+    await stub.stubCountChainLogQueries().request();
+    try {
+        const isChanged = await h.execOnHost(observer, (sm) =>
+            sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
+        );
+        expect(isChanged).to.equal(false);
+        expect(await stub.getChainLogQueryCount().request()).to.equal(0);
+    } finally {
+        await stub.restoreChainLogQueries().request();
+    }
 }

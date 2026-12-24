@@ -4,6 +4,7 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { MathTestSession } from "@test/harness";
+import type { BlockWorkHold } from "@test/harness/actions/rpcStubActions";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -169,7 +170,7 @@ export async function assertCacheDuringSnapshotPreparation() {
             senderAddress: retained
         })
         .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-    let hold: Awaited<ReturnType<typeof h.rpcStub.holdBlockWork>> | undefined;
+    let hold: BlockWorkHold | undefined;
     let application: Promise<void> | undefined;
     try {
         await waitFor(
@@ -207,7 +208,7 @@ export async function assertCacheDuringSnapshotPreparation() {
                 SourceEligibility.ELIGIBLE
         ).to.equal(true);
         await releaseIntakeEligibility(h, observer);
-        let read: Awaited<ReturnType<typeof readIntakeEligibility>> | undefined;
+        let read: IntakeEligibilityRead | undefined;
         await waitFor(async () => {
             read = await readIntakeEligibility(h, observer);
             return read.resolved !== undefined;
@@ -284,10 +285,13 @@ async function holdIntakeEligibility(
     );
 }
 
+/** Whether the held intake check started, and what it resolved to. */
+type IntakeEligibilityRead = { entered: boolean; resolved?: SourceEligibility };
+
 function readIntakeEligibility(
     h: MathPeerTestHarness,
     peer: HarnessPeer
-): Promise<{ entered: boolean; resolved?: number }> {
+): Promise<IntakeEligibilityRead> {
     return h.execOnHost(peer, (sm) => {
         const gate = Reflect.get(sm, "heldIntakeEligibility");
         return { entered: gate.entered, resolved: gate.resolved };

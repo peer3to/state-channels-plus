@@ -18,7 +18,6 @@ import {
     DisputeInvalidOutputStateStruct,
     DisputeInvalidStateProofStruct,
     DisputeNotLatestStateStruct,
-    DisputeOnChainSlashesNotSubsetStruct,
     TimeoutCalldataPostedStruct,
     TimeoutNotLinkedToLatestStateStruct,
     TimeoutParticipantNotNextStruct,
@@ -110,16 +109,6 @@ export default class DisputeFraudProofService {
 
         return this.storeFraudProof(dispute, {
             type: DisputeFraudProofType.DisputeInvalidBalanceInvariant,
-            struct: proof
-        });
-    }
-    createDisputeOnChainSlashesNotSubset(dispute: DisputeStruct): Hash {
-        const proof: DisputeOnChainSlashesNotSubsetStruct = {
-            __: false
-        };
-
-        return this.storeFraudProof(dispute, {
-            type: DisputeFraudProofType.DisputeOnChainSlashesNotSubset,
             struct: proof
         });
     }

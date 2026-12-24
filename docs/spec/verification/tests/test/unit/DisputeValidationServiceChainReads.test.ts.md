@@ -42,4 +42,3 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `chain valid -> one chain read, no local diamond read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P25
 - `the store's posting time of the accused block differs from the chain's: chain invalid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
 - `Unit: DisputeValidationService chain reads > validateTimeoutCalldataPostedProof > chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P28, REQ-MIRROR-6-0WSB4V.T2.P4
-- `a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43, REQ-MIRROR-6-0WSB4V.T1.P8

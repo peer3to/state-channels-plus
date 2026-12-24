@@ -13,7 +13,8 @@ import {
     Address,
     Hash,
     ForkId,
-    Bytes
+    Bytes,
+    ChecksumAddress
 } from "@/types/types";
 import { Codec, DetachedPromises, hash, Logger, Type } from "@/utils";
 import { channelKey, type ChannelKey } from "@/utils/channelKey";
@@ -295,8 +296,11 @@ export class EventHandler {
         );
     }
 
-    async onChannelStorageCleared(): Promise<void> {
-        this.stateManager.membershipService.resetEligibility();
+    /** Returns the slashes the chain kept (`MembershipService.onStorageCleared`). */
+    async onChannelStorageCleared(
+        channelId: ChannelId
+    ): Promise<readonly ChecksumAddress[]> {
+        return this.stateManager.membershipService.onStorageCleared(channelId);
     }
 
     async onDisputeKilled(

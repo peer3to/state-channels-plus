@@ -388,7 +388,8 @@ export async function assertRecoveredSlashTimestampAndDedup(
  * The target recovers the lost slash, so its handled slashes hold it. The
  * peers then reduce the spam fork away and post a same-fork snapshot on the
  * undisputed successor: the chain clears the channel's storage
- * (`ChannelStorageCleared`), and the target's handled slashes are emptied.
+ * (`ChannelStorageCleared`) with the removed spammer's record, and the
+ * target drops the slash too.
  */
 export async function assertHandledSlashesClearedWithStorage(
     h: MathPeerTestHarness

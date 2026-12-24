@@ -405,7 +405,8 @@ describe("E2E: Dispute Manager", function () {
             const recoveredCount = await h
                 .control(missedPeer)
                 .dispute.recoverCommittedDisputes(disputedForkId)
-                .request();
+                // the call returns after the peer audited every recovered dispute
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
             if (recoveredCount === null || recoveredCount < 1) {
                 throw new Error("Expected at least one recovered dispute");
             }

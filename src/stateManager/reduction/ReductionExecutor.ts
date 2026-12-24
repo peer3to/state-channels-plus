@@ -76,6 +76,8 @@ export default class ReductionExecutor {
         ReductionCacheKey,
         KillPeriod
     >();
+    // the forks whose adoption post or its retry is pending
+    private readonly adoptingForks = new Set<ForkId>();
     private readonly logger: Logger;
 
     constructor(
@@ -127,6 +129,16 @@ export default class ReductionExecutor {
         } finally {
             this.attemptMutex.unlock();
         }
+    }
+
+    /**
+     * Posts the snapshot of the reduced fork `forkId`, detached. A call
+     * while that post or its retry is pending starts no other.
+     */
+    public adoptReducedFork(forkId: ForkId): void {
+        if (this.adoptingForks.has(forkId)) return;
+        this.adoptingForks.add(forkId);
+        this.postAdoption(forkId, 1);
     }
 
     private async tryReduceLocked(forkId: ForkId): Promise<void> {
@@ -342,13 +354,17 @@ export default class ReductionExecutor {
         return { calldata: [reduceCalldata] };
     }
 
-    // a failed adoption post is retried once; a settled one is final
-    private adoptReducedFork(forkId: ForkId, retries: number): void {
+    // a failed post is retried once; a settled one is final
+    private postAdoption(forkId: ForkId, retries: number): void {
         DetachedPromises.collect(
             this.stateManager.snapshotUpdateService
                 .postStateSnapshotWait(forkId, { forkAdoptionOnly: true })
+                .then(() => this.adoptingForks.delete(forkId))
                 .catch((error) => {
-                    if (isSettledAdoptionError(error)) {
+                    const isSettled = isSettledAdoptionError(error);
+                    if (isSettled || retries === 0)
+                        this.adoptingForks.delete(forkId);
+                    if (isSettled) {
                         this.logger.info("Fork adoption post settled", {
                             forkId,
                             error: errorMessage(error)
@@ -364,7 +380,7 @@ export default class ReductionExecutor {
                         }
                     );
                     this.stateManager.timeoutManager.scheduleTask(
-                        () => this.adoptReducedFork(forkId, retries - 1),
+                        () => this.postAdoption(forkId, retries - 1),
                         this.stateManager.timeConfig.chainFallbackTime * 1000,
                         `adoptReducedFork-${forkId}`
                     );
@@ -411,7 +427,7 @@ export default class ReductionExecutor {
         });
         let txResponse: TransactionResponse | undefined;
         // the reduce is mined -> adopt the latest undisputed fork
-        const onMined = () => this.adoptReducedFork(candidate.reducedForkId, 1);
+        const onMined = () => this.adoptReducedFork(candidate.reducedForkId);
         // Gas comes from the signer's estimate: the dispute execution limit
         // bounds one dispute computation, not the reduce transaction, whose
         // calldata and on-chain checks grow with the disputes it carries.

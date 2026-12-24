@@ -176,7 +176,7 @@ its pin, with the pinned snapshot stored by the runtime at submission and the ne
 decided, is collected again with the same
 balance and submitted again. When a fresh collection fails with a collection failure (a threshold member
 unreachable, with no answer, or with a wrong-signer answer), the call ends as a failure with no further submission: a first join becomes `SYNCED` and does not abort, and a top-up keeps the participation. Any other failure of the fresh collection rejects the call. An unchanged snapshot, or a pinned or
-new snapshot not stored at that time (a pin that was never a real snapshot is not a race) gives no retry. A first join or a top-up
+new snapshot not stored at that time (a pin that was never a real snapshot is not a race) gives no retry. These rules judge a submission. Before one, a first join's confirmation of this signer for this channel whose pin the runtime does not store, while it stores the chain's current snapshot, is never submitted but collected again ([`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](targeted-channel-join.md#req-tjoin-5-q795m7)): a pruned pin cannot be told from one that never existed. A first join or a top-up
 refused because its confirmation's signers no longer cover the threshold set (another join landed first and
 its pending participant widened the set) is the same race and is retried the same way: a fresh collection
 from the current threshold set, which the new pending participant countersigns, submitted again. A refusal

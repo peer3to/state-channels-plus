@@ -23,6 +23,7 @@ import { isCommittedParticipantStatus } from "@/types/flags";
 import { Address, Bytes, ChannelId, ForkId, Timestamp } from "@/types/types";
 import { Codec, hash, Logger, Type } from "@/utils";
 import { channelKey } from "@/utils/channelKey";
+import { config } from "@/utils/config";
 import { reportFatal } from "@/utils/reportFatal";
 import type {
     MessageBlockStruct,
@@ -153,8 +154,13 @@ export default class SyncPayloadVerifier {
             this.logger.warn(e);
             return reject("payload undecodable");
         }
-        // the start snapshot's and the proof's size are admitted before any
-        // verification, chain read or replay
+        // the window count and the start snapshot's and the proof's size are
+        // admitted before any verification, chain read or replay
+        const windowCount = syncPayload.disputeWindows.length;
+        if (windowCount > config.MAX_SYNC_DISPUTE_WINDOWS)
+            return reject(
+                `${windowCount} dispute windows, above ${config.MAX_SYNC_DISPUTE_WINDOWS}`
+            );
         const stateManager = this.p2pManager.stateManager;
         const snapshotViolation = stateManager.stateProof.findSizeViolation(
             Codec.encode(

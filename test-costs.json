@@ -722,9 +722,9 @@
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition targeted matching probe settles after the derived topic is joined": {
-      "durationMs": 9756,
-      "avgCores": 1.078,
-      "peakRssGb": 0.731,
+      "durationMs": 6866,
+      "avgCores": 1.155,
+      "peakRssGb": 0.96,
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition the first peer connects to an observer of an open channel before its connection deadline → that deadline is cancelled, a fresh sync deadline of two agreement times starts once, and the observer syncs before it": {
@@ -2398,7 +2398,7 @@
     "hardhat|test/e2e/E2E-FraudProofsBlockConfirmation.test.ts|E2E: Block Fraud Proofs stored duplicate drops a new signature from a non-participant without dropping or replaying the block": {
       "durationMs": 19293,
       "avgCores": 1.08,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-FraudProofsBlockConfirmation.test.ts|E2E: Block Fraud Proofs stored duplicate merges trusted timestamp without replaying transition": {
@@ -2785,6 +2785,18 @@
       "peakRssGb": 1.611,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a connect's join whose pinned snapshot is replaced and pruned while its confirmation is collected is prepared again once and the joiner is admitted, with no abort": {
+      "durationMs": 29145,
+      "avgCores": 0.862,
+      "peakRssGb": 1.331,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a connect's join whose pinned snapshot is replaced during every collection stops at the channel's maximum participant count of fresh collections: it submits nothing, returns false and the runtime aborts": {
+      "durationMs": 29772,
+      "avgCores": 0.81,
+      "peakRssGb": 1.354,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a connect's join whose snapshot moves again before its retry lands is collected again and lands on its third submission: the joiner is admitted with no abort": {
       "durationMs": 12003,
       "avgCores": 0.816,
@@ -2803,16 +2815,28 @@
       "peakRssGb": 1.317,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join confirmation of another channel with a pin the joiner does not hold is not submitted and no confirmation is collected for this one: the join returns false and the runtime aborts": {
+      "durationMs": 18887,
+      "avgCores": 0.773,
+      "peakRssGb": 1.321,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join confirmation of another participant with a pin the joiner does not hold is not submitted and none is collected for the joiner: the join returns false and the runtime aborts": {
+      "durationMs": 17180,
+      "avgCores": 0.836,
+      "peakRssGb": 1.305,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join disposed while the fresh confirmation for its retry is being collected submits nothing more once the collection continues: no JOIN lands for the joiner": {
       "durationMs": 24025,
       "avgCores": 0.603,
       "peakRssGb": 1.325,
       "measurementReason": null
     },
-    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join pinned to a snapshot this joiner does not hold is not submitted: no join transaction and no fresh confirmation, the join returns false and the runtime aborts to OPENED": {
-      "durationMs": 7677,
-      "avgCores": 0.81,
-      "peakRssGb": 1.31,
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join pinned to the chain's current snapshot this joiner does not hold is not submitted: no join transaction and no fresh confirmation, the join returns false and the runtime aborts to OPENED": {
+      "durationMs": 23676,
+      "avgCores": 0.939,
+      "peakRssGb": 1.316,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join refused and retried once, whose runtime aborts while the retry's submission is held at its send, handles no refusal of that submission: connect rejects with RootDisposedError, and the status stays OPENED": {
@@ -2905,10 +2929,28 @@
       "peakRssGb": 1.605,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a prepared join of the joiner whose pin names no snapshot is collected again against the chain's current one and the joiner is admitted, with no abort": {
+      "durationMs": 24456,
+      "avgCores": 0.823,
+      "peakRssGb": 1.325,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a prepared join submitted to a channel that a landed pending join fills makes no full-channel read and is refused for too many participants: joinChannel returns false after one submission, onLeftChannel then onAbort fire once each, and no JOIN lands for the joiner": {
       "durationMs": 13457,
       "avgCores": 1.01,
       "peakRssGb": 1.614,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a prepared join whose pinned snapshot the joiner pruned after the chain moved to one it holds is prepared again once and the joiner is admitted, with no abort": {
+      "durationMs": 27181,
+      "avgCores": 0.922,
+      "peakRssGb": 1.32,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a prepared join whose pinned snapshot was replaced and whose fresh confirmation cannot be collected submits nothing and returns false, and the joiner stays SYNCED": {
+      "durationMs": 22465,
+      "avgCores": 0.787,
+      "peakRssGb": 1.325,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a top-up refused on a moved snapshot at every submission stops retrying at the channel's maximum participant count: after that many retries it returns false, no further confirmation is collected, and the participation is kept with no abort": {
@@ -3178,7 +3220,7 @@
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic": {
       "durationMs": 43994,
       "avgCores": 0.355,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching treats a remote negotiation abort as a lobby exit, not a fault": {
@@ -5090,9 +5132,9 @@
       "measurementReason": null
     },
     "hardhat|test/e2e/disputeValidation/E2E-MilestoneProofStart.test.ts|E2E: dispute validation / milestone proof start U116: malformed retained bytes at the later audit checks U116: posted data, an older dispute with an undecodable block in skipped history below the anchor → the newer-signed-state check reads only decodable blocks, DisputeNotLatestState kills the dispute": {
-      "durationMs": 38827,
-      "avgCores": 0.696,
-      "peakRssGb": 1.344,
+      "durationMs": 51988,
+      "avgCores": 1.516,
+      "peakRssGb": 1.789,
       "measurementReason": null
     },
     "hardhat|test/e2e/disputeValidation/E2E-MilestoneProofStart.test.ts|E2E: dispute validation / milestone proof start U116: malformed retained bytes at the later audit checks U116: posted data, an undecodable first milestone → no crash, DisputeInvalidStateProof pointed at that milestone's undecodable block kills the dispute": {
@@ -11446,7 +11488,7 @@
     "hardhat|test/rpc/lobbyMatching/LobbyMatchingService.test.ts|LobbyMatchingService completes the handoff when the discovery leave fails": {
       "durationMs": 9836,
       "avgCores": 1.044,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/rpc/lobbyMatching/LobbyMatchingService.test.ts|LobbyMatchingService default lobby matching allows an authenticated peer without a filter": {
@@ -16711,10 +16753,16 @@
       "peakRssGb": 1.022,
       "measurementReason": null
     },
-    "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes": {
-      "durationMs": 30909,
-      "avgCores": 0.397,
-      "peakRssGb": 1.047,
+    "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService a recovered slash counts as handled, and the chain clearing the channel's storage drops it with the chain's record of a removed participant": {
+      "durationMs": 44423,
+      "avgCores": 0.533,
+      "peakRssGb": 1.037,
+      "measurementReason": null
+    },
+    "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService a slash whose record the chain keeps through a storage clearing stays handled and its participant slashed: the next recovery reports no change and queries no log": {
+      "durationMs": 16310,
+      "avgCores": 0.719,
+      "peakRssGb": 1.045,
       "measurementReason": null
     },
     "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService authoritative slash recovery exposes a failed source read": {
@@ -16942,7 +16990,7 @@
     "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService waitForChainHead a head read that never settles → false at the timeout and at the abort, no block listener left": {
       "durationMs": 7645,
       "avgCores": 1.01,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService waitForChainHead aborted before the call → false at once, with no head read": {
@@ -19372,7 +19420,7 @@
     "hardhat|test/unit/BlockIngestService.test.ts|Unit: BlockIngestService onBlockConfirmation → reject paths (full pipeline probe) a forged inbound message block → forged hook fires, block rejected": {
       "durationMs": 13836,
       "avgCores": 1.035,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/unit/BlockIngestService.test.ts|Unit: BlockIngestService onBlockConfirmation → reject paths (full pipeline probe) a linked writer block with a wrong snapshot hash whose restore fails → invalid transition, the runtime aborts": {
@@ -20683,12 +20731,6 @@
       "peakRssGb": 1.033,
       "measurementReason": null
     },
-    "hardhat|test/unit/DisputeAuditTiers.test.ts|Unit: DisputeValidationService trusted-start tiers independent checks after a successful walk U33: the first tier accepts the proof, but the dispute's slash list names an unslashed address -> false + DisputeOnChainSlashesNotSubset": {
-      "durationMs": 12547,
-      "avgCores": 1.193,
-      "peakRssGb": 1.026,
-      "measurementReason": null
-    },
     "hardhat|test/unit/DisputeAuditTiers.test.ts|Unit: DisputeValidationService trusted-start tiers independent checks after a successful walk U33: the proof verifies at the first tier, but the auditing data is omitted without the omission rule -> false + DisputeLastMilestoneNotFinalAndNoAuditingData": {
       "durationMs": 17141,
       "avgCores": 1.012,
@@ -20959,10 +21001,10 @@
       "peakRssGb": 1.339,
       "measurementReason": null
     },
-    "hardhat|test/unit/DisputeKillAndDispute.test.ts|Unit: kill then dispute U129: the replacement counts the killed submitter's slash -> held before the bundle that slash is not established and an auditor counters it; the bundle lands the kill first and the replacement passes": {
-      "durationMs": 12016,
-      "avgCores": 1.079,
-      "peakRssGb": 1.338,
+    "hardhat|test/unit/DisputeKillAndDispute.test.ts|Unit: kill then dispute U129: the replacement counts the killed submitter's slash -> before the bundle lands that slash is not on chain; the bundle lands the kill first and a fresh audit of the replacement passes": {
+      "durationMs": 27769,
+      "avgCores": 0.824,
+      "peakRssGb": 1.33,
       "measurementReason": null
     },
     "hardhat|test/unit/DisputeKillAndDispute.test.ts|Unit: kill then dispute a kill lands while a slow auditor's kill and dispute is in flight → its upload is refused as the lost evidence race, the replacement it queued uploads alone and is refused the same way, and neither refusal stops the node": {
@@ -21973,12 +22015,6 @@
       "peakRssGb": 1.039,
       "measurementReason": null
     },
-    "hardhat|test/unit/DisputeValidationService.test.ts|Unit: DisputeValidationService other checks dispute.input.onChainSlashes += unslashed address -> false + DisputeOnChainSlashesNotSubset": {
-      "durationMs": 13798,
-      "avgCores": 1.126,
-      "peakRssGb": 1.032,
-      "measurementReason": null
-    },
     "hardhat|test/unit/DisputeValidationService.test.ts|Unit: DisputeValidationService other checks disputer's latest signed height == latestStateSnapshot.blockHeight -> not flagged, true": {
       "durationMs": 15521,
       "avgCores": 1.046,
@@ -22063,10 +22099,10 @@
       "peakRssGb": 1.038,
       "measurementReason": null
     },
-    "hardhat|test/unit/DisputeValidationService.test.ts|Unit: DisputeValidationService race fork advances while the audit is parked at getOnChainSlashedParticipants -> false + DisputeNotLatestState": {
-      "durationMs": 16373,
-      "avgCores": 1.057,
-      "peakRssGb": 1.035,
+    "hardhat|test/unit/DisputeValidationService.test.ts|Unit: DisputeValidationService race fork advances while the audit is parked before its latest-state checks -> false + DisputeNotLatestState": {
+      "durationMs": 21090,
+      "avgCores": 0.761,
+      "peakRssGb": 1.046,
       "measurementReason": null
     },
     "hardhat|test/unit/DisputeValidationService.test.ts|Unit: DisputeValidationService replay same invalid dispute audited twice -> false both times, disputeFraudProofs stays at 1": {
@@ -22151,12 +22187,6 @@
       "durationMs": 22081,
       "avgCores": 0.279,
       "peakRssGb": 1.038,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/DisputeValidationServiceChainReads.test.ts|Unit: DisputeValidationService chain reads getOnChainSlashedParticipants a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof": {
-      "durationMs": 4770,
-      "avgCores": 1.136,
-      "peakRssGb": 1.041,
       "measurementReason": null
     },
     "hardhat|test/unit/DisputeValidationServiceChainReads.test.ts|Unit: DisputeValidationService chain reads hasStateProofHeaderMismatch matching header -> one chain read, no local diamond read, true, no proof": {
@@ -24295,6 +24325,12 @@
       "peakRssGb": 0.732,
       "measurementReason": null
     },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a slash observed while the storage-clear event reads the chain's slashes stays known": {
+      "durationMs": 11814,
+      "avgCores": 0.598,
+      "peakRssGb": 0.727,
+      "measurementReason": null
+    },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a snapshot participant unknown to the cache while a JOIN is pending is admitted, not blacklisted": {
       "durationMs": 14487,
       "avgCores": 0.833,
@@ -24487,10 +24523,10 @@
       "peakRssGb": 0.719,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the storage-clear event clears chain, off-chain and slashed eligibility": {
-      "durationMs": 7974,
-      "avgCores": 1.001,
-      "peakRssGb": 0.715,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the storage-clear event clears chain and off-chain eligibility and the slashes the chain no longer records": {
+      "durationMs": 10425,
+      "avgCores": 0.608,
+      "peakRssGb": 0.706,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService topUpBalance a synced non-participant tops up → rejected on status": {
@@ -24913,10 +24949,16 @@
       "peakRssGb": 1.347,
       "measurementReason": null
     },
-    "hardhat|test/unit/ReductionExecutor.test.ts|Unit: ReductionExecutor fork adoption after the reduce the adopt-only post and its one retry both fail → no third attempt, the failure surfaces, the reduce stays recorded": {
-      "durationMs": 31470,
-      "avgCores": 0.807,
-      "peakRssGb": 1.328,
+    "hardhat|test/unit/ReductionExecutor.test.ts|Unit: ReductionExecutor fork adoption after the reduce a new adoption request after the post and its retry both failed → one more post, and the chain adopts the reduced fork": {
+      "durationMs": 31669,
+      "avgCores": 0.781,
+      "peakRssGb": 1.337,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/ReductionExecutor.test.ts|Unit: ReductionExecutor fork adoption after the reduce the adopt-only post and its one retry both fail, with another request while the retry is pending → that request posts nothing, no third attempt, the failure surfaces, the reduce stays recorded": {
+      "durationMs": 35069,
+      "avgCores": 0.675,
+      "peakRssGb": 1.335,
       "measurementReason": null
     },
     "hardhat|test/unit/ReductionExecutor.test.ts|Unit: ReductionExecutor fork adoption after the reduce the reduce is mined out of gas and its resend lands → the reduced fork is adopted and nothing is reported as failed": {
@@ -25084,7 +25126,7 @@
     "hardhat|test/unit/SnapshotAssemblyService.test.ts|Unit: SnapshotAssemblyService getPreviousStateSnapshotOrThrow unknown fork → throws instead of assembling against nothing": {
       "durationMs": 15048,
       "avgCores": 1.107,
-      "peakRssGb": 1.0,
+      "peakRssGb": 1,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService a served window cleared on chain by a same-fork snapshot post on its successor between the answer's disputed read and its commitment read → the answer starts again from the chain's fresh snapshot and serves without a revert: synced onto the successor, no strike and neither blacklist": {
@@ -25597,6 +25639,12 @@
       "peakRssGb": 1.335,
       "measurementReason": null
     },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window": {
+      "durationMs": 33619,
+      "avgCores": 0.796,
+      "peakRssGb": 1.345,
+      "measurementReason": null
+    },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a responder whose own proof is above the sync admission limits → answers still syncing with no proof; the requester gives it no verdict and keeps its view, and syncs from another responder; back within the limits the responder serves again": {
       "durationMs": 3906,
       "avgCores": 1.208,
@@ -25607,6 +25655,18 @@
       "durationMs": 4425,
       "avgCores": 0.96,
       "peakRssGb": 1.028,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served answer with 6 dispute windows → not refused for their count: the sync goes on to its chain reads": {
+      "durationMs": 17762,
+      "avgCores": 0.616,
+      "peakRssGb": 1.046,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served answer with 7 dispute windows → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted": {
+      "durationMs": 16057,
+      "avgCores": 0.864,
+      "peakRssGb": 1.025,
       "measurementReason": null
     },
     "hardhat|test/unit/SpectateService.test.ts|Unit: SpectateService sync admission a served block above 50,016 encoded bytes in a proof that a raised proof limit admits → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted": {

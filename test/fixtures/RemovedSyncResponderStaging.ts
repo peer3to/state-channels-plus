@@ -4,6 +4,7 @@ import { runtimeIsClosed } from "./RuntimeRootObservation";
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
 import { addressesEqual } from "@/utils";
+import type { SyncReductionWindow } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -188,7 +189,7 @@ async function stageObserverSyncedFromRemovedResponder(h: MathPeerTestHarness) {
         // leaver's sync response is applied: wait for the recorded sync
         const readSyncWindows = () =>
             h.control(observer).stub.getSyncReductionWindows().request();
-        let syncs: Awaited<ReturnType<typeof readSyncWindows>> = [];
+        let syncs: SyncReductionWindow[] = [];
         await waitFor(
             async () => (syncs = await readSyncWindows()).length > 0,
             h.event.protocolEventTimeoutMs()
@@ -245,7 +246,7 @@ async function assertObserverCaughtUp(
     // record of the catch-up
     const readSyncWindows = () =>
         h.control(observer).stub.getSyncReductionWindows().request();
-    let syncsAfter: Awaited<ReturnType<typeof readSyncWindows>> = [];
+    let syncsAfter: SyncReductionWindow[] = [];
     await waitFor(
         async () => (syncsAfter = await readSyncWindows()).length > 1,
         h.event.protocolEventTimeoutMs()

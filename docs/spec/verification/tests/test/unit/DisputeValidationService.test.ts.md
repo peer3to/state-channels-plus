@@ -19,7 +19,6 @@ Blind pending-auditor staging disconnects the auditor before the participants fi
 - `milestones[-1].blockConfirmations[-1] header.forkId = random -> false + DisputeStateProofHeaderMismatch`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P5
 - `milestones[-1].blockConfirmations += copy signed by a confirmer -> false + DisputeInvalidBlockStructure at blockIndex 1`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P126
 - `dispute.input.latestStateSnapshotHash = random -> false + DisputeInvalidStateProof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P7
-- `dispute.input.onChainSlashes += unslashed address -> false + DisputeOnChainSlashesNotSubset`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P8, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P12, UNIT-TEST-DISPUTE-FRAUD-PROOF-SERVICE-1-ZVPVC0.P7
 - `stateProof truncated below the disputer's latest signed block -> false + DisputeNotLatestState carrying that block`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P9
 - `disputer's latest signed height == latestStateSnapshot.blockHeight -> not flagged, true`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P10
 - `untampered dispute over real history -> true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P11
@@ -61,7 +60,7 @@ Blind pending-auditor staging disconnects the auditor before the participants fi
 - `timeout that verified no post of the preceding block -> a later post is not counted: a timely posting still refutes the timeout (TimeoutCalldataPosted, disputer slashed)`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P134
 - `timeout dispute audited before the window reaches the local chain view -> throw`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P53
 - `a replay holds the state mutex with the predecessor state installed while the timeout audit peeks the next writer -> the audit settles under the hold and judges the disputed state, true, no TimeoutParticipantNotNext`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P129, UNIT-TEST-SM-EVM-ADAPTER-5-ZH1AXW.P5
-- `fork advances while the audit is parked at getOnChainSlashedParticipants -> false + DisputeNotLatestState`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P54
+- `fork advances while the audit is parked before its latest-state checks -> false + DisputeNotLatestState`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P54
 - `the reduction is final on chain and the successor is not installed yet -> the failure throws; once the successor is installed -> the same failure is ignored, no counter`: REQ-DISPUTE-PIPE-5-RZZB48.T1.P32, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P135
 - `the successor is installed and the reduction is not on chain yet -> the failure throws; once the reduction is final on chain -> the same failure is ignored, no counter`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P136
 - `a dispute of a fork this node never held -> the failure throws, no counter`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P137

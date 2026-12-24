@@ -224,7 +224,7 @@ export type StubKey =
     | "ingestConfirmations"
     | "networkConfirmations"
     | "spectateSyncApplication"
-    | "onChainSlashesQuery"
+    | "latestStateAudit"
     | "eventLogs"
     | "chainLogQueries"
     | "onChainSlashesRead"
@@ -660,7 +660,7 @@ export type StateMutexStateHold = {
     overwrittenWrites: number;
 };
 
-export type HeldOnChainSlashesQueryState = {
+export type HeldCallState = {
     /** Callers parked at the hold so far. */
     entered: number;
     released: boolean;
@@ -757,6 +757,16 @@ export type DoubleSignatureLogEntry = {
 // the unpatched clock read, captured once so a held offset never restores another patch
 const realClockTimeInSeconds = Clock.getTimeInSeconds;
 
+/** One recorded sync: its responder and the forks its dispute windows named. */
+export type SyncReductionWindow = {
+    responder: string;
+    latestForkId: ForkId;
+    milestoneCount: number;
+    synced: boolean;
+    suppliedForks: ForkId[];
+    reductionForks: ForkId[];
+};
+
 /**
  * Method stub/restore for Byzantine and fault-injection scenarios. Each stub is
  * a concrete method (not a free-form path) so an SDK rename breaks compilation
@@ -825,14 +835,7 @@ export class StubService extends ANetworkRpcService<
     private finalSnapshotPostSettlementHold?: HeldRpcReply;
     private restoreFinalSnapshotPostSettlement?: () => void;
     private restoreSyncReductionRecorder?: () => void;
-    private syncReductionWindows: {
-        responder: string;
-        latestForkId: ForkId;
-        milestoneCount: number;
-        synced: boolean;
-        suppliedForks: ForkId[];
-        reductionForks: ForkId[];
-    }[] = [];
+    private syncReductionWindows: SyncReductionWindow[] = [];
     private blockWorkRelease?: () => void;
     private blockWorkRestore?: () => void;
     // Double-signature handler log entries recorded while forwarding them.
@@ -1189,24 +1192,24 @@ export class StubService extends ANetworkRpcService<
     replayPreflightsPassed = 0;
     /** The state the state-mutex hold installed, while it is held. */
     stateMutexStateHold?: StateMutexStateHold;
-    /** State for the dispute-audit hold at the on-chain-slashes query. */
-    heldOnChainSlashesQuery?: HeldOnChainSlashesQueryState;
-    heldAuditingDataRebuild?: HeldOnChainSlashesQueryState;
+    /** State for the dispute-audit hold before its latest-state checks. */
+    heldLatestStateAudit?: HeldCallState;
+    heldAuditingDataRebuild?: HeldCallState;
     /** Audit proof walks parked by the proof-walk hold, by their proof's latest block hash. */
     readonly heldProofWalks: {
         latestBlockHash: string;
         release: () => void;
     }[] = [];
     /** State for the hold on this peer's snapshot post at its send. */
-    heldSnapshotPostSend?: HeldOnChainSlashesQueryState;
+    heldSnapshotPostSend?: HeldCallState;
     /** The first parked send's custom revert name once released, or null when it was mined. */
     snapshotPostSendOutcome?: Promise<string | null>;
     /** Call names of every multicall this peer sent while the adoption-post failure stub was installed. */
     recordedMulticallNames: string[][] = [];
     /** Hashes of this peer's reduce transactions while the underfunded-reduce stub was installed. */
     reduceSendHashes: string[] = [];
-    /** Resolvers waiting for the first parked slashes query. */
-    private readonly heldOnChainSlashesQueryWaiters: (() => void)[] = [];
+    /** Resolvers waiting for the first parked latest-state audit. */
+    private readonly heldLatestStateAuditWaiters: (() => void)[] = [];
     private readonly heldAuditingDataRebuildWaiters: (() => void)[] = [];
     private readonly heldSnapshotPostSendWaiters: (() => void)[] = [];
     /** Restores the signer patched by a snapshot post hold at its broadcast. */
@@ -5643,28 +5646,22 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Park `stateChannelManagerContract.getOnChainSlashedParticipants` callers until
-     * released - the dispute audit's first await after it captured auditing
-     * data, so a test can mutate real state mid-audit deterministically. Both
-     * live call sites invoke the method plainly, so a plain async replacement
-     * is faithful.
+     * Park dispute audits after their replay and before the checks on the
+     * latest state until released, so a test can move real state mid-audit
+     * deterministically.
      */
-    public installOnChainSlashesQueryHold(): void {
-        const chain = this.sm.stateChannelManagerContract;
-        if (!this.stubOriginals.has("onChainSlashesQuery")) {
-            this.stubOriginals.set(
-                "onChainSlashesQuery",
-                chain.getOnChainSlashedParticipants
-            );
-        }
+    public installLatestStateAuditHold(): void {
+        const audit = this.sm.disputeValidationService["latestStateAudit"];
+        if (!this.stubOriginals.has("latestStateAudit"))
+            this.stubOriginals.set("latestStateAudit", audit.check);
         const original = this.stubOriginals.get(
-            "onChainSlashesQuery"
-        ) as typeof chain.getOnChainSlashedParticipants;
+            "latestStateAudit"
+        ) as typeof audit.check;
         let releaseGate!: () => void;
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
         });
-        const held: HeldOnChainSlashesQueryState = {
+        const held: HeldCallState = {
             entered: 0,
             released: false,
             gate,
@@ -5673,17 +5670,15 @@ export class StubService extends ANetworkRpcService<
                 releaseGate();
             }
         };
-        this.heldOnChainSlashesQuery = held;
-        chain.getOnChainSlashedParticipants = (async (
-            ...args: Parameters<typeof original>
-        ) => {
+        this.heldLatestStateAudit = held;
+        audit.check = async (...args) => {
             held.entered += 1;
-            this.heldOnChainSlashesQueryWaiters
+            this.heldLatestStateAuditWaiters
                 .splice(0)
                 .forEach((resolve) => resolve());
             await gate;
-            return original(...args);
-        }) as typeof chain.getOnChainSlashedParticipants;
+            return original.apply(audit, args);
+        };
     }
 
     /**
@@ -5805,7 +5800,7 @@ export class StubService extends ANetworkRpcService<
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
         });
-        const held: HeldOnChainSlashesQueryState = {
+        const held: HeldCallState = {
             entered: 0,
             released: false,
             gate,
@@ -6073,7 +6068,7 @@ export class StubService extends ANetworkRpcService<
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
         });
-        const held: HeldOnChainSlashesQueryState = {
+        const held: HeldCallState = {
             entered: 0,
             released: false,
             gate,
@@ -6337,7 +6332,7 @@ export class StubService extends ANetworkRpcService<
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
         });
-        const held: HeldOnChainSlashesQueryState = {
+        const held: HeldCallState = {
             entered: 0,
             released: false,
             gate,
@@ -6450,31 +6445,28 @@ export class StubService extends ANetworkRpcService<
         );
     }
 
-    public releaseOnChainSlashesQueryHold(): boolean {
-        this.heldOnChainSlashesQuery?.release();
-        this.heldOnChainSlashesQuery = undefined;
-        const original = this.stubOriginals.get("onChainSlashesQuery");
+    public releaseLatestStateAuditHold(): boolean {
+        this.heldLatestStateAudit?.release();
+        this.heldLatestStateAudit = undefined;
+        const original = this.stubOriginals.get("latestStateAudit");
         if (original === undefined) return false;
-        const chain = this.sm.stateChannelManagerContract;
-        chain.getOnChainSlashedParticipants =
-            original as typeof chain.getOnChainSlashedParticipants;
-        this.stubOriginals.delete("onChainSlashesQuery");
+        const audit = this.sm.disputeValidationService["latestStateAudit"];
+        audit.check = original as typeof audit.check;
+        this.stubOriginals.delete("latestStateAudit");
         return true;
     }
 
     /** Resolve with the parked-caller count once at least one is held. */
-    public waitForHeldOnChainSlashesQuery(): Promise<number> {
-        const held = this.heldOnChainSlashesQuery;
+    public waitForHeldLatestStateAudit(): Promise<number> {
+        const held = this.heldLatestStateAudit;
         if (!held) {
             return Promise.reject(
-                new Error("onChainSlashesQuery hold not installed")
+                new Error("latestStateAudit hold not installed")
             );
         }
         if (held.entered > 0) return Promise.resolve(held.entered);
         return new Promise((resolve) =>
-            this.heldOnChainSlashesQueryWaiters.push(() =>
-                resolve(held.entered)
-            )
+            this.heldLatestStateAuditWaiters.push(() => resolve(held.entered))
         );
     }
 

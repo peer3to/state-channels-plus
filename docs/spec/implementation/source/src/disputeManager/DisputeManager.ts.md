@@ -74,7 +74,7 @@ Own upload: once per fork, retry or end after a refusal, fatal on an unknown fai
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P41` — On first observation of a valid self-removal dispute at genesis block zero, a peer with newer evidence completes a valid audit and commits its own dispute with the newer view
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P42` — After a first dispute that equals the peer's view, a later valid lower-state dispute is compared on its own and the peer submits its own view once
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P43` — An invalid reasonless first dispute causes one bundle with the kill first and the upload last; the upload lists the killed submitter's slash and lands
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P44` — A held kill-and-dispute bundle lists the expected slash; before it lands another peer rejects that slash list, then the landed bundle establishes the slash and a fresh auditor accepts the same dispute
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P44` — A held kill-and-dispute bundle lists the expected slash; before it lands that slash is not on chain, then the landed bundle establishes the slash and a fresh auditor accepts the same dispute
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P45` — a non-timeout dispute refused as a predecessor mismatch is fatal: one upload, no rebuilt dispute, no mismatch recheck, and the proof stays frozen
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P46` — send-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P47` — receipt-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back

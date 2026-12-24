@@ -1,4 +1,3 @@
-import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, hash, Type } from "@/utils";
 import {
     runRefusedKillAndDispute,
@@ -449,7 +448,7 @@ describe("Unit: kill then dispute", function () {
         ).to.equal(true);
     });
 
-    it("U129: the replacement counts the killed submitter's slash -> held before the bundle that slash is not established and an auditor counters it; the bundle lands the kill first and the replacement passes", async function () {
+    it("U129: the replacement counts the killed submitter's slash -> before the bundle lands that slash is not on chain; the bundle lands the kill first and a fresh audit of the replacement passes", async function () {
         const h = TestSession.getHarness();
         const { spammer, submissions, waitUntilSettled } =
             await stageReasonlessInitialDispute(h, { hold: true });
@@ -463,15 +462,7 @@ describe("Unit: kill then dispute", function () {
         expect(replacement.input.onChainSlashes).to.include(spammer.address);
 
         // before the kill: the replacement's slash is not on chain
-        const early = await h.dispute.auditDispute(
-            2,
-            replacement,
-            auditingData
-        );
-        expect(early).to.include({ outcome: "returned", isValid: false });
-        expect(early.storedProof?.disputeFraudProofType).to.equal(
-            DisputeFraudProofType.DisputeOnChainSlashesNotSubset
-        );
+        expect(await h.query.onChainSlashedParticipants()).to.deep.equal([]);
 
         await submissions.release();
         await waitUntilSettled();

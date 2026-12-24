@@ -64,7 +64,7 @@ describe("Unit: MembershipService", function () {
         expect(observed.blacklisted).to.equal(false);
     });
 
-    it("the storage-clear event clears chain, off-chain and slashed eligibility", async () => {
+    it("the storage-clear event clears chain and off-chain eligibility and the slashes the chain no longer records", async () => {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
         const local = ethers.Wallet.createRandom().address;
@@ -78,7 +78,7 @@ describe("Unit: MembershipService", function () {
                 const before = sources.map((source) =>
                     sm.membershipService.getCachedSourceEligibility(source)
                 );
-                await sm.eventHandler.onChannelStorageCleared();
+                await sm.eventHandler.onChannelStorageCleared(sm.channelId);
                 return {
                     before,
                     after: sources.map((source) =>
@@ -97,6 +97,32 @@ describe("Unit: MembershipService", function () {
             SourceEligibility.ABSENT,
             SourceEligibility.ABSENT,
             SourceEligibility.ABSENT
+        ]);
+    });
+
+    it("a slash observed while the storage-clear event reads the chain's slashes stays known", async () => {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const cleared = ethers.Wallet.createRandom().address;
+        const observed = ethers.Wallet.createRandom().address;
+        const eligibility = await h.execOnHost(
+            h.getPeer(0),
+            async (sm, args) => {
+                sm.membershipService.observeOnChainSlash(args.cleared);
+                const clearing = sm.eventHandler.onChannelStorageCleared(
+                    sm.channelId
+                );
+                sm.membershipService.observeOnChainSlash(args.observed);
+                await clearing;
+                return [args.cleared, args.observed].map((source) =>
+                    sm.membershipService.getCachedSourceEligibility(source)
+                );
+            },
+            { cleared, observed }
+        );
+        expect(eligibility).to.deep.equal([
+            SourceEligibility.ABSENT,
+            SourceEligibility.SLASHED
         ]);
     });
 

@@ -30,7 +30,6 @@ Audit order and evidence
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P9` — posted-data verification check failure
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P10` — suffix-replay check failure
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P11` — latest-state consistency check failure
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P12` — slash-subset check failure
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P13` — balance-invariant check failure
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P14` — disputer-latest-state check failure
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P15` — timeout-not-linked check failure
@@ -125,7 +124,6 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P110` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, audit throws for missing milestone snapshots without a counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P112` — After an honest proof is accepted without a chain walk, replacing its latest snapshot hash with an earlier real snapshot makes audit return InvalidStateProof
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P113` — After posted-data audit succeeds without a chain walk, omitting data from a dispute requiring it produces LastMilestoneNotFinalAndNoAuditingData
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P114` — A dispute listing an unslashed address produces OnChainSlashesNotSubset without chain proof walks
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P115` — Posted auditing data replaces the latest snapshot with an earlier real snapshot; audit rejects with InvalidStateProof
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P116` — A proof of genesis block zero alone names a later real snapshot as latest; audit rejects with InvalidStateProof
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P117` — Posted data names a latest snapshot whose application-state hash is substituted from another state; audit rejects with InvalidStateProof
@@ -182,7 +180,6 @@ Exhaustive dispute audit, persistence, timeout, and snapshot-hash paths
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P4` — Unit: DisputeValidationService > header + structure > milestones[-1].blockConfirmations[-1] header.channelId = random -> false + DisputeStateProofHeaderMismatch
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P5` — Unit: DisputeValidationService > header + structure > milestones[-1].blockConfirmations[-1] header.forkId = random -> false + DisputeStateProofHeaderMismatch
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P7` — Unit: DisputeValidationService > other checks > dispute.input.latestStateSnapshotHash = random -> false + DisputeInvalidStateProof
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P8` — Unit: DisputeValidationService > other checks > dispute.input.onChainSlashes += unslashed address -> false + DisputeOnChainSlashesNotSubset
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P9` — Unit: DisputeValidationService > other checks > stateProof truncated below the disputer's latest signed block -> false + DisputeNotLatestState carrying that block
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P10` — Unit: DisputeValidationService > other checks > disputer's latest signed height == latestStateSnapshot.blockHeight -> not flagged, true
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P11` — Unit: DisputeValidationService > other checks > untampered dispute over real history -> true, no proof
@@ -211,7 +208,7 @@ Exhaustive dispute audit, persistence, timeout, and snapshot-hash paths
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P50` — Unit: DisputeValidationService > timeout checks > block at timeout.blockHeight signed by every participant -> false + TimeoutThreshold
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P51` — Unit: DisputeValidationService > timeout checks > timeout.blockHeight = a block whose calldata is on-chain, isForced true -> false + TimeoutCalldataPosted
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P53` — Unit: DisputeValidationService > timeout checks > timeout dispute audited before the window reaches the local chain view -> throw
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P54` — Unit: DisputeValidationService > race > fork advances while the audit is parked at getOnChainSlashedParticipants -> false + DisputeNotLatestState
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P54` — Unit: DisputeValidationService > race > fork advances while the audit is parked before its latest-state checks -> false + DisputeNotLatestState
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P55` — E2E: dispute validation / disputeInputFields / latestStateSnapshotHash > no calldata > (1) stateProof empty > all peers are in sync > [no calldata] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeLastMilestoneNotFinalAndNoAuditingData
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P56` — E2E: dispute validation / disputeInputFields / latestStateSnapshotHash > no calldata > (3) stateProof.milestones only — last milestone block commits to hash > all peers are in sync > [no calldata] dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-3-AY91RS.P57` — E2E: dispute validation / disputeInputFields / latestStateSnapshotHash > no calldata > (3) stateProof.milestones only — last milestone block commits to hash > auditor peer 3 disconnected — local storage stale, pipeline still kills > [no calldata] dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof (killed by peer 3)
@@ -244,7 +241,7 @@ Inbound availability during dispute audit
 
 Chain audit predicates
 
-- Setup: `validateDispute` on a real auditor for each audit read (last milestone final by everyone, correct latest state, balance invariant, state proof, timeout-calldata-posted preflight, proof header, on-chain slashes); the node and the chain manager are made to disagree with real state (a lagging store, a chain view served before an event) or with forged dispute input, and the chain read is made to revert or to fail for transport; local and chain reads are observed record-only
+- Setup: `validateDispute` on a real auditor for each audit read (last milestone final by everyone, correct latest state, balance invariant, state proof, timeout-calldata-posted preflight, proof header); the node and the chain manager are made to disagree with real state (a lagging store, a chain view served before an event) or with forged dispute input, and the chain read is made to revert or to fail for transport; local and chain reads are observed record-only
 - Oracle: Each audit predicate is answered by the chain manager with one chain read and no local read; the answer that accuses the submitter stores its proof, the others store none. A thrown chain failure propagates fatally, without becoming a proof verdict.
 
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P1` — last milestone: the chain says "final": one chain read, no local read and no `DisputeLastMilestoneNotFinalAndNoAuditingData` proof
@@ -260,4 +257,3 @@ Chain audit predicates
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P29` — proof header: the chain says "no mismatch": one chain read, no local read, and the audit continues
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P30` — last milestone: the chain read fails for transport: the audit throws and no proof is stored
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P31` — latest state: the chain read fails for transport: the audit throws and no proof is stored
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43` — on-chain slashes: a valid dispute is audited with the slashed participants read from the chain and no proof is stored

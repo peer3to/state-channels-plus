@@ -72,6 +72,11 @@ export type Config = {
     // dispute. Every peer of a channel needs the same value: a peer with a
     // lower one blacklists the others for blocks they are allowed to write.
     MAX_BLOCK_BYTES: number;
+    // Most dispute windows of one sync answer. A peer that sends more is
+    // blacklisted; a responder with more posts the snapshot of the latest
+    // fork, which moves the chain past them, and answers still syncing.
+    // Every peer of a channel needs the same value.
+    MAX_SYNC_DISPUTE_WINDOWS: number;
     // Chain seconds a join authorization stays valid after it is prepared;
     // no block after its deadline admits the join.
     JOIN_CHANNEL_DEADLINE_SECONDS: number;
@@ -133,6 +138,7 @@ const DEFAULT_CONFIG: Config = {
     SNAPSHOT_POST_PROOF_BYTES: 16_000,
     SYNC_PROOF_BYTES_TOLERANCE_PERCENT: 50,
     MAX_BLOCK_BYTES: 0,
+    MAX_SYNC_DISPUTE_WINDOWS: 6,
     JOIN_CHANNEL_DEADLINE_SECONDS: DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS,
     GAS_USAGE_SETTLE_BLOCKS: 3,
     // the peer3 parachain runtime's MAX_TX_GAS (TransactionGasLimit). startup

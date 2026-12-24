@@ -6,6 +6,7 @@ import type StateManager from "../StateManager";
 import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type { ReduceData } from "@/types";
+import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Bytes, ChannelId, ForkId, Hash, Timestamp } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
@@ -340,6 +341,18 @@ export default class ReductionManager {
         forkId: ForkId
     ): Promise<DisputeStruct[] | undefined> {
         return this.reductionExecutor.getSyncedForkDisputes(forkId);
+    }
+
+    /**
+     * Posts the snapshot of the active fork `forkId` when the chain's is
+     * still on an earlier one. Only a committed participant posts.
+     */
+    public adoptActiveFork(forkId: ForkId): void {
+        if (
+            this.stateManager.isActiveFork(forkId) &&
+            isCommittedParticipantStatus(this.stateManager.status)
+        )
+            this.reductionExecutor.adoptReducedFork(forkId);
     }
 
     public isKillPeriodExpiredCached(forkId: ForkId) {

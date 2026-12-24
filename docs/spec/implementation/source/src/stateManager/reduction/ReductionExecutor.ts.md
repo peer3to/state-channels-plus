@@ -32,7 +32,7 @@ Attempt discipline
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P12` — a held real candidate computation resumed after live sync persists and submits nothing obsolete
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P13` — a leaving signer that another peer's chain adoption drops to SYNCED during installation completes the local install and sends no reduction transaction
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P17` — the reduce is sent as its own transaction and a failed adopt-only post is retried once, after which the chain holds the reduced fork
-- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P18` — when the retry fails too there is no third attempt: the failure surfaces as a detached error, the reduce stays recorded and the chain keeps its fork
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P18` — when the retry fails too there is no third attempt, and a request made while the retry is pending posts nothing: the failure surfaces as a detached error, the reduce stays recorded and the chain keeps its fork
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P19` — the first reduce is mined and reverts out of gas, the EVM error handler resends it and the resend is mined: the chain adopts the reduced fork and no detached error is reported
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P20` — the runtime aborts while the reduce send is held after the local install, with the disposal held: the send released after the cut sends no transaction
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P21` — an adopt-only post prepared against the successor and sent after a later reduction of the successor became final reverts with `RaceConditionSnapshotUpdateNotLatestFork`; the refusal is settled: no detached failure, no retry, no further adoption post, and the chain snapshot stays where it was
@@ -46,3 +46,4 @@ Attempt discipline
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33` — a committed participant that never received the window's reduced head fails fatally at its reduction, and the others still reduce
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P34` — a later snapshot clears the window before the attempt's first kill period read: the completion resolves with nothing installed, no retry, no dispute and no abort
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P35` — a later snapshot clears the window while the attempt is held at its dispute read: the fresh kill period read finds no window and ends it the same way
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P36` — after a failed adopt-only post and its failed retry, a new request sends exactly one more post, and the chain adopts the reduced fork

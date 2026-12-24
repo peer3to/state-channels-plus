@@ -66,7 +66,8 @@ the join ends.
 
 - `an authoritative slash survives failed slash log recovery and repeated lookups`: none
 - `unavailable inbound recovery leaves cached membership unchanged and does not blacklist the source`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P32
-- `the storage-clear event clears chain, off-chain and slashed eligibility`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33
+- `the storage-clear event clears chain and off-chain eligibility and the slashes the chain no longer records`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33
+- `a slash observed while the storage-clear event reads the chain's slashes stays known`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P103
 - `an unopened channel refresh has no eligible source`: REQ-GOSSIP-4-J5Z4DF.T1.P25, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P34
 - `a slash observed during a held refresh cannot be undone by its older result`: REQ-GOSSIP-4-J5Z4DF.T1.P20, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P15
 - `a committed off-chain addition during refresh is eligible when the chain result misses it`: REQ-GOSSIP-4-J5Z4DF.T1.P19, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P16

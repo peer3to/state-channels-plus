@@ -3,7 +3,7 @@ import StateSnapshot from "@/models/StateSnapshot";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
-import { hash as randomHash, randomAddress } from "@test/factory";
+import { hash as randomHash } from "@test/factory";
 import { stageConsumedTopUpAfterSetup } from "@test/fixtures/ConsumedInboundStaging";
 import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
@@ -521,26 +521,6 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData
             );
-        });
-
-        it("U33: the first tier accepts the proof, but the dispute's slash list names an unslashed address -> false + DisputeOnChainSlashesNotSubset", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 3);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            dispute.input.onChainSlashes = [
-                ...dispute.input.onChainSlashes,
-                randomAddress()
-            ];
-            const walks = await h.chainReads.observe(1, "verifyMilestones");
-
-            const run = await h.dispute.auditDispute(1, dispute);
-
-            expect(run).to.include({ outcome: "returned", isValid: false });
-            expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeOnChainSlashesNotSubset
-            );
-            const { local, chain } = await walks.observation();
-            expect(local.reads + chain.reads).to.equal(0);
         });
     });
 

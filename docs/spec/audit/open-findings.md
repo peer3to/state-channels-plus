@@ -323,7 +323,8 @@ bounds one received block and the start snapshot of a sync answer. These peer in
 16 MiB RPC frame:
 
 - a block posted on chain, which every peer processes and which has no network sender to exclude;
-- in a sync answer: the milestone snapshots, the encoded state, the outbound blocks and the dispute windows;
+- in a sync answer: the milestone snapshots, the encoded state, the outbound blocks, and the content of a dispute
+  window (the count of windows is bounded);
 - the block frames a peer retains until its initial sync ends;
 - the confirmation signatures of a block, which are normalized before their count is cut.
 
@@ -346,8 +347,10 @@ per peer, and let an author take only the pending inbound blocks that fit.
   signatures arrive, and the dispute that follows is refused.
 - The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe) is by default the
   whole dispute limit, but a dispute also carries the rest of its proof. A block just below the limit is accepted, and
-  an honest dispute that contains it is refused.
-- A block between 24,001 and 50,016 bytes does not fit in a sync answer at the default settings.
+  an honest dispute that contains it is refused. A participant can write such a block on purpose and then stop: the
+  others can neither dispute the timeout nor leave by force.
+- A block between 24,001 and 50,016 bytes does not fit in a sync answer at the default settings: the
+  responder answers that it is still syncing until that block has left its proof.
 - `MAX_BLOCK_BYTES` can be set above the dispute limit. The poker clients set it to 65,536 bytes for now.
 
 **Proposed direction:** Make the poker proofs smaller, then derive the block limit from the dispute limit minus the
@@ -1913,7 +1916,7 @@ a dispute anchored behind it is refused by the contract. The SDK loads an advanc
 and retries without a fixed cap; missing load, repeated head or head equal to its own anchor is
 fatal. Both adoption rules are
 [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f).
-The disputer commits the slash list, over-listing is provable as `DisputeOnChainSlashesNotSubset`,
+The disputer commits the slash list, the upload refuses over-listing (`RaceConditionOnChainSlashes`),
 and an unlisted slash only makes the threshold stricter. Original finding: the omission read
 evaluated a dispute's last-milestone finality against the chain's live snapshot participant set at
 call time (the omission read is now `_isAuditingDataOmissionAllowed`,
@@ -3063,8 +3066,8 @@ the base fee at 0. Since peer3 revision f174359 the base fee is the floor of the
 free transaction runs. The answer of the local call then differs from the endpoint's, against
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt).
 
-**Evidence:** the test `answers the block values a call reads as the node's block has them` fails on peer3 revision 00401b3: 0 against
-1,000,000,000. The test is skipped until the fix, which must unskip it and map it again to [`REQ-LC-1-JT5PKT.T1.P4`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p4) and
+**Evidence:** the test `answers the base fee a call reads as the node's block has it` fails on peer3 revision 00401b3: 0 against
+1,000,000,000. The test is skipped until the fix, which must unskip it and map it, with the test of the other block values, to [`REQ-LC-1-JT5PKT.T1.P4`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p4) and
 [`REQ-STPROOF-6-CASBQP.T2.P1`](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp.t2.p1).
 
 **Impact:** no contract of this repository or of the poker application reads the base fee.

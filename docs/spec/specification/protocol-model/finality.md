@@ -137,7 +137,7 @@ Finality arrives by exactly one of three routes:
 - On-chain, for a dispute that omits its auditing data because its last milestone's first block is final by
   everyone: the dispute commits the set at one point in time. It is the chain's snapshot participants, plus the joiners enclosed by the dispute's
   committed inbound hash, minus the dispute's own `onChainSlashes`. The disputer picks that list from what it
-  observed. Listing a slash the chain does not hold is provable fraud (`DisputeOnChainSlashesNotSubset`), and
+  observed. The upload refuses a list with a slash that the chain does not hold (`RaceConditionOnChainSlashes`), and
   leaving one out only makes the threshold stricter. The live slash set is never read, so a slash landing
   at any time moves the verdict only through the committed list. The participant half comes only from data the
   chain holds, never from the dispute's own latest state, which the disputer writes. It cannot change while a

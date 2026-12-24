@@ -759,7 +759,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
                     stateSnapshots[channelId].snapshotData.latestInboundMessageBlockHash
                 )
             );
-        // the disputer picks the slashes; over-listing is provable by DisputeOnChainSlashesNotSubset
+        // the disputer picks the slashes; the upload refuses one that is not recorded on chain
         return UtilityFacet(utilityFacetAddress).subtractAddressArrays(participants, dispute.input.onChainSlashes);
     }
 

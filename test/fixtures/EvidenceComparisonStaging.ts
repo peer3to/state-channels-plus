@@ -500,7 +500,7 @@ async function stageLowerPeer(h: MathPeerTestHarness) {
 /** `lower` disputes with its own valid view; returns the end of the evidence period. */
 async function disputeLowerView(
     h: MathPeerTestHarness,
-    lower: Awaited<ReturnType<typeof stageLowerPeer>>["lower"],
+    lower: ReturnType<MathPeerTestHarness["getPeer"]>,
     forkId: ForkId
 ): Promise<number> {
     await h.control(lower).dispute.setForceExit(true).request();

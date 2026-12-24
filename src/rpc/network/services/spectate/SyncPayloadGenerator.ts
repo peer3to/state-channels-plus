@@ -9,6 +9,7 @@ import {
 } from "@/types";
 import { ChannelId, ForkId, Hash } from "@/types/types";
 import { Logger } from "@/utils";
+import { config } from "@/utils/config";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 /**
@@ -202,6 +203,16 @@ export default class SyncPayloadGenerator {
         // the chain's fresh snapshot, never the left (maybe pruned) fork
         if (stateManager.validationService.isKnownStaleForkLocally(forkId))
             return this.generate(request);
+        // a requester refuses this many windows: the post moves the chain's
+        // snapshot past them
+        if (disputeWindows.length > config.MAX_SYNC_DISPUTE_WINDOWS) {
+            this.logger.warn(
+                "generateSyncPayload - too many dispute windows above the chain's snapshot: posting the latest fork's snapshot, answering still syncing",
+                { forkId, disputeWindows: disputeWindows.length }
+            );
+            stateManager.reductionManager.adoptActiveFork(forkId);
+            return RESPONDER_SYNCING;
+        }
         const requestedHeight =
             requestedForkId === undefined || requestedForkId === forkId
                 ? blockHeight

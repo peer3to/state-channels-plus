@@ -3,9 +3,9 @@ import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedE
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { sleep } from "@/utils";
+import { readBlockValues } from "@test/fixtures/lightClient/BlockValuesStaging";
 import {
     BLOB_BASE_FEE_CONTRACT,
-    BLOCK_VALUES_CONTRACT,
     CALLER_AND_ORIGIN_CONTRACT,
     INVALID_OPCODE_CONTRACT,
     OSAKA_ONLY_OPCODE_CONTRACT,
@@ -146,61 +146,32 @@ describe("Light client provider", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
-    // unskip with the fix of FIND-LC-2-FZC8G1: the light client reads base fee 0
-    it.skip("answers the block values a call reads as the node's block has them", async function () {
+    it("answers the block values a call reads as the node's block has them", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
-        const probe = await node.deploy(BLOCK_VALUES_CONTRACT);
+        const { viaLightClient, viaNode } = await readBlockValues(fixture);
 
-        const [
-            number,
-            timestamp,
-            coinbase,
-            gasLimit,
-            prevRandao,
-            baseFee,
-            chainId
-        ] = AbiCoder.defaultAbiCoder().decode(
-            [
-                "uint256",
-                "uint256",
-                "address",
-                "uint256",
-                "uint256",
-                "uint256",
-                "uint256"
-            ],
-            await provider.call({ to: probe })
+        // the base fee is the case below
+        const { baseFee: _lightClientBaseFee, ...values } = viaLightClient;
+        const { baseFee: _nodeBaseFee, ...nodeValues } = viaNode;
+        expect(values).to.deep.equal(nodeValues);
+        expect(values.chainId).to.equal(
+            (await node.provider.getNetwork()).chainId
         );
-        const viaNode = AbiCoder.defaultAbiCoder().decode(
-            [
-                "uint256",
-                "uint256",
-                "address",
-                "uint256",
-                "uint256",
-                "uint256",
-                "uint256"
-            ],
-            await node.provider.call({ to: probe, blockTag: Number(number) })
-        );
-
-        expect([
-            number,
-            timestamp,
-            coinbase,
-            gasLimit,
-            prevRandao,
-            baseFee,
-            chainId
-        ]).to.deep.equal([...viaNode]);
-        expect(chainId).to.equal((await node.provider.getNetwork()).chainId);
-        expect(timestamp > 0n && gasLimit > 0n).to.equal(true);
+        expect(values.timestamp > 0n && values.gasLimit > 0n).to.equal(true);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 1,
             ...NO_NODE_ANSWER
         });
+    });
+
+    // unskip with the fix of FIND-LC-2-FZC8G1: the light client reads base fee 0
+    it.skip("answers the base fee a call reads as the node's block has it", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { viaLightClient, viaNode } = await readBlockValues(fixture);
+
+        expect(viaLightClient.baseFee).to.equal(viaNode.baseFee);
     });
 
     it("answers storage, code, balance and nonce reads with the node's own answers", async function () {

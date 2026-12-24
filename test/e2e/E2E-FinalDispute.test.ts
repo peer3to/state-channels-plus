@@ -201,6 +201,9 @@ describe("E2E: final dispute resolution", function () {
                 leaver.address
             )
         ).to.equal(false);
+        // the settled leave can end the authoring before every peer holds
+        // its last block
+        await h.assert.sync.peersInSyncWait({ peerIndices: remaining });
         await h.transition.advanceState({
             count: 1,
             waitForPeers: remaining,
@@ -301,7 +304,7 @@ describe("E2E: final dispute resolution", function () {
             peerCount: 4,
             // The test posts an ordinary dispute and then assembles a second,
             // threshold-final payload inside the same evidence window.
-            timeConfig: { evidenceTime: 6 }
+            timeConfig: { evidenceTime: 10 }
         });
         const forkId = await h.dispute.openOrdinaryDisputeWindow({
             maliciousPeerIndex: 1,

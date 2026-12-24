@@ -2627,19 +2627,19 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.deleteStoredState(stateHash);
     }
 
-    public stubHoldOnChainSlashesQuery(): boolean {
-        this.service.installOnChainSlashesQueryHold();
+    public stubHoldLatestStateAudit(): boolean {
+        this.service.installLatestStateAuditHold();
         return true;
     }
 
-    /** Release parked audits and restore the real query. */
-    public restoreOnChainSlashesQuery(): boolean {
-        return this.service.releaseOnChainSlashesQueryHold();
+    /** Release parked audits and restore the real checks. */
+    public restoreLatestStateAudit(): boolean {
+        return this.service.releaseLatestStateAuditHold();
     }
 
     /** Resolves once a caller is parked at the hold; parked count. */
-    public waitForHeldOnChainSlashesQuery(): Promise<number> {
-        return this.service.waitForHeldOnChainSlashesQuery();
+    public waitForHeldLatestStateAudit(): Promise<number> {
+        return this.service.waitForHeldLatestStateAudit();
     }
 
     public getHeldReductionTaskCount(): number {

@@ -35,7 +35,7 @@ The recovery rejects with that failure after its first query.
 
 One slash recovery case loses a kill's slash logs on the target while another peer kills
 a spam dispute: the recovery dispatches the slash once (the node's handled slashes then hold it), the
-chain keeps the kill timestamp, and a repeated recovery finds the slash handled and reports no change. A second case recovers the slash the same way, then has an honest peer dispute the window so the fork is reduced and adopted, posts a same-fork snapshot on the undisputed successor, and requires the chain's `ChannelStorageCleared` log and the target's handled slashes emptied.
+chain keeps the kill timestamp, and a repeated recovery finds the slash handled and reports no change. A second case recovers the slash the same way, then has an honest peer dispute the window so the fork is reduced and adopted, posts a same-fork snapshot on the undisputed successor, and requires the chain's `ChannelStorageCleared` log and the target's handled slashes emptied, because the successor removed the slashed spammer. A third case records a participant's slash on an undisputed fork and posts a snapshot that was final before, which still seats it. That post clears the channel's storage and the chain keeps the record; the peer that handled the slash still counts its participant as slashed, and its next recovery reports no change with no log query.
 
 Two inbound-run cases lose live inbound logs and run the real synchronized load. One loses a
 single top-up's log after the peer already holds the run below it; the load queries the chain and
@@ -56,7 +56,8 @@ listener is left behind.
 - `authoritative slash recovery returns no change for an empty chain set`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P34, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P5
 - `authoritative slash recovery exposes a failed source read`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P35, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P6, REQ-CHAINOBS-3-N137ZP.T1.P33
 - `authoritative slash recovery preserves the kill timestamp and deduplicates a repeated query`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P36, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P7, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P42, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P27
-- `a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P43, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28
+- `a recovered slash counts as handled, and the chain clearing the channel's storage drops it with the chain's record of a removed participant`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P43, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28
+- `a slash whose record the chain keeps through a storage clearing stays handled and its participant slashed: the next recovery reports no change and queries no log`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P44, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37
 - `the membership read rejects a failed head block read with a ChainReadFailedError that carries the cause`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31
 - `the membership read rejects a failed multicall with a ChainReadFailedError that carries the cause`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32
 - `the membership read passes a revert with data through unchanged`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33

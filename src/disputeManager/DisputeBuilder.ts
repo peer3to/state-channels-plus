@@ -73,13 +73,7 @@ function getDecision({ latestBlock, timeout }: ReduceOutputStructOutput) {
     };
 }
 
-/**
- * Builds this peer's dispute of a fork and decides whether it adds evidence to
- * another peer's dispute. The dispute it uploads is always built from
- * current storage. For the comparisons the inputs are its fingerprint: while
- * a fork's inputs are unchanged, the dispute built from them is reused,
- * unless it omits its auditing data and the chain no longer allows that.
- */
+/** Two reads of a fork's inputs with the same fingerprint build the same dispute. */
 function fingerprintOf({
     builtStateProof,
     finalizedState: _finalizedState,
@@ -101,6 +95,13 @@ function fingerprintOf({
     );
 }
 
+/**
+ * Builds this peer's dispute of a fork and decides whether it adds evidence to
+ * another peer's dispute. The dispute it uploads is always built from
+ * current storage. For the comparisons the inputs are its fingerprint: while
+ * a fork's inputs are unchanged, the dispute built from them is reused,
+ * unless it omits its auditing data and the chain no longer allows that.
+ */
 export default class DisputeBuilder {
     private readonly built = new Map<
         ForkId,

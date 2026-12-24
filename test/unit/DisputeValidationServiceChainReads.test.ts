@@ -412,25 +412,4 @@ describe("Unit: DisputeValidationService chain reads", function () {
             });
         });
     });
-
-    describe("getOnChainSlashedParticipants", function () {
-        it("a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 3);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const reads = await h.chainReads.observe(
-                1,
-                "getOnChainSlashedParticipants"
-            );
-
-            const run = await h.dispute.auditDispute(1, dispute);
-
-            expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(run.disputeFraudProofCount).to.equal(0);
-            const { local, chain } = await reads.observation();
-            await reads.restore();
-            expect(local.reads).to.equal(0);
-            expect(chain.reads).to.be.greaterThan(0);
-        });
-    });
 });

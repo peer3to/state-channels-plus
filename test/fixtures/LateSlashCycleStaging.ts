@@ -13,9 +13,16 @@ import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { waitFor } from "@test/utils/waitFor";
 
 /** The fork of the chain's snapshot and what the chain paid out so far. */
+export type ChainAnchor = {
+    forkId: string;
+    participants: string[];
+    withdrawn: bigint;
+};
+
+/** Reads the chain's current {@link ChainAnchor}. */
 export async function readChainAnchor(
     h: MathPeerTestHarness
-): Promise<{ forkId: string; participants: string[]; withdrawn: bigint }> {
+): Promise<ChainAnchor> {
     const snapshot = await h.channelManager.getStateSnapshot(h.channelId);
     const balance = await h.channelManager.getChannelBalance(h.channelId);
     return {
@@ -31,7 +38,7 @@ export type LateSlashCycle = {
     successor: ForkId;
     /** The revert that refused the first reducer's adoption of the successor. */
     adoptionRefusal: string | null;
-    anchorAfterRefusal: Awaited<ReturnType<typeof readChainAnchor>>;
+    anchorAfterRefusal: ChainAnchor;
     /** Both honest peers' uploads against the successor, each held until both were built. */
     uploads: { encodedDispute: string; revert: string | null }[];
     /** Lets every peer reduce the successor's window once its kill period ended; the final fork. */

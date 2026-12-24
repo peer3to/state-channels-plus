@@ -414,7 +414,7 @@ Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 Specification cases tested: 3/8. Untested: T1.P1, T1.P2, T1.P3, T1.P7, T1.P8.
 
 [`REQ-DISPUTE-PIPE-2-MJRJV1` (Ordered complete verification)](../specification/disputes/dispute-processing.md#req-dispute-pipe-2-mjrjv1)
-Specification cases tested: 3/11. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8.
+Specification cases tested: 2/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8.
 
 [`REQ-DISPUTE-PIPE-3-PHE3SQ` (Deterministic reduction)](../specification/disputes/dispute-processing.md#req-dispute-pipe-3-phe3sq)
 Specification cases tested: 7/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10.
@@ -423,7 +423,7 @@ Specification cases tested: 7/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 7/17. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
-Specification cases tested: 27/44. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P8, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P26, T1.P28, T1.P29, T1.P30, T1.P31, T1.P33.
+Specification cases tested: 27/43. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P26, T1.P28, T1.P29, T1.P30, T1.P31, T1.P33.
 
 [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 Specification cases tested: 17/21. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
@@ -435,7 +435,7 @@ Specification cases tested: 3/3.
 Specification cases tested: 9/11. Untested: T1.P12, T1.P13.
 
 [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
-Specification cases tested: 40/42. Untested: T1.P37, T1.P39.
+Specification cases tested: 41/43. Untested: T1.P37, T1.P39.
 
 [`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
 Specification cases tested: 22/23. Untested: T1.P26.
@@ -660,7 +660,7 @@ Specification cases tested: 6/6.
 Specification cases tested: 7/7.
 
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-Specification cases tested: 29/31. Untested: T1.P4, T1.P16.
+Specification cases tested: 30/32. Untested: T1.P4, T1.P16.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 4/4.
@@ -825,7 +825,7 @@ Specification cases tested: 1/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 2/3. Untested: T1.P8.
 
 [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
-Specification cases tested: 36/36.
+Specification cases tested: 35/35.
 
 [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 Specification cases tested: 43/44. Untested: T1.P55.
@@ -1083,7 +1083,7 @@ Specification cases tested: 4/6. Untested: T1.P5, T1.P6.
 Specification cases tested: 4/6. Untested: T1.P1, T1.P5.
 
 [`REQ-SPC-3-AZBKR1` ("Still syncing" answer)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
-Specification cases tested: 8/9. Untested: T1.P1.
+Specification cases tested: 9/10. Untested: T1.P1.
 
 [`REQ-SPC-4-Y33NQX` (Independent requests)](../specification/peer-communication/synchronization.md#req-spc-4-y33nqx)
 Specification cases tested: 5/5.
@@ -1143,7 +1143,7 @@ Specification cases tested: 2/5. Untested: T1.P1, T1.P3, T1.P5.
 Specification cases tested: 7/10. Untested: T1.P7, T1.P8, T1.P9.
 
 [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)
-Specification cases tested: 7/8. Untested: T1.P5.
+Specification cases tested: 9/10. Untested: T1.P5.
 
 [`REQ-SYNC-8-6GN10G` (Verdict consequences)](../specification/peer-communication/synchronization.md#req-sync-8-6gn10g)
 Specification cases tested: 4/6. Untested: T1.P2, T1.P5.

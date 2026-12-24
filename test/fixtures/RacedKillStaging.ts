@@ -1,36 +1,64 @@
 // @spec-test-coverage-ignore: kills whose stored counter lost its premise, shared by the DisputeManager refusal declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { DisputeFraudProofType } from "@/types/sol-enums";
+import { Type } from "@/utils";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 
 /**
- * Replaces the counter `peerIndex` stored for `disputer`'s dispute by one
- * that says the dispute lists a slash the chain does not hold. The dispute
- * lists only recorded slashes, so the chain refuses that kill with
- * RaceConditionOnChainSlashes, and only a fresh audit finds the real reason.
+ * Stores a counter at `peerIndex` that says the encoded dispute lists a slash
+ * the chain does not hold, in place of the counter it has. No audit creates
+ * it: the chain refuses the upload of such a dispute. The chain refuses that
+ * kill of a dispute on chain with RaceConditionOnChainSlashes, and only a
+ * fresh audit finds the real verdict.
  */
 export async function storeOutdatedSlashCounter(
     h: MathPeerTestHarness,
     peerIndex: number,
-    disputer: string
+    encodedDispute: string
 ): Promise<void> {
     await h.execOnHost(
         h.getPeer(peerIndex),
-        (sm, args) => {
-            const counters = sm.storage.disputeFraudProofs;
-            const counter = counters
+        (sm, args, { Codec }) => {
+            const dispute = Codec.decode(args.encodedDispute, args.disputeType);
+            sm.storage.disputeFraudProofs.deleteFraudProof(dispute);
+            sm.disputeValidationService["disputeFraudProofService"][
+                "storeFraudProof"
+            ](dispute, { type: args.proofType, struct: { __: false } });
+            return true;
+        },
+        {
+            encodedDispute,
+            disputeType: Type.Dispute as const,
+            proofType: DisputeFraudProofType.DisputeOnChainSlashesNotSubset
+        }
+    );
+}
+
+/** {@link storeOutdatedSlashCounter} for the dispute of `disputer` that `peerIndex` already stored a counter for. */
+export async function replaceCounterByOutdatedSlash(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    disputer: string
+): Promise<void> {
+    const { encodedDispute } = await h.execOnHost(
+        h.getPeer(peerIndex),
+        (sm, args, { Codec }) => {
+            const counter = sm.storage.disputeFraudProofs
                 .getDisputeFraudProofs()
                 .find(
                     ({ dispute }) => dispute.input.disputer === args.disputer
                 );
             if (!counter) throw new Error("The stored counter is missing");
-            counters.deleteFraudProof(counter.dispute);
-            sm.disputeValidationService[
-                "disputeFraudProofService"
-            ].createDisputeOnChainSlashesNotSubset(counter.dispute);
-            return true;
+            return {
+                encodedDispute: Codec.encode(
+                    counter.dispute,
+                    args.disputeType
+                ) as string
+            };
         },
-        { disputer }
+        { disputer, disputeType: Type.Dispute as const }
     );
+    await storeOutdatedSlashCounter(h, peerIndex, encodedDispute);
 }
 
 /** The error names of the calls the chain refused in each transaction of this channel's independent bundles. */

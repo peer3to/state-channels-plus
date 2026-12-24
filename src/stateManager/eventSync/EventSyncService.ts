@@ -176,7 +176,7 @@ export default class EventSyncService {
     /**
      * Per channel, the slashes this service's handlers took in (ChainSlashed;
      * a kill is no slash): what slash recovery compares the chain's set with.
-     * A channel's storage clearing empties it, as it empties the chain's set.
+     * A channel's storage clearing drops the ones the chain's set lost.
      */
     private readonly handledSlashes = new Map<ChannelKey, HandledSlashes>();
     private readonly logger: Logger;
@@ -1122,10 +1122,17 @@ export default class EventSyncService {
                     coordinate
                 );
                 break;
-            case "ChannelStorageCleared":
-                this.getHandledSlashes(scheduledChannelId).clear();
-                await this.eventHandler.onChannelStorageCleared();
+            case "ChannelStorageCleared": {
+                const handled = this.getHandledSlashes(scheduledChannelId);
+                const handledBefore = [...handled];
+                const kept = await this.eventHandler.onChannelStorageCleared(
+                    args.channelId
+                );
+                for (const participant of handledBefore)
+                    if (!kept.includes(participant))
+                        handled.delete(participant);
                 break;
+            }
             case "DisputeKilled":
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,

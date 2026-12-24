@@ -29,7 +29,7 @@ const JOIN_READ_RECHECK_DELAY_MS = 4 * CHAIN_BLOCK_TIME_MS;
 /**
  * A join or top-up submission the chain proved failed (see
  * `isProvenSubmissionFailure`). `hasReplayPassed`: it was mined and reverted
- * with no data, and its replay at the block that mined it passes, so the reason is
+ * with no data, and its replay on the latest state passes, so the reason is
  * unknown (another submission raced it) and the same submission can go again.
  */
 type SubmissionRefusal = {
@@ -114,7 +114,7 @@ export default class ChannelJoinService {
      * `joinChannel`. A channel already full is neither collected for nor
      * submitted to. A full channel, found here or refused by the chain,
      * aborts the runtime, or leaves it SYNCED with `shouldSpectateWhenFull`.
-     * A confirmation the network does not give (`JoinCollectionError`)
+     * A first confirmation the network does not give (`JoinCollectionError`)
      * aborts the runtime with nothing submitted; any other failure rejects.
      * A call while a join runs gets that join's promise.
      */
@@ -217,8 +217,12 @@ export default class ChannelJoinService {
             throw new Error(
                 `joinChannel requires SYNCED status, got ${Status[sm.status]}`
             );
-        let attempt = prepared;
-        if (!this.isJoinPinHeld(attempt)) return false;
+        const first = await this.withHeldPin(prepared);
+        // the runtime left the state it joins from meanwhile
+        if (sm.status !== Status.SYNCED) return false;
+        if (!first || first === "behindChain")
+            return this.endUnsubmittedJoin(first === "behindChain");
+        let attempt = first;
         let outcome = await this.submitJoin(attempt);
         // each round retries a refusal that a fresh confirmation can win.
         // The cap is the channel's maximum participant count: each threshold
@@ -244,20 +248,17 @@ export default class ChannelJoinService {
                 ))
             )
                 break;
-            // a refusal whose replay passes is submitted again as it is
-            const fresh = outcome.hasReplayPassed
-                ? attempt
-                : await this.prepareConfirmationAgain(attempt.confirmation);
+            // a refusal whose replay passes is submitted again as it is,
+            // while its pin is held
+            const fresh = await this.withHeldPin(
+                outcome.hasReplayPassed
+                    ? attempt
+                    : await this.prepareConfirmationAgain(attempt.confirmation)
+            );
             // the join ended meanwhile: no further funded submission
             if (!refused || !this.isCurrent(refused)) return false;
-            // a retry that cannot be collected ends the join with no further
-            // submission; the race refusal itself is no abort
-            if (!fresh) {
-                sm.setStatus(Status.SYNCED);
-                return false;
-            }
-            // a fresh confirmation pins the chain's current snapshot again
-            if (fresh !== attempt && !this.isJoinPinHeld(fresh)) return false;
+            if (!fresh || fresh === "behindChain")
+                return this.endUnsubmittedJoin(fresh === "behindChain");
             attempt = fresh;
             outcome = await this.submitJoin(attempt);
         }
@@ -267,20 +268,60 @@ export default class ChannelJoinService {
     }
 
     /**
-     * Whether this node holds the on-chain snapshot the join pins. A join
-     * pins the chain's current snapshot; a node that does not hold it is
-     * behind the chain and cannot join on its stale view: the join ends and
-     * the runtime aborts, as a spectator does for an anchor ahead of it.
+     * `prepared` when this node holds its pinned on-chain snapshot, else a
+     * fresh confirmation whose pin it holds: while a confirmation is
+     * collected the chain can replace the pin by another snapshot this node
+     * holds, which prunes the pin. Undefined when a confirmation cannot be
+     * collected; "behindChain" when this node holds neither the pin nor the
+     * chain's current snapshot, when the confirmation is not this signer's
+     * for this channel, or past the channel's maximum participant count of fresh
+     * collections.
      */
-    private isJoinPinHeld(prepared: PreparedJoinChannelConfirmation): boolean {
-        if (this.isPinHeld(prepared)) return true;
+    private async withHeldPin(
+        prepared: PreparedJoinChannelConfirmation | undefined
+    ): Promise<PreparedJoinChannelConfirmation | "behindChain" | undefined> {
+        const { channelId, membershipService, storage } = this.stateManager;
+        let held = prepared;
+        for (
+            let collections = 0;
+            held && !this.isPinHeld(held);
+            collections++
+        ) {
+            const join = Codec.decode(
+                String(held.confirmation.signedJoinChannel.encodedJoinChannel),
+                Type.JoinChannel
+            );
+            const isReplaced =
+                join.channelId === channelId &&
+                membershipService.includesSigner([join.participant]) &&
+                collections < storage.queues.maxChannelParticipants &&
+                (await this.hasSnapshotMovedToStoredOne(
+                    held.expectedSnapshotHash
+                ));
+            // the pinned snapshot can arrive during the read
+            if (this.isPinHeld(held)) return held;
+            if (!isReplaced) {
+                this.logger.warn(
+                    "joinChannel - the pinned on-chain snapshot is not held",
+                    { pinnedHash: held.expectedSnapshotHash }
+                );
+                return "behindChain";
+            }
+            held = await this.collectConfirmation(join.balance);
+        }
+        return held;
+    }
+
+    /**
+     * Ends a join with no further submission. A node behind the chain cannot
+     * join on its stale view: the runtime aborts, as a spectator does for an
+     * anchor ahead of it. A confirmation that cannot be collected is no
+     * abort.
+     */
+    private endUnsubmittedJoin(isBehindChain: boolean): false {
         const sm = this.stateManager;
-        this.logger.warn(
-            "joinChannel - the pinned on-chain snapshot is not held; aborting",
-            { pinnedHash: prepared.expectedSnapshotHash }
-        );
         sm.setStatus(Status.SYNCED);
-        sm.abort();
+        if (isBehindChain) sm.abort();
         return false;
     }
 
@@ -521,10 +562,10 @@ export default class ChannelJoinService {
     }
 
     /**
-     * Whether the channel's on-chain snapshot moved from `pinnedHash` (held
-     * at the submission: a real earlier snapshot) to another one this runtime
-     * stores: the refusal is the snapshot-update race and a fresh
-     * confirmation can be prepared. The move itself can prune the pinned one.
+     * Whether the channel's on-chain snapshot moved from `pinnedHash` to
+     * another one this runtime stores: a submission with that pin loses the
+     * snapshot-update race, and a fresh confirmation can be collected. The
+     * move itself can prune the pinned one.
      */
     private async hasSnapshotMovedToStoredOne(
         pinnedHash: Hash
@@ -538,7 +579,7 @@ export default class ChannelJoinService {
             sm.stateProof.getSnapshot(current.hash) !== undefined;
         if (hasMoved)
             this.logger.info(
-                "The channel snapshot moved to a stored one before the submission landed; a fresh confirmation is submitted again",
+                "The channel snapshot moved from the pinned one to a stored one; a fresh confirmation is collected",
                 { pinnedHash, currentHash: current.hash }
             );
         return hasMoved;

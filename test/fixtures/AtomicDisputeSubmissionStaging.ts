@@ -10,9 +10,22 @@ import {
     readSyncedProofView,
     reinstallFromOwnProof
 } from "@test/fixtures/StateProofModuleStaging";
+import type {
+    DisputeFraudProofApplyRecording,
+    DisputeSubmissionRecording
+} from "@test/harness/actions/rpcStubActions";
 import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
+
+/** An auditor ready to kill and dispute the spammer's stored dispute, with its uploads and lone kills recorded. */
+export type RefusedKillAndDispute = {
+    forkId: ForkId;
+    auditor: Peer;
+    spammer: Peer;
+    submissions: DisputeSubmissionRecording;
+    kills: DisputeFraudProofApplyRecording;
+};
 
 /**
  * `dispute(forkId)` on `peer`'s host: its error, the own-upload marker and
@@ -96,7 +109,7 @@ export async function stageTooEarlyTimeoutRefusal(
 export async function stageRefusedKillAndDispute(
     h: MathPeerTestHarness,
     refuseUpload: RefusedUploadKind
-) {
+): Promise<RefusedKillAndDispute> {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
     const forkId = h.activeForkId!;
     for (const peer of h.peers) {
@@ -159,7 +172,7 @@ export async function stageKillWithoutProvableProof(h: MathPeerTestHarness) {
  */
 export async function runRefusedKillAndDispute(
     h: MathPeerTestHarness,
-    staged: Awaited<ReturnType<typeof stageRefusedKillAndDispute>>
+    staged: RefusedKillAndDispute
 ) {
     const { forkId, auditor, spammer, submissions, kills } = staged;
     const { rejected, disputed } = await killAndDisputeStoredDispute(

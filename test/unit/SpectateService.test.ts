@@ -69,6 +69,8 @@ import {
     applyReshapedSyncPayload,
     assertOverLimitResponderAnswersStillSyncing,
     assertOverLimitResponderFailsPinnedTarget,
+    assertResponderAboveWindowLimitAdoptsFork,
+    withDisputeWindows,
     withProofBytes,
     withStartSnapshotBytes,
     withLastMilestoneBlocks
@@ -734,6 +736,40 @@ describe("Unit: SpectateService", function () {
             );
             expect(outcome.rejections.join()).to.not.include("the proof is");
             expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        // the default MAX_SYNC_DISPUTE_WINDOWS
+        const MAX_DISPUTE_WINDOWS = 6;
+
+        it("a served answer with 6 dispute windows → not refused for their count: the sync goes on to its chain reads", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withDisputeWindows(MAX_DISPUTE_WINDOWS)
+            );
+            expect(outcome.rejections.join()).to.not.include(
+                `above ${MAX_DISPUTE_WINDOWS}`
+            );
+            expect(outcome.snapshotReads).to.be.above(0);
+        });
+
+        it("a served answer with 7 dispute windows → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted", async function () {
+            const outcome = await applyReshapedSyncPayload(
+                TestSession.getHarness(),
+                withDisputeWindows(MAX_DISPUTE_WINDOWS + 1)
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                `${MAX_DISPUTE_WINDOWS + 1} dispute windows, above ${MAX_DISPUTE_WINDOWS}`
+            ]);
+            expect(outcome.snapshotReads).to.equal(0);
+            expect(outcome.walkReads).to.equal(0);
+            expect(outcome.isResponderBlacklisted).to.equal(true);
+        });
+
+        it("a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window", async function () {
+            await assertResponderAboveWindowLimitAdoptsFork(
+                TestSession.getHarness()
+            );
         });
 
         // the chain's cap on an encoded dispute, which the default follows

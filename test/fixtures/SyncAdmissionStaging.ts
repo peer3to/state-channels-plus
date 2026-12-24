@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: sync admission staging exercised by explicit SpectateService declarations
+import StateSnapshot from "@/models/StateSnapshot";
 import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { getProofBytes } from "@/stateProof/ProofBuilder";
 import { Status, type SyncPayload } from "@/types";
@@ -9,6 +10,8 @@ import {
     applyServedSyncPayload,
     fetchServedSyncPayload
 } from "@test/fixtures/PinnedSyncStaging";
+import { stageHeldSuccessorAdoption } from "@test/fixtures/SettledAdoptionStaging";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -293,5 +296,78 @@ export async function assertOverLimitResponderFailsPinnedTarget(
         expect(requester.eventSpies.onAbort?.called ?? false).to.equal(false);
     } finally {
         await stub.restoreSyncProofBytes().request();
+    }
+}
+
+/** `count` made-up dispute windows on the active fork: only their count is judged. */
+export function withDisputeWindows(
+    count: number
+): (payload: SyncPayload) => void {
+    return (payload) => {
+        const { forkId } = payload.latestForkGenesisSnapshot;
+        payload.disputeWindows = Array.from({ length: count }, () => ({
+            forkId: String(forkId),
+            reducedForkId: ethers.id("a reduced fork"),
+            reduction: []
+        }));
+    };
+}
+
+/**
+ * No dispute window is allowed in a sync answer. The chain reduced a fork,
+ * and the reducer's post of the successor's snapshot is held at its send,
+ * so one window stands above the chain's snapshot. A participant asked for
+ * its state answers still syncing and posts that snapshot itself; asked
+ * again, it serves its proof with no window.
+ */
+export async function assertResponderAboveWindowLimitAdoptsFork(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const held = await stageHeldSuccessorAdoption(h, {
+        configOverrides: { MAX_SYNC_DISPUTE_WINDOWS: 0 }
+    });
+    const [requester, responder] = [h.getPeer(2), h.getPeer(3)];
+    const timeoutMs = h.event.protocolEventTimeoutMs();
+    const chainForkId = async () =>
+        StateSnapshot.from(await h.channelManager.getStateSnapshot(h.channelId))
+            .forkID;
+    const requestState = async () => {
+        const response = await h.execOnHost(
+            requester,
+            (sm, args) =>
+                sm.p2pManager.remoteRpc.spectateService
+                    .onSpectateRequest({ channelId: sm.channelId })
+                    .request(args.responder, { timeoutMs: args.timeoutMs }),
+            { responder: responder.address, timeoutMs },
+            { timeoutMs }
+        );
+        return "encodedSyncPayload" in response
+            ? Codec.decode(response.encodedSyncPayload, Type.SyncPayload)
+            : undefined;
+    };
+    try {
+        await waitFor(
+            async () =>
+                (await h.control(responder).query.getForkId().request()) ===
+                held.successorForkId,
+            timeoutMs
+        );
+        expect(await chainForkId(), "premise - not adopted yet").to.equal(
+            held.sourceForkId
+        );
+
+        expect(await requestState(), "still syncing").to.equal(undefined);
+
+        await waitFor(
+            async () => (await chainForkId()) === held.successorForkId,
+            timeoutMs
+        );
+        const payload = await requestState();
+        expect(payload?.disputeWindows).to.deep.equal([]);
+        expect(payload?.latestForkGenesisSnapshot.forkId).to.equal(
+            held.successorForkId
+        );
+    } finally {
+        await held.release();
     }
 }

@@ -1,5 +1,4 @@
 import { Status } from "@/types";
-import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
 import { disputeOnHostObserved } from "@test/fixtures/AtomicDisputeSubmissionStaging";
 import { stageExitPostAndOwnDisputeHeld } from "@test/fixtures/BotConnectionFixesStaging";
@@ -13,6 +12,7 @@ import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStag
 import { assertRefusedReductionChallengeKeepsRole } from "@test/fixtures/PromotionStandingFixture";
 import {
     refusedBundleCalls,
+    replaceCounterByOutdatedSlash,
     storeOutdatedSlashCounter
 } from "@test/fixtures/RacedKillStaging";
 import { assertRefusalAfterLiveForkSwitch } from "@test/fixtures/ReductionForkSwitchStaging";
@@ -83,20 +83,7 @@ describe("Unit: DisputeManager refusals", function () {
         const auditor = h.getPeer(2);
         await submissions.waitUntilHeld();
         const [held] = await submissions.submissions();
-        const replacement = Codec.decode(held.encodedDispute, Type.Dispute);
-        // the slash the replacement lists is made by the kill in front of it
-        expect(
-            await h.dispute.auditDispute(
-                auditor.index,
-                replacement,
-                held.encodedAuditingData
-                    ? Codec.decode(
-                          held.encodedAuditingData,
-                          Type.DisputeAuditingData
-                      )
-                    : undefined
-            )
-        ).to.include({ outcome: "returned", isValid: false });
+        await storeOutdatedSlashCounter(h, auditor.index, held.encodedDispute);
         const loneKills = await h.rpcStub.recordDisputeFraudProofApplies(
             auditor.index
         );
@@ -137,7 +124,7 @@ describe("Unit: DisputeManager refusals", function () {
     it("a lone kill refused by a race whose fresh audit finds another reason → the new kill is sent and lands", async function () {
         const h = TestSession.getHarness();
         const { killer, spammer } = await h.scenario.stageUnkilledSpamDispute();
-        await storeOutdatedSlashCounter(h, killer.index, spammer.address);
+        await replaceCounterByOutdatedSlash(h, killer.index, spammer.address);
         const probe = await h.rpcStub.recordDisputeFraudProofApplies(
             killer.index
         );
@@ -171,7 +158,7 @@ describe("Unit: DisputeManager refusals", function () {
                 beforeDispute: () => holdReductions(h)
             });
         const other = h.getPeer(3);
-        await storeOutdatedSlashCounter(h, killer.index, spammer.address);
+        await replaceCounterByOutdatedSlash(h, killer.index, spammer.address);
         const uploads = await h.rpcStub.recordDisputeSubmissions(killer.index, {
             hold: true,
             forward: true

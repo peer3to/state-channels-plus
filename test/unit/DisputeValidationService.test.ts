@@ -6,7 +6,6 @@ import { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import {
     hash as randomHash,
-    randomAddress,
     blockStructWithTransactionHeader
 } from "@test/factory";
 import {
@@ -211,24 +210,6 @@ describe("Unit: DisputeValidationService", function () {
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeInvalidStateProof
-            );
-        });
-
-        it("dispute.input.onChainSlashes += unslashed address -> false + DisputeOnChainSlashesNotSubset", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 3);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-
-            const outsider = randomAddress();
-            dispute.input.onChainSlashes = [
-                ...dispute.input.onChainSlashes,
-                outsider
-            ];
-
-            const run = await h.dispute.auditDispute(1, dispute);
-            expect(run).to.include({ outcome: "returned", isValid: false });
-            expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeOnChainSlashesNotSubset
             );
         });
 
@@ -1555,7 +1536,7 @@ describe("Unit: DisputeValidationService", function () {
             }
         });
 
-        it("fork advances while the audit is parked at getOnChainSlashedParticipants -> false + DisputeNotLatestState", async function () {
+        it("fork advances while the audit is parked before its latest-state checks -> false + DisputeNotLatestState", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -1568,12 +1549,12 @@ describe("Unit: DisputeValidationService", function () {
 
             await h
                 .control(h.getPeer(1))
-                .stub.stubHoldOnChainSlashesQuery()
+                .stub.stubHoldLatestStateAudit()
                 .request();
             const auditPromise = h.dispute.auditDispute(1, dispute);
             await h
                 .control(h.getPeer(1))
-                .stub.waitForHeldOnChainSlashesQuery()
+                .stub.waitForHeldLatestStateAudit()
                 .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
 
             // real state moves while the audit is parked mid-flight
@@ -1588,7 +1569,7 @@ describe("Unit: DisputeValidationService", function () {
 
             await h
                 .control(h.getPeer(1))
-                .stub.restoreOnChainSlashesQuery()
+                .stub.restoreLatestStateAudit()
                 .request();
             const run = await auditPromise;
 

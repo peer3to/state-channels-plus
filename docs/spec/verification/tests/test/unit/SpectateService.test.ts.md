@@ -56,6 +56,9 @@ The reduce-data failure uses a spectator that is cut off before the window's red
 - `a served last milestone of 33 blocks → rejected before the on-chain snapshot read and any state-proof walk (chain tier or trusted start), responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P3, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P142
 - `a served last milestone of exactly 32 blocks → not refused by the block bound; the whole-proof byte admission judges it next (32 served blocks exceed 24,000 bytes)`: REQ-SYNC-7-C4NHG9.T1.P4, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P143
 - `a served whole proof of exactly 24,000 encoded bytes → admitted: the sync goes on to its chain reads`: REQ-SYNC-7-C4NHG9.T1.P1, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P140
+- `a served answer with 6 dispute windows → not refused for their count: the sync goes on to its chain reads`: REQ-SYNC-7-C4NHG9.T1.P9
+- `a served answer with 7 dispute windows → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P10
+- `a participant with more dispute windows above the chain's snapshot than the configured limit → answers still syncing and posts the latest fork's snapshot; then it serves its proof with no window`: REQ-SPC-3-AZBKR1.T1.P13
 - `a served start snapshot of exactly 50,016 encoded bytes → not refused for its size`: REQ-SYNC-7-C4NHG9.T1.P6
 - `a served start snapshot one word above 50,016 encoded bytes → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P7
 - `a served block above 50,016 encoded bytes in a proof that a raised proof limit admits → rejected before the on-chain snapshot read and any state-proof walk, responder blacklisted`: REQ-SYNC-7-C4NHG9.T1.P8, UNIT-TEST-INCOMING-PROOFS-2-YEHPFZ.P4

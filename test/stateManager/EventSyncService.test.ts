@@ -13,6 +13,7 @@ import {
     stageReducedOrdinaryWindow
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { readMembershipOutcome } from "@test/fixtures/MembershipReadStaging";
+import { assertKeptSlashSurvivesStorageClearing } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -38,8 +39,12 @@ describe("EventSyncService", function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
     });
 
-    it("a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes", async function () {
+    it("a recovered slash counts as handled, and the chain clearing the channel's storage drops it with the chain's record of a removed participant", async function () {
         await assertHandledSlashesClearedWithStorage(TestSession.getHarness());
+    });
+
+    it("a slash whose record the chain keeps through a storage clearing stays handled and its participant slashed: the next recovery reports no change and queries no log", async function () {
+        await assertKeptSlashSurvivesStorageClearing(TestSession.getHarness());
     });
 
     it("the membership read rejects a failed head block read with a ChainReadFailedError that carries the cause", async function () {

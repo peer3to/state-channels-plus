@@ -2,6 +2,10 @@
 import type { ForkId, Hash } from "@/types/types";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
+import type {
+    HeldScheduledTasks,
+    ReductionAttemptHold
+} from "@test/harness/actions/rpcStubActions";
 import { waitFor } from "@test/utils/waitFor";
 
 /** The delayed check of an authored block's calldata post. */
@@ -11,8 +15,7 @@ const POST_TASK = "maybePostBlockOnChain -";
 export async function stageHeldPostTasks(h: MathPeerTestHarness) {
     await h.lifecycle.start(3, 0);
     await suppressTimeoutChecks(h, [0, 1, 2]);
-    const holds: Awaited<ReturnType<typeof h.rpcStub.holdScheduledTasks>>[] =
-        [];
+    const holds: HeldScheduledTasks[] = [];
     for (const { index } of h.peers)
         holds.push(await h.rpcStub.holdScheduledTasks(index, POST_TASK));
     return {
@@ -80,8 +83,7 @@ export async function runPostTaskAcrossForkCleanup(h: MathPeerTestHarness) {
     const { leader, authored } =
         await h.transition.authorNextBlockOffWireWait();
     h.contextApi.markMaliciousPeer({ maliciousPeerIndex: leader.index });
-    const holds: Awaited<ReturnType<typeof h.rpcStub.holdReductionAttempt>>[] =
-        [];
+    const holds: ReductionAttemptHold[] = [];
     for (const { index } of h.peers)
         holds.push(await h.rpcStub.holdReductionAttempt(index, "submit"));
     await h.dispute.resolveDisputeWait({

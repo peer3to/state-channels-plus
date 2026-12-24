@@ -34,7 +34,8 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P30` — publishing a real snapshot preserves unconsumed pending JOINs and performs no membership read
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P31` — concurrent cache misses share one refresh and decide from chain membership
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P32` — a refresh whose inbound recovery is unavailable returns `false`, leaves the cached membership unchanged and does not blacklist the source
-- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain, off-chain and slashed eligibility
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain and off-chain eligibility and the slashes the chain no longer records
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P103` — a slash observed while the storage-clear event reads the chain's slashes stays known
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P34` — an unopened channel refresh on a fresh runtime has no eligible source
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P52` — a snapshot participant missing from the cache while a JOIN is pending is admitted by the refresh, with no spectate sync and no blacklist, even when its sync would fail
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P67` — a local diamond failure while the refresh applies a slash log it recovered from the chain rejects the refresh with that failure, not `false`

@@ -168,6 +168,31 @@ export default class MembershipService {
         this.knownSlashes.add(getChecksumAddress(participant));
     }
 
+    /**
+     * The chain cleared the channel's storage for a snapshot, which is
+     * published next. It keeps the slash records of that snapshot's
+     * participants, so the known slashes it still holds stay known. Returns
+     * the slashes the chain holds, none when no slash was known.
+     */
+    public async onStorageCleared(
+        channelId: ChannelId
+    ): Promise<readonly ChecksumAddress[]> {
+        this.onChainEligibility.clear();
+        this.offChainEligibility.clear();
+        // a slash observed during the read is newer than its answer
+        const known = [...this.knownSlashes];
+        if (known.length === 0) return [];
+        const slashed = (
+            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
+                channelId
+            )
+        ).map(getChecksumAddress);
+        for (const participant of known)
+            if (!slashed.includes(participant))
+                this.knownSlashes.delete(participant);
+        return slashed;
+    }
+
     public resetEligibility(): void {
         this.onChainEligibility.clear();
         this.offChainEligibility.clear();
@@ -176,9 +201,7 @@ export default class MembershipService {
 
     /**
      * Forgets the selected channel: its eligibility and the order of its
-     * published snapshots. A storage clearing of the same channel keeps
-     * that order (`resetEligibility`): the snapshot that cleared it is
-     * published next.
+     * published snapshots.
      */
     public resetChannel(): void {
         this.resetEligibility();

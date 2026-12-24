@@ -43,6 +43,24 @@ export async function moveChainSnapshot(
     return after;
 }
 
+/** Waits until the peer no longer holds the snapshot `snapshotHash`. */
+export async function waitUntilSnapshotPruned(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    snapshotHash: string
+): Promise<void> {
+    await waitFor(
+        () =>
+            h.execOnHost(
+                h.getPeer(peerIndex),
+                async (sm, args) =>
+                    sm.stateProof.getSnapshot(args.snapshotHash) === undefined,
+                { snapshotHash }
+            ),
+        h.event.protocolEventTimeoutMs()
+    );
+}
+
 /** Waits until `count` of the peer's join submissions entered its submission hold. */
 export async function waitForHeldJoins(
     h: MathPeerTestHarness,

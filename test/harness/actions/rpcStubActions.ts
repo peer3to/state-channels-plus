@@ -72,6 +72,28 @@ export type StateMutexHold = {
     release: () => Promise<void>;
 };
 
+/** Client handle on one peer's held reduction attempts. */
+export type ReductionAttemptHold = {
+    entered: () => Promise<number>;
+    release: () => Promise<void>;
+};
+
+/** Client handle on one peer's held block work. */
+export type BlockWorkHold = {
+    waitUntilEntered: () => Promise<void>;
+    release: () => Promise<boolean>;
+};
+
+/** Client handle on one peer's recorded lone kills. */
+export type DisputeFraudProofApplyRecording = {
+    applies: () => Promise<RecordedFraudProofApply[]>;
+    /** Sends parked at the hold so far. */
+    heldCount: () => Promise<number>;
+    waitUntilHeld: (count: number, timeoutMs?: number) => Promise<void>;
+    release: () => Promise<void>;
+    restore: () => Promise<void>;
+};
+
 /** Client handle on one peer's held timer tasks. */
 export type HeldScheduledTasks = {
     heldCount: () => Promise<number>;
@@ -242,10 +264,7 @@ export class RpcStubActions<
         peerIndex: number,
         at: ReductionAttemptHoldPoint,
         resumeWith?: ReductionAttemptResume
-    ): Promise<{
-        entered: () => Promise<number>;
-        release: () => Promise<void>;
-    }> {
+    ): Promise<ReductionAttemptHold> {
         const ctl = () => this.peerStub(peerIndex);
         await ctl().holdReductionAttempt(at, resumeWith).request();
         return {
@@ -1216,7 +1235,10 @@ export class RpcStubActions<
         };
     }
 
-    async holdBlockWork(peerIndex: number, point: BlockWorkHoldPoint) {
+    async holdBlockWork(
+        peerIndex: number,
+        point: BlockWorkHoldPoint
+    ): Promise<BlockWorkHold> {
         const ctl = this.harness.control(this.harness.getPeer(peerIndex)).stub;
         await ctl.holdBlockWork(point).request();
         return {
@@ -1283,14 +1305,7 @@ export class RpcStubActions<
             hold?: boolean;
             failWith?: DisputeSubmissionFailureSpec;
         } = {}
-    ): Promise<{
-        applies: () => Promise<RecordedFraudProofApply[]>;
-        /** Sends parked at the hold so far. */
-        heldCount: () => Promise<number>;
-        waitUntilHeld: (count: number, timeoutMs?: number) => Promise<void>;
-        release: () => Promise<void>;
-        restore: () => Promise<void>;
-    }> {
+    ): Promise<DisputeFraudProofApplyRecording> {
         const ctl = () => this.peerStub(peerIndex);
         await ctl()
             .stubRecordDisputeFraudProofApplies(

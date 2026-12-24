@@ -3,6 +3,7 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { ForkId } from "@/types/types";
 import { committedDisputes } from "@test/fixtures/EvidenceComparisonStaging";
 import { observeLeftFork } from "@test/fixtures/LeftForkCleanupObservation";
+import type { ReductionAttemptHold } from "@test/harness/actions/rpcStubActions";
 import { waitFor } from "@test/utils/waitFor";
 
 /**
@@ -34,8 +35,7 @@ export async function installSuccessorBeforeItsReduction(
     const forkId = h.activeForkId! as ForkId;
     for (const peer of h.peers)
         await h.control(peer).stub.failStateSnapshotPost().request();
-    const holds: Awaited<ReturnType<typeof h.rpcStub.holdReductionAttempt>>[] =
-        [];
+    const holds: ReductionAttemptHold[] = [];
     for (const peer of h.peers)
         holds.push(await h.rpcStub.holdReductionAttempt(peer.index, "submit"));
     await h.byzantine.submitInvalidStateTransitionBlock(1);

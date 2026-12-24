@@ -201,6 +201,14 @@ export async function servedPayload(
     return Codec.decode(served!.encodedSyncPayload, Type.SyncPayload);
 }
 
+/** What one sync from a named responder left on the requester. */
+export type SyncFromResponderOutcome = {
+    synced: boolean;
+    rejections: string[];
+    blacklisted: boolean;
+    latestHeight: number | null;
+};
+
 /**
  * One real sync of `requester` toward `responder`, pinned to `forkId` at
  * `blockHeight`. Returns the verdict, the requester's rejection reasons,
@@ -212,7 +220,7 @@ export async function syncFromResponder(
     responder: Peer,
     forkId: ForkId,
     blockHeight: number
-) {
+): Promise<SyncFromResponderOutcome> {
     const control = h.control(requester);
     await control.stub.recordSyncRejections().request();
     try {

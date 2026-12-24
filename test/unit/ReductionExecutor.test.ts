@@ -8,6 +8,7 @@ import {
 } from "@test/fixtures/DeferredReductionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
+    stageAdoptionFailedTwice,
     assertSettledAdoptionRefusal,
     type FinalLaterReduction,
     finalizeLaterReduction,
@@ -475,56 +476,46 @@ describe("Unit: ReductionExecutor", function () {
             }
         });
 
-        it("the adopt-only post and its one retry both fail → no third attempt, the failure surfaces, the reduce stays recorded", async function () {
+        it("the adopt-only post and its one retry both fail, with another request while the retry is pending → that request posts nothing, no third attempt, the failure surfaces, the reduce stays recorded", async function () {
             const h = TestSession.getHarness();
-            const { sourceForkId } =
-                await h.scenario.stageReducibleDisputedFork();
-            // The adoption retry is the subject; an idle successor must not
-            // open another timeout dispute while that retry is pending.
-            await Promise.all(
-                h.peers.map((peer) =>
-                    h.rpcStub.suppressTimeoutCheck(peer.index)
-                )
-            );
-            const reducer = h.getPeer(0);
-            const adoption = await h.rpcStub.failFirstAdoptionPost(
-                reducer.index,
-                2
-            );
-            await h.control(reducer).stub.restoreReductionTasks(true).request();
-            // after the reduction-task restore, which resets scheduleTask
-            const tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
-
-            const adoptionPosts = async () =>
-                (await adoption.recorded()).filter(
-                    (names) =>
-                        names.length === 1 &&
-                        names[0] === "updateStateSnapshotFork"
-                ).length;
+            const failed = await stageAdoptionFailedTwice(h);
             try {
-                await waitFor(
-                    async () => (await adoptionPosts()) === 2,
-                    h.event.protocolEventTimeoutMs()
-                );
-                const retries = (await tasks.tasks()).filter((task) =>
-                    task.taskName.startsWith("adoptReducedFork-")
-                );
                 // one retry scheduled, and nothing after the second failure
-                expect(retries).to.have.length(1);
-                expect(await adoptionPosts()).to.equal(2);
-                await TestSession.settleDetached({
-                    expectedErrorIncludes: "injected adoption post send failure"
-                });
+                expect(await failed.adoptionRetries()).to.equal(1);
+                expect(await failed.adoptionPosts()).to.equal(2);
                 expect(
-                    await h.query.reducedForkOnChain(sourceForkId)
+                    await h.query.reducedForkOnChain(failed.sourceForkId)
                 ).to.not.equal(ZeroHash);
                 expect(
                     (await h.channelManager.getStateSnapshot(h.channelId))
                         .forkId
-                ).to.equal(sourceForkId);
+                ).to.equal(failed.sourceForkId);
             } finally {
-                await tasks.restore();
-                await adoption.restore();
+                await failed.restore();
+            }
+        });
+
+        it("a new adoption request after the post and its retry both failed → one more post, and the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const failed = await stageAdoptionFailedTwice(h);
+            try {
+                const reducedForkId = await h.query.reducedForkOnChain(
+                    failed.sourceForkId
+                );
+
+                await failed.requestAdoption();
+
+                await waitFor(
+                    async () =>
+                        (await h.channelManager.getStateSnapshot(h.channelId))
+                            .forkId === reducedForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await TestSession.settleDetached();
+                expect(await failed.adoptionPosts()).to.equal(3);
+                expect(await failed.adoptionRetries()).to.equal(1);
+            } finally {
+                await failed.restore();
             }
         });
 

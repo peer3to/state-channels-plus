@@ -60,7 +60,7 @@ Reconnect catch-up
 Ordering and recovery
 
 - Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update, and with an unanswered or reverted read; load windows that a final dispute settled or that are reduced and not adopted; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing
-- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and reads the chain's membership in one multicall; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and a storage clearing empties; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight and rejects with its failure, also when the dispute is stored; a loaded window lists every surviving commitment
+- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and reads the chain's membership in one multicall; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and which lose at a storage clearing only the slashes the chain no longer records; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight and rejects with its failure, also when the dispute is stored; a loaded window lists every surviving commitment
 
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P1` — ordering
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P2` — gap recovery within attempts
@@ -82,7 +82,7 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P24` — the dispute-window recovery rejects with the failure of a local handler applying a dispute log it dispatched itself
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P25` — the dispute-window recovery for a fork the node already left: the handler runs no audit and stores nothing, the recovery stores the chain's copy of each dispute and resolves with the window
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P27` — slash recovery diffs the chain's slash set against the slashes this service handled: a recovered slash is dispatched once and a repeated recovery reports no change
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared empties them
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared drops the slash whose record the chain cleared
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29` — membership synchronization recovers a JOIN whose log was dropped, and only then the joiner observes its own join
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30` — membership synchronization that cannot recover the inbound run returns false
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
@@ -91,6 +91,7 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34` — a window that a threshold-final dispute settled after ordinary ones loads every surviving commitment, the final one last
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P35` — an ordinary window reduced on chain and not adopted yet loads every surviving commitment
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P36` — a recovered threshold-final dispute log runs its handler: the dispute is stored and the window lists every surviving commitment
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37` — a slash whose record the chain keeps through a storage clearing stays handled: the next recovery reports no change and queries no log
 
 ## UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6
 

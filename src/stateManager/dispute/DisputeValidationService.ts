@@ -6,8 +6,8 @@ import type StateManager from "../StateManager";
 import { type StateProofEvidence } from "@/agreementManager/AgreementManager";
 import { Block, StateSnapshot } from "@/models";
 import type { HeldPoint } from "@/stateProof/StateProofModule";
-import { Address, ForkId } from "@/types/types";
-import { isSubset, Logger } from "@/utils";
+import { ForkId } from "@/types/types";
+import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import {
@@ -176,9 +176,6 @@ export default class DisputeValidationService {
             data
         );
         if (!audited) return false;
-
-        if (await this.tryCreateOnChainSlashesNotSubsetProof(dispute))
-            return false;
 
         if (!(await this.latestStateAudit.check(dispute, audited)))
             return false;
@@ -395,26 +392,6 @@ export default class DisputeValidationService {
         this.disputeFraudProofService.createDisputeInvalidFinalizedState(
             dispute,
             proof
-        );
-        return true;
-    }
-
-    /** Stores `DisputeOnChainSlashesNotSubset`; the chain holds the slashes. */
-    private async tryCreateOnChainSlashesNotSubsetProof(
-        dispute: DisputeStruct
-    ): Promise<boolean> {
-        const disputeOnChainSlashes = new Set<Address>(
-            dispute.input.onChainSlashes
-        );
-        const isSlashSubset = (slashes: string[]) =>
-            isSubset(disputeOnChainSlashes, new Set(slashes as Address[]));
-        const onChainSlashes =
-            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
-                dispute.input.channelId
-            );
-        if (isSlashSubset(onChainSlashes)) return false;
-        this.disputeFraudProofService.createDisputeOnChainSlashesNotSubset(
-            dispute
         );
         return true;
     }
