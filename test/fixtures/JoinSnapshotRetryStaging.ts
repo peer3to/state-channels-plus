@@ -213,7 +213,7 @@ export async function raceJoinPastTwoLandingJoins(
     const first = await addSpectator();
     const second = await addSpectator();
     await h.assert.sync.peersInSyncWait();
-    // nobody authors while the joins land: that idle time must open no
+    // nobody authors while a join lands: that idle time must open no
     // participant timeout
     await suppressTimeoutChecks(
         h,
@@ -242,6 +242,13 @@ export async function raceJoinPastTwoLandingJoins(
     await h.rpcStub.releaseOneMembershipSubmission(joiner.index);
     await waitForHeldJoins(h, joiner.index, 2);
     const secondRound = { byFirst: await secondRoundByFirst() };
+    // both landings together can idle longer than a block may follow its
+    // predecessor; this block moves no chain snapshot
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
 
     const isSecondJoined = await second.p2pInstance.p2pSigner.connectToChannel(
         h.channelId!,

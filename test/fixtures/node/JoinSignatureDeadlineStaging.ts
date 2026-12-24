@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: local-clock staging for the exact join deadline boundary
+import StateSnapshot from "@/models/StateSnapshot";
 import { Codec, SignatureUtils, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { expect } from "chai";
@@ -80,8 +81,11 @@ export async function assertJoinSignatureDeadlineBoundary(
     const exactRequest = Codec.decode(requests[now], Type.SignedJoinChannel);
     // the request whose deadline is the responder's current second is signed
     expect(
-        SignatureUtils.getSignerAddress(
+        SignatureUtils.getJoinCountersigner(
             String(exactRequest.encodedJoinChannel),
+            StateSnapshot.from(
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).hash,
             exact
         )
     ).to.equal(responder.address);

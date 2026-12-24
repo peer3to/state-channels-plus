@@ -276,22 +276,18 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         uint256 amount,
         bool isTopUp
     ) internal returns (MessageBlock memory inbound) {
-        bytes memory encodedJoin = abi.encode(
+        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(
             JoinChannel({
                 channelId: channelId,
                 participant: vm.addr(joinerPk),
                 deadlineTimestamp: block.timestamp + 1 days,
                 balance: Balance({amount: amount, data: ""})
-            })
+            }),
+            joinerPk,
+            signerPks,
+            keccak256(abi.encode(current))
         );
-        JoinChannelConfirmation memory confirmation;
-        confirmation.signedJoinChannel =
-            SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(joinerPk, encodedJoin)});
-        confirmation.signatures = new bytes[](signerPks.length);
-        for (uint256 i = 0; i < signerPks.length; i++) {
-            confirmation.signatures[i] = _sign(signerPks[i], encodedJoin);
-        }
-        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
         vm.recordLogs();
         vm.prank(vm.addr(joinerPk));
         if (isTopUp) diamond.topUpBalance(confirmation, keccak256(abi.encode(current)), current.forkId);

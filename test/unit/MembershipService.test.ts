@@ -482,14 +482,14 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset", async () => {
+    it("a lost-event wait before the time bound rechecks at a fixed four block times across several unobserved checks, with no doubling and no 1 s reset", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithLostEvent(h, {
             deadlineOffsetSeconds: -10,
             isLogServed: false,
             checks: 3
         });
-        expect(r.delays).to.deep.equal([8000, 8000, 8000]);
+        expect(r.delays).to.deep.equal(Array(3).fill(r.fourBlocksMs));
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending", async () => {

@@ -1,11 +1,7 @@
 // @spec-test-coverage-ignore: node-backed fixture that drives the provider's reads; declarations live in chainRead.test.ts
 import { exhaustedReadFailureOf } from "./ExhaustedReadFixture";
 import { testAccount } from "./IsolatedHardhatNode";
-import {
-    newProvider,
-    type ProxiedNodes,
-    withProxiedNodes
-} from "./RpcNodesFixture";
+import { type ProxiedNodes, withProxiedNodes } from "./RpcNodesFixture";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { rejectionOf } from "@test/utils/rejectionOf";
 
@@ -25,7 +21,10 @@ async function failureOfCall(
     await withProxiedNodes(
         1,
         async (context) => {
-            const provider = newProvider(context.nodes, context.logger);
+            const provider = new MultiRpcProvider(
+                context.nodes,
+                context.logger
+            );
             const funded = (await testAccount(context.node, 0)).address;
             stage(context, provider);
             failure = await observe(() =>

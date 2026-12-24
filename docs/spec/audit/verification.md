@@ -545,6 +545,13 @@ Limits: the real verifier's local run is not covered here; it is the farm's poke
 
 ## Test timing inputs — 2026-12-24
 
+Engineer decision (Luka, 2026-12-24): `evidenceTime` 6 → 10 in "should kill a spam dispute with no legitimate
+enforcement basis" of [E2E-DisputeManager.test.ts](../../../test/e2e/E2E-DisputeManager.test.ts); the file's other
+tests keep their values. Under full-gate load the audit took about 3 s, and building and sending the kill about 3 s
+more, so the kill reached the chain less than 1 s after the 6 s evidence period. Most of that time the light client
+was busy; [the follow-up](https://trello.com/c/LXIQHBTF) makes its reads faster. This is a protocol input chosen for
+the test host's load, not a wait budget; no oracle changed.
+
 Engineer decision (Luka, 2026-12-24, PR #651): `evidenceTime` 4 → 10 in `stagePendingJoinerOnDisputedFork`
 ([SpectatorPostDisputeSyncStaging](../../../test/fixtures/SpectatorPostDisputeSyncStaging.ts)), the staging of the
 locally pending participant whose sync meets a window the chain has not reduced yet. The sync must run while the kill period is

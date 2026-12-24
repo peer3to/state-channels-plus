@@ -1025,14 +1025,21 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         ) as typeof service.createRPCMethods;
         service.createRPCMethods = (transport: NetworkTransport) => {
             const methods = original(transport);
+            const realRequest = methods.requestJoinSignature.bind(methods);
             methods.requestJoinSignature = async (
                 encodedSignedJoinChannel: string
             ) => {
+                const { snapshotHash } = await realRequest(
+                    encodedSignedJoinChannel
+                );
                 const signedJoinChannel = Codec.decode(
                     encodedSignedJoinChannel,
                     Type.SignedJoinChannel
                 );
-                return { signature: String(signedJoinChannel.signature) };
+                return {
+                    signature: String(signedJoinChannel.signature),
+                    snapshotHash
+                };
             };
             return methods;
         };

@@ -8,6 +8,7 @@ import {
     DisputeConfirmationEthersType,
     JoinChannelEthersType,
     SignedJoinChannelEthersType,
+    JoinChannelCountersignDataEthersType,
     JoinChannelConfirmationEthersType,
     OpenChannelEthersType,
     TransactionEthersType,
@@ -58,6 +59,7 @@ import {
     BlockStruct,
     JoinChannelStruct,
     SignedJoinChannelStruct,
+    JoinChannelCountersignDataStruct,
     JoinChannelConfirmationStruct,
     OpenChannelStruct,
     TransactionStruct,
@@ -151,6 +153,7 @@ type StructType =
     | BlockConfirmationStruct
     | JoinChannelStruct
     | SignedJoinChannelStruct
+    | JoinChannelCountersignDataStruct
     | JoinChannelConfirmationStruct
     | OpenChannelStruct
     | TransactionStruct
@@ -174,6 +177,7 @@ export enum Type {
     BlockCommitment,
     JoinChannel,
     SignedJoinChannel,
+    JoinChannelCountersignData,
     JoinChannelConfirmation,
     OpenChannel,
     BlockConfirmation,
@@ -207,6 +211,7 @@ export class Codec {
         [Type.BlockCommitment, BlockCommitmentEthersType],
         [Type.JoinChannel, JoinChannelEthersType],
         [Type.SignedJoinChannel, SignedJoinChannelEthersType],
+        [Type.JoinChannelCountersignData, JoinChannelCountersignDataEthersType],
         [Type.JoinChannelConfirmation, JoinChannelConfirmationEthersType],
         [Type.OpenChannel, OpenChannelEthersType],
         [Type.BlockConfirmation, BlockConfirmationEthersType],
@@ -406,6 +411,10 @@ export class Codec {
         encoded: Bytes,
         type: Type.SignedJoinChannel
     ): SignedJoinChannelStruct;
+    public static decode(
+        encoded: Bytes,
+        type: Type.JoinChannelCountersignData
+    ): JoinChannelCountersignDataStruct;
     public static decode(
         encoded: Bytes,
         type: Type.JoinChannelConfirmation

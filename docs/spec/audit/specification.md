@@ -22,6 +22,25 @@ explicit black-box plan and permutation set; the newly added clock-boundary, sep
 and opened-non-participant permutations are planned but not yet covered by executable evidence;
 engineer disposition remains pending.
 
+## 2026-12-24 — Join countersignatures cover the snapshot
+
+First merged as PR #642 (2026-12-09), reverted by #649, and taken over again after #651 with a simpler request.
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
+now has every countersignature cover the encoded join together with a snapshot hash, and enforcement counts it
+only for that snapshot ([`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)).
+The gap it closes: a member had its own join countersigned while seated, was removed (by a dispute, or by its own
+exit on the same fork), and could be admitted again by the old countersignatures after the members had blacklisted
+it. The decision of 2026-10-10 below stays in one part: a countersigner still does not refuse because its chain view
+differs from the joiner's. It signs for the snapshot it reads and returns that hash, and the collector collects again
+one block later when the two differ. PR #642 instead sent the joiner's hash and had the member refuse another one; a
+member one block behind then ended a valid join. Rejected: a countersigner that caps the join's deadline, because a
+dispute signed by the whole threshold set is final at once; countersignatures that cover the fork only, because a
+member's own exit keeps the fork.
+[`REQ-JOINSIG-1-D5P6WP.T1.P2`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p2) is reworded, and `.P35`, `.P36`, `.P39` and `.P40` are
+added. Not covered: a join and a top-up still share the signed bytes inside one snapshot, and the joiner's own
+signature has no domain tag ([`OQ-29-EFY4NF` (Signature domain separation)](../specification/open-questions.md#oq-29-efy4nf)). Mixed versions are not supported: the
+signed bytes differ. Engineer review of the reworded requirement is pending.
+
 ## 2026-11-25 — Watched keys
 
 [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0) is new, on the engineer's decisions of 2026-11-24 and 2026-11-25 (W-1 to W-4, D-W3-1 to

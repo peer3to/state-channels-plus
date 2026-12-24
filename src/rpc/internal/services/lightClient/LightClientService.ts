@@ -12,7 +12,8 @@ import type {
     NodeId,
     LocalCallOutcome,
     LocalEstimateOutcome,
-    ProvenAnswer
+    ProvenAnswer,
+    ServingState
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
     PushedReply,
@@ -99,7 +100,6 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             ethereumPrecompiles: chain.ethereumPrecompiles,
             getChainId: async () =>
                 BigInt((await host().chainId().request()).chainId),
-            pushWaitMs: chain.blockTimeMs,
             logger: this.logger
         });
     }
@@ -218,11 +218,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             : { status: "refused", error: serializeError(result.error) };
     }
 
-    public servingChanged(
-        nodeId: NodeId | undefined,
-        blockFloor: number | undefined
-    ): void {
-        this.getLightClient().servingChanged(nodeId, blockFloor);
+    public servingChanged(serving: ServingState): void {
+        this.getLightClient().servingChanged(serving);
     }
 
     /** Rejects every admitted read at once and admits no more. */

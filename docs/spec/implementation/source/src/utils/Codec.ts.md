@@ -84,6 +84,7 @@ Complete codec public surface
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P64` — a sync payload that names the same bytes many times is refused by its layout, before its values are decoded
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P65` — a sync payload whose 4,000 blocks name one list that claims 40,000 messages is refused by its layout, before its values are decoded
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P66` — a sync payload whose last list claims the most entries a word can hold is refused by its layout, before its values are decoded
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P67` — JoinChannelCountersignData round trip
 
 ## UNIT-TEST-CODEC-2-8VTG2N
 

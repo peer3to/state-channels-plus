@@ -327,11 +327,11 @@ class AgreementManager {
     }
 
     /** The channel's snapshot on chain: a posted anchor of any fork, or the channel's first genesis. */
-    public async readChainSnapshot(): Promise<StateSnapshot> {
+    public async readChainSnapshot(
+        channelId: ChannelId = this.getChannelId()
+    ): Promise<StateSnapshot> {
         return StateSnapshot.from(
-            await this.stateChannelManagerContract.getStateSnapshot(
-                this.getChannelId()
-            )
+            await this.stateChannelManagerContract.getStateSnapshot(channelId)
         );
     }
 

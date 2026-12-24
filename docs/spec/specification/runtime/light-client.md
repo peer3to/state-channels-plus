@@ -144,7 +144,7 @@ is followed or at the next read.
 **<a id="req-lc-7-w8wdn3"></a>`REQ-LC-7-W8WDN3` — A refused or ended subscription syncs again and is made known.** A pushed
 message that [`REQ-STPROOF-3-NVJGR0`](storage-proofs.md#req-stproof-3-nvjgr0) rejects MUST leave its
 subscription holding nothing, MUST be counted and logged as an error, and the participant MUST open the
-subscription again after one block time (2 s), so that the endpoint syncs it and an endpoint whose
+subscription again after one block time, so that the endpoint syncs it and an endpoint whose
 messages keep being refused is not asked for a whole partition at every round trip. A subscription the
 endpoint ends MUST be opened again after the same wait, and the endpoint's reason MUST be logged as a
 warning. Each opening again MUST be counted. From a refusal on, nothing the endpoint pushes for the
