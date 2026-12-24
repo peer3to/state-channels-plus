@@ -3673,6 +3673,12 @@
       "peakRssGb": 1.018,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant asks an outsider for an unknown block it authored; the outsider's answer, within the size limit, claims 8 million messages it does not hold → rejected as undecodable: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING": {
+      "durationMs": 17965,
+      "avgCores": 0.652,
+      "peakRssGb": 1.029,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-OwedBlockSource.test.ts|E2E: owed-block source verdicts a participant asks an outsider for an unknown block it authored; the outsider's answer, within the size limit, names the same bytes so often that it describes 4 million messages → rejected as undecodable: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING": {
       "durationMs": 13671,
       "avgCores": 1.186,
@@ -3776,9 +3782,9 @@
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Exit path every participant leaves and a JOIN lands before any exit snapshot is posted: the refused exit posts fall back to the leave watchdogs' self-removal disputes, whose reduction seats the joiner as the only participant and keeps the channel open; each leaver gets onLeftChannel once with no abort, the exits and the deposit are counted once, and the joiner authors the next block": {
-      "durationMs": 24641,
-      "avgCores": 0.541,
-      "peakRssGb": 1.071,
+      "durationMs": 42268,
+      "avgCores": 1.278,
+      "peakRssGb": 1.383,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Exit path exiting participant does not sign blocks authored after its leave": {
@@ -28279,10 +28285,22 @@
       "peakRssGb": 0.1,
       "measurementReason": null
     },
-    "hardhat|test/utils/Codec.test.ts|Codec refuses a sync payload that names the same bytes many times once it has read more bytes than the input holds, and the plain ethers decoder still decodes it afterwards": {
-      "durationMs": 657,
-      "avgCores": 0.548,
-      "peakRssGb": 0.108,
+    "hardhat|test/utils/Codec.test.ts|Codec refuses a sync payload that names the same bytes many times by its layout, before its values are decoded": {
+      "durationMs": 540,
+      "avgCores": 0.667,
+      "peakRssGb": 0.106,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/Codec.test.ts|Codec refuses a sync payload whose 4,000 blocks name one list that claims 40,000 messages by its layout, before its values are decoded": {
+      "durationMs": 921,
+      "avgCores": 0.825,
+      "peakRssGb": 0.144,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/Codec.test.ts|Codec refuses a sync payload whose last list claims the most entries a word can hold by its layout, before its values are decoded": {
+      "durationMs": 749,
+      "avgCores": 1.028,
+      "peakRssGb": 0.147,
       "measurementReason": null
     },
     "hardhat|test/utils/Codec.test.ts|Codec rejects forced object conversion for a primitive EVM result": {

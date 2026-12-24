@@ -6,6 +6,8 @@ import { Codec, Type } from "@/utils";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
 import { nextWriters } from "@test/fixtures/MilestoneSyncStaging";
 import { constructOwnDispute } from "@test/fixtures/OwnDisputeConstruction";
+import { waitFor } from "@test/utils/waitFor";
+import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
@@ -23,7 +25,8 @@ export type ProofRunBlock = {
  * unfinalized tail whose blocks carry one confirmation signature each, from
  * the other of the first two writers. The third writer's calldata handler
  * is stubbed and no participant timeout disputes the fork. Returns the
- * first tail writer (it holds both tail blocks) and the other two.
+ * first tail writer, once it holds the tail blocks with these signatures, and
+ * the other two.
  */
 export async function stageUnfinalizedTail(
     h: MathPeerTestHarness,
@@ -48,9 +51,25 @@ export async function stageUnfinalizedTail(
         waitForPeers: [first, second],
         waitForFinalization: false
     });
+    const forkId = h.activeForkId!;
+    const disputer = h.getPeer(first);
+    const tip = (await h
+        .control(disputer)
+        .query.getLatestBlockHeight(forkId)
+        .request())!;
+    // the other writer's signature arrives after the block
+    const tailSigners = [first, second].map(
+        (index) => h.getPeer(index).address
+    );
+    for (let height = tip - tailBlocks + 1; height <= tip; height++)
+        await waitFor(async () => {
+            const block = await storedRunBlock(h, disputer, forkId, height);
+            const signers = new Set([block.author, ...block.signers]);
+            return tailSigners.every((address) => signers.has(address));
+        }, h.event.protocolEventTimeoutMs());
     return {
-        forkId: h.activeForkId!,
-        disputer: h.getPeer(first),
+        forkId,
+        disputer,
         second: h.getPeer(second),
         silent: h.getPeer(silent)
     };
@@ -72,44 +91,13 @@ export async function constructDisputeAgainstStoredBlocks(
         peer,
         forkId
     );
-    const describe = (
-        block: Block,
-        signatures: Iterable<unknown>
-    ): ProofRunBlock => ({
-        height: block.height,
-        author: String(block.author),
-        signers: [...signatures]
-            .map((signature) =>
-                String(block.signatureToAddress(String(signature)))
-            )
-            .sort()
-    });
     const milestones = dispute.input.stateProof.milestones;
     const proved = milestones
         .at(-1)!
-        .blockConfirmations.map((confirmation) =>
-            describe(
-                Block.fromBlockConfirmation(confirmation),
-                confirmation.signatures
-            )
-        );
+        .blockConfirmations.map((confirmation) => toRunBlock(confirmation));
     const stored: ProofRunBlock[] = [];
-    for (const { height } of proved) {
-        const bundle = (await h
-            .control(peer)
-            .query.getBlockByHeight(forkId, height)
-            .request())!;
-        const confirmation = Codec.decode(
-            bundle.encodedBlockConfirmation,
-            Type.BlockConfirmation
-        );
-        stored.push(
-            describe(
-                Block.fromBlockConfirmation(confirmation),
-                confirmation.signatures
-            )
-        );
-    }
+    for (const { height } of proved)
+        stored.push(await storedRunBlock(h, peer, forkId, height));
     const chain = h.channelManager;
     const walk = await chain.verifyMilestones.staticCall({
         channelId: dispute.input.channelId,
@@ -177,5 +165,35 @@ export async function uploadOwnDispute(
         committedSignatureCounts: lastRunSignatureCounts(
             committed.input.stateProof.milestones
         )
+    };
+}
+
+async function storedRunBlock(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    forkId: ForkId,
+    height: number
+): Promise<ProofRunBlock> {
+    const bundle = (await h
+        .control(peer)
+        .query.getBlockByHeight(forkId, height)
+        .request())!;
+    return {
+        height: bundle.height,
+        author: bundle.author,
+        signers: bundle.confirmationSignerAddresses.sort()
+    };
+}
+
+function toRunBlock(confirmation: BlockConfirmationStruct): ProofRunBlock {
+    const block = Block.fromBlockConfirmation(confirmation);
+    return {
+        height: block.height,
+        author: String(block.author),
+        signers: confirmation.signatures
+            .map((signature) =>
+                String(block.signatureToAddress(String(signature)))
+            )
+            .sort()
     };
 }

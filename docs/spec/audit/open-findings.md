@@ -321,8 +321,8 @@ Hardhat chain has no size limit, so no test reaches this.
 **Defect:** Open (2026-12-23). The [block size limit](../specification/peer-communication/block-gossip.md#req-gossip-6-79b0pe)
 bounds one received block and the start snapshot of a sync answer, and the
 [answer size limit](../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9) bounds a whole sync answer (default
-524,288 bytes) before it is decoded. Decoding refuses an answer that names the same bytes many times once it has read more
-bytes than the answer has. These peer inputs are bounded only by the 16 MiB RPC frame:
+524,288 bytes) before it is decoded. Decoding first checks every offset and count of the answer, so
+an answer that names the same bytes many times, or claims entries it does not hold, is refused before any of its values is decoded. These peer inputs are bounded only by the 16 MiB RPC frame:
 
 - a block posted on chain, which every peer processes and which has no network sender to exclude;
 - the block frames a peer retains until its initial sync ends;

@@ -81,7 +81,9 @@ Complete codec public surface
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P61` — DisputeInvalidOutboundRun proof round trip
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P62` — ConflictingHistories proof round trip
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P63` — DisputeInvalidFinalizedState proof round trip
-- [x] `UNIT-TEST-CODEC-1-HFAA3B.P64` — a sync payload that names the same bytes many times is refused once more bytes were read than the input holds; the plain ethers decoder still decodes it afterwards
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P64` — a sync payload that names the same bytes many times is refused by its layout, before its values are decoded
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P65` — a sync payload whose 4,000 blocks name one list that claims 40,000 messages is refused by its layout, before its values are decoded
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P66` — a sync payload whose last list claims the most entries a word can hold is refused by its layout, before its values are decoded
 
 ## UNIT-TEST-CODEC-2-8VTG2N
 

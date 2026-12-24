@@ -293,6 +293,20 @@ describe("E2E: owed-block source verdicts", function () {
         expect(verdict.status).to.equal(Status.PARTICIPATING);
     });
 
+    it("a participant asks an outsider for an unknown block it authored; the outsider's answer, within the size limit, claims 8 million messages it does not hold → rejected as undecodable: the outsider is blacklisted with no strike, the participant keeps running and stays PARTICIPATING", async function () {
+        const verdict = await owedBlockVerdict(
+            TestSession.getHarness(),
+            "participant",
+            "outsiderClaimedMessages"
+        );
+        expect(verdict.syncVerdicts).to.deep.equal([SyncVerdict.Rejected]);
+        expect(verdict.rejections).to.deep.equal(["payload undecodable"]);
+        expect(verdict.isBlacklisted).to.equal(true);
+        expect(verdict.strikes).to.equal(0);
+        expect(verdict.isAborted).to.equal(false);
+        expect(verdict.status).to.equal(Status.PARTICIPATING);
+    });
+
     it("a participant's queue timeout asks the other participant for its queued block; its proof does not verify → that participant is blacklisted with no strike, the requester stays PARTICIPATING", async function () {
         const verdict = await owedBlockVerdict(
             TestSession.getHarness(),

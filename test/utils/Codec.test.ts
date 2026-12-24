@@ -1,13 +1,13 @@
 import {
     canonicalBlockCorpus,
     codecValues,
-    encodeSyncPayloadReusingBytes,
+    encodeSyncPayloadClaimingMessages,
+    encodeSyncPayloadRepeatingBlock,
     codecTestAddress,
     expectCodecRoundTrip
 } from "../fixtures/CodecFixtures";
 import { deployUtilityFacetTestContract } from "../test_utils/testHelpers";
 import Block from "@/models/Block";
-import { SyncPayloadEthersType } from "@/types";
 import { DisputeFraudProofType, FraudProofType } from "@/types/sol-enums";
 import { Codec, Type } from "@/utils/Codec";
 import { expect } from "chai";
@@ -862,21 +862,44 @@ describe("Codec", function () {
         }
     });
 
-    it("refuses a sync payload that names the same bytes many times once it has read more bytes than the input holds, and the plain ethers decoder still decodes it afterwards", function () {
-        const encodedPayload = encodeSyncPayloadReusingBytes(
+    it("refuses a sync payload that names the same bytes many times by its layout, before its values are decoded", function () {
+        const encodedPayload = encodeSyncPayloadRepeatingBlock(
             codecValues.syncPayload(),
             20
         );
         expect(() => Codec.decode(encodedPayload, Type.SyncPayload)).to.throw(
-            "exceeds inflation ratio of 1 "
+            "Non-canonical encoding: unexpected layout"
         );
-        const [payload] = ethers.AbiCoder.defaultAbiCoder().decode(
-            [SyncPayloadEthersType],
-            encodedPayload
+    });
+
+    it("refuses a sync payload whose 4,000 blocks name one list that claims 40,000 messages by its layout, before its values are decoded", function () {
+        // so many that ethers, if it decoded them first, would not finish in time
+        const encodedPayload = encodeSyncPayloadClaimingMessages(
+            codecValues.syncPayload(),
+            4_000,
+            40_000
         );
-        const blocks = payload.outboundMessageBlocksOfTheLatestFork;
-        expect(blocks).to.have.length(20);
-        expect(blocks[19].messages).to.have.length(20);
+        expect(() => Codec.decode(encodedPayload, Type.SyncPayload)).to.throw(
+            "Non-canonical encoding: unexpected layout"
+        );
+    });
+
+    it("refuses a sync payload whose last list claims the most entries a word can hold by its layout, before its values are decoded", function () {
+        const encodedPayload = Codec.encode(
+            {
+                ...codecValues.syncPayload(),
+                outboundMessageBlocksOfTheLatestFork: []
+            },
+            Type.SyncPayload
+        ) as string;
+        // the empty list's count is the last word
+        const encodedCount = ethers.toBeHex(ethers.MaxUint256).slice(2);
+        expect(() =>
+            Codec.decode(
+                encodedPayload.slice(0, -encodedCount.length) + encodedCount,
+                Type.SyncPayload
+            )
+        ).to.throw("Non-canonical encoding: unexpected layout");
     });
 
     it("Block model wrappers enforce canonical decoding failure policy", function () {

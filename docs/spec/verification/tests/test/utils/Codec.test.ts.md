@@ -88,5 +88,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `rejects noncanonical block bytes identically to UtilityFacet`: UNIT-TEST-CODEC-1-HFAA3B.P54, INV-MIRROR-1-VAF778.T1.P11, REQ-DATA-1-1KNRQS.T1.P10, REQ-DATA-1-1KNRQS.T1.P11, REQ-DATA-1-1KNRQS.T1.P12
 - `accepts canonical block bytes across hex casing and byte arrays`: UNIT-TEST-CODEC-1-HFAA3B.P55
 - `accepts canonical and rejects trailing-word encodings for every Codec type`: UNIT-TEST-CODEC-1-HFAA3B.P56, REQ-DATA-1-1KNRQS.T1.P13
-- `refuses a sync payload that names the same bytes many times once it has read more bytes than the input holds, and the plain ethers decoder still decodes it afterwards`: UNIT-TEST-CODEC-1-HFAA3B.P64, REQ-DATA-1-1KNRQS.T1.P19
+- `refuses a sync payload that names the same bytes many times by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P64, REQ-DATA-1-1KNRQS.T1.P19
+- `refuses a sync payload whose 4,000 blocks name one list that claims 40,000 messages by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P65, REQ-DATA-1-1KNRQS.T1.P20
+- `refuses a sync payload whose last list claims the most entries a word can hold by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P66, REQ-DATA-1-1KNRQS.T1.P20
 - `Block model wrappers enforce canonical decoding failure policy`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P30

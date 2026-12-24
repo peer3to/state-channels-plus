@@ -6,7 +6,10 @@ import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import { config } from "@/utils/config";
 import { exitOnLeaveTurn } from "@test/fixtures/BotConnectionFixesStaging";
-import { encodeSyncPayloadReusingBytes } from "@test/fixtures/CodecFixtures";
+import {
+    encodeSyncPayloadClaimingMessages,
+    encodeSyncPayloadReusingBytes
+} from "@test/fixtures/CodecFixtures";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     finalPointHeight,
@@ -48,6 +51,9 @@ export type OwedBlockRequester = "spectator" | "participant";
  *   answer, within the size limit, names one message block's bytes 2,000
  *   times, and that block names one message's bytes 2,000 times: 128 KB that
  *   describe 4 million messages.
+ * - `outsiderClaimedMessages`: as `outsiderReusedBytes`, but the answer names
+ *   one message block's bytes 1,000 times, and that block claims 8,000
+ *   messages whose first offset cannot be used.
  * - `outsiderStaleProof`: the same outsider captures its proof of its
  *   final point, two more blocks follow that the requester misses, and it
  *   sends its latest block;
@@ -65,6 +71,7 @@ export type OwedBlockSource =
     | "outsiderExcessSnapshots"
     | "outsiderOversizedAnswer"
     | "outsiderReusedBytes"
+    | "outsiderClaimedMessages"
     | "outsiderStaleProof"
     | "outsiderInvalidProof"
     | "memberInvalidProof";
@@ -194,7 +201,8 @@ export async function owedBlockVerdict(
         sourceKind === "outsiderStaleProof" ||
         sourceKind === "outsiderExcessSnapshots" ||
         sourceKind === "outsiderOversizedAnswer" ||
-        sourceKind === "outsiderReusedBytes";
+        sourceKind === "outsiderReusedBytes" ||
+        sourceKind === "outsiderClaimedMessages";
     try {
         if (!queueTimeouts)
             await requesterControl.stub
@@ -212,7 +220,8 @@ export async function owedBlockVerdict(
                 .request();
         if (
             sourceKind === "outsiderExcessSnapshots" ||
-            sourceKind === "outsiderReusedBytes"
+            sourceKind === "outsiderReusedBytes" ||
+            sourceKind === "outsiderClaimedMessages"
         ) {
             const payload = await fetchServedSyncPayload(
                 h,
@@ -228,7 +237,14 @@ export async function owedBlockVerdict(
                     Type.SyncPayload
                 ) as string;
             } else {
-                encodedAnswer = encodeSyncPayloadReusingBytes(payload, 2_000);
+                encodedAnswer =
+                    sourceKind === "outsiderReusedBytes"
+                        ? encodeSyncPayloadReusingBytes(payload, 2_000)
+                        : encodeSyncPayloadClaimingMessages(
+                              payload,
+                              1_000,
+                              8_000
+                          );
                 expect(
                     ethers.dataLength(encodedAnswer),
                     "premise - within the size limit"
@@ -266,7 +282,8 @@ export async function owedBlockVerdict(
             sourceKind === "outsiderUnknownBlock" ||
             sourceKind === "outsiderExcessSnapshots" ||
             sourceKind === "outsiderOversizedAnswer" ||
-            sourceKind === "outsiderReusedBytes"
+            sourceKind === "outsiderReusedBytes" ||
+            sourceKind === "outsiderClaimedMessages"
         ) {
             const tip = await requesterControl.query
                 .getLatestBlockHeight(forkId)

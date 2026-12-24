@@ -193,8 +193,8 @@ export enum Type {
     SyncPayload
 }
 
-/** The factor ethers lets decoded data exceed its encoding by. */
-const ETHERS_DEFAULT_MAX_INFLATION = 1024;
+/** The bytes of one ABI word. */
+const WORD_BYTES = 32;
 
 export class Codec {
     private static readonly abiCoder = ethers.AbiCoder.defaultAbiCoder();
@@ -583,7 +583,8 @@ export class Codec {
         type: Type | FraudProofType | DisputeFraudProofType
     ): T {
         const abiTypes = this.getAbiTypes(type);
-        const decoded = this.decodeWithoutReuse(abiTypes, encoded);
+        this.requireCanonicalLayout(abiTypes, encoded);
+        const decoded = this.abiCoder.decode(abiTypes, encoded);
         const reencoded = ethers
             .hexlify(this.abiCoder.encode(abiTypes, decoded))
             .toLowerCase();
@@ -644,24 +645,93 @@ export class Codec {
     }
 
     /**
-     * Decodes and throws as soon as more bytes were read than `encoded`
-     * has. A canonical encoding holds each byte once; offsets that point at
-     * the same bytes many times would let a small input describe a structure
-     * up to 1,024 times its size. ethers takes the factor only as a setting of
-     * the whole library, so it is set for this synchronous call alone. That
-     * setting cannot be read, so the default of ethers is put back.
+     * Throws unless the parts of `encoded` follow each other without a gap up
+     * to its end, each named once, and every list holds the entries it claims,
+     * as in a canonical encoding. It reads each word at most once, before ethers does: ethers
+     * follows any offset and creates an object for each entry a list claims,
+     * so a small input could cost it millions of objects.
      */
-    private static decodeWithoutReuse(
-        abiTypes: readonly [ethers.ParamType],
+    private static requireCanonicalLayout(
+        abiTypes: readonly ethers.ParamType[],
         encoded: Bytes
-    ): ethers.Result {
-        ethers.AbiCoder._setDefaultMaxInflation(1);
-        try {
-            return this.abiCoder.decode(abiTypes, encoded);
-        } finally {
-            ethers.AbiCoder._setDefaultMaxInflation(
-                ETHERS_DEFAULT_MAX_INFLATION
-            );
+    ): void {
+        const bytes = ethers.getBytes(encoded);
+        if (this.endOfParts(abiTypes, bytes, 0) !== bytes.length)
+            this.throwNonCanonicalLayout();
+    }
+
+    /** Where the values of `types`, encoded together from `start`, end. */
+    private static endOfParts(
+        types: readonly ethers.ParamType[],
+        bytes: Uint8Array,
+        start: number
+    ): number {
+        let head = start;
+        let end = start + this.headBytes(types);
+        if (end > bytes.length) this.throwNonCanonicalLayout();
+        for (const type of types) {
+            if (this.isDynamic(type)) {
+                if (start + this.readNumber(bytes, head) !== end)
+                    this.throwNonCanonicalLayout();
+                end = this.endOfDynamicValue(type, bytes, end);
+            }
+            head += this.headBytes([type]);
         }
+        return end;
+    }
+
+    private static endOfDynamicValue(
+        type: ethers.ParamType,
+        bytes: Uint8Array,
+        start: number
+    ): number {
+        if (type.isTuple())
+            return this.endOfParts(type.components, bytes, start);
+        const count = this.readNumber(bytes, start);
+        const contentStart = start + WORD_BYTES;
+        if (!type.isArray()) {
+            const end =
+                contentStart + Math.ceil(count / WORD_BYTES) * WORD_BYTES;
+            if (end > bytes.length) this.throwNonCanonicalLayout();
+            return end;
+        }
+        // checked before anything is created per claimed entry
+        const headBytes = count * this.headBytes([type.arrayChildren]);
+        if (contentStart + headBytes > bytes.length)
+            this.throwNonCanonicalLayout();
+        return this.endOfParts(
+            new Array<ethers.ParamType>(count).fill(type.arrayChildren),
+            bytes,
+            contentStart
+        );
+    }
+
+    /** The bytes `types` take before the first dynamic value: a dynamic one takes its offset. */
+    private static headBytes(types: readonly ethers.ParamType[]): number {
+        return types.reduce(
+            (total, type) =>
+                total +
+                (type.isTuple() && !this.isDynamic(type)
+                    ? this.headBytes(type.components)
+                    : WORD_BYTES),
+            0
+        );
+    }
+
+    /** The registered types hold no fixed-size array and no `string`. */
+    private static isDynamic(type: ethers.ParamType): boolean {
+        if (type.isTuple())
+            return type.components.some((part) => this.isDynamic(part));
+        return type.isArray() || type.type === "bytes";
+    }
+
+    private static readNumber(bytes: Uint8Array, start: number): number {
+        return Number(
+            ethers.toBigInt(bytes.subarray(start, start + WORD_BYTES))
+        );
+    }
+
+    private static throwNonCanonicalLayout(): never {
+        throw new Error("Non-canonical encoding: unexpected layout");
     }
 }
