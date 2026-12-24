@@ -371,7 +371,7 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                       h.activeForkId!,
                       stored.height
                   )
-                  .request()
+                  .request({ timeoutMs: h.event.hostExecTimeoutMs() })
             : undefined;
     try {
         if (ordinarySync)

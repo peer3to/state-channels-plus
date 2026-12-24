@@ -2851,6 +2851,18 @@
       "peakRssGb": 1.907,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join that a member had countersigned for itself before it was slashed and evicted admits no one afterwards: the chain refuses the old countersignatures on the new snapshot and the old pins as stale": {
+      "durationMs": 35456,
+      "avgCores": 0.742,
+      "peakRssGb": 1.043,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join that a member had countersigned for itself before its own exit admits no one after the exit snapshot lands on the same fork: the chain refuses the old countersignatures on the new snapshot and the old pins as stale": {
+      "durationMs": 19131,
+      "avgCores": 0.729,
+      "peakRssGb": 1.023,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-JoinSnapshotGuard.test.ts|E2E: join snapshot guard a join whose expiry check already read the chain's absent membership when the submission is refused stays one pending join: the check resumes during the held fresh collection and ends nothing, and the retry lands": {
       "durationMs": 21901,
       "avgCores": 0.469,
@@ -8485,6 +8497,12 @@
       "peakRssGb": 0.912,
       "measurementReason": null
     },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for a push the block time the Clock measures at the read, also when only that changed since the read before it": {
+      "durationMs": 23056,
+      "avgCores": 1.382,
+      "peakRssGb": 0.85,
+      "measurementReason": null
+    },
     "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for no push of a block only an endpoint that does not serve the requests names in its new heads": {
       "durationMs": 13753,
       "avgCores": 2.447,
@@ -11395,22 +11413,52 @@
       "peakRssGb": 1.028,
       "measurementReason": null
     },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests a threshold member that answers with no signature object is a named collection failure: a connect's join returns false and submits nothing": {
+      "durationMs": 20062,
+      "avgCores": 0.782,
+      "peakRssGb": 1.324,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests accepts the exact responder deadline and rejects one second past it on the responder's local clock": {
       "durationMs": 16679,
       "avgCores": 0.882,
       "peakRssGb": 1.008,
       "measurementReason": null
     },
-    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests collects every countersignature when a snapshot post lands between the joiner's pin read and the countersigners' replies": {
-      "durationMs": 16468,
-      "avgCores": 0.979,
-      "peakRssGb": 1.325,
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests asks the threshold set of each round: a join that lands after a round failed on another snapshot is countersigned by its participant in the next one": {
+      "durationMs": 28053,
+      "avgCores": 0.802,
+      "peakRssGb": 1.603,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests collects again for the moved snapshot when a snapshot post lands between the joiner's pin read and the countersigners' replies": {
+      "durationMs": 28646,
+      "avgCores": 0.715,
+      "peakRssGb": 1.323,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests collects again when one member's chain view is a block behind the joiner's: the confirmation is complete once that member sees the joiner's snapshot": {
+      "durationMs": 26649,
+      "avgCores": 0.73,
+      "peakRssGb": 1.329,
       "measurementReason": null
     },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests collects every countersignature: the member reads its threshold membership from the chain, not its local diamond": {
       "durationMs": 7122,
       "avgCores": 1.025,
       "peakRssGb": 1.005,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests does not collect again when a member refuses to sign, even with another member's chain view a block behind": {
+      "durationMs": 21076,
+      "avgCores": 0.855,
+      "peakRssGb": 1.313,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests does not collect again when the join expires before another round fits: the collection ends as failed, not as expired": {
+      "durationMs": 20618,
+      "avgCores": 0.85,
+      "peakRssGb": 1.305,
       "measurementReason": null
     },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests excludes an on-chain-slashed participant from collection": {
@@ -11447,6 +11495,12 @@
       "durationMs": 11320,
       "avgCores": 0.99,
       "peakRssGb": 1.293,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests stops collecting again after the channel's maximum participant count of further rounds, when a member's chain view stays behind": {
+      "durationMs": 29075,
+      "avgCores": 0.624,
+      "peakRssGb": 1.325,
       "measurementReason": null
     },
     "hardhat|test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts|JoinChannel signature requests validates requests, signs exact joins, and waits through reachability grace for a missing threshold transport": {
@@ -24289,7 +24343,7 @@
       "peakRssGb": 1.312,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset": {
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a lost-event wait before the time bound rechecks at a fixed four block times across several unobserved checks, with no doubling and no 1 s reset": {
       "durationMs": 11903,
       "avgCores": 0.915,
       "peakRssGb": 1.31,
@@ -28525,6 +28579,12 @@
       "peakRssGb": 0.096,
       "measurementReason": null
     },
+    "hardhat|test/utils/Codec.test.ts|Codec round-trips JoinChannelCountersignData": {
+      "durationMs": 670,
+      "avgCores": 0.552,
+      "peakRssGb": 0.094,
+      "measurementReason": null
+    },
     "hardhat|test/utils/Codec.test.ts|Codec round-trips MessageBlock": {
       "durationMs": 2570,
       "avgCores": 1.171,
@@ -29693,6 +29753,12 @@
       "durationMs": 2894,
       "avgCores": 1.002,
       "peakRssGb": 0.249,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/SignatureUtils.test.ts|SignatureUtils join countersignatures a join countersignature recovers to its signer only for the snapshot it was given for, and is not a signature of the join alone": {
+      "durationMs": 1603,
+      "avgCores": 1.316,
+      "peakRssGb": 0.448,
       "measurementReason": null
     },
     "hardhat|test/utils/SignatureUtils.test.ts|SignatureUtils.getSignerAddress agrees with Block.signatureToAddress for a block (same recovery key space)": {

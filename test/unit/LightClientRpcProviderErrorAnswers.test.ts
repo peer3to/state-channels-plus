@@ -42,8 +42,7 @@ describe("LightClientRpcProvider's own error answers", function () {
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            // no read is made: only the error answers are marked
-            { passDelayMs: PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs }
+            {}
         );
     });
 

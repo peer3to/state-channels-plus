@@ -8,6 +8,7 @@ import {
     paramsOf
 } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import Clock from "@/Clock";
 import type { ChannelId } from "@/types/types";
 import { sleep } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -280,8 +281,6 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      * socket pushed one and again once the socket ended.
      */
     private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
-    /** The pause between two passes over the nodes of a read no node can answer. */
-    private readonly passDelayMs: number;
     /** Reads waiting for a node's head to move. */
     private readonly headWaiters = new Set<() => void>();
     /**
@@ -309,16 +308,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         );
     }
 
-    constructor(
-        nodes: readonly RpcNodeProvider[],
-        logger: Logger,
-        {
-            passDelayMs
-        }: {
-            /** How long a read waits before another pass over the nodes: the chain's block time. */
-            passDelayMs: number;
-        }
-    ) {
+    constructor(nodes: readonly RpcNodeProvider[], logger: Logger) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
         // hand it to a retry of the same request without asking a node
         super(undefined, {
@@ -327,7 +317,6 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             cacheTimeout: -1
         });
         this.nodes = nodes;
-        this.passDelayMs = passDelayMs;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
             node.watchConnectionLoss(() => {
@@ -569,7 +558,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     /**
      * The answer to `request` from the first node that gives one, and that
      * node. A pass over the nodes in which none could answer is repeated
-     * after the pass delay; after {@link CHAIN_READ_PASSES} passes (one for a
+     * after one block time; after {@link CHAIN_READ_PASSES} passes (one for a
      * gas estimate at the pending block) the read fails with a
      * `ChainReadFailedError` (`failRead`).
      * A node's answer no rule names (see `isUnlistedNodeAnswer`) counts as no
@@ -646,7 +635,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (failure) {
                 if (pass++ >= passes)
                     throw unlistedAnswer ?? this.failRead(failure, params);
-                await sleep(this.passDelayMs);
+                await sleep(Clock.getBlockSpanMs(1));
                 continue;
             }
             // destroyed while the request was on a node
@@ -654,7 +643,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (isBehind && pinnedBlock !== undefined) {
                 if (headWaitDeadline === undefined) {
                     headWaitDeadline =
-                        Date.now() + HEAD_WAIT_BLOCK_TIMES * this.passDelayMs;
+                        Date.now() +
+                        Clock.getBlockSpanMs(HEAD_WAIT_BLOCK_TIMES);
                     this.logger.warn(
                         "RPC read waits for a node to reach its block",
                         { method: request.method, block: pinnedBlock }

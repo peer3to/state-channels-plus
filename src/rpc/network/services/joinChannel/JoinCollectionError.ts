@@ -4,12 +4,15 @@ import type { ChecksumAddress } from "@/types/types";
  * Why a threshold participant gave no valid join countersignature:
  * "unreachable": no transport after the reachability grace;
  * "no-answer": the request failed (timeout, disconnect, remote error);
- * "wrong-signer": the answer is not this participant's signature.
+ * "wrong-signer": the answer is not this participant's signature;
+ * "other-snapshot": it signed for another snapshot than the collector read, so
+ * one of the two chain views is behind.
  */
 export type JoinCollectionFailureReason =
     | "unreachable"
     | "no-answer"
-    | "wrong-signer";
+    | "wrong-signer"
+    | "other-snapshot";
 
 export type JoinCollectionFailure = {
     participant: ChecksumAddress;
@@ -33,5 +36,10 @@ export class JoinCollectionError extends Error {
                 .join(", ")}`
         );
         this.name = "JoinCollectionError";
+    }
+
+    /** Whether every failure is a chain view that is behind: a later collection can succeed. */
+    isSnapshotRace(): boolean {
+        return this.failures.every(({ reason }) => reason === "other-snapshot");
     }
 }

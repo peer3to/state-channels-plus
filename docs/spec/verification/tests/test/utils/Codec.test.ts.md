@@ -30,6 +30,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips BlockCommitment`: UNIT-TEST-CODEC-1-HFAA3B.P4
 - `round-trips JoinChannel`: UNIT-TEST-CODEC-1-HFAA3B.P5
 - `round-trips SignedJoinChannel`: UNIT-TEST-CODEC-1-HFAA3B.P6
+- `round-trips JoinChannelCountersignData`: UNIT-TEST-CODEC-1-HFAA3B.P67
 - `round-trips JoinChannelConfirmation`: UNIT-TEST-CODEC-1-HFAA3B.P7
 - `round-trips OpenChannel`: UNIT-TEST-CODEC-1-HFAA3B.P8
 - `round-trips BlockConfirmation`: UNIT-TEST-CODEC-1-HFAA3B.P9

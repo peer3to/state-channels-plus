@@ -30,7 +30,7 @@ export async function runJoinCheckWithLostEvent(
     try {
         const result = await h.execOnHost(
             joiner,
-            async (sm, args) => {
+            async (sm, args, m) => {
                 const forceJoin = sm.storage.forceJoin;
                 const service = sm.channelJoinService;
                 // the checks the join's own events queued arm their rechecks before the recording
@@ -62,7 +62,11 @@ export async function runJoinCheckWithLostEvent(
                     const checked = await stateOf();
                     // the join ends through its status leaving PENDING_PARTICIPANT
                     sm.membershipService.dropMembership();
-                    return { checked, ended: await stateOf() };
+                    return {
+                        checked,
+                        ended: await stateOf(),
+                        fourBlocksMs: m.Clock.getBlockSpanMs(4)
+                    };
                 } finally {
                     Reflect.apply(
                         Reflect.get(service, "cancelTimer"),

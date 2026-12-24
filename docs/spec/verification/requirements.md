@@ -480,7 +480,7 @@ Specification cases tested: 1/3. Untested: T1.P1, T1.P11.
 Specification cases tested: 0/1.
 
 [`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)
-Specification cases tested: 6/7. Untested: T1.P2.
+Specification cases tested: 11/12. Untested: T1.P2.
 
 [`REQ-ENFADM-2-K6K9SP` (Membership-split correctness)](../specification/enforcement/admission-and-funds.md#req-enfadm-2-k6k9sp)
 Specification cases tested: 6/7. Untested: T1.P5.
@@ -648,7 +648,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 0/7.
 
 [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
-Specification cases tested: 28/29. Untested: T1.P4.
+Specification cases tested: 35/36. Untested: T1.P4.
 
 [`REQ-JOINSIG-2-RR2G4Q` (All-or-nothing unanimity)](../specification/peer-communication/join-authorization.md#req-joinsig-2-rr2g4q)
 Specification cases tested: 9/9.
@@ -660,7 +660,7 @@ Specification cases tested: 6/6.
 Specification cases tested: 7/7.
 
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-Specification cases tested: 30/32. Untested: T1.P4, T1.P16.
+Specification cases tested: 31/33. Untested: T1.P4, T1.P16.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 4/4.

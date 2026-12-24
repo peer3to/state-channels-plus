@@ -102,7 +102,7 @@ export async function assertSpectatorSilence() {
                 h.activeForkId!,
                 finalized!.height
             )
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(sync).to.equal(true);
         expect(
             await h

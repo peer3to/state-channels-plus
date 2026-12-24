@@ -5,9 +5,11 @@ import type { Block } from "@/models";
 import { earliestTimeoutTimestamp } from "@/types";
 import { Address, BlockHeight, Bytes, ForkId, Timestamp } from "@/types/types";
 import { Logger } from "@/utils";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/utils/chainBlockTime";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { TimeoutStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+
+/** The delay of a fixed recheck of a participant timeout. */
+export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 
 // scheduleCheck reasons for a check re-armed after a refused timeout upload
 export const EARLY_TIMEOUT_RECHECK_REASON =

@@ -11,7 +11,6 @@ import { toBeHex } from "ethers";
 const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const STORAGE_READ = [CONTRACT, "0x0", "latest"];
 const NODE_ANSWER = "0x1";
-const PASS_DELAY_MS = 20;
 const ENDPOINTS_LISTED = {
     result: {
         methods: [
@@ -39,7 +38,7 @@ describe("LightClientRpcProvider without a node", function () {
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: false }
+            { dedicatedThread: false }
         );
     });
 

@@ -34,6 +34,13 @@ export const codecValues = {
         ),
         signature: factory.signature()
     }),
+    joinChannelCountersignData: () => ({
+        encodedJoinChannel: Codec.encode(
+            factory.joinChannel(),
+            Type.JoinChannel
+        ),
+        expectedSnapshotHash: factory.hash()
+    }),
     joinChannelConfirmation: () => ({
         signedJoinChannel: codecValues.signedJoinChannel(),
         signatures: [factory.signature(), factory.signature()]

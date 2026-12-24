@@ -60,8 +60,8 @@ above names, may be fixed or temporary: it counts as no answer, so the next endp
 repeated, and a read whose last pass ends with such an answer fails with that answer as the endpoint gave it.
 
 A read that no connected endpoint can answer now MUST be made again over the connected endpoints, in order,
-after one block time, three passes in all; a gas estimate at the pending block makes one pass, as its caller falls back
-to the latest block. A pass skips an endpoint that is not connected and never waits for it to reconnect. When no pass is answered and no endpoint gave an error answer that no rule names, the read fails with a typed
+after one block time (the one the protocol clock measured, or one second before it measured one), three passes
+in all; a gas estimate at the pending block makes one pass, as its caller falls back to the latest block. A pass skips an endpoint that is not connected and never waits for it to reconnect. When no pass is answered and no endpoint gave an error answer that no rule names, the read fails with a typed
 chain-read failure that is not a revert and that carries the last answer as its cause
 ([`REQ-CHAINOBS-8-RD871G`](chain-observation.md#req-chainobs-8-rd871g)). A
 transaction's error answer, the internal error included, is final and MUST NOT be sent to another endpoint: the endpoint may have admitted it, and a

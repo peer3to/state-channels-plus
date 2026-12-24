@@ -9,6 +9,7 @@ import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
 import { startOwnerRoot } from "@test/fixtures/lightClient/LightClientRootFixture";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -16,7 +17,6 @@ import { toBeHex } from "ethers";
 const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const STORAGE_READ = [CONTRACT, "0x0", "latest"];
 const NODE_ANSWER = "0x1";
-const PASS_DELAY_MS = 20;
 const FAILED_READ = "Light client failed a read; asking the nodes";
 const ROOT_ENDED =
     "Light client root ended; the nodes answer until a new one starts";
@@ -53,11 +53,12 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true }
+            { dedicatedThread: true }
         );
     });
 
     afterEach(async function () {
+        await restoreClock();
         captured.stop();
         provider.destroy();
         await node.close();
@@ -119,7 +120,10 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true, owner }
+            {
+                dedicatedThread: true,
+                owner
+            }
         );
         let ended = false;
         watch((entry) => {
@@ -149,6 +153,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
     });
 
     it("starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next", async function () {
+        await stageBlockTime(WAIT_BLOCK_MS);
         const owner = await startOwnerRoot(logger);
         const ownedNode = new RpcNodeProvider(node.url, logger);
         await ownedNode.firstAttempt;
@@ -156,8 +161,11 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         provider = new LightClientRpcProvider(
             [ownedNode],
             logger,
-            { ...PEER3_LIGHT_CLIENT_CHAIN, blockTimeMs: WAIT_BLOCK_MS },
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true, owner }
+            PEER3_LIGHT_CLIENT_CHAIN,
+            {
+                dedicatedThread: true,
+                owner
+            }
         );
         // every start fails: the worker dies as the root hands itself over
         watch((entry) => {

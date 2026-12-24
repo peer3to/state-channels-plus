@@ -1,10 +1,10 @@
 import { ChannelId, ForkId, Hash } from "../types/types";
 import {
     EARLY_TIMEOUT_RECHECK_REASON,
-    MISMATCH_TIMEOUT_RECHECK_REASON
+    MISMATCH_TIMEOUT_RECHECK_REASON,
+    TIMEOUT_RECHECK_DELAY_MS
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { CustomEvmError, Logger } from "@/utils";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/utils/chainBlockTime";
 import { reportFatal } from "@/utils/reportFatal";
 import { TimeoutStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ethers } from "ethers";

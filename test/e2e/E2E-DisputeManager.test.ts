@@ -238,7 +238,7 @@ describe("E2E: Dispute Manager", function () {
         it("should kill a spam dispute with no legitimate enforcement basis", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup({
-                timeConfig: { evidenceTime: 6 }
+                timeConfig: { evidenceTime: 10 }
             });
             const forkId = h.activeForkId!;
 

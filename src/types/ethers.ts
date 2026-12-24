@@ -85,6 +85,11 @@ bytes encodedJoinChannel,
 bytes signature
 )`;
 
+export const JoinChannelCountersignDataEthersType = `tuple(
+bytes encodedJoinChannel,
+bytes32 expectedSnapshotHash
+)`;
+
 export const JoinChannelConfirmationEthersType = `tuple(
 ${SignedJoinChannelEthersType} signedJoinChannel,
 bytes[] signatures

@@ -22,12 +22,15 @@ import {
     answerMethodsWithout,
     isLightClientMethod
 } from "@test/fixtures/node/RpcNodeWithoutLightClient";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { waitFor } from "@test/utils/waitFor";
 import { toBeHex, type Interface } from "ethers";
 import { ethers } from "hardhat";
 
 /** A channel id, which the partition contract logs as its second topic. */
 export const CHANNEL_A = toBeHex(0xa1, 32);
+/** How often the node seals a block. */
+const NODE_BLOCK_TIME_MS = 2_000;
 /** A slot the partition contract writes to make a block, which no test reads. */
 export const FILLER_SLOT = 99;
 
@@ -89,6 +92,8 @@ export class LightClientProviderFixture {
         const node = await LightClientNodeFixture.start();
         try {
             await node.firstBlockSealed();
+            // as a runtime's Clock measures it on this chain, without its reads through the provider
+            await stageBlockTime(NODE_BLOCK_TIME_MS);
             const proxies: RpcNodeProxy[] = [];
             for (let index = 0; index < (options.endpoints ?? 1); index++)
                 proxies.push(await node.proxyToNode());
@@ -135,6 +140,7 @@ export class LightClientProviderFixture {
             );
         } catch (error) {
             await node.stop();
+            await restoreClock();
             throw error;
         }
     }
@@ -143,6 +149,7 @@ export class LightClientProviderFixture {
         this.provider.destroy();
         this.disposeLogger();
         await this.node.stop();
+        await restoreClock();
     }
 
     /** Deploys `SimpleNumberStorage`; its lowercase address. */

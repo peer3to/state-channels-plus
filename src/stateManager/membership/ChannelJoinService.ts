@@ -8,7 +8,6 @@ import { Status, timeoutWaitTime } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, DetachedPromises, Logger, Type } from "@/utils";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { errorMessage } from "@/utils/errorMessage";
 import {
     type CustomEvmError,
@@ -24,7 +23,7 @@ import type {
 import type { ContractTransactionResponse } from "ethers";
 
 /** The recheck delay of a join the chain lists but whose inbound batch is not handled yet: four blocks. */
-const JOIN_READ_RECHECK_DELAY_MS = 4 * CHAIN_BLOCK_TIME_MS;
+const JOIN_READ_RECHECK_BLOCKS = 4;
 
 /**
  * A join or top-up submission the chain proved failed (see
@@ -852,7 +851,7 @@ export default class ChannelJoinService {
     }
 
     /**
-     * Checks the join again after `JOIN_READ_RECHECK_DELAY_MS`: the
+     * Checks the join again after `JOIN_READ_RECHECK_BLOCKS` block times: the
      * chain lists the signer, the read does not show the join yet.
      */
     private armReadRecheck(join: JoinRecord): void {
@@ -863,7 +862,7 @@ export default class ChannelJoinService {
                 this.readRecheckTimer = undefined;
                 this.requestCheck();
             },
-            JOIN_READ_RECHECK_DELAY_MS,
+            Clock.getBlockSpanMs(JOIN_READ_RECHECK_BLOCKS),
             "join read recheck"
         );
     }

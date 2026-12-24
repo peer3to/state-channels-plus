@@ -52,7 +52,9 @@ describe("LightClientService in a worker", function () {
         );
         hostRoot = started.hostRoot;
         const { lightClient } = started;
-        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        lightClient
+            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .send();
         lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
         for (const message of messages)
             await lightClient
@@ -149,9 +151,11 @@ describe("LightClientService in a worker", function () {
         expect(await read()).to.deep.include({ source: "pushedState" });
 
         // sent and not awaited: the read behind it must see the other node
-        lightClient.servingChanged(OTHER_NODE, undefined).send();
+        lightClient.servingChanged({ node: OTHER_NODE, blockTimeMs: 0 }).send();
         const other = await read();
-        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        lightClient
+            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .send();
         const back = await read();
 
         expect(other.status).to.equal("failed");

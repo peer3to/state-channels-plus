@@ -23,7 +23,8 @@ contract DataTypes {
         OpenChannel memory p,
         OpenChannelConfirmation memory q,
         Message memory r,
-        MessageBlock memory s
+        MessageBlock memory s,
+        JoinChannelCountersignData memory t
     ) {}
 }
 
@@ -116,6 +117,14 @@ struct SignedJoinChannel {
     bytes signature;
 }
 
+/// @dev What a threshold member signs for a join or top-up: the encoded join with the hash of the snapshot it was
+/// countersigned for
+struct JoinChannelCountersignData {
+    bytes encodedJoinChannel;
+    bytes32 expectedSnapshotHash;
+}
+
+/// @dev `signatures` are over the encoded `JoinChannelCountersignData`
 struct JoinChannelConfirmation {
     SignedJoinChannel signedJoinChannel;
     bytes[] signatures;

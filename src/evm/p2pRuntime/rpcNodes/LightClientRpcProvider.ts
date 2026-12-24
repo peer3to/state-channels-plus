@@ -1,4 +1,8 @@
-import type { NodeId, ReadSource } from "./lightClient/LightClient";
+import type {
+    NodeId,
+    ReadSource,
+    ServingState
+} from "./lightClient/LightClient";
 import {
     LightClientReadFailure,
     type LightClientNodeAccess
@@ -37,6 +41,7 @@ import {
     paramsOf
 } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import Clock from "@/Clock";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import { deserializeError } from "@/rpc/internal/errorWire";
@@ -222,7 +227,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     /** Whether the nodes' sockets are watched for the serving node and the new heads. */
     private isWatchingNodes = false;
     /** The serving node and block floor the root was last told, to tell it only changes. */
-    private toldServing?: { node?: NodeId; blockFloor?: number };
+    private toldServing?: ServingState;
     /** The contract and node of each subscription the root was told of. */
     private readonly subscribed = new Map<
         SubscriptionKey,
@@ -256,14 +261,11 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         logger: Logger,
         chain: LightClientChain,
         {
-            passDelayMs,
             comparesReads = false,
             dedicatedThread = true,
             owner,
             customPrecompiles = []
         }: {
-            /** How long a read waits before another pass over the nodes: the chain's block time. */
-            passDelayMs: number;
             comparesReads?: boolean;
             /** Whether the light client root runs in a worker of its own. */
             dedicatedThread?: boolean;
@@ -272,7 +274,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             customPrecompiles?: EvmCustomPrecompileManifest[];
         }
     ) {
-        super(nodes, logger, { passDelayMs });
+        super(nodes, logger);
         this.chain = chain;
         this.comparesReads = comparesReads;
         this.owner = owner;
@@ -287,20 +289,15 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 })
             );
         // a light client that did not start follows nothing
-        this.subscriptions = new LightClientSubscriptions(
-            nodes,
-            this.logger,
-            chain.blockTimeMs,
-            {
-                subscribed: (key, contract, node) =>
-                    this.subscribedToLightClient(key, contract, node),
-                unsubscribed: (key) => this.unsubscribedFromLightClient(key),
-                pushed: (key, message, receivedAt) =>
-                    this.pushedToLightClient(key, message, receivedAt),
-                resubscribed: () => this.pushedStateCounters.resubscriptions++,
-                servesWatch: (node) => this.servesWatch(node)
-            }
-        );
+        this.subscriptions = new LightClientSubscriptions(nodes, this.logger, {
+            subscribed: (key, contract, node) =>
+                this.subscribedToLightClient(key, contract, node),
+            unsubscribed: (key) => this.unsubscribedFromLightClient(key),
+            pushed: (key, message, receivedAt) =>
+                this.pushedToLightClient(key, message, receivedAt),
+            resubscribed: () => this.pushedStateCounters.resubscriptions++,
+            servesWatch: (node) => this.servesWatch(node)
+        });
     }
 
     // Overrides MultiRpcProvider.followChannel: the nodes push the channel's
@@ -734,11 +731,12 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 if (this.failedRootStarts > 1)
                     this.rootStartWaitUntil =
                         Date.now() +
-                        Math.min(
-                            2 ** (this.failedRootStarts - 2),
-                            ROOT_START_MAX_WAIT_BLOCKS
-                        ) *
-                            this.chain.blockTimeMs;
+                        Clock.getBlockSpanMs(
+                            Math.min(
+                                2 ** (this.failedRootStarts - 2),
+                                ROOT_START_MAX_WAIT_BLOCKS
+                            )
+                        );
                 throw error;
             }
         );
@@ -886,8 +884,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     }
 
     /**
-     * Tells the light client root the serving node and its block floor when
-     * they changed since it was last told. Sent in order with the reads and
+     * Tells the light client root the serving node, its block floor and the
+     * chain's block time, which the root cannot measure itself, when one of
+     * them changed since it was last told. Sent in order with the reads and
      * pushes that follow, so that each sees what this provider held when it
      * sent it.
      */
@@ -895,22 +894,22 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         const started = this.startedLightClient;
         if (!started) return;
         const node = this.servingNode();
-        const serving = {
+        const serving: ServingState = {
             node: node && this.nodeIds.get(node),
-            blockFloor: node && this.highestSeenBlocks.get(node)
+            blockFloor: node && this.highestSeenBlocks.get(node),
+            blockTimeMs: Clock.getBlockSpanMs(1)
         };
         const told = this.toldServing;
         if (
             told &&
             told.node === serving.node &&
-            told.blockFloor === serving.blockFloor
+            told.blockFloor === serving.blockFloor &&
+            told.blockTimeMs === serving.blockTimeMs
         )
             return;
         this.toldServing = serving;
         this.tellLightClient(() =>
-            started.root.rpc.lightClient
-                .servingChanged(serving.node, serving.blockFloor)
-                .send()
+            started.root.rpc.lightClient.servingChanged(serving).send()
         );
     }
 
@@ -1025,7 +1024,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 );
             this.subscriptionsStartRetry = setTimeout(() => {
                 if (!this.isClosed) this.startSubscriptions();
-            }, this.chain.blockTimeMs);
+            }, Clock.getBlockSpanMs(1));
         });
     }
 

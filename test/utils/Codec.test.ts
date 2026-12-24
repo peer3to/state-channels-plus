@@ -94,6 +94,16 @@ describe("Codec", function () {
         );
     });
 
+    it("round-trips JoinChannelCountersignData", function () {
+        const value = codecValues.joinChannelCountersignData();
+        const encoded = Codec.encode(value, Type.JoinChannelCountersignData);
+        expectCodecRoundTrip(
+            value,
+            encoded,
+            Codec.decode(encoded, Type.JoinChannelCountersignData)
+        );
+    });
+
     it("round-trips JoinChannelConfirmation", function () {
         const value = codecValues.joinChannelConfirmation();
         const encoded = Codec.encode(value, Type.JoinChannelConfirmation);
@@ -700,6 +710,10 @@ describe("Codec", function () {
             [codecValues.blockCommitment(), Type.BlockCommitment],
             [codecValues.joinChannel(), Type.JoinChannel],
             [codecValues.signedJoinChannel(), Type.SignedJoinChannel],
+            [
+                codecValues.joinChannelCountersignData(),
+                Type.JoinChannelCountersignData
+            ],
             [
                 codecValues.joinChannelConfirmation(),
                 Type.JoinChannelConfirmation

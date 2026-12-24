@@ -93,7 +93,7 @@ the join ends.
 - `a join check past the authorization deadline, with the chain listing the signer and its inbound event missed, runs the chain membership sync and observes the join at once, arming no recheck`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P120, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P21
 - `a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P121, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P22
 - `a join check at the time bound whose event no node serves treats the join as observed and keeps it`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P122, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P23
-- `a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P125, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P27
+- `a lost-event wait before the time bound rechecks at a fixed four block times across several unobserved checks, with no doubling and no 1 s reset`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P125, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P27
 - `a JOIN that a later handled snapshot consumed is no longer pending`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P11
 - `a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P70, REQ-SDK-ARCH-1-RB8R22.T1.P7, INV-TJOIN-2-H7JSQM.T2.P12
 - `a seated participant absent from the pending set is not pending on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P74

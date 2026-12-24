@@ -3087,3 +3087,13 @@ free transaction runs. The answer of the local call then differs from the endpoi
 **Impact:** no contract of this repository or of the poker application reads the base fee.
 
 **Disposition:** Deferred to a separate PR. See the [high-priority Peer3 SDK card](https://trello.com/c/mpyejONR/481-match-peer3s-variable-block-base-fee-in-light-client-calls). Investigate proving the paid price floor from chain state at the requested block.
+
+## Top-up of a member whose exit is not on chain yet
+
+<a id="find-join-exit-1-re2nnc"></a>
+
+### FIND-JOIN-EXIT-1-RE2NNC
+
+**Accepted as intended by Luka.** The chain can accept a countersigned top-up before it receives the exit snapshot, including when the channel has already finalized the voluntary exit. The original concern was that processing the JOIN could seat the member again. This scenario came from code inspection and was not reproduced.
+
+**Disposition:** Both orders are normal behavior. No special exit classification or change is required. [Original card](https://trello.com/c/KxHcucew).

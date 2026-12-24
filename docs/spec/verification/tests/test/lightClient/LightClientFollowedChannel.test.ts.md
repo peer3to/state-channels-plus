@@ -31,6 +31,7 @@ the proxy saw: a read the pushed partition answers asks the endpoint nothing. It
 - `opens a subscription the endpoint ended again, counts it and answers from its new sync`: REQ-LC-7-W8WDN3.T1.P4
 - `reads a write right after its receipt from the push of the receipt's block`: REQ-LC-1-JT5PKT.T1.P17
 - `reads at the endpoint's best block once the pushes stop, not at the last pushed block, and waits for them only once`: REQ-LC-1-JT5PKT.T1.P18
+- `waits for a push the block time the Clock measures at the read, also when only that changed since the read before it`: REQ-LC-1-JT5PKT.T1.P33
 - `waits again for pushes once they arrive after a read stopped waiting, and reads from them`: REQ-LC-1-JT5PKT.T1.P20
 - `waits for no push of a block only an endpoint that does not serve the requests names in its new heads`: REQ-LC-1-JT5PKT.T1.P19
 - `opens a subscription whose pushes keep being refused again at most once per block time`: REQ-LC-7-W8WDN3.T1.P5
