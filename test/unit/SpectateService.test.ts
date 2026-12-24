@@ -634,7 +634,7 @@ describe("Unit: SpectateService", function () {
                     latestHeight!,
                     payload!.encodedSyncPayload
                 )
-                .request();
+                .request({ timeoutMs: h.event.hostExecTimeoutMs() });
             expect(
                 await h.control(requester).query.getStatus().request()
             ).to.equal(Status.SYNCED);
