@@ -70,7 +70,12 @@ type P2pEventHooks = {
      */
     onLeftChannel?: () => void;
 
-    /** Fires when a block commit or signature merge finds all required signatures. */
+    /**
+     * Fires when a block commit or signature merge finds all required
+     * signatures on a block above the latest final point: that block and
+     * every block below it are final. Blocks already at or below the final
+     * point do not fire it again.
+     */
     onBlockFinalized?: () => void;
 
     /** Fires after an inbound block confirmation is accepted or rejected. */

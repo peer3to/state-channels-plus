@@ -2,6 +2,7 @@ pragma solidity ^0.8.8;
 
 import "./StateChannelCommon.sol";
 import "../types/DataTypes.sol";
+import "./UtilityFacet.sol";
 import "./Errors.sol";
 
 contract StateSnapshotFacet is StateChannelCommon {
@@ -16,7 +17,7 @@ contract StateSnapshotFacet is StateChannelCommon {
         if (currentStateSnapshot.forkId == targetForkId) return; // already on the correct fork
         // error args are evaluated eagerly, so the snapshot-data hash is raised
         // inside the failure branch and never computed on the happy path
-        if (!_isGenesisSnapshotWithoutTimeCheck(newStateSnapshot)) {
+        if (!UtilityFacet(utilityFacetAddress).isGenesisSnapshotWithoutTimeCheck(newStateSnapshot)) {
             revert ErrorNotGenesisSnapshot(
                 keccak256(abi.encode(newStateSnapshot.snapshotData)),
                 newStateSnapshot.forkId,
@@ -58,14 +59,14 @@ contract StateSnapshotFacet is StateChannelCommon {
     ) external {
         require(milestoneSnapshots.length > 0, ErrorSnapshotsNotProvided());
 
-        StateSnapshot memory currentStateSnapshot = stateSnapshots[channelId];
+        StateSnapshot storage currentStateSnapshot = stateSnapshots[channelId];
         StateSnapshot memory newStateSnapshot = milestoneSnapshots[milestoneSnapshots.length - 1];
         require(
             currentStateSnapshot.forkId == newStateSnapshot.forkId,
             RaceConditionSnapshotForkMismatch(currentStateSnapshot.forkId, newStateSnapshot.forkId)
         );
         require(
-            _isSnapshotNewer(newStateSnapshot, currentStateSnapshot),
+            UtilityFacet(utilityFacetAddress).isSnapshotNewer(newStateSnapshot, currentStateSnapshot),
             RaceConditionBlockHeightTooOld(currentStateSnapshot.blockHeight, newStateSnapshot.blockHeight)
         );
         require(
@@ -118,7 +119,7 @@ contract StateSnapshotFacet is StateChannelCommon {
         if (newSnapshot.snapshotData.participants.length == 0) {
             _removeOpenChannel(channelId);
             // Clear storage when channel is closed (0 participants)
-            _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, true);
+            _clearStorage(channelId, newSnapshot.snapshotData, true);
             // Clear the state snapshot
             delete stateSnapshots[channelId];
             // TODO! send all remaining funds to the treasury
@@ -127,7 +128,7 @@ contract StateSnapshotFacet is StateChannelCommon {
                 && shouldClearStorage
         ) {
             // last fork of an open channel -> clear its storage (the close above already did)
-            _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, false);
+            _clearStorage(channelId, newSnapshot.snapshotData, false);
         }
         emit StateSnapshotUpdated(channelId, newSnapshot);
     }
@@ -183,10 +184,10 @@ contract StateSnapshotFacet is StateChannelCommon {
         emit WithdrawalsUpdated(channelId, totalWithdrawals);
     }
 
-    function _clearStorage(bytes32 channelId, bytes32 snapshotLatestInboundMessageBlockHash, bool isChannelClosed)
-        internal
-    {
-        _clearDisputeData(channelId);
+    /// Clears the storage the installed snapshot `snapshotData` no longer needs.
+    function _clearStorage(bytes32 channelId, SnapshotData memory snapshotData, bool isChannelClosed) internal {
+        _clearDisputeData(channelId, snapshotData.participants);
+        bytes32 snapshotLatestInboundMessageBlockHash = snapshotData.latestInboundMessageBlockHash;
         // an open channel keeps the snapshot's inbound head: a reduction reads its height and the next inbound block
         // links to it. A closed channel prunes it too
         bytes32 firstPrunedInboundMessageBlockHash = isChannelClosed

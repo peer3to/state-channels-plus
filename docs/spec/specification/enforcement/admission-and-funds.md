@@ -63,9 +63,8 @@ rejected when chain time is past the deadline carried in the opening terms, befo
 inbound block, or channel state is written. The terms are valid up to and including the deadline,
 the same boundary as join and top-up ([`REQ-ENFADM-1-V926CA`](admission-and-funds.md#req-enfadm-1-v926ca)). Unanimous signatures do not extend
 that window: a signature on opening terms stops authorizing a channel when the deadline passes,
-whoever submits it. _Provenance:_ engineer decision (2026-10-04) answering
-[`OQ-SPEC-OPEN-1-12RH7A` (On-chain enforcement of the opening deadline)](../open-questions.md#oq-spec-open-1-12rh7a). Rejected alternative: leave the deadline to the integrator's deposit
-adapter, which let a counterparty that kept the signatures open the channel at any later time, after
+whoever submits it. Leaving the deadline to the integrator's deposit
+adapter would let a counterparty that kept the signatures open the channel at any later time, after
 the other side had abandoned the attempt.
 
 ## Assumptions and constraints

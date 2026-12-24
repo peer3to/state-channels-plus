@@ -1,9 +1,5 @@
 import Clock from "@/Clock";
-import {
-    END_OF_BLOCK_LOG_INDEX,
-    EventHandler
-} from "@/eventHandlers/EventHandler";
-import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import { EventCoordinate, EventHandler } from "@/eventHandlers/EventHandler";
 import { StateSnapshot } from "@/models";
 import Storage from "@/storage";
 import { TimeConfig, timeoutWaitTime } from "@/types";
@@ -27,22 +23,21 @@ import {
     Type
 } from "@/utils";
 import { indexedTopic } from "@/utils/bytes32";
-import {
-    asChainReadError,
-    ChainReadFailedError,
-    readChain
-} from "@/utils/chainRead";
 import { ChannelKey, channelKey as toChannelKey } from "@/utils/channelKey";
 import { assertLogQueryMaxBlocks, config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
+import { reportFatal } from "@/utils/reportFatal";
 import { settleBy } from "@/utils/settleBy";
 import { StateChannelManagerInterface } from "@typechain-types";
-import type { ChannelBalanceStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
+import type {
+    ChannelBalanceStruct,
+    DisputeWindowStructOutput
+} from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import {
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import { BytesLike, Filter, Log, Provider } from "ethers";
+import { BytesLike, Filter, Log, Provider, Result } from "ethers";
 
 type BlockState = { pending: number; complete: boolean; failed: boolean };
 type OnChainBlockValidationKey = string;
@@ -51,7 +46,13 @@ type BlockNumber = number;
 /** A dispute commitment lowercased, so hash comparisons are case-stable. */
 export type NormalizedDisputeCommitment = string;
 type EventPromise = Promise<void>;
+/**
+ * A posting recovery at one slot. `isFound` is the chain's answer: the slot
+ * holds a posting. A found posting without `blockCalldata` is one the
+ * chain holds but this node could not recover; it is never "no posting".
+ */
 export type BlockCalldataRecoveryResult = {
+    isFound: boolean;
     blockCalldata?: BlockCalldata;
     validationScheduled: boolean;
 };
@@ -81,6 +82,20 @@ const STATE_CHANNEL_MANAGER_EVENT_NAME_SET =
 // widening getLogs spans a log recovery tries before giving up
 const LOG_RECOVERY_ATTEMPTS = 3;
 
+/** A fork's dispute window as one chain read has it. */
+type SynchronizedWindow = {
+    isCleared: boolean;
+    commitments: readonly Hash[];
+    /** The window's kill period end, as the contract computes it. */
+    killPeriodEnd: bigint;
+};
+/** A dispute window's `DisputeCommitted` log, parsed, with its commitment. */
+type WindowDisputeLog = {
+    log: Log;
+    name: string;
+    args: Result;
+    commitment: NormalizedDisputeCommitment;
+};
 /** The window whose eth_getLogs read failed, and why. */
 export type LogPageReadFailure = { failedFrom: BlockNumber; error: unknown };
 
@@ -122,9 +137,21 @@ export async function readLogPages(
     return undefined;
 }
 
-export type PinnedChainMembership = {
-    blockNumber: number;
-    blockHash: string;
+/** The commitments of `window`'s disputes not marked killed, in order: the disputes its reduction takes. */
+export function getSurvivingCommitments(
+    window: DisputeWindowStructOutput
+): Hash[] {
+    const { disputeCommitments, isKilled } = window.evidence;
+    return disputeCommitments.filter((_, index) => !isKilled[index]) as Hash[];
+}
+
+/**
+ * The chain's membership facts, read in one call at the head, and a head
+ * block read after it (at or above the read's block): log recovery for
+ * them searches up to that block.
+ */
+export type ChainMembership = {
+    blockNumber: BlockNumber;
     timestamp: Timestamp;
     snapshot: StateSnapshotStruct;
     balance: ChannelBalanceStruct;
@@ -147,9 +174,9 @@ export default class EventSyncService {
     /** Per-channel pending event counts used to publish completed block watermarks. */
     private readonly blockStates = new Map<ChannelKey, BlockStates>();
     /**
-     * Per channel, the slashes this service's handlers took in (ChainSlashed,
-     * DisputeKilled): what slash recovery compares the chain's set with. A
-     * channel's storage clearing empties it, as it empties the chain's set.
+     * Per channel, the slashes this service's handlers took in (ChainSlashed;
+     * a kill is no slash): what slash recovery compares the chain's set with.
+     * A channel's storage clearing drops the ones the chain's set lost.
      */
     private readonly handledSlashes = new Map<ChannelKey, HandledSlashes>();
     private readonly logger: Logger;
@@ -161,6 +188,7 @@ export default class EventSyncService {
         private readonly eventHandler: EventHandler,
         private readonly storage: Storage,
         private readonly timeConfig: TimeConfig,
+        private readonly isDeletedReducedFork: (forkId: ForkId) => boolean,
         logger: Logger
     ) {
         this.channelId = channelId;
@@ -359,6 +387,7 @@ export default class EventSyncService {
         if (pending) return pending;
         if (this.processedOnChainBlockValidationKeys.has(validationKey)) {
             return {
+                isFound: true,
                 blockCalldata: this.storage.blockCalldata.getBlockCalldata(
                     forkId,
                     blockHeight,
@@ -381,21 +410,27 @@ export default class EventSyncService {
     }
 
     /**
-     * The fork's dispute window as the chain has it, with any commitment whose
-     * event hasn't reached us yet recovered before we return. Single owner for
-     * both the reduce path and spectate requests, so neither reads a window
-     * its local storage can't back. `undefined` when a commitment's dispute
-     * survives recovery - the window is not locally readable yet.
+     * The commitments the fork's reduction takes, as the chain has them, with
+     * any commitment whose event hasn't reached us yet recovered before we
+     * return, and the same read's window state. Single owner for both the
+     * reduce path and spectate requests, so neither reads a window its local
+     * storage can't back. Killed commitments stay listed on chain but take
+     * no part in a reduction. A cleared window (no window on chain for the
+     * fork) and a retained window whose every commitment is killed both have
+     * no commitment. `undefined` when a commitment's dispute survives
+     * recovery - the window is not locally readable yet.
      */
-    async loadSynchronizedWindowCommitments(
+    async loadSynchronizedWindow(
         channelId: ChannelId,
         forkId: ForkId
-    ): Promise<readonly Hash[] | undefined> {
-        const commitments =
-            await this.stateChannelManagerContract.getWindowCommitments(
+    ): Promise<SynchronizedWindow | undefined> {
+        const [window] =
+            await this.stateChannelManagerContract.getDisputeWindows(
                 channelId,
-                forkId
+                [forkId]
             );
+        const isCleared = window.evidence.creationTimestamp == 0n;
+        const commitments = getSurvivingCommitments(window);
         const missing = await this.recoverWindowDisputes(
             channelId,
             forkId,
@@ -416,7 +451,74 @@ export default class EventSyncService {
             });
             return undefined;
         }
-        return commitments;
+        return {
+            isCleared,
+            commitments,
+            killPeriodEnd:
+                window.evidence.lastEvidenceSubmissionTimestamp +
+                BigInt(this.timeConfig.evidenceTime)
+        };
+    }
+
+    /** The window's commitments the chain has not marked killed, in order. */
+    async readSurvivingCommitments(
+        channelId: ChannelId,
+        forkId: ForkId
+    ): Promise<Hash[]> {
+        const [window] =
+            await this.stateChannelManagerContract.getDisputeWindows(
+                channelId,
+                [forkId]
+            );
+        return getSurvivingCommitments(window);
+    }
+
+    /**
+     * Hands every dispute the chain already holds for the just installed
+     * `forkId` to the dispute handler, which audits each one it has not
+     * handled: an event of a fork this node did not track yet was not
+     * handled, and a stored confirmation or a handled log is no audit. A
+     * commitment whose log is not found is logged; the reduce path recovers
+     * its dispute again.
+     */
+    async auditForkDisputes(
+        channelId: ChannelId,
+        forkId: ForkId
+    ): Promise<void> {
+        const missing = new Set(
+            (
+                await this.stateChannelManagerContract.getWindowCommitments(
+                    channelId,
+                    forkId
+                )
+            ).map((commitment) => String(commitment).toLowerCase())
+        );
+        if (missing.size === 0) return;
+        for await (const found of this.searchWindowDisputeLogs(
+            channelId,
+            forkId
+        )) {
+            await Promise.all(
+                found
+                    .filter(({ commitment }) => missing.delete(commitment))
+                    .map(({ log, name, args }) =>
+                        this.dispatchDisputeCommitted(
+                            name === "DisputeCommittedWithAuditingData",
+                            args,
+                            {
+                                blockNumber: log.blockNumber,
+                                logIndex: log.index
+                            }
+                        )
+                    )
+            );
+            if (missing.size === 0) return;
+        }
+        this.logger.warn("Disputes of the installed fork not found in logs", {
+            channelId,
+            forkId,
+            missingCommitments: [...missing]
+        });
     }
 
     /**
@@ -449,57 +551,25 @@ export default class EventSyncService {
         );
     }
 
-    /**
-     * `read` pinned to the chain's head block, with that block. Logs come from
-     * every node, a read goes to one: the read is pinned to the head block it
-     * reports, so a caller can compare it with an event's block. The head is
-     * the one the serving node pushed, when it is known and at least
-     * `atLeast`; otherwise one eth_blockNumber asks the node.
-     */
-    public async readAtHead<T>(
-        read: (blockTag: number) => Promise<T>,
-        atLeast?: BlockNumber
-    ): Promise<{ blockNumber: number; value: T }> {
-        const provider = this.getProvider();
-        const pushed =
-            provider instanceof MultiRpcProvider
-                ? provider.servingNodeHead()
-                : undefined;
-        const blockNumber =
-            pushed !== undefined && pushed >= (atLeast ?? 0)
-                ? pushed
-                : await readChain(() => provider.getBlockNumber());
-        return { blockNumber, value: await read(blockNumber) };
-    }
-
-    public async readPinnedChainMembership(
+    public async readChainMembership(
         channelId: ChannelId
-    ): Promise<PinnedChainMembership> {
-        const latest = await readChain(() =>
-            this.getProvider().getBlock("latest")
-        );
-        if (!latest?.hash)
-            throw new ChainReadFailedError(
-                new Error("Membership read could not read the chain head")
-            );
+    ): Promise<ChainMembership> {
         const contract = this.stateChannelManagerContract;
-        const results = await readChain(() =>
-            contract.multicall.staticCall(
-                [
-                    contract.interface.encodeFunctionData(
-                        "getOnChainSlashedParticipants",
-                        [channelId]
-                    ),
-                    contract.interface.encodeFunctionData("getStateSnapshot", [
-                        channelId
-                    ]),
-                    contract.interface.encodeFunctionData("getChannelBalance", [
-                        channelId
-                    ])
-                ],
-                { blockTag: latest.number }
-            )
-        );
+        const results = await contract.multicall.staticCall([
+            contract.interface.encodeFunctionData(
+                "getOnChainSlashedParticipants",
+                [channelId]
+            ),
+            contract.interface.encodeFunctionData("getStateSnapshot", [
+                channelId
+            ]),
+            contract.interface.encodeFunctionData("getChannelBalance", [
+                channelId
+            ])
+        ]);
+        // after the read: the logs it needs are at or below this block. The
+        // provider fails a null latest block over: it always returns one
+        const latest = (await this.getProvider().getBlock("latest"))!;
         const [slashed] = contract.interface.decodeFunctionResult(
             "getOnChainSlashedParticipants",
             results[0]
@@ -516,7 +586,6 @@ export default class EventSyncService {
             snapshot: convertEthersValue(snapshot),
             balance: convertEthersValue(balance),
             blockNumber: latest.number,
-            blockHash: latest.hash,
             timestamp: latest.timestamp,
             slashed: slashed.map((address: string) =>
                 getChecksumAddress(address)
@@ -527,18 +596,20 @@ export default class EventSyncService {
     /**
      * Pull missing membership through the same handlers as live events.
      * `false` when the chain cannot back it: the inbound run or the
-     * authoritative slash set is still missing after log recovery. A failure
-     * of the local handlers throws, also when they apply a log the recovery
-     * read, and so does a failed recovery read. Applying it makes no chain
-     * call that `membership` already answers.
+     * authoritative slash set is still missing after log recovery. The
+     * read snapshot is handled also without the inbound run, so a
+     * spectator behind it aborts first. A failure of the local handlers
+     * throws, also when they apply a log the recovery read, and so does a
+     * failed recovery read. Applying it makes no chain call that
+     * `membership` already answers.
      */
     public async synchronizeChainMembership(
         channelId: ChannelId,
-        membership: PinnedChainMembership
+        membership: ChainMembership
     ): Promise<boolean> {
         const snapshot = StateSnapshot.from(membership.snapshot);
-        // the pinned read named the run's head, so recovery queries up to
-        // its block without a chain time read of its own
+        // the read named the run's head, so recovery queries up to its
+        // block without a chain time read of its own
         const inbound = await this.recoverInboundRun(
             channelId,
             membership.balance.latestInboundMessageBlockHash,
@@ -546,26 +617,19 @@ export default class EventSyncService {
             snapshot.timestamp,
             membership
         );
-        if (!inbound) return false;
         // the handlers apply an inbound block idempotently -> the whole
-        // pending run fills any block they miss.
-        // the pin is set before the handlers: their bus events run the join
-        // checks, which read the pin
-        this.eventHandler.observePendingSetChangedAt(membership.blockNumber);
-        for (const block of inbound)
+        // pending run fills any block they miss
+        for (const block of inbound ?? [])
             await this.eventHandler.onInboundMessagesProcessed(
                 channelId,
                 block
             );
-        // at the end of the pinned block
+        // the snapshot entry handles the chain's latest one
         await this.eventHandler.onStateSnapshotUpdated(
             channelId,
-            membership.snapshot,
-            {
-                blockNumber: membership.blockNumber,
-                logIndex: END_OF_BLOCK_LOG_INDEX
-            }
+            membership.snapshot
         );
+        if (!inbound) return false;
         return this.recoverSlashes(channelId, membership);
     }
 
@@ -578,13 +642,18 @@ export default class EventSyncService {
         channelId: ChannelId,
         previouslyObserved?: readonly Address[]
     ): Promise<boolean> {
-        const membership = await this.readPinnedChainMembership(channelId);
+        const membership = await this.readChainMembership(channelId);
         const previous = previouslyObserved ?? [
             ...this.getHandledSlashes(channelId)
         ];
+        // valid chain answers that miss the authoritative set break a local
+        // invariant: reported here, so a scheduled caller's catch cannot
+        // swallow it
         if (!(await this.recoverSlashes(channelId, membership)))
-            throw new Error(
-                "Slash recovery did not recover the authoritative set"
+            throw reportFatal(
+                new Error(
+                    "Slash recovery did not recover the authoritative set"
+                )
             );
         return membership.slashed.some(
             (address) => !previous.includes(address)
@@ -608,14 +677,17 @@ export default class EventSyncService {
      * head, false when `timeoutMs` passes or `signal` aborts first, also while
      * a head read hangs. A failed head read rejects. The head is read at the start and at each announced
      * block, so a provider that catches up without a new block is seen at the
-     * next one.
+     * next one. With `isNextBlockOnly`, false too once
+     * the head moved past the first one read and did not reach it.
      */
     public async waitForChainHead(
         blockNumber: BlockNumber,
         timeoutMs: number,
-        signal: AbortSignal
+        signal: AbortSignal,
+        isNextBlockOnly = false
     ): Promise<boolean> {
         const provider = this.getProvider();
+        let firstHead: BlockNumber | undefined;
         let done = false;
         let stop = () => {};
         // resolves on the deadline or the abort; a pending head read cannot delay it
@@ -636,12 +708,14 @@ export default class EventSyncService {
                 const woken = new Promise<void>(
                     (resolve) => (nextBlock = resolve)
                 );
-                const read = readChain(() => provider.getBlockNumber());
+                const read = provider.getBlockNumber();
                 // the read can outlive the wait
                 read.catch(() => {});
                 const head = await Promise.race([read, stopped]);
                 if (head === undefined) return false;
                 if (head >= blockNumber) return true;
+                firstHead ??= head;
+                if (isNextBlockOnly && head > firstHead) return false;
                 await Promise.race([woken, stopped]);
             }
             return false;
@@ -714,19 +788,19 @@ export default class EventSyncService {
 
     /**
      * Dispatch the slash logs this service has not handled for `membership`'s
-     * authoritative set, up to its pinned block. Whether the handled slashes
+     * authoritative set, up to its head block. Whether the handled slashes
      * then hold the whole set.
      */
     private async recoverSlashes(
         channelId: ChannelId,
-        membership: PinnedChainMembership
+        membership: ChainMembership
     ): Promise<boolean> {
         const expected = membership.slashed;
         const held = this.getHandledSlashes(channelId);
         if (expected.every((address) => held.has(address))) return true;
         for await (const logs of this.searchLogs(
             channelId,
-            ["ChainSlashed", "DisputeKilled"],
+            ["ChainSlashed"],
             membership.blockNumber,
             this.getBlockSpan(this.timeConfig.evidenceTime * 2)
         )) {
@@ -735,12 +809,7 @@ export default class EventSyncService {
                 logs.filter((log) => {
                     const args = this.parseLog(log)?.args;
                     return (
-                        args &&
-                        !held.has(
-                            getChecksumAddress(
-                                args.participant ?? args.disputer
-                            )
-                        )
+                        args && !held.has(getChecksumAddress(args.participant))
                     );
                 })
             );
@@ -752,7 +821,8 @@ export default class EventSyncService {
     /**
      * Recover the dispute logs of the fork's window whose dispute local
      * storage lacks. The commitments still missing after recovery. A joined
-     * log that failed while its dispute is still missing throws its failure.
+     * log that failed throws its failure, also when its handler stored the
+     * dispute before it failed.
      */
     private async recoverWindowDisputes(
         channelId: ChannelId,
@@ -762,48 +832,22 @@ export default class EventSyncService {
         let missing = this.getMissingDisputes(commitments);
         if (missing.size === 0) return missing;
 
-        const window = await this.getDisputeWindowSpan(channelId, forkId);
-        for await (const logs of this.searchLogs(
+        for await (const found of this.searchWindowDisputeLogs(
             channelId,
-            ["DisputeCommitted", "DisputeCommittedWithAuditingData"],
-            window.latest.blockNumber,
-            window.span
+            forkId
         )) {
-            const recovered = logs.flatMap((log) => {
-                const args = this.parseLog(log)?.args;
-                if (!args) return [];
-                const commitment = hash(
-                    args.disputeConfirmation.signedDispute.encodedDispute
-                ).toLowerCase();
-                return missing.has(commitment)
-                    ? [{ log, commitment, args }]
-                    : [];
-            });
-            const joinedFailures: {
-                commitment: NormalizedDisputeCommitment;
-                error: unknown;
-            }[] = [];
-            await Promise.all(
-                recovered.map(({ log, commitment }) => {
-                    const handling = this.eventPromises.get(
-                        this.getEventKey(log)
-                    );
-                    // a log in flight or already failed is joined: its
-                    // failure is fatal only while its dispute stays missing.
-                    // a log that stored its dispute, then failed, leaves the
-                    // window readable
-                    return handling
-                        ? handling.catch((error: unknown) => {
-                              joinedFailures.push({ commitment, error });
-                          })
-                        : this.scheduleLog(log, channelId);
-                })
-            );
-            missing = this.getMissingDisputes(commitments);
-            const fatal = joinedFailures.find(({ commitment }) =>
+            const recovered = found.filter(({ commitment }) =>
                 missing.has(commitment)
             );
-            if (fatal) throw fatal.error;
+            // a log in flight or already failed is joined, with its failure
+            await this.scheduleRecoveredLogs(
+                channelId,
+                recovered.map(({ log }) => log)
+            );
+            // a fork deleted at its cleanup boundary while a handler ran
+            // keeps no dispute
+            if (this.isDeletedReducedFork(forkId)) return missing;
+            missing = this.getMissingDisputes(commitments);
             // a handler that stored no dispute (a fork this node left, or a
             // dispute its audit rejected) leaves the chain's copy to back
             // this window's readers
@@ -817,6 +861,32 @@ export default class EventSyncService {
             if (missing.size === 0) break;
         }
         return missing;
+    }
+
+    /**
+     * The `DisputeCommitted` logs of the fork's dispute window, each with its
+     * commitment, one widening span per step (`searchLogs`). The caller stops
+     * once it found the commitments it looks for.
+     */
+    private async *searchWindowDisputeLogs(
+        channelId: ChannelId,
+        forkId: ForkId
+    ): AsyncGenerator<WindowDisputeLog[]> {
+        const window = await this.getDisputeWindowSpan(channelId, forkId);
+        for await (const logs of this.searchLogs(
+            channelId,
+            ["DisputeCommitted", "DisputeCommittedWithAuditingData"],
+            window.latest.blockNumber,
+            window.span
+        ))
+            yield logs.flatMap((log) => {
+                const parsed = this.parseLog(log);
+                if (!parsed) return [];
+                const commitment = hash(
+                    parsed.args.disputeConfirmation.signedDispute.encodedDispute
+                ).toLowerCase();
+                return [{ log, ...parsed, commitment }];
+            });
     }
 
     private getHandledSlashes(channelId: ChannelId): HandledSlashes {
@@ -859,16 +929,15 @@ export default class EventSyncService {
         blockAuthor: Address
     ): Promise<BlockCalldataRecoveryResult> {
         const channelId = this.channelId;
-        const commitmentResult = await readChain(() =>
-            this.stateChannelManagerContract.getBlockCallDataCommitment(
+        const commitmentResult =
+            await this.stateChannelManagerContract.getBlockCallDataCommitment(
                 channelId,
                 forkId,
                 blockHeight,
                 blockAuthor
-            )
-        );
+            );
         if (!commitmentResult.found) {
-            return { validationScheduled: false };
+            return { isFound: false, validationScheduled: false };
         }
         const probe = () =>
             this.storage.blockCalldata.getBlockCalldata(
@@ -884,7 +953,7 @@ export default class EventSyncService {
             const logs = await this.readRecentLogs(
                 channelId,
                 ["BlockCalldataPosted"],
-                await readChain(() => this.getProvider().getBlockNumber()),
+                await this.getProvider().getBlockNumber(),
                 this.getBlockSpan(
                     timeoutWaitTime(this.timeConfig, blockHeight)
                 ),
@@ -897,9 +966,9 @@ export default class EventSyncService {
             recovered = probe();
             validationScheduled = logs.length > 0;
         }
-        if (!recovered) return { validationScheduled };
+        if (!recovered) return { isFound: true, validationScheduled };
         this.processedOnChainBlockValidationKeys.add(validationKey);
-        return { blockCalldata: recovered, validationScheduled };
+        return { isFound: true, blockCalldata: recovered, validationScheduled };
     }
 
     /**
@@ -953,7 +1022,7 @@ export default class EventSyncService {
             },
             config.LOG_QUERY_MAX_BLOCKS
         );
-        if (failure) throw asChainReadError(failure.error);
+        if (failure) throw failure.error;
         return logs;
     }
 
@@ -1012,19 +1081,13 @@ export default class EventSyncService {
                 await this.eventHandler.onChannelOpened(
                     args.channelId,
                     args.stateSnapshot,
-                    args.encodedState,
-                    coordinate
+                    args.encodedState
                 );
                 break;
             case "StateSnapshotUpdated":
-                // before the handler: its bus event runs the join checks, which read the pin
-                this.eventHandler.observePendingSetChangedAt(
-                    coordinate.blockNumber
-                );
                 await this.eventHandler.onStateSnapshotUpdated(
                     args.channelId,
-                    args.stateSnapshot,
-                    coordinate
+                    args.stateSnapshot
                 );
                 break;
             case "BlockCalldataPosted":
@@ -1038,65 +1101,47 @@ export default class EventSyncService {
                 break;
             case "DisputeCommitted":
             case "DisputeCommittedWithAuditingData":
-                await this.eventHandler.onDisputeCommitted(
-                    args.channelId,
-                    args.disputeConfirmation,
-                    Number(args.disputeCreationTimestamp),
-                    args.isFinal,
-                    Number(args.windowCreationTimestamp),
-                    coordinate,
-                    eventName === "DisputeCommittedWithAuditingData"
-                        ? args.disputeAuditingData
-                        : undefined
+                await this.dispatchDisputeCommitted(
+                    eventName === "DisputeCommittedWithAuditingData",
+                    args,
+                    coordinate
                 );
                 break;
             case "ChainSlashed":
                 this.getHandledSlashes(scheduledChannelId).add(
                     getChecksumAddress(args.participant)
                 );
-                await this.eventHandler.onChainSlashed(
-                    args.channelId,
-                    args.participant,
-                    Number(args.timestamp)
-                );
+                await this.eventHandler.onChainSlashed(args.participant);
                 break;
             case "DisputeReducedResultCommitted":
                 await this.eventHandler.onDisputeReducedResultCommitted(
                     args.channelId,
                     args.forkId,
                     args.reducedForkId,
-                    Number(args.reductionTimestamp),
                     args.reducer,
                     coordinate
                 );
                 break;
-            case "ChannelStorageCleared":
-                this.getHandledSlashes(scheduledChannelId).clear();
-                await this.eventHandler.onChannelStorageCleared(
-                    args.channelId,
-                    args.firstPrunedInboundMessageBlockHash,
-                    coordinate
+            case "ChannelStorageCleared": {
+                const handled = this.getHandledSlashes(scheduledChannelId);
+                const handledBefore = [...handled];
+                const kept = await this.eventHandler.onChannelStorageCleared(
+                    args.channelId
                 );
+                for (const participant of handledBefore)
+                    if (!kept.includes(participant))
+                        handled.delete(participant);
                 break;
-            case "DisputeKilled": {
-                const block = await this.getProvider().getBlock(log.blockHash);
-                if (!block) throw new Error(`Block ${log.blockHash} not found`);
-                this.getHandledSlashes(scheduledChannelId).add(
-                    getChecksumAddress(args.disputer)
-                );
+            }
+            case "DisputeKilled":
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,
                     args.forkId,
                     args.disputer,
-                    args.disputeHash,
-                    block.timestamp
+                    args.disputeHash
                 );
                 break;
-            }
             case "InboundMessagesProcessed":
-                this.eventHandler.observePendingSetChangedAt(
-                    coordinate.blockNumber
-                );
                 await this.eventHandler.onInboundMessagesProcessed(
                     args.channelId,
                     args.messageBlock
@@ -1105,6 +1150,22 @@ export default class EventSyncService {
             default:
                 this.assertNeverEventName(eventName);
         }
+    }
+
+    private dispatchDisputeCommitted(
+        hasAuditingData: boolean,
+        args: Result,
+        coordinate: EventCoordinate
+    ): Promise<void> {
+        return this.eventHandler.onDisputeCommitted(
+            args.channelId,
+            args.disputeConfirmation,
+            Number(args.disputeCreationTimestamp),
+            args.isFinal,
+            Number(args.windowCreationTimestamp),
+            coordinate,
+            hasAuditingData ? args.disputeAuditingData : undefined
+        );
     }
 
     /** `log`'s event name and args; `undefined` for no manager event. */

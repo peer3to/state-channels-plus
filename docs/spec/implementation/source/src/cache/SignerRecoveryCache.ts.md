@@ -13,16 +13,17 @@
 
 Contract-parity recovery with a bounded memo
 
-- Setup: Call `recoverSigner` and `isContractAcceptedSignature` directly on real wallet signatures over random digests, with the memo reset before each case; for parity, compare against a deployed `UtilityFacet.retrieveSignerAddress` on the same bytes and every rejected re-encoding of one real signature
-- Oracle: Accepted encodings recover the wallet address (equal to `verifyMessage` and to the contract's signer); rejected encodings throw and are refused by the predicate exactly when the contract reports invalid; memo size follows distinct (message, signature) pairs and never exceeds the bound; eviction drops the oldest and never changes a result
+- Setup: Call `recoverSigner` and `isContractAcceptedSignature` directly on real wallet signatures over random digests, with a fresh cache for the bound case and a record of each real recovery; for parity, compare against a deployed `UtilityFacet.retrieveSignerAddress` on the same bytes and every rejected re-encoding of one real signature
+- Oracle: Accepted encodings recover the wallet address (equal to `verifyMessage` and to the contract's signer); rejected encodings throw and are refused by the predicate exactly when the contract reports invalid; one real recovery for each distinct (message, signature) pair while it is cached; past the bound the oldest pair is recovered again with the same result
 
 - [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P1` — an ordinary 65-byte signature recovers the signing wallet's address, equal to `ethers.verifyMessage`
-- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P2` — repeated recoveries of one (message, signature) pair keep one memo entry, and a second pair adds a second entry
-- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P4` — with `SIGNER_RECOVERY_CACHE_MAX` lowered, inserts past the bound keep the size at the bound, drop the oldest entries first, and the kept entries still resolve to their signers
+- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P2` — repeats of one (message, signature) pair recover nothing again, and a second pair is recovered once
+- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P4` — with `SIGNER_RECOVERY_CACHE_MAX` lowered, a pair past the bound evicts the oldest inserted pair, which is recovered again; the kept pairs resolve to their signers with no new recovery
 - [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P5` — every contract-rejected encoding class of one real signature (compact 64-byte, `v` of 0/1, EIP-155 `v`, high `s`, zero `r`, zero `s`, `r` at the group order, 66 bytes, 63 bytes, empty) is refused by `isContractAcceptedSignature` and makes `recoverSigner` throw, exactly as the contract's `retrieveSignerAddress` reports invalid, while the ordinary encoding is accepted with the contract's signer
-- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P6` — a rejected encoding throws before the memo is read or written: the memo size is unchanged after the throw
-- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P7` — the message is part of the key: one signature over two messages recovers, on repeated calls, each message's own signer as the uncached `verifyMessage` does, with two memo entries and one real recovery per message
-- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P8` — the signature is part of the key: one message signed by two wallets recovers, on repeated calls, each wallet as the uncached `verifyMessage` does, with two memo entries and one real recovery per signature
+- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P6` — a rejected encoding throws before any recovery
+- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P7` — the message is part of the key: one signature over two messages recovers, on repeated calls, each message's own signer as the uncached `verifyMessage` does, with one real recovery per message
+- [x] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P8` — the signature is part of the key: one message signed by two wallets recovers, on repeated calls, each wallet as the uncached `verifyMessage` does, with one real recovery per signature
+- [ ] `UNIT-TEST-SIGNER-RECOVERY-CACHE-1-J4Y8ZP.P9` — `getFirstSignature` returns the signer's first signature over the message for a second one, and returns a signature the contracts reject unchanged
 
 ## UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4
 
@@ -39,8 +40,7 @@ Double-signature reports
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P10` — the 65-byte form after its rejected compact form reports nothing
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P11` — one signer on different messages reports nothing
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P12` — two signers on one message report nothing
-- [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P13` — the canonical-signature memo is bounded
-- [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P14` — a conflict with an evicted entry is unreported while a retained one is reported
+- [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P14` — past the bound the oldest signer entries are evicted: their conflicts go unreported and those of the newest entries are reported
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P15` — every registered listener hears a report
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P16` — a removed listener hears no later report
 - [x] `UNIT-TEST-SIGNERRECOVERYCACHE-1-GV89W4.P17` — a throwing listener neither fails recovery nor starves another listener

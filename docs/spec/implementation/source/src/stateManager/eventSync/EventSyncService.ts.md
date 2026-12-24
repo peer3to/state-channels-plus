@@ -5,6 +5,7 @@
 ## Requirements
 
 - [`REQ-STOR-3-4RJGER` (Restart recovery without trust)](../../../../../specification/storage/durability.md#req-stor-3-4rjger)
+  Partial: after a restart, `recoverBlockCalldataAndScheduleValidation` searches one span of recent blocks and misses an older calldata post; accepted limit ([`FIND-TIMEOUT-RESTART-1-SXKS4W`](../../../../../audit/open-findings.md#find-timeout-restart-1-sxks4w)).
 - [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
 - [`REQ-DISPUTE-PIPE-14-5C2SXH` (Act only on a window the chain still holds)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-14-5c2sxh)
 - [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)
@@ -20,7 +21,7 @@
 - [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../../../../../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
 - [`REQ-RMSTORE-1-BWKVBG` (Monotone observation progress)](../../../../../specification/storage/progress-markers.md#req-rmstore-1-bwkvbg)
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
-- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 
 ## UNIT-TEST-EVENT-STREAM-DEDUP-1-HHP9F4
 
@@ -58,8 +59,8 @@ Reconnect catch-up
 
 Ordering and recovery
 
-- Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing
-- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and makes no chain call its pinned read answers, except the head read that confirms its snapshot; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and a storage clearing empties; an inbound-messages or snapshot event records its block for the pending-set pin before its handler runs; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight or already failed and rejects with its failure only while its dispute is still missing, so a log that stored its dispute and then failed leaves the window readable
+- Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update, and with an unanswered or reverted read; load windows that a final dispute settled or that are reduced and not adopted; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing
+- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and reads the chain's membership in one multicall; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and which lose at a storage clearing only the slashes the chain no longer records; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight and rejects with its failure, also when the dispute is stored; a loaded window lists every surviving commitment
 
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P1` — ordering
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P2` — gap recovery within attempts
@@ -68,27 +69,29 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P5` — direct recovery returns no change for an empty set
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P6` — direct recovery exposes read failure
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P7` — recovery preserves kill timestamp and deduplicates repeated query
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P8` — authoritative slash recovery rejects a missing chain head
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P9` — authoritative slash recovery rejects exhausted chain log queries
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P10` — a missed JOIN is recovered through EventHandler and appears in both fast eligibility and the local mirror before network-copy validation
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P16` — membership synchronization applies its snapshot at the end of its pinned chain block, so a newer StateSnapshotUpdated log the local diamond applied meanwhile stays
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P17` — the pinned membership read is one multicall, and applying it for a pending joiner makes no other chain call than the head read that confirms the snapshot and one pending-set read: the pending check reads the chain's pending set
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P16` — a membership refresh read before a newer snapshot landed does not overwrite that snapshot in membership
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P17` — the membership read is one multicall, and applying it for a pending joiner reads the chain's pending set once
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P18` — membership synchronization rejects with the failure of a local handler applying a slash log its recovery read
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P19` — membership synchronization rejects with the failure of a local handler applying an inbound log its recovery read
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P20` — the reduce, audit and dispute inbound recovery rejects with the failure of a local handler applying a recovered log
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P21` — the dispute-window recovery awaits an in-flight dispute log that succeeds and resolves with the window, its dispute stored
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P22` — the dispute-window recovery joins an in-flight dispute log that stores its dispute and then fails, and resolves with the window
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P22` — the dispute-window recovery joins an in-flight dispute log that stores its dispute and then fails: it rejects with that failure and the dispute stays stored
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P23` — the dispute-window recovery joins an in-flight dispute log that fails before storing its dispute and rejects with that failure; a second recovery rejects the same way and the dispute stays missing
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P24` — the dispute-window recovery rejects with the failure of a local handler applying a dispute log it dispatched itself
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P25` — the dispute-window recovery for a fork the node already left: the handler runs no audit and stores nothing, the recovery stores the chain's copy of each dispute and resolves with the window
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26` — a handled InboundMessagesProcessed or StateSnapshotUpdated event records its block for the pending-set pin before its handler runs
+- [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P25` — the dispute-window recovery for a fork the node already left: the handler runs no audit and stores nothing, the recovery stores the chain's copy of each dispute and resolves with the window
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P27` — slash recovery diffs the chain's slash set against the slashes this service handled: a recovered slash is dispatched once and a repeated recovery reports no change
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared empties them
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29` — membership synchronization sets the pending-set pin to the pinned read's block before it replays the inbound blocks: the replayed events run at that pin, and the join check they trigger finds a recovered pending JOIN pending
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30` — membership synchronization that cannot recover the inbound run returns false and leaves the pending-set pin where it was
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the pinned membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32` — the pinned membership read whose multicall gets no answer rejects with a chain read failure that carries the cause
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33` — the pinned membership read passes a revert with revert data through unchanged
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared drops the slash whose record the chain cleared
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29` — membership synchronization recovers a JOIN whose log was dropped, and only then the joiner observes its own join
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30` — membership synchronization that cannot recover the inbound run returns false
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32` — the membership read whose multicall gets no answer rejects with a chain read failure that carries the cause
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33` — the membership read passes a revert with revert data through unchanged
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34` — a window that a threshold-final dispute settled after ordinary ones loads every surviving commitment, the final one last
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P35` — an ordinary window reduced on chain and not adopted yet loads every surviving commitment
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P36` — a recovered threshold-final dispute log runs its handler: the dispute is stored and the window lists every surviving commitment
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37` — a slash whose record the chain keeps through a storage clearing stays handled: the next recovery reports no change and queries no log
 
 ## UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6
 
@@ -104,19 +107,8 @@ Waiting for the chain head
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P6` — aborted before the call: false with no head read
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P7` — a head read never settles: false at the timeout and at the abort
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P8` — the head read fails: rejects with a `ChainReadFailedError` that carries its error
-
-## UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC
-
-Reading at the chain head
-
-- Setup: A started two-peer channel whose node sockets' `eth_blockNumber` requests are counted; a block mined by a normal transaction; the serving node's socket closed; reads with and without a least block; a read that must reach the next block
-- Oracle: The read's head is the serving node's pushed head and no `eth_blockNumber` is sent; with no push since the socket reconnected one is sent per read; a least block above the pushed head costs one request and one at or below it none; a read reaching the next block returns after it is mined with at most the wait's own head reads and one more
-
-- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P1` — the serving node pushed a head: the read uses it and sends no head request
-- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P2` — the serving node's socket ended and none pushed since: each read asks the node
-- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P3` — a least block above the pushed head asks the node once; one at or below it asks nothing
-- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P4` — a read that must reach the next block returns once it is mined, without a request loop
-- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P5` — a peer whose chain view lags reads at its pinned block although its serving node pushed later heads, and at the pushed head with no request once released
+- [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P9` — next block only: a repeated notice of the same head does not end the wait; the next block below the target ends it with false
+- [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P10` — next block only: the next block reaches the target: true
 
 ## UNIT-TEST-LOG-PAGES-1-39HC9S
 

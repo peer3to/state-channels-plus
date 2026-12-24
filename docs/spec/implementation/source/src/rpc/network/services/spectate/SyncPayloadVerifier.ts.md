@@ -1,0 +1,166 @@
+# SyncPayloadVerifier.ts
+
+> **Source:** [src/rpc/network/services/spectate/SyncPayloadVerifier.ts](../../../../../../../../../src/rpc/network/services/spectate/SyncPayloadVerifier.ts)
+
+## Requirements
+
+- [`INV-SYNC-1-XCQZ28` (Nothing trusted on receipt)](../../../../../../../specification/peer-communication/synchronization.md#inv-sync-1-xcqz28)
+  Partial: past genesis on chain, no chain value authenticates the genesis timestamp of the payload; a held genesis is kept ([`FIND-FRAUD-1-TRWDPS`](../../../../../../../audit/open-findings.md#find-fraud-1-trwdps)).
+- [`INV-SYNC-2-AT3RXE` (Requester-anchored validation)](../../../../../../../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe)
+  Contradicts: the specification puts the outbound range from the on-chain tip to the genesis in every payload. `verifyAgainstChainView` requires that range to be empty on the same fork ([`OQ-IMPL-SYNC-BOUNDARY-1-4AFPKM` (Same-fork outbound range in the sync payload)](../../../../../../open-questions.md#oq-impl-sync-boundary-1-4afpkm)).
+- [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../../../../../../../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)
+- [`INV-SYNC-4-Z6HER7` (Read-only trust establishment)](../../../../../../../specification/peer-communication/synchronization.md#inv-sync-4-z6her7)
+- [`REQ-SYNC-1-T2589H` (Request target)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-1-t2589h)
+- [`REQ-SYNC-2-TNT4F4` (Economic soundness before adoption)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-2-tnt4f4)
+- [`REQ-SYNC-5-YRPESM` (Detached verification with one verdict)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-5-yrpesm)
+- [`REQ-SYNC-7-C4NHG9` (Incoming-proof limits)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-7-c4nhg9)
+- [`REQ-SYNC-13-REKZQ3` (Conflict inside one proof)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-13-rekzq3)
+- [`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-9-ngj447)
+- [`REQ-SYNC-10-J8A5X2` (Initial sync)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-10-j8a5x2)
+- [`REQ-SYNC-12-VYJAZG` (Initial participant)](../../../../../../../specification/peer-communication/synchronization.md#req-sync-12-vyjazg)
+- [`REQ-SP-9-V7XH7J` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../../../../../../../specification/disputes/state-proofs.md#req-sp-9-v7xh7j)
+- [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
+- [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-MSG-9-BFN9P5` (Spectating MUST be fail-closed)](../../../../../../../specification/settlement/cross-layer-messages.md#req-msg-9-bfn9p5)
+
+## UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT
+
+Requester verification chain
+
+- Setup: Serve payloads with each element forged, late or behind the chain; move the chain snapshot between reads; use a spectator, a pending participant and a participant; hold the requester's or the responder's chain view back
+- Oracle: A responder fault is rejected against a chain snapshot that still stands; a state the chain has not decided is abstained; outside the initial sync, a chain view behind the payload's chain block for one agreement window is abstained; a proof with different blocks at one height is rejected before the chain checks; nothing reaches the canonical proof before the merge
+
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P1` — forged dispute window
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P2` — altered echo ignored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P3` — spectator full abort
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P4` — no-transaction property
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P5` — valid adoption + suffix replay
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P7` — forged genesis snapshot
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P8` — forged state proof
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P9` — forged latest finalized state
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P10` — forged pre-genesis outbound blocks
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P11` — forged latest-fork outbound blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P12` — participant gets a proof below the on-chain snapshot while it holds that snapshot's state: abstained, the responder is kept and the view is unchanged
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P13` — same-fork proof remains adoptable when its exact target snapshot lands before validation
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P15` — height-too-old simulation with a different on-chain snapshot fails
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P19` — ordinary pinned sync adopts a verified successor without an optional flag
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P23` — an already-final chain window contributes no local reduction input
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P25` — two identical supplied windows cause one finality multicall and reject with dispute window not linked
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P27` — an unfinalized block whose bytes do not decode and that the pipeline refuses: rejected as `tail block invalid`, without a throw
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P28` — a pinned proof whose fork is disputed after it was served: a participant takes nothing, and the responder is neither rejected nor blacklisted
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P30` — a milestone snapshot above the on-chain anchor that was altered is rejected as invalid milestones
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P31` — a forged outbound block above the on-chain anchor is rejected as invalid latest-fork outbound blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P33` — a proof whose milestones all start below the on-chain anchor behind a forged newer snapshot is rejected as invalid milestones and nothing is installed
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P34` — a same-fork proof whose threshold is the on-chain snapshot ahead of the fork genesis verifies with only the milestones above it; the latest-fork outbound run is checked from that on-chain snapshot
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P35` — a proof below the on-chain height, without a request target, while the requester holds the anchor's state: abstained, the view is unchanged, the responder is kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P36` — a first dispute window on a real fork of the channel other than the on-chain fork is rejected as dispute window not linked
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P37` — a second dispute window that does not start at the first window's reduced fork is rejected as dispute window not linked
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P38` — a single dispute window starting at the on-chain fork is accepted with no rejection
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P39` — a payload served while the chain was still on the window's fork and applied after the chain adopted the window's reduced fork: the adopted prefix is skipped, the sync is accepted with no rejection, and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P40` — the same late payload with its chain-final window claiming a reduced fork the chain did not record: nothing is skipped and the sync is rejected as dispute window not linked
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P41` — an internal failure on the second replayed tail block throws: the canonical view is unchanged, the failed block is not stored and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P42` — An unpinned latest request with missing local fork installation uses the chain-derived target, refuses without blacklisting the requester
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P43` — An unpinned request to a responder on an old local fork installs the verified chain-derived successor without blacklisting either peer
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P44` — A participant sync accepts its local finalized tier without a chain walk or responder penalty
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P45` — a proof that passes the local final point above the anchor, served with a forged latest-fork outbound block: rejected as `latest-fork outbound blocks invalid`, nothing is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P46` — A fresh requester skips absent private finality, accepts the chain proof walk
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P48` — a conflicting proof fails the walk from the local final point and passes the chain walk; the served state does not reach the final point, so the sync is rejected before any replay
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P49` — A requester whose own finalized state is below a newer chain anchor accepts sync through chain-anchor verification
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P51` — Undecodable retained last-block bytes return false at both proof tiers; sync rejects as invalid milestones and blacklists the responder without throwing
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P52` — Local-final executor failure during sync throws with no later walk, proof-rejection reason or blacklist
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P54` — Node RPC failure during the chain walk of a fresh sync throws without installing a head or penalizing the responder
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P55` — A checked block signed by a real participant other than its author makes sync reject/blacklist without storing proof blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P56` — An unrecoverable required confirmation makes sync reject/blacklist as invalid proof, without throwing or storing proof blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P57` — Undecodable material inside a wholly skipped pre-anchor milestone does not prevent sync; planted historical block and snapshot are not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P58` — Excess milestone snapshots make sync reject/blacklist and store neither proof blocks nor excess snapshots/states/change points
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P59` — Missing milestone snapshot makes sync reject/blacklist without storing proof blocks or change points
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P60` — Exact one-snapshot-per-milestone payload syncs successfully, stores the checked head, and reconstructs a chain-valid proof
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P61` — a proof of genesis block zero alone with one snapshot entry: accepted, the genesis state is installed and the head is block zero
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P62` — a participant that misses unfinalized block one syncs and replays it from genesis block zero, reaches the same block and state and authors onward; its proof verifies on chain
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P63` — Two unfinalized participant changes remain inside the final milestone tail rather than starting milestones; a sync-only observer replays them, obtains the same state and participants, and reconstructs a verified proof
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P64` — A spectator with its own later finalized point accepts an earlier-start proof containing a newer unfinalized tail, preserves its finalized block, reaches the same latest state, and does not blacklist the responder
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P65` — a request names a height and a valid proof ends below it: rejected and blacklisted, the view is unchanged
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P66` — an honest isolated spectator serves a proof that meets the request and ends below the requester's final point: no fault, the newer view is kept, nobody is blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P67` — the same case for an honest responder that restarted with the same key: no fault, the newer view is kept, nobody is blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P68` — When the chain anchor advances into an in-flight proof range, sync succeeds without blacklisting, persists the anchor block and newer state while omitting below-anchor history, and rebuilds an anchor-start proof that synchronizes a fresh spectator
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P69` — A tail block also used as earlier-change support is replayed during real observer sync; every tail block hash and latest application-state hash match the responder
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P70` — a forged transition in a tail block that also supports a change hop passes the walk and fails the dry run: nothing reaches canonical storage and a fresh spectator never reaches `SYNCED`
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P71` — Applying the same anchor-rooted proof twice while its head is locally final accepts both, performs no second state install or replay, and preserves exact stored block hashes/signers and state hash
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P72` — an older proof, then a newer final one: both are accepted, and the newer state and its proof are installed
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P73` — After installing the anchor state, receiving a valid run with earlier genuine supplied state still accepts and replays using held state to reach the responder tip without blacklist
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P74` — Receiving a proof rooted before a newly adopted anchor retains the observed anchor and suffix, and reconstructs a chain-valid proof whose material starts no earlier than that anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P75` — Syncing past an unposted finalized departure stores its participant-change point and reconstructs a valid multi-milestone proof including the departure hop
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P76` — After a first sync, a newer proof verifies from private finality without another chain walk, while reconstruction still starts at the original chain anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P77` — known proof data applied twice, then new data: a repeat installs and replays nothing, then the new state is installed and the rebuilt proof verifies on chain
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P78` — A synced unfinalized tail persists both replayed blocks, their snapshots and full states and advances the active head through the tail
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P79` — A wholly pre-anchor milestone with forged participant snapshot is skipped without storing its block/snapshot/change point; retained proof syncs and reconstructs from the anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P80` — A forged participant-change prefix inside an anchor-containing run is clipped; its block/snapshot/change point is absent while retained suffix syncs and reconstructs from the anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P81` — a milestone that needs a signature on its later linked block: accepted with that signature, the gap block is not stored and the rebuilt proof verifies
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P82` — support blocks outside the replay: neither their resulting snapshot nor their state is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P83` — two occurrences of one block with different required signatures: the stored block holds the union, the tail applies and the rebuilt proof verifies
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P84` — A threshold hop above the anchor syncs without contiguous gap history; those gap heights remain absent and reconstruction verifies from the anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P85` — two final blocks after a compact sync: the rebuilt proof reaches the new head, and the evidence below the new final point is pruned
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P86` — a newer chain anchor after a compact sync and progress: the rebuilt proof starts at it, and the older evidence is pruned
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P87` — an older valid proof after a newer finalized one, without a request target: no fault, the head is unchanged and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P88` — An overlapping occurrence with different authenticated contents at the same height/author is rejected as different blocks at one height, blacklists its responder and stores none of the inspected proof blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P89` — the requester's height equals the served replay base: its own state is the base, the sync reaches the tip and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P90` — the requester's height is one below the served replay base: the served base is used, the sync reaches the tip and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P91` — a latest-state request to a responder whose successor install runs: served, the requester leaves the source fork and neither side is blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P92` — sync persists only the checked region when the chain anchor advances across malformed skipped history
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P93` — a chain-final window the chain has not adopted, whose inbound list carries an extra fabricated successor: the sync is accepted, none of the listed inbound blocks is stored, and the requester's inbound head is unchanged
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P94` — a window the requester reduces locally during the sync: the sync is accepted and exactly the served inbound blocks are stored, with the inbound head on the last one
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P95` — the reduction of the P93 window lands on chain after the requester read the window: accepted, no listed inbound block is stored, the inbound head is unchanged
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P97` — a window past its kill period that the chain has not reduced, with a fabricated inbound successor: the reduction call reverts, the responder is suspected, nothing is stored and the inbound head is unchanged
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P98` — an unreduced window whose disputes name a fork without a dispute window: rejected as `served dispute not committed on chain`, nothing is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P99` — the P98 window when its disputes name another channel: rejected as `served dispute not committed on chain`, nothing is stored
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P100` — a chain-final window that the requester has not adopted, followed by a window that the sync reduces: accepted; no listed inbound block of the first window is stored, those of the second are stored and the inbound head is its last block
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P101` — The runtime is disposed while the sync install is held: the install released after the cut-off sends nothing to the responder or any other peer, the disposal is not held by it, and a fresh runtime for the same signer engages.
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P102` — a successor sync whose install read fails after the VM write throws: the VM is restored, nothing of the payload is stored and the successor is not held
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P103` — a successor block's queue timeout while the successor install is held: no successor history is visible before the install, then the block is stored and nobody is blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P104` — With the fork's first outbound block at the chain anchor and a later exit above it, the responder serves and a fresh requester stores only the block above the anchor; the requester's dispute carries that block and the chain accepts the dispute proof.
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P108` — a spectator past the served base through another source: the local state is kept, no install runs and the next live blocks execute without a fraud proof
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P109` — The P108 case for a pending participant: it stays pending through the sync, disputes nothing, and the next live block seats it
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P110` — a window the requester reduces locally during the sync, served with an extra signature on each dispute confirmation: the sync is accepted and no extra signature is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P111` — a chain-final window that the requester has not adopted, served with a confirmation of an uncommitted dispute: rejected for that dispute, nothing of the window is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P112` — the P111 window when its reduction lands after the requester read the window: rejected for the uncommitted dispute, nothing of the window is stored
+- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P114` — a sync call without a timeout uses two agreement windows as the request deadline
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P115` — an open-ended request to a responder in its own initial sync: a still-syncing result at once, the connection is kept without a strike and nobody is blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P117` — a requester whose provider lags a snapshot post the responder has seen: the sync waits until its chain head reaches the payload's chain block, verifies from the moved anchor and accepts, with the responder kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P118` — the requester's chain view stays behind the payload's chain block for one agreement window: abstained, no rejection, no strike, no blacklist and the connection stays
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P119` — the requester's sync service stops while the sync waits for its chain head: the sync fails at once with no verdict
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P120` — the responder's own provider lags logs another node streamed into its storage: the payload names the streamed block, the lagging requester waits for it and accepts, with the responder kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P121` — a payload of genesis block zero alone with only the genesis timestamp changed: rejected as `genesis timestamp mismatch`, the altered genesis is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P122` — the same payload unaltered: accepted, the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P123` — successor-fork genesis with only its timestamp changed from the origin window's kill-period end: rejected as genesis timestamp mismatch and the altered genesis is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P124` — a successor genesis while the chain has not expired its origin window: abstained, the genesis is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P125` — lagging requester holding the genesis, on-chain snapshot past genesis on the same fork, genesis altered only in its timestamp: accepted with no rejection and the held genesis is kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P127` — genesis-case window snapshot with only its timestamp changed: rejected as window genesis timestamp mismatch, responder blacklisted, the held genesis kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P128` — the same genesis-case window unaltered: accepted, responder not blacklisted, the genesis stays the genuine one
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P129` — a genesis-case window while the chain's kill period is open and the local clock is ahead: abstained, the held genesis is kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P126` — block one's snapshot on chain and an unaltered payload: accepted without a rejection
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133` — a responder reads the on-chain snapshot from the chain and the payload is accepted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P134` — the requester's node answers the reduction call of a served window with its internal error: the sync throws, no rejection, responder not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P135` — the requester's node answers the reduction call of a served window, already reduced by the chain, with out of gas and no revert data: the sync throws, no rejection, responder not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P136` — a participant without a request target gets a valid proof that ends below its own final point: the view is unchanged, nothing is replayed, the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P137` — a participant gets a valid proof below the chain anchor for a higher explicit target: rejected as `proved height is below request`
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P138` — a same-fork payload with an outbound block before its genesis: rejected as `pre-genesis outbound blocks invalid`, the block is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P139` — a payload for the successor of a disputed fork without the window that leads to it: rejected as `genesis snapshot invalid`, the successor genesis is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P140` — a proof of exactly 24,000 encoded bytes is admitted and the checks go on to the chain reads
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P141` — a proof one word above 24,000 encoded bytes is rejected before the chain read and the proof walk
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P142` — a last milestone of 33 blocks is rejected before the chain read and the proof walk
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P143` — a last milestone of 32 blocks passes the block bound
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P144` — an undecodable payload from a participant is rejected as `payload undecodable`
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P145` — a proof that ends at the requester's own final point needs no served outbound run: the sync is accepted and a forged outbound block in it is not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P146` — a tail block between the served state and the anchor whose author signature is another signer's: rejected as `tail block not signed by its author`, nothing is stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P147` — a tail block that names another fork than the proof: the proof walk rejects it as `milestones invalid` before the dry run
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P148` — one hop past a joiner that joined and left inside it: accepted with the joiner's signature, which stays on the stored block
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P149` — an exit paid before the verification, with a proof that covers the new anchor: accepted from the new anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P150` — an exit paid between the anchor read and the balance read, with a proof that covers the new anchor: judged again and accepted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P151` — the paid exit block also takes in a deposit: accepted from the new anchor
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P152` — the channel closes before the verification: a spectator aborts, the responder gets no verdict
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P153` — the channel closes during the balance read: a spectator aborts, the responder gets no verdict
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P154` — a state above the deposits at an unmoved anchor: rejected as a failed balance invariant
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P155` — a state above the deposits while the anchor moves to a block the proof covers: judged again and rejected
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P156` — an active dispute of the served latest fork: a spectator aborts before the request target is judged, the responder gets no verdict
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P157` — a proof below the explicit target whose history also conflicts with a retained block: rejected for the target before the conflict check
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P158` — a proof above a frozen fork's head but below the explicit target: rejected, the frozen proof is unchanged

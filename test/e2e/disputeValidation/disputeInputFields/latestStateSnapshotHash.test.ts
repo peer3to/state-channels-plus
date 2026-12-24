@@ -11,7 +11,10 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
     describe("no calldata", function () {
         describe("(1) stateProof empty — genesis (no milestones)", function () {
             describe("all peers are in sync", function () {
-                it("[no calldata] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof", async function () {
+                // proofs are never empty: an empty proof has no last
+                // milestone that could omit its data, so the omission check
+                // kills it first
+                it("[no calldata] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
                     const h = TestSession.getHarness();
                     await h.scenario.preDisputeSetup();
                     await h.assert.sync.peersInSyncWait();
@@ -42,7 +45,7 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
                     await h.assert.storage.honestPeersStoredDisputeFraudProofDetached(
                         {
                             disputeFraudProofType:
-                                DisputeFraudProofType.DisputeInvalidStateProof
+                                DisputeFraudProofType.DisputeLastMilestoneNotFinalAndNoAuditingData
                         }
                     );
                     await h.rpcStub.restoreDisputeInitiationAndDispute(
@@ -302,8 +305,8 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
         describe("(2) unfinalized genesis block-0 milestone — last block commits to hash", function () {
             // preDisputeSetupDisconnectedPeer: peer 2 disconnects during setup and
             // never signs, so the proof is one unfinalized genesis block-0
-            // milestone and the dispute posts its auditing data. Same hash
-            // tamper; we assert which auditor kills.
+            // milestone; genesis is implicitly final, so the dispute omits its
+            // auditing data. Same hash tamper; we assert which auditor kills.
             describe("peers synced — auditor peer 0 has the full milestone locally", function () {
                 it("[calldata posted] dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof (killed by peer 0)", async function () {
                     const h = TestSession.getHarness();
@@ -323,7 +326,7 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
 
                     await h.assert.dispute.initiatedWait({
                         peersIndices: [3],
-                        initiatedWithAuditingData: true
+                        initiatedWithAuditingData: false
                     });
                     await h.event.waitForPeers("onDisputeKilled", [0], 1, {
                         mode: "atLeast"
@@ -359,7 +362,7 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
 
                     await h.assert.dispute.initiatedWait({
                         peersIndices: [3],
-                        initiatedWithAuditingData: true
+                        initiatedWithAuditingData: false
                     });
                     // Peer 2 lacks the post-disconnect blocks locally but still audits via on-chain events.
                     await h.event.waitForPeers("onDisputeKilled", [2], 1, {
@@ -401,18 +404,15 @@ describe("E2E: dispute validation / disputeInputFields / latestStateSnapshotHash
                     try {
                         await h.byzantine.submitDoubleSignBlock(1);
                         await replay.waitUntilEntered();
-                        // A concurrent dispute/calldata event clears gossip for this fork.
-                        await h.execOnHost(
-                            h.getPeer(disconnectedAuditorIndex),
-                            (sm) => sm.blockQueueManager.clearFork(sm.forkId)
-                        );
                     } finally {
                         await replay.release();
                     }
 
+                    // the last milestone holds the genesis block zero: its auditing
+                    // data is omitted
                     await h.assert.dispute.initiatedWait({
                         peersIndices: [3],
-                        initiatedWithAuditingData: true
+                        initiatedWithAuditingData: false
                     });
                     await h.event.waitForPeers(
                         "onDisputeKilled",

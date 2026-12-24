@@ -13,24 +13,24 @@
 - [`REQ-DIS-1-XAJ1VA` (A dispute MUST state at least one of the five valid inputs)](../../../../../specification/disputes/disputes.md#req-dis-1-xaj1va)
 - [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
 - [`REQ-FP-6-TS1QAV` (An invalid fraud-proof submission slashes its submitter when the submitter is…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-6-ts1qav)
-- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
-  Missing: `applyDisputeFraudProofs` has no proof type that kills a dispute whose final point regresses the inbound height of a proved final point ([`FIND-DISPUTE-6-E2YJ9X`](../../../../../audit/open-findings.md#find-dispute-6-e2yj9x)).
+- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied before the kill-period end marks the…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 - [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../../../../../specification/security/data-availability.md#req-da-2-kyz70m)
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
-  Partial: `applyDisputeFraudProofs` cannot kill a dispute whose own proof carries a block too large to decode under the per-transaction gas cap ([`FIND-DECODE-2-CZ3FE5`](../../../../../audit/open-findings.md#find-decode-2-cz3fe5)).
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
+- [`REQ-FP-11-DS17KY` (A dispute whose posted auditing data carries a finalized state other than the…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-11-ds17ky)
+- [`INV-HIST-5-B4A6E3` (A block's inboundHeight equals the inbound height of the snapshot it commits to)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-5-b4a6e3)
 
 ## UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7
 
 Kill application
 
-- Setup: Apply each family against valid/invalid disputes at window edges from eligible/ineligible submitters
-- Oracle: Valid kills remove + slash; invalid self-slash; closed windows revert; killed disputes skipped
+- Setup: Apply each family against valid and invalid disputes at the window edges, on live, killed and expired disputes, from eligible and ineligible submitters
+- Oracle: A valid proof marks the dispute killed, keeps its commitment and slashes the named offenders. An invalid proof slashes its eligible sender. From the kill-period end on a proof has no effect. A proof on a killed dispute is skipped only when every named slash is recorded
 
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P1` — DisputeNotLatestState family
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P2` — kill accepted at open window edge
-- [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P3` — already-killed skip
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P3` — a proof is skipped when its dispute is killed and every named slash is recorded
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P4` — self-slash branch
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P5` — timeout predicate parity with auditor preflight
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P6` — DisputeInvalidOutputState family
@@ -49,12 +49,8 @@ Kill application
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P19` — DisputeInboundHashNotInChain family
 - [ ] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P20` — DisputeInvalidBlockStructure family
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P21` — DisputeBlockAuthorNotParticipant family
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P22` — kill reverts after window closes
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P22` — a proof from the kill-period end on neither kills nor slashes
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P23` — a DisputeOnChainSlashesNotSubset proof whose listed slashes are all recorded on chain reverts `RaceConditionOnChainSlashes` naming both address arrays, not their sizes
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P24` — a TimeoutTooEarly proof on a genesis fork the chain cannot date reverts `RaceConditionGenesisTimestampNotAvailable` naming channel, origin fork and target fork
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P25` — a TimeoutTooEarly proof that denies an on-chain timestamp for a previous block whose calldata is posted reverts `RaceConditionUnexpectedBlockCalldataPosted` naming that block's fork, height, author and stored commitment
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P26` — the same undatable genesis reached through `validateTimeoutCalldataPostedProof` reverts `RaceConditionGenesisTimestampNotAvailable` naming channel, origin fork and target fork
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P27` — `validateTimeoutCalldataPostedProof` with a posted previous block and no claimed timestamp for it reverts `RaceConditionUnexpectedBlockCalldataPosted` naming the previous block's fork, height, author and stored commitment rather than the timed-out block's
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P28` — a member slashed before the dispute window opened stays expected at construction (no window) and at proof time (window open) unless the dispute lists it
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P29` — a JOIN or top-up recorded above the dispute anchor, with the open block pruned, leaves the expected set unchanged before and after its adoption
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P30` — a JOIN at or below the anchor stays expected before and after its consumption
@@ -63,28 +59,16 @@ Kill application
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P33` — a last-milestone proof against an unchanged set slashes the submitter and leaves the dispute committed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P34` — a `TimeoutCalldataPosted` proof whose latest state snapshot is not linked to the dispute's latest proved state is invalid and slashes its submitter, although its block replays successfully on that snapshot
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P35` — a `TimeoutCalldataPosted` proof whose replayed machine state does not hash to the linked snapshot's state hash is invalid and slashes its submitter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P36` — a `TimeoutCalldataPosted` proof whose posted block's `previousBlockHash` is not the latest proved block (or genesis snapshot) is invalid and slashes its submitter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P36` — a `TimeoutCalldataPosted` proof whose posted block's `previousBlockHash` is not the latest proved block is invalid and slashes its submitter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P37` — a `TimeoutCalldataPosted` proof whose posted block links to the hash of the latest proved block's signed bytes kills the timeout even when those bytes are a non-canonical encoding of the block
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P38` — Different snapshot at exactly the proved final height kills the dispute
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P39` — The same snapshot at the final height does not establish conflict
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P40` — A block above the proved final height does not establish conflict
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P41` — An invalid supporting final proof cannot kill a dispute
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P42` — Fork genesis is not a block final point for the conflict counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P43` — A pointed block in wholly skipped history cannot establish conflict
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P44` — A real final state on another fork cannot establish conflict
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P45` — A block before the retained anchor within its run cannot establish conflict
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P46` — A final proof containing the anchor establishes its final state and kills a conflicting anchor-height block
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P47` — A conflicting first block of a later milestone can be countered at the proved final height
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P48` — After the chain anchor advances beyond an old final proof, its final start can establish conflict at the newer anchor
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P49` — Finality above the timeout height kills the timeout
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P50` — Finality exactly at the timeout height kills the timeout
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P51` — A same-fork chain anchor above the timeout height suffices with an empty supporting proof
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P52` — Finality below the timeout height cannot kill it
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P49` — Finality above the timeout's progress pair kills the timeout
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P50` — Finality exactly at the timeout's progress pair kills the timeout
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P51` — A same-fork chain anchor above the timeout's pair suffices with an empty supporting proof
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P52` — Finality below the timeout's progress pair cannot kill it
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P53` — Missing required hop signatures cannot establish timeout-superseding finality
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P54` — A dispute without a timeout is not killed by timeout supersession
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P55` — Fork genesis does not establish a block final point at the timeout height
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P56` — A higher anchor on another fork cannot supersede the timeout
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P57` — A same-fork anchor exactly at the timeout height supersedes it
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P57` — A same-fork anchor exactly at the timeout's progress pair supersedes it
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P58` — A real supporting final state on another fork cannot supersede the timeout
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P59` — Missing hop threshold is countered through the milestone pointer
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P60` — A hop consuming an inbound run absent on chain is countered at that step
@@ -110,7 +94,7 @@ Kill application
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P80` — A milestone wholly below the anchor after a kept run is a pointed step fault; the counter removes the dispute and slashes its submitter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P81` — Pointing at the valid first run of a proof with a later skipped-after-kept fault preserves the dispute and slashes the challenger
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P82` — A posted anchor-run block committing another snapshot is a pointed milestone fault that kills the dispute
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P83` — A genesis-zero run with the wrong genesis predecessor is killed through its milestone pointer
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P83` — A genesis run whose block one does not link to block zero is killed through its milestone pointer
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P84` — A later milestone whose starting height is below the previous kept milestone is killed at that step
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P85` — An honest posted single-hop proof rejects the step counter, keeps its commitment and slashes the challenger
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P86` — Genuine previous and resulting snapshots prove a missing-leaver-signature fault at the middle hop and kill its dispute
@@ -133,37 +117,35 @@ Kill application
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P103` — A posted hop listing the joiner but missing its signature is killed at the join hop
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P104` — A genuine joiner-authored block spliced with a foreign predecessor is killed through the join hop block pointer
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P105` — A correctly linked joiner-authored support block makes the join hop valid; full chain walk succeeds and its step counter is rejected
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P106` — With thirty-two honest hops before the pointed join hop, the pointed step decodes no block of the hops before its predecessor, only the predecessor's first block, and kills the dispute
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P106` — Increasing prior honest hops from eight to thirty-two adds less counter gas than the stated fraction of a full-walk comparison, while both pointed challenges kill their disputes
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P107` — A strictly higher same-fork anchor kills a dispute ending below it without supplied signature evidence
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P108` — An anchor at the same numeric height as a non-genesis dispute tip cannot kill by the below-anchor counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P109` — An anchor below a non-genesis dispute tip cannot kill by the below-anchor counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P110` — A higher anchor on another fork cannot kill by the same-fork below-anchor counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P111` — A genesis chain snapshot does not kill an empty genesis claim by the below-anchor counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P112` — A block-zero resulting anchor kills an empty genesis claim despite equal numeric height zero
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P113` — A later same-fork anchor kills an empty genesis claim
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P111` — A genesis chain snapshot does not kill a block-zero genesis claim by the below-anchor counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P113` — A later same-fork anchor kills a block-zero genesis claim
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P114` — The chain anchor alone kills an older dispute by a submitter who supplied no signatures on the newer anchor
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P115` — A real structural link fault at the matching anchor boundary cannot kill through the block-structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P116` — With the anchor inside the run, last-milestone index two still names block 52 and a structural fault there kills
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P117` — With the anchor at the run start, last-milestone index two still names block 52 and a structural fault there kills
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P118` — An invalid author signature on unfinalized genesis-linked block zero kills through the structure counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P118` — With a genesis anchor, an invalid author signature on block one kills through the structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P119` — An actual timestamp fault in an earlier milestone cannot be challenged by a pointer outside the last milestone; the challenger is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P120` — Advancing the chain anchor past a previously eligible faulty block makes its block-structure challenge reject
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P121` — An invalid author signature at anchor-final block zero does not kill through the structure counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P122` — An invalid author signature at genesis-linked threshold-zero position kills through the structure counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P121` — A forged author signature at block zero does not kill through the structure counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P122` — An invalid author signature at block one after block zero kills through the structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P123` — An invalid author signature at a nonzero last milestone first block does not kill through the structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P124` — A broken link in the last-milestone tail kills through the structure counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P125` — An outsider author at anchor-final block zero does not kill through the author-membership counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P126` — An outsider author at threshold-final genesis zero kills through the author-membership counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P125` — An outsider author at block zero does not kill through the author-membership counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P126` — An outsider author at block one after block zero kills through the author-membership counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P127` — An outsider author at a nonzero last-milestone first block does not kill through the author-membership counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P128` — An outsider author in the last-milestone tail kills through the author-membership counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P129` — A proven invalid timestamp at anchor-final block zero does not kill through the wrapped-block counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P130` — A proven invalid timestamp at threshold-final genesis zero kills through the wrapped-block counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P130` — A proven invalid timestamp at block one after block zero kills through the wrapped-block counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P131` — A proven invalid timestamp at a nonzero last-milestone first block does not kill through the wrapped-block counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P132` — A proven invalid timestamp in the last-milestone tail kills through the wrapped-block counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P133` — A foreign-fork header at the nonzero first block of the last milestone does not kill through the header-mismatch counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P134` — A foreign-fork header in the last-milestone tail kills through the header-mismatch counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P135` — A foreign-fork header at anchor-final zero does not kill through the header-mismatch counter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P136` — A foreign-fork header at genesis-linked zero kills through the header-mismatch counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P135` — A foreign-fork header at block zero does not kill through the header-mismatch counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P136` — A foreign-fork header at block one after block zero kills through the header-mismatch counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P137` — A real structural fault below the matching anchor does not kill through the block-structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P138` — A real structural fault after the matching anchor kills through the block-structure counter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P139` — A foreign-fork prefix block below the matching anchor leaves the retained walk valid and does not kill through header mismatch
@@ -195,40 +177,37 @@ Kill application
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P165` — A passing finalized-state balance does not excuse failing latest-state balance; the balance counter kills
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P166` — A failing finalized-state balance does not invalidate a passing latest-state balance; the balance counter rejects
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P167` — Supplying an earlier failing finalized state instead of the latest dispute state cannot establish the balance offense
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P168` — A supporting final-proof envelope naming a different fork cannot establish conflict with this dispute; it retains the dispute and slashes the challenger
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P169` — A pointed dispute block naming a different fork cannot establish same-fork final-state conflict; the conflict counter retains the dispute and slashes the challenger
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P170` — A final-proof envelope naming a different fork cannot supersede the timeout; the counter retains the dispute and slashes the challenger
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P171` — A departed but chain-eligible submitter's false timeout is killed by qualifying timely posted calldata from the accused author at the accused height; submitter is slashed and accused remains standing
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P172` — Posted calldata after the timeout window cannot refute a departed submitter's timeout; the dispute stays and unsupported challenger is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P173` — Posted calldata by another author at the timeout height cannot refute the timeout; the dispute stays and challenger is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P174` — The accused author's posted calldata at another height cannot refute the timeout; the dispute stays and challenger is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P175` — A posted block whose transition fails from the departure state cannot refute the timeout; the dispute stays and challenger is slashed
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P176` — After block zero finalizes and its snapshot is posted, upload of a previously built empty-genesis claim produces auditor below-anchor counters, a chain kill and exactly the submitter slash
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P177` — An auditor whose own finalized state is below the chain anchor still produces the below-anchor counter after block-zero snapshot adoption, and the stale genesis claim is killed with only its submitter slashed while the other auditor kill is suppressed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P176` — After block one finalizes and its snapshot is posted, upload of a previously built block-zero genesis claim produces auditor below-anchor counters, a chain kill and exactly the submitter slash
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P177` — An auditor whose own finalized state is below the chain anchor still produces the below-anchor counter, and the stale block-zero genesis claim is killed with only its submitter slashed while the other auditor kill is suppressed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P178` — A pending joiner admitted after anchor posting disputes below that anchor without having authored or confirmed it; auditors store below-anchor counters, the chain kills and only the joiner is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P179` — A correct last run spanning before, at and after its interior anchor produces no stored auditor counters or kill events through kill expiry and no on-chain slashes
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P180` — Forging block zero below the anchor leaves a real broken link below the cutoff; manual structure, transition and author challenges do not kill, honest auditors store no counters through kill expiry, and only the challenger is slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P180` — Forging block one below the anchor leaves a real broken link below the cutoff; manual structure, transition and author challenges do not kill, honest auditors store no counters through kill expiry, and only the challenger is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P181` — Forging a prefix block breaks the anchor predecessor link, but both prefix and anchor positions remain protected; batched manual challenges produce no kill through expiry and only the challenger slash
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P182` — An invalid transition appended after an interior anchor produces an auditor wrapped-block counter at unchanged last-run index five, a chain kill and only the submitter slash
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P183` — A retained appended block signed by a different key than its named author produces an auditor structure counter at index five, a chain kill and only the dispute submitter slash
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P184` — An appended outsider-authored block after the anchor produces an auditor author-membership counter at index five, a chain kill and only the submitter slash
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P185` — A foreign-fork header in the retained last-run tail produces auditor header-mismatch counters, a chain kill and only the submitter slash
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P186` — A manual structure challenge at the last-run length cannot kill a correct dispute; honest auditors store no counters through expiry and only the challenger is slashed
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P187` — With genesis still the chain anchor, an unfinalized block-zero run posting auditing data and carrying a replaced author signature produces structure counters, a chain kill and only the submitter slash
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P188` — A correct unfinalized genesis-zero run produces no auditor counter or kill through kill expiry and nobody is slashed
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P189` — A forged genesis-zero transaction re-signed by all participants remains eligible at index zero: an out-of-range challenge first fails and slashes its challenger, then a manual transition counter kills and slashes the submitter
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P190` — A correct threshold-final genesis-zero run produces no auditor counter or kill through kill expiry and nobody is slashed
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P191` — After block-zero snapshot adoption, a forged block-zero body at the protected anchor position is ineligible; no auditor counter or kill occurs through expiry and nobody is slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P187` — With genesis still the chain anchor, an unfinalized block-one run omitting auditing data and carrying a replaced author signature produces structure counters, a chain kill and only the submitter slash
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P188` — A correct unfinalized block-one run on the genesis anchor produces no auditor counter or kill through kill expiry and nobody is slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P189` — A forged block one re-signed by all participants at the start of the last milestone is protected: no block-specific challenge and no kill occur, and the contradictory signatures of the retained block one slash exactly its signers
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P190` — A correct threshold-final block-one run on the genesis anchor produces no auditor counter or kill through kill expiry and nobody is slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P191` — After adoption of block one's snapshot, a forged block one at the protected anchor position gets no block-specific challenge and no kill, and the contradictory signatures of the retained block one slash exactly its signers
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P192` — A faulty tail block issued by a participant other than its dispute submitter produces wrapped-block counters and a chain kill, and the eventual exact chain slash set contains both issuer and submitter
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P193` — An invalid tail block issued by another participant and carrying every participant signature still produces wrapped-block counters, a chain kill and exactly the issuer and submitter slashes
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P194` — A correct tail block issued by another participant with every participant signature produces no auditor counter or kill through expiry and no slashes
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P195` — A pending auditor lacking the anchor application state kills a colluding omitted-data fork using its own final proof; decoded kill event names that auditor and only the conflict family, exact-height chain verification proves a different snapshot, and only submitter is slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P196` — An off-chain leaver kept chain-eligible falsely times out the next author after that block obtains direct required signatures excluding the leaver; an auditor stores TimeoutThreshold, the claim is killed, and executed reduction excludes her, slashes only her, clears timeout and keeps the accused
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P197` — A chain-eligible leaver falsely times out an accused block below threshold but posted as timely calldata; auditors store TimeoutCalldataPosted, the forced claim is killed, and executed reduction excludes/slashes the leaver while clearing timeout and keeping accused
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P198` — A chain-eligible leaver's honest timeout of an author that produced nothing survives without counters or kills; no one is slashed and executed reduction retains her dispute and the accused timeout
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P199` — A fresh pending auditor with finality at or above the wrong-author timeout target, no departure state and no accused calldata exclusively kills with TimeoutSupersededByFinalState; reduction clears the false timeout, slashes/excludes leaver and keeps accused, without acquiring old state
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P200` — Below-target finality, a foreign-fork proof envelope and stripped confirmation evidence each return false for timeout supersession; their submitted batch produces no kill and slashes its challenger, then genuine final evidence kills with the expected family and slashes the leaver
-- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P201` — Apply an omitted-data step counter at an earlier threshold fault beside an unrelated 32-block final run. The dispute is killed and the step decodes no interior block of the final run
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P201` — Apply an omitted-data step counter with the same earlier threshold fault and 8 versus 32 blocks in an unrelated final run. Both disputes are killed; apply-cost growth is less than half the measured signature/link-walk growth
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P202` — An omitted-data dispute with a missing threshold is killed by its authenticated invalid-step proof even when the missing-data counter also applies
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P203` — a failing proof that declares the zero target, submitted by a non-participant, leaves a valid committed dispute committed and slashes nobody
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P204` — for every proof family with a well-formed failing payload, a zero declared target submitted by a non-participant never kills a valid committed dispute or records a slash; the slash-subset family reverts `RaceConditionOnChainSlashes`
@@ -245,3 +224,102 @@ Kill application
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P215` — the same nested route embedding a fabricated inbound block above the snapshot's inbound head kills the dispute and slashes the disputer; the killer is not slashed
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P216` — after an open-channel storage clearing, `isDisputeInboundHashValid` accepts a dispute anchored at the kept snapshot head with its real height and refuses height zero
 - [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P217` — after an open-channel storage clearing, the historic threshold set of a dispute anchored at the kept snapshot head counts no JOIN of that head (a joiner who left since is not pending); a JOIN above the head is pending
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P218` — a dispute whose hop claims an inflated inbound height ranks above an honest view and is killed through its milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P219` — a dispute that carries a block with another inbound height than its snapshot is killed through the wrapped-block counter
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P220` — DisputeInvalidBalanceInvariant: an honest state at the chain's outbound head is not countered
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P221` — DisputeInvalidBalanceInvariant: withdrawals below the chain total at the chain's outbound head kill the dispute
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P222` — DisputeInvalidBalanceInvariant: a state that does not conserve value at the chain's outbound head kills the dispute
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P223` — DisputeInvalidBalanceInvariant: withdrawals above the chain's outbound head are not countered
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P224` — DisputeInvalidBalanceInvariant: withdrawals processed on chain after the committed outbound head are no fraud
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P225` — DisputeInvalidBalanceInvariant: withdrawals below the total at the committed head slash the disputer after later withdrawals
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P226` — DisputeInvalidBalanceInvariant: a state that does not conserve value slashes the disputer after later withdrawals
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P227` — DisputeInvalidBalanceInvariant: every message of a later outbound block is taken off the chain total
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P228` — DisputeInvalidBalanceInvariant: withdrawals below the total before a later block of several messages slash the disputer
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P229` — DisputeInvalidBalanceInvariant: an honest state without the later outbound blocks: no kill, the sender is slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P230` — DisputeInvalidBalanceInvariant: withdrawals below the total without the later outbound blocks prove nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P231` — DisputeInvalidBalanceInvariant: a later outbound run without its last block proves nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P232` — DisputeInvalidBalanceInvariant: a later outbound run without its first block proves nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P233` — DisputeInvalidBalanceInvariant: a later outbound run past the chain's outbound head proves nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P234` — DisputeInvalidBalanceInvariant: a linked outbound run that does not end at the chain's outbound head proves nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P235` — DisputeInvalidBalanceInvariant: a chain outbound head with another hash at the committed height proves nothing
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P236` — DisputeInvalidBalanceInvariant: a state that does not conserve value slashes the disputer without the later outbound blocks
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P237` — DisputeInvalidBalanceInvariant: a state that does not conserve value slashes the disputer with a partial later outbound run
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P238` — DisputeInvalidBalanceInvariant: a state that does not conserve value is killed when the chain's outbound head has another hash at the committed height
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P239` — DisputeInvalidBalanceInvariant: deposits the chain never took in slash the disputer without the later outbound blocks
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P240` — DisputeInvalidBalanceInvariant: a proof after the channel closed slashes nobody
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P241` — a TimeoutTooEarly proof against a dispute with an empty state proof is invalid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P242` — `validateTimeoutCalldataPostedProof` returns false for a dispute with an empty state proof
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P243` — DisputeInvalidFinalizedState: wrong finalized-state bytes kill the dispute
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P244` — DisputeInvalidFinalizedState: empty bytes kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P245` — DisputeInvalidFinalizedState: the latest state instead of the final one kills
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P246` — DisputeInvalidFinalizedState: wrong bytes on a run that starts at block zero kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P247` — DisputeInvalidFinalizedState: wrong bytes with the chain anchor inside the last milestone kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P248` — DisputeInvalidFinalizedState: a forged first snapshot of the run that holds the anchor does not make its state acceptable
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P249` — DisputeInvalidFinalizedState: a forged block below the anchor does not make its state acceptable
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P250` — DisputeInvalidFinalizedState: a forged first snapshot of a genesis run on an unadopted fork kills
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P251` — DisputeInvalidFinalizedState: wrong bytes on an unadopted fork kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P252` — DisputeInvalidFinalizedState: wrong bytes with the anchor at the last block kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P253` — DisputeInvalidFinalizedState: the state of an earlier milestone kills
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P254` — DisputeInvalidFinalizedState: the state of the final block is valid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P255` — DisputeInvalidFinalizedState: the genesis state on a genesis run is valid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P256` — DisputeInvalidFinalizedState: the state of the first block stays valid when the anchor lands inside the run later
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P257` — DisputeInvalidFinalizedState: the genesis state stays valid when the anchor lands inside a genesis run later
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P258` — DisputeInvalidFinalizedState: the state of the anchor inside the run is valid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P259` — DisputeInvalidFinalizedState: with several milestones the state of the last milestone's first block is valid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P260` — DisputeInvalidFinalizedState: the genesis state on an unadopted fork is valid
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P261` — DisputeInvalidFinalizedState: data other than the committed auditing data is no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P262` — DisputeInvalidFinalizedState: a dispute with omitted auditing data gives no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P263` — DisputeInvalidFinalizedState: a snapshot that the final block does not commit to is no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P264` — DisputeInvalidFinalizedState: a snapshot count other than the milestone count is no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P265` — DisputeInvalidFinalizedState: data of another genesis on an unadopted fork is no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P266` — DisputeInvalidFinalizedState: an anchor above the run gives no evidence
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P267` — DisputeInvalidFinalizedState: wrong bytes at the kill-period end have no effect
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P268` — DisputeInvalidFinalizedState: wrong bytes in the last second of the kill period kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P269` — every dispute proof has no effect after a threshold-final upload
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P270` — a dispute proof one second before the kill-period end kills, and its slash applies in the reduction
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P271` — every dispute proof has no effect at the kill-period end, and the dispute still takes part in the reduction
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P272` — every dispute proof has no effect after the snapshot moved to the successor fork
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P273` — a proof against a dispute that its window does not hold has no effect
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P274` — a proof against a dispute of a fork without a window has no effect
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P275` — a batch with one expired and one live dispute kills only the live one
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P276` — a block zero that commits another snapshot is killed at the first milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P277` — a block pointer at block zero is rejected even when block zero commits another snapshot
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P278` — a block zero with another timestamp than the genesis is killed at the first milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P279` — a block zero with a block signature is killed at the first milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P280` — a block zero with a confirmation signature is killed at the first milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P281` — a timeout dispute that ends at a backdated block zero is killed at the first milestone step
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P282` — `killDispute` marks the dispute and slashes nobody
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P283` — a valid proof kills a live dispute whose named disputer is already slashed
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P284` — a later proof on a killed dispute records the missing slash and keeps the marked commitment
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P285` — a later proof on a killed dispute that does not hold slashes only its sender
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P286` — DisputeNotLatestState with a disputer-signed block at a lower height and a higher inbound height kills
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P287` — DisputeNotLatestState with a disputer-signed block at a higher height and a lower inbound height does not kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P288` — DisputeNotLatestState against a dispute with an empty state proof does not kill
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P289` — a predecessor post before the upload extends the time of a writer that did not sign the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P290` — a predecessor post before a forced upload extends the time of a writer that did not sign the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P291` — a predecessor post before the upload gives no time to a writer that signed the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P292` — a predecessor post before a forced upload gives no time to a writer that signed the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P293` — a predecessor post after the upload does not extend the time
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P294` — a predecessor post after a forced upload does not extend the time
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P295` — a predecessor post after the upload does not extend the time of a writer that signed the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P296` — a predecessor post after a forced upload does not extend the time of a writer that signed the predecessor
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P297` — without a predecessor post the time runs from the signed timestamp
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P298` — a timeout that omits the predecessor's producer gets no benefit from the unverified post status
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P299` — a timeout that misnames the predecessor's producer gets no benefit from the unverified post status
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P300` — a forced timeout that misnames the predecessor's producer gets no benefit from the unverified post status
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P301` — a predecessor post after the upload still counts when the timeout misnames the producer
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P302` — a predecessor post with other signature bytes extends the time
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P303` — a post of another block at the predecessor's slot does not extend the time
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P304` — a proof that leaves out a counted predecessor post is judged from the signed timestamp
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P305` — a predecessor post before its signed timestamp leaves the signed deadline
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P306` — a predecessor post in the upload's second and before it extends the time
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P307` — the signature of another participant on the predecessor does not take the writer's extra time away
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P308` — the writer's signature on another block does not take its extra time away
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P309` — an upload at the extended deadline is too early, and one second later it is not
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P310` — the writer's post at the extended deadline refutes the timeout, and one second later it does not
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P311` — TimeoutSupersededByFinalState does not kill the ignored timeout of a pruned branch above the final pair
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P312` — a chain anchor at a lower inbound height does not supersede a timeout, whatever the anchor's height
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P313` — a chain anchor at the timeout's pair supersedes it
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P314` — a chain anchor at a higher inbound height and a lower height supersedes the timeout
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P315` — a final proof below the timeout's inbound height does not supersede it
+- [x] `UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P316` — a final proof above the timeout's pair supersedes it

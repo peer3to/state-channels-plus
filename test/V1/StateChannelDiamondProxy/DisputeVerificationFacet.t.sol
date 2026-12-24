@@ -17,26 +17,29 @@ import {
     ErrorInboundMessageBlockAlreadyPersisted,
     ErrorInvalidStateSnapshotHash,
     ErrorOutboundMessageBalanceMismatch,
-    ErrorSnapshotDataForkMismatch,
     INBOUND_FAILURE_FINAL_TARGET,
     INBOUND_FAILURE_HASH_LINK,
     INBOUND_FAILURE_HEIGHT_SEQUENCE,
     RaceConditionDisputeAlreadyReduced,
-    RaceConditionDisputeKillPeriodExpired,
     RaceConditionDisputeKillPeriodNotExpired,
     RaceConditionDisputeTimeoutWindowCreatedTooEarly,
     RaceConditionDisputeWindowNotOpen,
     RaceConditionOnChainSlashes
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
-import {_isKillPeriodExpired} from "../../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol";
+
 import {_delegatecall} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
 import {
+    _getSurvivingDisputeCommitments,
+    _isKillPeriodExpired
+} from "../../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
+import {
     DisputeBlockAuthorNotParticipant,
-    DisputeConflictsWithFinalState,
     DisputeInboundAnchorBehindLatestState,
     DisputeInvalidBalanceInvariant,
     DisputeInvalidBlockInStateProofApplyFraudProof,
     DisputeInvalidBlockStructure,
+    DisputeInvalidFinalizedState,
     DisputeInvalidOutboundRun,
     DisputeInvalidOutputState,
     DisputeInvalidStateProof,
@@ -89,6 +92,7 @@ contract DisputeExpiryGuardHarness is
             lastEvidenceSubmissionTimestamp
         );
         window.evidence.disputeCommitments.push(keccak256(abi.encode(dispute)));
+        window.evidence.isKilled.push(false);
     }
 
     function observeWindow(bytes32 channelId, bytes32 forkId)
@@ -101,8 +105,14 @@ contract DisputeExpiryGuardHarness is
         (isExpired,) = _isKillPeriodExpired(window, _getEvidenceTime());
     }
 
+    /// the commitments the fork's window holds, killed or not: a kill keeps its commitment
     function commitmentCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
         return disputeData[channelId].disputeWindowMap[forkId].evidence.disputeCommitments.length;
+    }
+
+    /// the commitments of the fork's window that are not killed
+    function survivingCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
+        return _getSurvivingDisputeCommitments(disputeData[channelId].disputeWindowMap[forkId]).length;
     }
 
     /// Opens a dispute window the way `DisputeManagerFacet.uploadDispute` does,
@@ -125,7 +135,14 @@ contract DisputeExpiryGuardHarness is
         external
         returns (address)
     {
-        return _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        (bool shouldKill, address[] memory slashed) = _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        return _killTarget(shouldKill, slashed);
+    }
+
+    /// the one disputer a handler verdict kills and slashes, zero for the invalid verdict (no kill, no slash)
+    function _killTarget(bool shouldKill, address[] memory slashed) internal pure returns (address) {
+        require(slashed.length <= 1 && shouldKill == (slashed.length == 1), "a kill slashes exactly its disputer");
+        return shouldKill ? slashed[0] : address(0);
     }
 
     /// the chain snapshot a block challenge's region is established against
@@ -183,7 +200,8 @@ contract DisputeExpiryGuardHarness is
         view
         returns (address)
     {
-        return _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        (bool shouldKill, address[] memory slashed) = _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        return _killTarget(shouldKill, slashed);
     }
 
     function handleInvalidDisputeReason(bytes memory encodedProof, Dispute memory dispute)
@@ -191,7 +209,8 @@ contract DisputeExpiryGuardHarness is
         pure
         returns (address)
     {
-        return _handleInvalidDisputeReason(encodedProof, dispute);
+        (bool shouldKill, address[] memory slashed) = _handleInvalidDisputeReason(encodedProof, dispute);
+        return _killTarget(shouldKill, slashed);
     }
 }
 
@@ -542,14 +561,12 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         reducedOutput.latestInboundMessageBlockHash = SNAPSHOT_HEAD;
         LocalDisputeExecutor executor = _deployLocalDisputeExecutor(0);
 
-        bytes32 expectedForkId = keccak256("a fork the snapshot data does not hash to");
+        // no reduced block commits the snapshot -> the facet's link check reverts
         vm.expectRevert(
-            abi.encodeWithSelector(
-                ErrorSnapshotDataForkMismatch.selector, expectedForkId, keccak256(abi.encode(snapshot.snapshotData))
-            )
+            abi.encodeWithSelector(ErrorInvalidStateSnapshotHash.selector, bytes32(0), keccak256(abi.encode(snapshot)))
         );
         executor.reduceOutputToSnapshotData(
-            expectedForkId, reducedOutput, snapshot, encodedState, new MessageBlock[](0)
+            keccak256(abi.encode(snapshot.snapshotData)), reducedOutput, snapshot, encodedState, new MessageBlock[](0)
         );
     }
 
@@ -622,7 +639,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             block2: _makeSignedBlock(1, CHANNEL_ID, FORK_ID, 1, 11, bytes32(0))
         });
         FraudProof[] memory proofs = new FraudProof[](1);
-        proofs[0] = FraudProof(FraudProofType.BlockDoubleSign, chainParticipants[0], abi.encode(proof));
+        proofs[0] = FraudProof(FraudProofType.BlockDoubleSign, _oneAddress(chainParticipants[0]), abi.encode(proof));
         diamond.applyFraudProofs(proofs, FraudProofVerificationContext({channelId: CHANNEL_ID}));
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, chainParticipants[0]));
         address[] memory remaining = new address[](2);
@@ -744,6 +761,13 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         childDisputes[0].input.channelId = CHANNEL_ID;
         childDisputes[0].input.forkId = childForkId;
         childDisputes[0].input.timeout.participant = timedOut;
+        // its proof holds F2's block zero, the winning final block: the timeout is eligible
+        StateSnapshot memory childGenesis;
+        childGenesis.forkId = childForkId;
+        childDisputes[0].input.stateProof.milestones = new MilestoneProof[](1);
+        childDisputes[0].input.stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        childDisputes[0].input.stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock =
+            abi.encode(_getGenesisBlock(CHANNEL_ID, childGenesis));
         ReduceOutput memory childOutput = harness.reduce(childDisputes);
         assertEq(childOutput.slashedParticipants.length, 1);
         assertEq(childOutput.slashedParticipants[0], slashed);
@@ -773,6 +797,11 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         dispute.input.disputer = participants[2];
         dispute.input.timeout.participant = participants[1];
         dispute.input.onChainSlashes = _oneAddress(slashed);
+        // the dispute's latest state is F2's genesis: its proof holds F2's block zero
+        dispute.input.stateProof.milestones = new MilestoneProof[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock =
+            abi.encode(_getGenesisBlock(CHANNEL_ID, childGenesis));
         bytes memory proof = abi.encode(InvalidDisputeReason({latestStateSnapshot: childGenesis}));
 
         assertEq(harness.handleInvalidDisputeReason(proof, dispute), participants[2]);
@@ -792,14 +821,10 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         uint256 t2 = 2000;
 
         vm.warp(t1);
-        Dispute memory d1 = _structurallyInvalidDispute(keccak256("slash-cutoff-1"), first);
-        harness.seedDispute(d1, t1);
-        harness.killDispute(d1);
+        harness.seedOnChainSlashes(CHANNEL_ID, _oneAddress(first));
 
         vm.warp(t2);
-        Dispute memory d2 = _structurallyInvalidDispute(keccak256("slash-cutoff-2"), second);
-        harness.seedDispute(d2, t2);
-        harness.killDispute(d2);
+        harness.seedOnChainSlashes(CHANNEL_ID, _oneAddress(second));
 
         // (a) cutoff before any slash -> empty
         address[] memory beforeAny = harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, t1 - 1);
@@ -868,13 +893,20 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertTrue(exists);
         assertFalse(expired);
 
-        vm.warp(block.timestamp + 10);
+        // the harness kill period is 10s: expired at its end
+        vm.warp(block.timestamp + 9);
         (exists, expired) = harness.observeWindow(CHANNEL_ID, dispute.input.forkId);
         assertTrue(exists);
-        assertTrue(expired);
+        assertFalse(expired, "the second before the end is inside the kill period");
+
+        vm.warp(block.timestamp + 1);
+        (exists, expired) = harness.observeWindow(CHANNEL_ID, dispute.input.forkId);
+        assertTrue(exists);
+        assertTrue(expired, "expired at the end");
     }
 
-    function test_applyDisputeFraudProofs_expiredDispute_reverts() public {
+    // after the kill period a valid proof neither kills nor slashes
+    function test_applyDisputeFraudProofs_expiredDispute_neitherKillsNorSlashes() public {
         DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
         Dispute memory dispute = _structurallyInvalidDispute(keccak256("expired-apply"), address(0xA1));
         uint256 seededAt = KILL_PERIOD_BASE_TIMESTAMP;
@@ -885,11 +917,72 @@ contract DisputeVerificationFacetTest is DiamondHarness {
 
         DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
         proofs[0] = _structuralProof(dispute);
-        vm.expectRevert(
-            abi.encodeWithSelector(RaceConditionDisputeKillPeriodExpired.selector, seededAt + 10, seededAt + 10)
-        );
+        vm.prank(address(0xBEEF));
         harness.applyDisputeFraudProofs(proofs);
-        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1);
+        assertEq(harness.survivingCount(CHANNEL_ID, dispute.input.forkId), 1, "no kill after the kill period");
+        address[] memory slashed = harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, seededAt + 10);
+        assertEq(slashed.length, 0, "no slash after the kill period");
+    }
+
+    // a dispute the window does not hold takes no proof: a proof that would hold slashes nobody, a proof that would
+    // fail does not cost its sender
+    function test_applyDisputeFraudProofs_disputeNotCommittedInTheWindow_neitherKillsNorSlashes() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        bytes32 forkId = keccak256("not-committed");
+        address sender = address(0xBEEF);
+        // the sender holds a seat, so an unsupported allegation against a committed dispute costs it
+        StateSnapshot memory seated;
+        seated.forkId = keccak256("seat-fork");
+        seated.snapshotData.participants = _oneAddress(sender);
+        harness.seedSnapshot(CHANNEL_ID, seated);
+        Dispute memory committed = _structurallyValidDispute(forkId, address(0xA1));
+        vm.warp(KILL_PERIOD_BASE_TIMESTAMP);
+        harness.seedDispute(committed, KILL_PERIOD_BASE_TIMESTAMP);
+
+        DisputeFraudProof[] memory proofs = new DisputeFraudProof[](2);
+        proofs[0] = _structuralProof(_structurallyInvalidDispute(forkId, address(0xA2)));
+        proofs[1] = _structuralProof(_structurallyValidDispute(forkId, address(0xA3)));
+        vm.prank(sender);
+        harness.applyDisputeFraudProofs(proofs);
+
+        assertEq(harness.survivingCount(CHANNEL_ID, forkId), 1, "the committed dispute stays");
+        assertEq(harness.commitmentCount(CHANNEL_ID, forkId), 1, "nothing is added to the window");
+        assertEq(
+            harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP).length,
+            0,
+            "nobody is slashed"
+        );
+
+        // control: the same failing allegation against the committed dispute costs the sender
+        proofs = new DisputeFraudProof[](1);
+        proofs[0] = _structuralProof(committed);
+        vm.prank(sender);
+        harness.applyDisputeFraudProofs(proofs);
+        address[] memory slashed =
+            harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP);
+        assertEq(slashed.length, 1, "only the sender is slashed");
+        assertEq(slashed[0], sender);
+        assertEq(harness.survivingCount(CHANNEL_ID, forkId), 1, "the committed dispute still stays");
+    }
+
+    function test_applyDisputeFraudProofs_forkWithoutAWindow_neitherKillsNorSlashes() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        Dispute memory dispute = _structurallyInvalidDispute(keccak256("no-window"), address(0xA1));
+        vm.warp(KILL_PERIOD_BASE_TIMESTAMP);
+
+        DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
+        proofs[0] = _structuralProof(dispute);
+        vm.prank(address(0xBEEF));
+        harness.applyDisputeFraudProofs(proofs);
+
+        (bool windowExists,) = harness.observeWindow(CHANNEL_ID, dispute.input.forkId);
+        assertFalse(windowExists, "no window is opened");
+        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 0, "nothing is committed");
+        assertEq(
+            harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP).length,
+            0,
+            "nobody is slashed"
+        );
     }
 
     function test_applyDisputeFraudProofs_validNonzeroVerdict_killsDisputer() public {
@@ -903,7 +996,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         vm.prank(address(0xBEEF));
         harness.applyDisputeFraudProofs(proofs);
 
-        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 0);
+        assertEq(harness.survivingCount(CHANNEL_ID, dispute.input.forkId), 0, "killed");
+        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1, "the killed commitment is kept");
         address[] memory slashed =
             harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP);
         assertEq(slashed.length, 1);
@@ -922,11 +1016,11 @@ contract DisputeVerificationFacetTest is DiamondHarness {
 
         DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
         proofs[0] = _structuralProof(dispute);
-        proofs[0].participant = address(0);
+        proofs[0].slashes = new address[](0);
         vm.prank(address(0xBEEF));
         harness.applyDisputeFraudProofs(proofs);
 
-        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1);
+        assertEq(harness.survivingCount(CHANNEL_ID, dispute.input.forkId), 1);
         assertEq(harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP).length, 0);
     }
 
@@ -944,7 +1038,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             proofs[0].dispute = dispute;
             proofs[0].proofType = proofType;
             proofs[0].encodedProof = _defaultDisputeFraudPayload(proofType, dispute);
-            proofs[0].participant = address(0);
+            proofs[0].slashes = new address[](0);
             if (proofType == DisputeFraudProofType.DisputeOnChainSlashesNotSubset) {
                 vm.expectRevert(
                     abi.encodeWithSelector(
@@ -955,7 +1049,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             vm.prank(address(0xBEEF));
             harness.applyDisputeFraudProofs(proofs);
 
-            assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1, "dispute stays committed");
+            assertEq(harness.survivingCount(CHANNEL_ID, dispute.input.forkId), 1, "dispute stays committed");
             assertEq(
                 harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, KILL_PERIOD_BASE_TIMESTAMP).length,
                 0,
@@ -964,24 +1058,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         }
     }
 
-    function test_killDispute_expiredDispute_reverts() public {
-        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
-        Dispute memory dispute = _structurallyInvalidDispute(keccak256("expired-kill"), address(0xA1));
-        uint256 seededAt = KILL_PERIOD_BASE_TIMESTAMP;
-        vm.warp(seededAt);
-        harness.seedDispute(dispute, seededAt);
-        // the harness kill period is 10s, so it ended at seededAt + 10 and the
-        // call lands 5s later: the two reported timestamps are distinct
-        vm.warp(seededAt + 15);
-
-        vm.expectRevert(
-            abi.encodeWithSelector(RaceConditionDisputeKillPeriodExpired.selector, seededAt + 10, seededAt + 15)
-        );
-        harness.killDispute(dispute);
-        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1);
-    }
-
-    function test_applyDisputeFraudProofs_mixedBatchWithExpiredItem_revertsAtomically() public {
+    // the kill period is judged per proof: the live dispute is killed, the proof against the expired one is skipped
+    function test_applyDisputeFraudProofs_mixedBatchWithExpiredItem_killsOnlyTheLiveDispute() public {
         DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
         Dispute memory active = _structurallyInvalidDispute(keccak256("active"), address(0xA1));
         Dispute memory expired = _structurallyInvalidDispute(keccak256("expired"), address(0xA2));
@@ -998,13 +1076,14 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         proofs[0] = _structuralProof(active);
         proofs[1] = _structuralProof(expired);
         // only the second entry is past its kill period
-        vm.expectRevert(
-            abi.encodeWithSelector(RaceConditionDisputeKillPeriodExpired.selector, seededAt + 10, seededAt + 12)
-        );
+        vm.prank(address(0xBEEF));
         harness.applyDisputeFraudProofs(proofs);
 
-        assertEq(harness.commitmentCount(CHANNEL_ID, active.input.forkId), 1);
-        assertEq(harness.commitmentCount(CHANNEL_ID, expired.input.forkId), 1);
+        assertEq(harness.survivingCount(CHANNEL_ID, active.input.forkId), 0, "the live dispute is killed");
+        assertEq(harness.survivingCount(CHANNEL_ID, expired.input.forkId), 1, "the expired dispute survives");
+        address[] memory slashed = harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, seededAt + 12);
+        assertEq(slashed.length, 1, "only the live dispute's disputer is slashed");
+        assertEq(slashed[0], active.input.disputer);
     }
 
     function test_uploadDispute_timeoutWindowCreatedBeforeEligibility_reverts() public {
@@ -1203,7 +1282,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         // the snapshot the replay builds for a correct-turn first block
         StateSnapshot memory resultingSnapshot = abi.decode(abi.encode(previousSnapshot), (StateSnapshot));
         resultingSnapshot.snapshotData.stateMachineStateHash = keccak256(abi.encode(resultingState));
-        resultingSnapshot.blockHeight = 0;
+        resultingSnapshot.blockHeight = 1;
         resultingSnapshot.timestamp = 1;
         bytes32 resultingSnapshotHash = keccak256(abi.encode(resultingSnapshot));
 
@@ -1222,7 +1301,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]));
     }
 
-    /// invalid-transition proof over an `add(1)` first block by `authorPk` committing to `resultingSnapshotHash`
+    /// invalid-transition proof over an `add(1)` block one by `authorPk` committing to `resultingSnapshotHash`
     function _addOneProof(
         uint256 authorPk,
         StateSnapshot memory previousSnapshot,
@@ -1233,15 +1312,18 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         addBlock.transaction.header.channelId = CHANNEL_ID;
         addBlock.transaction.header.participant = vm.addr(authorPk);
         addBlock.transaction.header.forkId = FORK_ID;
+        addBlock.transaction.header.transactionCnt = 1;
         addBlock.transaction.header.timestamp = 1;
         addBlock.transaction.body.data = abi.encodeCall(MathStateMachine.add, (1));
-        addBlock.previousBlockHash = keccak256(abi.encode(previousSnapshot));
+        // block one follows block zero, which commits the previous (genesis) snapshot
+        bytes memory encodedGenesisBlock = abi.encode(_getGenesisBlock(CHANNEL_ID, previousSnapshot));
+        addBlock.previousBlockHash = keccak256(encodedGenesisBlock);
         addBlock.stateSnapshotHash = resultingSnapshotHash;
         bytes memory encodedBlock = abi.encode(addBlock);
 
         BlockInvalidStateTransitionProof memory invalidTransition = BlockInvalidStateTransitionProof({
             invalidBlock: SignedBlock({encodedBlock: encodedBlock, signature: _sign(authorPk, encodedBlock)}),
-            previousBlock: SignedBlock({encodedBlock: "", signature: ""}),
+            previousBlock: SignedBlock({encodedBlock: encodedGenesisBlock, signature: ""}),
             previousBlockStateSnapshot: previousSnapshot,
             previousStateStateMachineState: encodedPreviousState
         });
@@ -1249,7 +1331,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         proofs[0] = FraudProof({
             proofType: FraudProofType.BlockInvalidStateTransition,
             encodedProof: abi.encode(invalidTransition),
-            participant: vm.addr(authorPk)
+            slashes: _oneAddress(vm.addr(authorPk))
         });
     }
 
@@ -1367,8 +1449,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             DisputeInvalidOutboundRun memory payload;
             return abi.encode(payload);
         }
-        if (proofType == DisputeFraudProofType.DisputeConflictsWithFinalState) {
-            DisputeConflictsWithFinalState memory payload;
+        if (proofType == DisputeFraudProofType.DisputeInvalidFinalizedState) {
+            DisputeInvalidFinalizedState memory payload;
             return abi.encode(payload);
         }
         // the remaining families carry a single unused bool
@@ -1381,7 +1463,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         DisputeInvalidBlockStructure memory payload;
         payload.blockIndex = 1;
         proof.encodedProof = abi.encode(payload);
-        proof.participant = dispute.input.disputer;
+        proof.slashes = _oneAddress(dispute.input.disputer);
     }
 
     function _confirmation(Dispute memory dispute) internal pure returns (DisputeConfirmation memory confirmation) {
@@ -1420,17 +1502,20 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         resultingState.currentTurnIndex = 1;
         StateSnapshot memory resultingSnapshot = abi.decode(abi.encode(latestSnapshot), (StateSnapshot));
         resultingSnapshot.snapshotData.stateMachineStateHash = keccak256(abi.encode(resultingState));
-        // the first block keeps the genesis height 0, as clients number it
-        resultingSnapshot.blockHeight = 0;
+        // the first produced block is block one, after the fork's block zero
+        resultingSnapshot.blockHeight = 1;
         resultingSnapshot.timestamp = block.timestamp;
+        bytes memory encodedGenesisBlock = abi.encode(_getGenesisBlock(CHANNEL_ID, latestSnapshot));
 
         Block memory postedBlock;
         postedBlock.transaction.header.channelId = CHANNEL_ID;
         postedBlock.transaction.header.participant = participants[0];
         postedBlock.transaction.header.forkId = latestSnapshot.forkId;
+        postedBlock.transaction.header.transactionCnt = 1;
         postedBlock.transaction.header.timestamp = block.timestamp;
         postedBlock.transaction.body.data = abi.encodeCall(MathStateMachine.add, (1));
-        postedBlock.previousBlockHash = keccak256(abi.encode(latestSnapshot));
+        postedBlock.previousBlockHash = keccak256(encodedGenesisBlock);
+        postedBlock.inboundHeight = latestSnapshot.snapshotData.latestInboundMessageBlockHeight;
         postedBlock.stateSnapshotHash = keccak256(abi.encode(resultingSnapshot));
         bytes memory encodedPostedBlock = abi.encode(postedBlock);
         SignedBlock memory signedPostedBlock =
@@ -1442,10 +1527,13 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         dispute.input.channelId = CHANNEL_ID;
         dispute.input.forkId = latestSnapshot.forkId;
         dispute.input.disputer = participants[1];
-        dispute.input.timeout.blockHeight = 0;
+        // at the fork genesis the proof holds block zero, unsigned
+        dispute.input.stateProof.milestones = new MilestoneProof[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock = encodedGenesisBlock;
+        dispute.input.timeout.blockHeight = 1;
         dispute.input.timeout.participant = participants[0];
 
-        proof.genesisStateSnapshotData = latestSnapshot.snapshotData;
         proof.latestStateSnapshot = latestSnapshot;
         proof.latestStateStateMachineState = encodedLatestState;
         proof.postedBlock = signedPostedBlock;
@@ -1654,6 +1742,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         snapshot.snapshotData.stateMachineStateHash = keccak256(encodedState);
         // the snapshot already consumed the reduced inbound head: no inbound blocks to apply
         snapshot.snapshotData.latestInboundMessageBlockHash = reducedOutput.latestInboundMessageBlockHash;
+        // the reduced latest block commits the snapshot
+        reducedOutput.latestBlock.stateSnapshotHash = keccak256(abi.encode(snapshot));
         MessageBlock[] memory inboundMessageBlocks = new MessageBlock[](0);
         (, bytes memory encodedModifiedState,) = diamond.reduceOutputToSnapshotData(
             keccak256(abi.encode(snapshot.snapshotData)), reducedOutput, snapshot, encodedState, inboundMessageBlocks
@@ -1764,6 +1854,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
 
         ReduceOutput memory reducedOutput;
         reducedOutput.latestInboundMessageBlockHash = keccak256("target");
+        // the reduced latest block commits the snapshot, so the inbound walk is what fails
+        reducedOutput.latestBlock.stateSnapshotHash = keccak256(abi.encode(snapshot));
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -1779,30 +1871,6 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         diamond.reduceOutputToSnapshotData(
             keccak256(abi.encode(snapshot.snapshotData)), reducedOutput, snapshot, encodedState, blocks
         );
-    }
-
-    // genesis branch: no block in the reduced output, so the snapshot data has
-    // to hash to the disputed fork itself
-    function test_reduceOutputToSnapshotData_genesisSnapshotDataNotLinkedToFork_revertsCarryingBothForkIds() public {
-        MathState memory state;
-        state.participants = _participants();
-        state.balances = new uint256[](state.participants.length);
-        bytes memory encodedState = abi.encode(state);
-
-        StateSnapshot memory snapshot;
-        snapshot.snapshotData.stateMachineStateHash = keccak256(encodedState);
-        snapshot.snapshotData.latestInboundMessageBlockHash = SNAPSHOT_HEAD;
-
-        ReduceOutput memory reducedOutput;
-        reducedOutput.latestInboundMessageBlockHash = SNAPSHOT_HEAD;
-
-        bytes32 expectedForkId = keccak256("a fork the snapshot data does not hash to");
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                ErrorSnapshotDataForkMismatch.selector, expectedForkId, keccak256(abi.encode(snapshot.snapshotData))
-            )
-        );
-        diamond.reduceOutputToSnapshotData(expectedForkId, reducedOutput, snapshot, encodedState, new MessageBlock[](0));
     }
 
     // block branch: the reduced output has a block, so the block's
@@ -2130,6 +2198,25 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             abi.encodeWithSelector(RaceConditionDisputeKillPeriodNotExpired.selector, seededAt + 10, seededAt + 4)
         );
         harness.commitReducedResult(CHANNEL_ID, windowForkId, keccak256("kill-period-active-reduced-fork"));
+    }
+
+    function test_commitToDisputeReducedResult_revertsTheSecondBeforeTheKillPeriodEndAndCommitsAtIt() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        bytes32 windowForkId = keccak256("kill-period-end-fork");
+        bytes32 reducedForkId = keccak256("kill-period-end-reduced-fork");
+        uint256 seededAt = KILL_PERIOD_BASE_TIMESTAMP;
+        vm.warp(seededAt);
+        harness.seedDisputeWindow(CHANNEL_ID, windowForkId, seededAt);
+        // the harness kill period is 10s: seededAt + 9 is still inside it, and it is expired at seededAt + 10
+        vm.warp(seededAt + 9);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(RaceConditionDisputeKillPeriodNotExpired.selector, seededAt + 10, seededAt + 9)
+        );
+        harness.commitReducedResult(CHANNEL_ID, windowForkId, reducedForkId);
+
+        vm.warp(seededAt + 10);
+        harness.commitReducedResult(CHANNEL_ID, windowForkId, reducedForkId);
     }
 
     function test_commitToDisputeReducedResult_windowAlreadyReducedRevertsCarryingAllThreeForkIds() public {

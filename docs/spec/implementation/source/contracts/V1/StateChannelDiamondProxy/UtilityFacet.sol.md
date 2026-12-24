@@ -12,15 +12,15 @@
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
-- [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
+- [`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../../../../../specification/disputes/disputes.md#req-dis-17-yxp422)
 
 ## UNIT-TEST-UTILITY-FACET-1-ER4P0V
 
 Threshold and shape predicates
 
-- Setup: Verify thresholds with dup/malleated/missing signers; decode valid/invalid blocks, including alias-offset and huge-length inputs, under a gas-limit sweep; shape predicates at boundaries
-- Oracle: Dedup counting exact; malleability never double-counts; decode failures classified; an under-funded decode reverts `ErrorBlockDecodeOutOfGas`, never a verdict; canonical shapes fit the budget
+- Setup: Verify thresholds with dup/malleated/missing signers; decode valid/invalid blocks; shape predicates at boundaries
+- Oracle: Dedup counting exact; malleability never double-counts; decode failures classified
 
 - [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P1` — dup signer once
 - [ ] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P2` — malleated signature
@@ -37,10 +37,6 @@ Threshold and shape predicates
 - [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P14` — `decodeBlock` accepts canonical block bytes with exact fields and re-encodes them byte-identically
 - [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P15` — `decodeBlock` rejects decodable noncanonical encodings with `ErrorNonCanonicalEncoding` and malformed bytes with an ordinary revert
 - [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P16` — `tryDecodeBlock` reports canonical bytes true with exact fields and every noncanonical or malformed input false with the default block
-- [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P17` — `tryDecodeBlock` reverts `ErrorBlockDecodeOutOfGas` when its failed decode leaves the caller at most 1/64 of its gas, decodes the same block with full gas, and decodes a block that completes inside less than its budget
-- [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P18` — `tryDecodeBlock` returns false for a malformed block whose length field runs past its bytes, within bounded gas
-- [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P19` — `tryDecodeBlock` returns false for an alias-offset block within its budget
-- [x] `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P20` — every calibrated canonical worst-case shape decodes within its budget with 25% to spare
 
 ## UNIT-TEST-UTILITY-FACET-3-VYANPT
 
@@ -70,7 +66,7 @@ Local pure checks
 
 Delegatecalled proxy-storage views
 
-- Setup: Read each moved view through the deployed manager address on a channel with known participants, deposits, slashes, dispute windows and posted calldata; also read the same selectors directly on the facet deployment
+- Setup: Read each view through the deployed manager address on a channel with known participants, deposits, slashes, dispute windows and posted calldata; also read the same selectors directly on the facet deployment
 - Oracle: Values read through the manager equal the manager's stored state and match what the equivalent internal produces; reading directly on the facet address observes the facet's own empty storage rather than the manager's; no view mutates state
 
 - [ ] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P1` — participant sets (snapshot, pending, union) through the manager
@@ -83,3 +79,12 @@ Delegatecalled proxy-storage views
 - [ ] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P8` — `verifyOutboundMessageBlocks`/`pruneOutboundMessageBlocks` on a linked and a broken chain
 - [ ] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P9` — the same selector read directly on the facet deployment returns the facet's empty storage, not the manager's
 - [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P10` — `isUncommittedInboundMessageBlock` through the manager after a same-fork prune: false for a pruned block below the snapshot's inbound head, for the kept head itself and for a stored block above it; true for a fabricated block above it
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P11` — `getMaxMilestoneBlocks` returns 32
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P12` — `getMaxEncodedDisputeBytes` returns 50,016
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P13` — `getBlockTimestamp` in one `multicall` with a status read returns the chain time of that status
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P14` — `isUncommittedInboundMessageBlock` is false for a closed channel
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P15` — `getStateSnapshotAndForkDispute` returns the snapshot and false for an undisputed snapshot fork
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P16` — `getStateSnapshotAndForkDispute` returns true for a disputed snapshot fork
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P17` — `getStateSnapshotAndForkDispute` returns false when only another fork is disputed
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P18` — `getStateSnapshotAndForkDispute` returns false when only another channel has a dispute on the same fork
+- [x] `UNIT-TEST-UTILITY-FACET-2-89EC3Q.P19` — `getStateSnapshotAndForkDispute` returns an empty snapshot and false for an unopened channel

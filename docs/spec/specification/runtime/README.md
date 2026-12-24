@@ -24,7 +24,7 @@ operational limits. It hosts every other system without changing their observabl
 - **Called by.** The integrating application; test harnesses through the same serialized interfaces
   used in production.
 - **Trust and availability assumptions.** At least one available, honest RPC endpoint
-  ([../security/trust-model.md](../security/trust-model.md)); durable storage survives restart;
+  ([../security/trust-model.md](../security/trust-model.md)); a durable storage medium, where one exists, survives restart;
   execution contexts may crash, stall, or deliver late responses. The required host set is
   **browser and Node.js** with identical protocol capability
   ([`REQ-RUNTIME-5-WJ1XKK` (Required host environments: browser and Node)](execution.md#req-runtime-5-wj1xkk)); platform APIs differ between them only beneath the
@@ -37,13 +37,13 @@ operational limits. It hosts every other system without changing their observabl
   means one active caller-supplied lobby topic and no selected channel;
   `OPENED` means the selected channel is open on-chain but not locally synchronized; `SYNCED`
   means synchronized and listed on-chain neither as a participant nor as a pending participant;
-  `PENDING_PARTICIPANT` means an on-chain join is waiting for state inclusion; and `PARTICIPATING`
+  `PENDING_PARTICIPANT` means an on-chain join is waiting for the acceptance of a block that includes it; and `PARTICIPATING`
   means synchronized with an active participant role. Discovery and every selected-channel role
   are mutually exclusive. Status reflects the on-chain view protectively: the higher role wins and a
   lower one is assigned only when it is certain. `PENDING_PARTICIPANT` is taken optimistically at
   join initiation before the chain reflects it, because it is the more protective state; `SYNCED`
   is deferred until the node has observed that the chain lists it in neither set — a locally
-  applied state that drops the signer (a reduced fork it computed itself) keeps the current status
+  applied state that drops the signer (an accepted exit block, or a reduced fork it computed itself) keeps the current status
   until the chain's snapshot confirms the removal.
 - **Lobby control.** `joinLobby(topic, options)` is indefinite while matching unless the caller supplies
   a positive finite `matchTimeoutMs`. `leaveLobby(topic)` ends every ordinary join on the topic, cancels
@@ -64,7 +64,8 @@ operational limits. It hosts every other system without changing their observabl
 - **Failure and recovery outcomes.** Context failure is contained at its boundary; restart recovers
   from the storage system's durable set and re-enters the block-progression pipeline without
   trusting read-back data ([`REQ-STOR-3-4RJGER` (Restart recovery without trust)](../storage/durability.md#req-stor-3-4rjger)); stale callbacks cannot mutate
-  disposed state; configuration outside validated bounds is rejected at startup, not discovered
+  disposed state; a chain read that no endpoint answers is fatal for the runtime
+  ([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](chain-observation.md#req-chainobs-8-rd871g)); configuration outside validated bounds is rejected at startup, not discovered
   mid-protocol.
 - **Resource bounds.** Supported-device targets (constrained laptops, phones, tablets), worker
   startup/transfer costs, message-queue and serialization limits; isolation is added only where
@@ -80,7 +81,7 @@ operational limits. It hosts every other system without changing their observabl
 | [execution.md](./execution.md) | Runtime isolation and concurrency: transfer-safe boundaries, ownership/ordering, lifecycle convergence, platform equivalence. |
 | [sdk.md](./sdk.md) | Participant service architecture: coherent state, explicit ownership, ordered lifecycle, event fidelity, execution isolation. |
 | [configuration.md](./configuration.md) | Deployment configuration semantics: timing windows, limits, and their validation. |
-| [chain-observation.md](./chain-observation.md) | Chain access through an ordered list of RPC endpoints: per-request failover, per-endpoint event streams with reconnect and catch-up, exactly-once event processing. |
+| [chain-observation.md](./chain-observation.md) | Chain access through an ordered list of RPC endpoints: per-request failover, per-endpoint event streams with reconnect and catch-up, exactly-once event processing, latest-state reads, fatal exhausted reads, observed opening before signing. |
 | [log-collection.md](./log-collection.md) | Gathering a session's logs from every execution context into one stored log: coverage, termination, truthful outcome, attribution, effectively-once delivery, bounded expansion. |
 | [storage-proofs.md](./storage-proofs.md) | Contract storage checked against a trusted state root: a slot value is accepted only when the proof decides it, with one verifier per proof representation. |
 

@@ -41,7 +41,10 @@ export async function submitZeroTargetProof(
         honestDisputerIndex,
         DisputeFraudProofType.DisputeStateProofHeaderMismatch,
         () => ({ __: false }),
-        { participant: ethers.ZeroAddress, submitter: await resolveSubmitter() }
+        {
+            slashes: [ethers.ZeroAddress],
+            submitter: await resolveSubmitter()
+        }
     );
 
     const killed = receipt.logs

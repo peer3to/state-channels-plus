@@ -1,9 +1,13 @@
 // @spec-test-coverage-ignore: dispute-window sync staging exercised by explicit SpectateService, SpectateSimulateReduceAndFinalize and E2E-Spectate declarations
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
-import type { SyncOutcome } from "@/rpc/network/services/spectate/SpectateService";
+import {
+    type SyncResult,
+    SyncVerdict
+} from "@/rpc/network/services/spectate/syncVerdict";
+import type SyncWindowLineage from "@/rpc/network/services/spectate/SyncWindowLineage";
 import type { SyncPayload } from "@/types";
-import type { ForkId, Hash } from "@/types/types";
+import type { ChannelId, ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import type { ReductionNodeFailure } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
@@ -14,6 +18,10 @@ import { waitFor } from "@test/utils/waitFor";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 import { ethers, ZeroHash } from "ethers";
+
+type HeldWindowLineage = SyncWindowLineage & {
+    judgementHold?: { isEntered: boolean; release?: () => void };
+};
 
 const RESPONDER_INDEX = 0;
 const REQUESTER_INDEX = 2;
@@ -37,7 +45,8 @@ function inboundMessageBlockHash(block: MessageBlockStruct): Hash {
  */
 export function appendForgedInboundSuccessor(payload: SyncPayload): void {
     const inbound =
-        payload.disputeWindows[0].inboundMessageBlocksAppliedInReduce;
+        payload.disputeWindows[0].reduction[0]
+            .inboundMessageBlocksAppliedInReduce;
     const tip = inbound.at(-1)!;
     inbound.push({
         ...tip,
@@ -52,7 +61,8 @@ const FORGED_SIGNATURE = new ethers.Wallet(
 
 /** Append a signature no participant made to every window confirmation. */
 export function forgeWindowConfirmationSignatures(payload: SyncPayload): void {
-    for (const confirmation of payload.disputeWindows[0].disputeConfirmations)
+    for (const confirmation of payload.disputeWindows[0].reduction[0]
+        .disputeConfirmations)
         confirmation.signatures = [
             ...confirmation.signatures,
             FORGED_SIGNATURE
@@ -60,17 +70,30 @@ export function forgeWindowConfirmationSignatures(payload: SyncPayload): void {
 }
 
 /**
- * Forge the window's reduction inputs that a local reduction would check:
- * add a signature by a non-participant to every dispute confirmation, add a
- * confirmation of a dispute the chain never committed, and move the window
+ * Forge the inputs of the window's committed disputes: add a signature by a
+ * non-participant to every dispute confirmation and move the window
  * snapshot's timestamp.
  */
-export function forgeWindowReductionInputs(payload: SyncPayload): void {
+function forgeCommittedReductionInputs(payload: SyncPayload): void {
     forgeWindowConfirmationSignatures(payload);
+    const [reduction] = payload.disputeWindows[0].reduction;
+    reduction.latestStateSnapshot = {
+        ...reduction.latestStateSnapshot,
+        timestamp: BigInt(reduction.latestStateSnapshot.timestamp) + 1n
+    };
+}
+
+/**
+ * Forge the window's reduction inputs that a local reduction would check:
+ * those of its committed disputes, and a confirmation of a dispute the chain
+ * never committed.
+ */
+export function forgeWindowReductionInputs(payload: SyncPayload): void {
+    forgeCommittedReductionInputs(payload);
     const window = payload.disputeWindows[0];
-    const { signedDispute } = window.disputeConfirmations[0];
+    const { signedDispute } = window.reduction[0].disputeConfirmations[0];
     const dispute = Codec.decode(signedDispute.encodedDispute, Type.Dispute);
-    window.disputeConfirmations.push({
+    window.reduction[0].disputeConfirmations.push({
         signedDispute: {
             ...signedDispute,
             encodedDispute: Codec.encode(
@@ -83,10 +106,6 @@ export function forgeWindowReductionInputs(payload: SyncPayload): void {
         },
         signatures: [FORGED_SIGNATURE]
     });
-    window.latestStateSnapshot = {
-        ...window.latestStateSnapshot,
-        timestamp: BigInt(window.latestStateSnapshot.timestamp) + 1n
-    };
 }
 
 /**
@@ -99,7 +118,12 @@ function redirectDisputesAndFabricateReducedFork(
     input: { forkId: ForkId } | { channelId: string }
 ): void {
     const window = payload.disputeWindows[0];
-    for (const { signedDispute } of window.disputeConfirmations) {
+    const channelId = Codec.decode(
+        window.reduction[0].disputeConfirmations[0].signedDispute
+            .encodedDispute,
+        Type.Dispute
+    ).input.channelId as ChannelId;
+    for (const { signedDispute } of window.reduction[0].disputeConfirmations) {
         const dispute = Codec.decode(
             signedDispute.encodedDispute,
             Type.Dispute
@@ -124,9 +148,22 @@ function redirectDisputesAndFabricateReducedFork(
         forkId: fabricatedForkId
     };
     window.reducedForkId = fabricatedForkId;
-    payload.milestoneSnapshots = [];
-    payload.stateProof.milestones = [];
-    payload.latestFinalizedEncodedState = payload.latestForkGenesisEncodedState;
+    // a proof is never empty: at the genesis it is block zero alone
+    const fabricatedGenesis = StateSnapshot.from(
+        payload.latestForkGenesisSnapshot
+    );
+    payload.milestoneSnapshots = [fabricatedGenesis.toStruct()];
+    payload.stateProof.milestones = [
+        {
+            blockConfirmations: [
+                Block.genesis(channelId, fabricatedGenesis)
+                    .blockConfirmationStruct
+            ]
+        }
+    ];
+    // the reduced fork's genesis state is the window's reduced state
+    payload.latestFinalizedEncodedState =
+        window.reduction[0].latestEncodedStateMachineState;
     payload.outboundMessageBlocksOfTheLatestFork = [];
 }
 
@@ -157,6 +194,52 @@ export function redirectDisputesToChannelWithoutWindow(
 }
 
 /**
+ * Holds the peer's next sync once: it has read the chain's view of the
+ * served windows and has not judged them yet (`SyncWindowLineage.follow`).
+ */
+export async function holdWindowJudgement(
+    h: MathPeerTestHarness,
+    peer: ReturnType<MathPeerTestHarness["getPeer"]>
+): Promise<{
+    isEntered: () => Promise<boolean>;
+    release: () => Promise<void>;
+}> {
+    await h.execOnHost(peer, (sm) => {
+        const lineage: HeldWindowLineage =
+            sm.p2pManager.localRpc.spectate.windowLineage;
+        const follow = lineage.follow;
+        lineage.judgementHold = { isEntered: false };
+        const { judgementHold } = lineage;
+        const gate = new Promise<void>((resolve) => {
+            judgementHold.release = resolve;
+        });
+        lineage.follow = async (...args) => {
+            lineage.follow = follow;
+            judgementHold.isEntered = true;
+            await gate;
+            return await follow.apply(lineage, args);
+        };
+        return true;
+    });
+    return {
+        isEntered: () =>
+            h.execOnHost(peer, (sm) => {
+                const lineage: HeldWindowLineage =
+                    sm.p2pManager.localRpc.spectate.windowLineage;
+                return lineage.judgementHold?.isEntered ?? false;
+            }),
+        release: async () => {
+            await h.execOnHost(peer, (sm) => {
+                const lineage: HeldWindowLineage =
+                    sm.p2pManager.localRpc.spectate.windowLineage;
+                lineage.judgementHold?.release?.();
+                return true;
+            });
+        }
+    };
+}
+
+/**
  * A reducible disputed fork whose reduce applies a top-up of peer 0 that
  * peer 2's inbound storage never gets from its subscription. From before the
  * top-up, peer 2 holds its whole InboundMessagesProcessed handler
@@ -168,8 +251,8 @@ export function redirectDisputesToChannelWithoutWindow(
  * while `reduction` picks who reduces the window:
  * - `local`: nobody else, so peer 2's sync checks it with the chain's reduction call;
  * - `chainBeforeSync`: peer 0 lands only the reduction on chain first;
- * - `chainAfterFinalityRead`: peer 0 lands it after peer 2's finality read
- *   and before peer 2 fetches the window.
+ * - `chainAfterViewRead`: peer 0 lands it after peer 2 read the chain's view
+ *   of the window and before peer 2 runs the chain's reduction call.
  * A missing inbound run is fatal for dispute and audit work, so with the
  * whole handler held (`chainEvent`) peer 2 is also kept out of that work while
  * it lacks the top-up: its own dispute is suppressed and its subscribed
@@ -183,7 +266,7 @@ export function redirectDisputesToChannelWithoutWindow(
 async function stageAndApplyDisputeWindowInboundSync(
     h: MathPeerTestHarness,
     options: {
-        reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
+        reduction: "local" | "chainBeforeSync" | "chainAfterViewRead";
         requesterInboundHold: "chainEvent" | "storageWrite" | "droppedLog";
         mutate: (payload: SyncPayload) => void;
         /** the requester's node answers its reduction call with a failure; the sync's error is reported, not thrown */
@@ -283,7 +366,7 @@ async function stageAndApplyDisputeWindowInboundSync(
     );
     const reducedForkId = payload.disputeWindows[0].reducedForkId as ForkId;
     const servedInboundHashes =
-        payload.disputeWindows[0].inboundMessageBlocksAppliedInReduce.map(
+        payload.disputeWindows[0].reduction[0].inboundMessageBlocksAppliedInReduce.map(
             inboundMessageBlockHash
         );
     // premise: the reduce applies the top-up
@@ -297,7 +380,8 @@ async function stageAndApplyDisputeWindowInboundSync(
                     .getInboundMessageBlock(blockHash)
                     .request()
             ).to.equal(null);
-    const servedConfirmations = payload.disputeWindows[0].disputeConfirmations;
+    const servedConfirmations =
+        payload.disputeWindows[0].reduction[0].disputeConfirmations;
     const servedDisputeHashes = servedConfirmations.map(
         (confirmation) =>
             hash(confirmation.signedDispute.encodedDispute) as Hash
@@ -309,14 +393,15 @@ async function stageAndApplyDisputeWindowInboundSync(
         )
     );
     const servedWindowSnapshotHash = StateSnapshot.from(
-        payload.disputeWindows[0].latestStateSnapshot
+        payload.disputeWindows[0].reduction[0].latestStateSnapshot
     ).hash;
     options.mutate(payload);
     const appliedInboundHashes =
-        payload.disputeWindows[0].inboundMessageBlocksAppliedInReduce.map(
+        payload.disputeWindows[0].reduction[0].inboundMessageBlocksAppliedInReduce.map(
             inboundMessageBlockHash
         );
-    const appliedConfirmations = payload.disputeWindows[0].disputeConfirmations;
+    const appliedConfirmations =
+        payload.disputeWindows[0].reduction[0].disputeConfirmations;
     const appliedDisputeHashes = appliedConfirmations.map(
         (confirmation) =>
             hash(confirmation.signedDispute.encodedDispute) as Hash
@@ -331,7 +416,7 @@ async function stageAndApplyDisputeWindowInboundSync(
         )
     ];
     const appliedWindowSnapshotHash = StateSnapshot.from(
-        payload.disputeWindows[0].latestStateSnapshot
+        payload.disputeWindows[0].reduction[0].latestStateSnapshot
     ).hash;
 
     if (options.reduction === "chainBeforeSync")
@@ -350,11 +435,9 @@ async function stageAndApplyDisputeWindowInboundSync(
         h.execOnHost(
             requester,
             async (sm, args) =>
-                sm.p2pManager.localRpc.spectateService.applySyncResponse(
-                    args.source,
-                    { channelId: sm.channelId, forkId: args.forkId },
-                    args.encodedSyncPayload
-                ),
+                sm.p2pManager.localRpc.spectate
+                    .spectateAnsweredWith(args.encodedSyncPayload)
+                    .requestSync(args.source, sm.channelId, args.forkId),
             {
                 source: responder.address,
                 forkId: sourceForkId,
@@ -363,10 +446,10 @@ async function stageAndApplyDisputeWindowInboundSync(
         );
     const encodedPayload = Codec.encode(payload, Type.SyncPayload) as string;
     await requesterStub.recordSyncRejections().request();
-    let outcome: SyncOutcome | undefined;
+    let outcome: SyncResult | undefined;
     let syncError: string | undefined;
     // an apply that ends in an error is reported when the option expects it
-    const settleApply = async (pending: Promise<SyncOutcome>) => {
+    const settleApply = async (pending: Promise<SyncResult>) => {
         try {
             return await pending;
         } catch (error) {
@@ -388,15 +471,10 @@ async function stageAndApplyDisputeWindowInboundSync(
         )
             outcome = await settleApply(applyPayload(encodedPayload));
         else {
-            await requesterStub.holdSyncWindowFetch().request();
+            const held = await holdWindowJudgement(h, requester);
             const pending = applyPayload(encodedPayload);
             try {
-                await waitFor(
-                    async () =>
-                        (await requesterStub
-                            .getSyncWindowFetchEntered()
-                            .request()) === 1
-                );
+                await waitFor(held.isEntered, h.event.protocolEventTimeoutMs());
                 expect(
                     await h.scenario.finalizeReductionOnChainOnly(
                         RESPONDER_INDEX,
@@ -404,7 +482,7 @@ async function stageAndApplyDisputeWindowInboundSync(
                     )
                 ).to.equal(true);
             } finally {
-                await requesterStub.releaseSyncWindowFetch().request();
+                await held.release();
                 outcome = await settleApply(pending);
             }
         }
@@ -455,8 +533,8 @@ async function stageAndApplyDisputeWindowInboundSync(
     );
 
     return {
-        accepted: outcome?.synced,
-        unsettledForkId: outcome?.unsettledForkId,
+        accepted: outcome && outcome.verdict === SyncVerdict.Verified,
+        result: outcome,
         syncError,
         reductionCallsFailed,
         rejections,
@@ -501,16 +579,26 @@ async function stageAndApplyDisputeWindowInboundSync(
     };
 }
 
-async function settleRequesterMissingInboundRunErrors(): Promise<void> {
-    // the first settle leaves the audit errors for the second, which then
+/**
+ * Settles the errors of peer 2's dispute and audits and, when its sync threw
+ * `syncError`, that error's fatal report: a read no node answers has one.
+ */
+async function settleRequesterErrors(syncError?: string): Promise<void> {
+    // the first settle leaves the other errors for the next ones; the last
     // fails on anything else still left
     await MathTestSession.settleDetached({
         expectedErrorIncludes: OWN_DISPUTE_MISSING_INBOUND_RUN_MESSAGE,
         throwOnError: false
     });
     await MathTestSession.settleDetached({
-        expectedErrorIncludes: AUDIT_MISSING_INBOUND_RUN_MESSAGE
+        expectedErrorIncludes: AUDIT_MISSING_INBOUND_RUN_MESSAGE,
+        throwOnError: syncError === undefined
     });
+    if (syncError !== undefined)
+        await MathTestSession.expectFirstDetachedError({
+            includes: syncError,
+            required: false
+        });
 }
 
 /**
@@ -521,7 +609,7 @@ async function settleRequesterMissingInboundRunErrors(): Promise<void> {
 export async function applyDisputeWindowInboundSyncPayload(
     h: MathPeerTestHarness,
     options: {
-        reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
+        reduction: "local" | "chainBeforeSync" | "chainAfterViewRead";
         mutate: (payload: SyncPayload) => void;
         nodeFailureOnReduction?: ReductionNodeFailure;
     }
@@ -532,7 +620,7 @@ export async function applyDisputeWindowInboundSyncPayload(
             requesterInboundHold: "storageWrite"
         });
     await releaseHolds(false);
-    await settleRequesterMissingInboundRunErrors();
+    await settleRequesterErrors(result.syncError);
     return result;
 }
 
@@ -601,26 +689,23 @@ export async function assertSyncedParticipantNeverSignsInjectedInbound(
         }
     );
 
-    // one block per participant -> peer 2 authors and signs one of them
+    // one block per participant -> peer 2 authors and signs one of them.
+    // Blocks below the final point are pruned: each new final block is read
+    // while it is the tip
     const firstNewHeight = await requesterQuery
         .getNextBlockHeight(newForkId)
         .request();
-    await h.transition.advanceState({
-        count: participantIndices.length,
-        waitForPeers: participantIndices,
-        waitForFinalization: true
-    });
-    await h.assert.sync.peersInSyncWait({ peerIndices: participantIndices });
-    const nextHeight = await requesterQuery
-        .getNextBlockHeight(newForkId)
-        .request();
-    expect(nextHeight - firstNewHeight).to.be.at.least(
-        participantIndices.length
-    );
     const requesterBlocks: Block[] = [];
-    for (let height = firstNewHeight; height < nextHeight; height++) {
+    for (let count = 0; count < participantIndices.length; count++) {
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: participantIndices,
+            waitForFinalization: true
+        });
+        const tipHeight =
+            (await requesterQuery.getNextBlockHeight(newForkId).request()) - 1;
         const bundle = await requesterQuery
-            .getBlockByHeight(newForkId, height)
+            .getBlockByHeight(newForkId, tipHeight)
             .request();
         expect(bundle).to.not.equal(null);
         const block = Block.fromSignedBlock(
@@ -628,6 +713,13 @@ export async function assertSyncedParticipantNeverSignsInjectedInbound(
         );
         if (block.author === requester.address) requesterBlocks.push(block);
     }
+    await h.assert.sync.peersInSyncWait({ peerIndices: participantIndices });
+    const nextHeight = await requesterQuery
+        .getNextBlockHeight(newForkId)
+        .request();
+    expect(nextHeight - firstNewHeight).to.be.at.least(
+        participantIndices.length
+    );
     expect(requesterBlocks.length).to.be.greaterThan(0);
     for (const block of requesterBlocks) {
         expect(block.signerAddress).to.equal(requester.address);
@@ -658,9 +750,9 @@ export async function assertSyncedParticipantNeverSignsInjectedInbound(
 /**
  * Peer 2, a participant kept out of the window's dispute logs, syncs a
  * chain-final but unadopted window whose reduction inputs a byzantine
- * responder forged (`forgeWindowReductionInputs`). Peer 3 then fetches the
- * window from peer 2: peer 2 serves the window's genuine confirmations,
- * recovered from the chain's dispute logs, and none of the forged ones.
+ * responder forged (`forgeCommittedReductionInputs`). Peer 3 then fetches the
+ * window from peer 2: a reduction final on chain is served by its result
+ * alone (no execution inputs), so none of the forged confirmations.
  */
 export async function assertSyncedParticipantServesOnlyGenuineWindowInputs(
     h: MathPeerTestHarness
@@ -668,7 +760,7 @@ export async function assertSyncedParticipantServesOnlyGenuineWindowInputs(
     const r = await stageAndApplyDisputeWindowInboundSync(h, {
         reduction: "chainBeforeSync",
         requesterInboundHold: "chainEvent",
-        mutate: forgeWindowReductionInputs
+        mutate: forgeCommittedReductionInputs
     });
     expect(r.rejections).to.deep.equal([]);
     expect(r.accepted).to.equal(true);
@@ -701,26 +793,19 @@ export async function assertSyncedParticipantServesOnlyGenuineWindowInputs(
     ]);
     const [window] = served.disputeWindows;
     expect(window.reducedForkId).to.equal(r.reducedForkId);
-    expect(
-        window.disputeConfirmations.map((confirmation) =>
-            hash(confirmation.signedDispute.encodedDispute)
-        )
-    ).to.have.members(r.servedDisputeHashes);
-    const servedSignatures = window.disputeConfirmations.flatMap(
-        (confirmation) => confirmation.signatures.map(String)
-    );
     expect(r.unservedSignatures.length).to.be.greaterThan(0);
-    for (const signature of r.unservedSignatures)
-        expect(servedSignatures).to.not.include(signature);
+    // the chain's final result is authoritative: the window carries no
+    // reduce input, so none of the forged confirmations
+    expect(window.reduction).to.deep.equal([]);
 }
 
 /**
  * Peer 2, kept out of the window's dispute logs, syncs peer 0's genuine
  * payload for a chain-final but unadopted window and moves to its reduced
  * fork, so the source fork's dispute logs are no longer relevant to it. The
- * sync stores none of the window's confirmations. Peer 2 then recovers the
- * window's disputes from the chain's logs. Reports the recovered
- * commitments, the served dispute hashes peer 2 then holds, and peer 2's
+ * sync stores none of the window's confirmations and deletes the source
+ * fork, whose reduction is final on chain. Peer 2 then loads the window
+ * again. Reports the commitments that load returns (null: none readable), the served dispute hashes peer 2 then holds, and peer 2's
  * audit reads during the recovery.
  */
 export async function recoverWindowDisputesAfterSyncPastFork(
@@ -745,12 +830,11 @@ export async function recoverWindowDisputesAfterSyncPastFork(
     const recoveredCommitments = await h.execOnHost(
         requester,
         async (sm, args) => {
-            const commitments =
-                await sm.eventSyncService.loadSynchronizedWindowCommitments(
-                    sm.channelId,
-                    args.forkId
-                );
-            return commitments ? commitments.map(String) : null;
+            const window = await sm.eventSyncService.loadSynchronizedWindow(
+                sm.channelId,
+                args.forkId
+            );
+            return window ? window.commitments.map(String) : null;
         },
         { forkId: r.sourceForkId }
     );
@@ -827,7 +911,8 @@ export async function stageChainWindowReduction(
     // premise: nobody reduced the window yet, and its reduce applies the top-up
     expect(await chainReducedForkId()).to.equal(ZeroHash);
     expect(
-        payload.disputeWindows[0].inboundMessageBlocksAppliedInReduce.length
+        payload.disputeWindows[0].reduction[0]
+            .inboundMessageBlocksAppliedInReduce.length
     ).to.be.greaterThan(0);
     return {
         sourceForkId,

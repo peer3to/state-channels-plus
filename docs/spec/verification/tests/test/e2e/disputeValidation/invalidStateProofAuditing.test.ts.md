@@ -4,19 +4,9 @@ Test file: [test/e2e/disputeValidation/invalidStateProofAuditing.test.ts](../../
 
 ## Overview
 
-The single test exercises the self-slash guard for a failing `DisputeInvalidStateProof` on the
-calldata path. Peer 0 posts a valid dispute with real auditing data (captured via
-`postTamperedDispute` with a no-op tamper), and the test waits for its commitment. Byzantine peer
-2 then clones the real auditing data, replaces `latestFinalizedStateStateMachineState` with 128
-random bytes so its hash no longer matches `dispute.input.disputeAuditingDataHash`, and submits it
-directly through `applyDisputeFraudProofs`. The oracles assert the byzantine proof author is
-slashed on-chain, the valid dispute's commitment is still present in the window's commitments, and
-normal reduction settles the fork without the slashed participant (`resolveDisputeWait` with one
-synthetic on-chain participant from the calldata setup). The failing-proof self-slash permutation
-itself is assigned to the genesis-linkage sibling test, which additionally asserts the honest
-target stays unslashed; after the permutation atomization this test records the facet-level
-self-slash branch and the slash-then-reduce consumption invariant instead.
+Two cases use posted auditing data. In the first, peer 0 posts a valid dispute. A byzantine peer copies its auditing data, replaces the final application state with random bytes, so the data no longer matches the committed hash, and submits it as a `DisputeInvalidStateProof`. The proof author is slashed, the valid dispute stays committed, and the reduction settles without the slashed participant. In the second, a committed dispute posts final-state bytes that are not the state of its final block. An auditing participant kills it with `DisputeInvalidFinalizedState` and its submitter is slashed.
 
 ## Tests
 
 - `[calldata posted] auditingData.latestFinalizedStateStateMachineState = random → proof author slashed; valid dispute resolves`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P4, REQ-FP-1-9PD823.T1.P12
+- `[calldata posted] a committed dispute posts finalized state bytes that are not its final block's state → an auditing participant kills it with DisputeInvalidFinalizedState and its submitter is slashed`: UNIT-TEST-DISPUTE-FRAUD-PROOF-SERVICE-1-ZVPVC0.P22

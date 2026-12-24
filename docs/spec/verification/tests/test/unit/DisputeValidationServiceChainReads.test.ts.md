@@ -12,7 +12,7 @@ harness `chainReads` service observes one audit read on that peer record-only: e
 chain call still reaches the real local diamond and the real manager, and the oracle reads the
 answers and failures of each side. Divergence is staged with real state, never with a stubbed
 answer: the chain view is served from the block just before an event (`serveChainReadsBefore`), or
-the auditor's store trails the previous block's calldata post. `failNextChainRead` makes one chain read fail through the real
+the auditor's store holds another posting time of the accused block than the chain. `failNextChainRead` makes one chain read fail through the real
 connection: `transport` sends the chain read to an endpoint that refuses the connection.
 
 The suite covers every audit read of `DisputeValidationService`: each case asserts one chain read
@@ -37,9 +37,8 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `dispute.input.latestStateSnapshotHash = random: chain incorrect -> one chain read, no local diamond read, false + DisputeInvalidStateProof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P13
 - `stale genesis dispute after a same-fork snapshot post -> false + DisputeStateProofBelowOnChainAnchor, no isCorrectLatestState read`: none
 - `dispute.input.latestStateSnapshotHash = random: chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P31, REQ-MIRROR-6-0WSB4V.T2.P2
-- `chain valid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P16
-- `forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P4
+- `chain not broken -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P16
+- `forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain broken -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P4
 - `chain valid -> one chain read, no local diamond read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P25
-- `store behind the chain on the previous block's calldata: chain invalid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
+- `the store's posting time of the accused block differs from the chain's: chain invalid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
 - `Unit: DisputeValidationService chain reads > validateTimeoutCalldataPostedProof > chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P28, REQ-MIRROR-6-0WSB4V.T2.P4
-- `a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43, REQ-MIRROR-6-0WSB4V.T1.P8

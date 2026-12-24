@@ -26,6 +26,7 @@ import type {
 import type Rpc from "@/rpc/Rpc";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Status } from "@/types";
+import type { ChannelId, Timestamp } from "@/types/types";
 import {
     Codec,
     DetachedPromises,
@@ -36,7 +37,7 @@ import {
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type {
     BalanceStruct,
@@ -266,11 +267,22 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         void this.readiness.signal();
 
         if (compareAddresses(me, peer) < 0) {
-            void this.runLowerAddressNegotiation(attempt);
+            DetachedPromises.observeFatal(
+                this.runLowerAddressNegotiation(attempt)
+            );
         } else {
             this.startInitiatorDeadline(attempt);
         }
         return attempt.outcomePromise;
+    }
+
+    /** Whether an opening attempt of `channelId` is live (not yet ended). */
+    public hasLiveAttempt(channelId: ChannelId): boolean {
+        const attempt = this.state.attempt;
+        return (
+            attempt !== undefined &&
+            channelKey(attempt.channelId) === channelKey(channelId)
+        );
     }
 
     private observeChannelOpened(channelId: string): void {
@@ -543,23 +555,23 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 return;
             }
             attempt.theirBalance = theirBalance;
-            // the ID is selected only once the exchanged terms validate
-            await this.selectAttemptChannel(attempt);
             const { participants, balances } =
                 this.getParticipantsAndBalances(attempt);
             let data: BytesLike;
             try {
+                // the ID is selected only once the exchanged terms validate
+                await this.selectAttemptChannel(attempt);
                 data = await this.buildOpeningData({
                     channelId: attempt.channelId,
                     participants,
                     balances
                 });
             } catch (error) {
-                // A local failure to derive the terms is not the peer's fault;
-                // the peer's initiator deadline releases its side.
+                // A local failure to select the channel or derive the terms is
+                // not the peer's fault.
                 await this.clearAttempt(
                     attempt,
-                    `opening data unavailable: ${errorMessage(error)}`,
+                    `opening terms unavailable: ${errorMessage(error)}`,
                     this.failureOutcome(attempt)
                 );
                 return;
@@ -614,14 +626,6 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                             peerAddress: attempt.peerAddress,
                             error: errorMessage(error)
                         }
-                    );
-                } else if (error instanceof ChainReadFailedError) {
-                    // A failed read of this runtime's own chain access is not
-                    // the peer's fault: no blame, as for the opening data.
-                    await this.clearAttempt(
-                        attempt,
-                        `chain read failed: ${errorMessage(error)}`,
-                        this.failureOutcome(attempt)
                     );
                 } else {
                     if (attempt.mode === "targeted") {
@@ -687,46 +691,96 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         );
     }
 
+    /**
+     * Reads the opening one block time after its deadline, or after now when
+     * the deadline passed: the first chain block past the deadline decides.
+     * The local clock decides only when to read; the chain's own time
+     * decides the expiry (`observeOpeningDeadline`). An internal error in
+     * the read is fatal.
+     */
     private scheduleDeadlineObservation(
         attempt: MatchedAttempt,
-        deadlineTimestamp: number
+        deadlineTimestamp: Timestamp
     ): void {
         this.clearAttemptTimeout(attempt);
-        const delayMs =
-            Math.max(0, deadlineTimestamp - Clock.getTimeInSeconds()) * 1000 +
-            this.p2pManager.stateManager.timeConfig.agreementTime * 1000;
         attempt.timeoutHandle =
             this.p2pManager.stateManager.timeoutManager.scheduleTask(
-                async () => {
-                    if (this.state.attempt !== attempt) return;
-                    const [isOpen] =
-                        await this.p2pManager.stateManager.stateChannelManagerContract.isChannelOpen(
-                            attempt.channelId
-                        );
-                    if (isOpen) {
-                        this.state.channelOpened = true;
-                        await this.classifyObservedOpening(attempt);
-                        return;
-                    }
-                    const me =
-                        this.p2pManager.stateManager.checksumSignerAddress;
-                    if (compareAddresses(me, attempt.peerAddress) < 0) {
-                        // A burned opening window is not proven misbehaviour:
-                        // it spends the higher peer's shared retry bound.
-                        this.closeAttemptPeer(
-                            attempt,
-                            DisconnectPolicy.allowRetry()
-                        );
-                    }
-                    await this.clearAttempt(
+                () =>
+                    this.observeOpeningDeadline(
                         attempt,
-                        "opening payload expired",
-                        this.failureOutcome(attempt)
-                    );
-                },
-                delayMs,
+                        deadlineTimestamp
+                    ).catch((error) => {
+                        throw this.p2pManager.stateManager.toFatal(error);
+                    }),
+                Math.max(deadlineTimestamp - Clock.getTimeInSeconds(), 0) *
+                    1000 +
+                    Clock.getBlockSpanMs(1),
                 "opening payload expiry observation"
             );
+    }
+
+    /**
+     * The opening can land up to its deadline inclusive: an unopened
+     * channel at a chain block at or before it is inconclusive and is read
+     * again; after it the opening can no longer land.
+     */
+    private async observeOpeningDeadline(
+        attempt: MatchedAttempt,
+        deadlineTimestamp: Timestamp
+    ): Promise<void> {
+        if (this.state.attempt !== attempt) return;
+        const { isOpen, blockTimestamp } = await this.readOpening(
+            attempt.channelId
+        );
+        if (this.state.attempt !== attempt) return;
+        if (isOpen) {
+            this.state.channelOpened = true;
+            await this.classifyObservedOpening(attempt);
+            return;
+        }
+        if (blockTimestamp <= deadlineTimestamp) {
+            this.scheduleDeadlineObservation(attempt, deadlineTimestamp);
+            return;
+        }
+        // blocks sent for a channel that never opened. Another pair can still
+        // open a targeted channel: its blocks stay queued, with no verdict
+        if (attempt.mode === "ordinary")
+            this.p2pManager.stateManager.blockQueueManager.rejectPendingOpening();
+        const me = this.p2pManager.stateManager.checksumSignerAddress;
+        if (compareAddresses(me, attempt.peerAddress) < 0) {
+            // A burned opening window is not proven misbehaviour: it spends
+            // the higher peer's shared retry bound.
+            this.closeAttemptPeer(attempt, DisconnectPolicy.allowRetry());
+        }
+        await this.clearAttempt(
+            attempt,
+            "opening payload expired",
+            this.failureOutcome(attempt)
+        );
+    }
+
+    /** Whether the channel is open, with the time of the chain block that says so (one call). */
+    private async readOpening(
+        channelId: ChannelId
+    ): Promise<{ isOpen: boolean; blockTimestamp: Timestamp }> {
+        const contract =
+            this.p2pManager.stateManager.stateChannelManagerContract;
+        const [openResult, timestampResult] =
+            await contract.multicall.staticCall([
+                contract.interface.encodeFunctionData("isChannelOpen", [
+                    channelId
+                ]),
+                contract.interface.encodeFunctionData("getBlockTimestamp")
+            ]);
+        const [isOpen] = contract.interface.decodeFunctionResult(
+            "isChannelOpen",
+            openResult
+        );
+        const [blockTimestamp] = contract.interface.decodeFunctionResult(
+            "getBlockTimestamp",
+            timestampResult
+        );
+        return { isOpen, blockTimestamp: Number(blockTimestamp) };
     }
 
     private onCommittedPeerDisconnected(attempt: MatchedAttempt): void {
@@ -841,7 +895,9 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         if (this.state.attempt !== attempt) return;
         this.logger.info("Negotiation attempt cleared", { reason });
         this.detachAttempt(attempt);
+        // a targeted channel stays selected, and so do its queued blocks
         if (attempt.mode === "ordinary") {
+            this.p2pManager.stateManager.blockQueueManager.onOpeningAttemptEnded();
             await this.p2pManager.stateManager.clearChannelId();
             this.p2pManager.stateManager.setStatus(
                 this.p2pManager.localRpc.lobbyMatchingService.rendezvousTopic
@@ -886,16 +942,11 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         attempt: MatchedAttempt
     ): Promise<void> {
         if (this.state.attempt !== attempt) return;
-        let participants: string[];
-        try {
-            participants = (
-                await this.p2pManager.stateManager.stateChannelManagerContract.getParticipants(
-                    attempt.channelId
-                )
-            ).map((participant) => getChecksumAddress(String(participant)));
-        } catch {
-            return;
-        }
+        const participants = (
+            await this.p2pManager.stateManager.stateChannelManagerContract.getParticipants(
+                attempt.channelId
+            )
+        ).map((participant) => getChecksumAddress(String(participant)));
         if (this.state.attempt !== attempt) return;
         const me = this.p2pManager.stateManager.checksumSignerAddress;
         if (

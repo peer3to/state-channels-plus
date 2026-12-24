@@ -1,8 +1,8 @@
 // @spec-test-coverage-ignore: test-only spectate controls exercised by mapped targeted-channel cases
 import type { SpectateControlService } from "./SpectateControlService";
-import Block from "@/models/Block";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import { isResponderSyncingResponse } from "@/rpc/network/services/spectate/syncMessages";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { Address, ChannelId, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
@@ -25,28 +25,28 @@ export class SpectateControlRpcMethods extends ANetworkRpcMethods<SpectateContro
         forkId: ForkId,
         blockHeight: number
     ): Promise<boolean> {
-        const result = await this.service.spectate.requestSync(
+        const { verdict } = await this.service.spectate.requestSync(
             peerAddress,
             this.service.sm.channelId,
             forkId,
             blockHeight
         );
-        return result === SyncResult.Synced;
+        return verdict === SyncVerdict.Verified;
     }
 
-    /** Generate a sync payload, returned encoded (or null if not provable). */
+    /** Generate a sync payload, returned encoded (null if not provable, or while this responder is still syncing). */
     public async generateSyncPayload(
         channelId: ChannelId,
         forkId: ForkId,
         blockHeight: number
     ): Promise<{ encodedSyncPayload: string } | null> {
-        const payload = await this.service.spectate.generateSyncPayload(
+        const payload = await this.service.spectate.generateSyncPayload({
             channelId,
             forkId,
             blockHeight
-        );
+        });
         // `Codec.encode` returns an ABI hex string (serializable across the port).
-        return payload
+        return payload && !isResponderSyncingResponse(payload)
             ? {
                   encodedSyncPayload: Codec.encode(
                       payload,
@@ -85,23 +85,33 @@ export class SpectateControlRpcMethods extends ANetworkRpcMethods<SpectateContro
         return true;
     }
 
+    /**
+     * Run a real sync of this peer's own channel that `responderAddress`
+     * answers with `encodedSyncPayload`. True when the proof was verified and
+     * applied.
+     */
     public async applySyncResponse(
         responderAddress: Address,
         forkId: ForkId,
         blockHeight: number,
         encodedSyncPayload: string
     ): Promise<boolean> {
-        const { synced } = await this.service.spectate.applySyncResponse(
-            String(responderAddress),
-            this.service.buildSyncRequest(forkId, blockHeight),
-            encodedSyncPayload
-        );
-        return synced;
+        const { verdict } = await this.service
+            .spectateAnsweredWith(encodedSyncPayload)
+            .requestSync(
+                responderAddress,
+                this.service.sm.channelId,
+                forkId,
+                blockHeight
+            );
+        return verdict === SyncVerdict.Verified;
     }
 
     /**
-     * Run the real `simulateReduceAndFinalize` on one window of an encoded sync
-     * payload, expecting its `reducedForkId`; true when the chain call commits it.
+     * Run the real `simulateReduceAndFinalize` on the reduce input of one
+     * window of an encoded sync payload, expecting its `reducedForkId`: its
+     * result (true when the call commits the window's reduction), the
+     * chain's revert otherwise (rethrown).
      */
     public async simulateSyncWindowReduction(
         encodedSyncPayload: string,
@@ -110,37 +120,22 @@ export class SpectateControlRpcMethods extends ANetworkRpcMethods<SpectateContro
         const window = Codec.decode(encodedSyncPayload, Type.SyncPayload)
             .disputeWindows[windowIndex];
         if (!window) throw new Error("No dispute window at this index");
-        return this.service.spectate.simulateReduceAndFinalize(
-            window.disputeConfirmations.map((disputeConfirmation) =>
+        const [reduction] = window.reduction;
+        if (!reduction)
+            throw new Error("The window carries no reduce input: it is final");
+        const simulation = await this.service.windowLineage[
+            "simulateReduceAndFinalize"
+        ](
+            reduction.disputeConfirmations.map((disputeConfirmation) =>
                 Codec.decode(
                     disputeConfirmation.signedDispute.encodedDispute,
                     Type.Dispute
                 )
             ),
-            window
+            window.reducedForkId as ForkId,
+            reduction
         );
-    }
-
-    /** Store a block straight into storage (`justPersist`); returns its hash. */
-    public storeBlockJustPersist(encodedSignedBlock: string): string {
-        const block = Block.fromSignedBlock(
-            Codec.decode(encodedSignedBlock, Type.SignedBlock)
-        );
-        return String(
-            this.service.sm.storage.blocks.storeBlock(block, {
-                justPersist: true
-            })
-        );
-    }
-
-    /** Replace the stored block at the block's height with it; returns its hash. */
-    public replaceStoredBlock(encodedSignedBlock: string): string {
-        const block = Block.fromSignedBlock(
-            Codec.decode(encodedSignedBlock, Type.SignedBlock)
-        );
-        const blocks = this.service.sm.storage.blocks;
-        blocks.deleteBlock(block.forkId, block.height);
-        return String(blocks.storeBlock(block));
+        return String(simulation) === "committed";
     }
 }
 

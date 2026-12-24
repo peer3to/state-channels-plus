@@ -1,6 +1,5 @@
 import type StateManager from "../StateManager";
-import type { BlockNumber } from "@/eventHandlers/EventHandler";
-import { Block } from "@/models";
+import { StateSnapshot } from "@/models";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import { Address, ChannelId, ChecksumAddress } from "@/types/types";
@@ -8,17 +7,13 @@ import {
     addressesEqual,
     getChecksumAddress,
     Logger,
-    union,
-    Codec,
-    Type
+    getJoiners,
+    union
 } from "@/utils";
-import { ChainReadFailedError, readChain } from "@/utils/chainRead";
-import { errorMessage } from "@/utils/errorMessage";
 import type {
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import { id } from "ethers";
 
 export enum SourceEligibility {
     ELIGIBLE,
@@ -36,35 +31,19 @@ export default class MembershipService {
     private onChainEligibility: Set<ChecksumAddress> = new Set();
     private offChainEligibility: Set<ChecksumAddress> = new Set();
     private readonly knownSlashes: Set<ChecksumAddress> = new Set();
+    /** The newest on-chain snapshot published (a closing one is not kept). */
+    private publishedSnapshot?: StateSnapshot;
     /**
-     * The latest block of an event this peer handled that changes the pending
-     * set: InboundMessagesProcessed (adds JOINs), StateSnapshotUpdated
-     * (consumes them).
+     * The chain's latest snapshot seen before the first install (OPENED).
+     * It sets no order, but a genesis behind it was passed already.
      */
-    private lastPendingSetChangeBlock?: BlockNumber;
-    // the pin whose failed read was last warned about: one warning per pin
-    private lastWarnedPinBlock?: BlockNumber;
+    private snapshotSeenBeforeInstall?: StateSnapshot;
 
     constructor(
         private readonly stateManager: StateManager,
         logger: Logger
     ) {
         this.logger = logger.child({ component: "Membership" });
-    }
-
-    // Whether I belong to this block's previous/resulting participant union:
-    // the set that may sign and relay it. A leaver stays PARTICIPATING until
-    // its exit snapshot lands but is outside the union of every later block;
-    // signing or relaying those would present it to peers that already
-    // applied its exit as a signer or source they no longer admit.
-    public isSignerInBlockUnion(block: Block): boolean {
-        const union = this.stateManager.storage.getParticipantsUnion(
-            block.coordinates,
-            block.stateSnapshotHash
-        );
-        return union.some((participant) =>
-            addressesEqual(participant, this.stateManager.signerAddress)
-        );
     }
 
     public getCachedSourceEligibility(source: Address): SourceEligibility {
@@ -87,7 +66,20 @@ export default class MembershipService {
         return this.getCachedSourceEligibility(source);
     }
 
+    /**
+     * Publishes the chain's snapshot as the on-chain eligibility. Its caller
+     * already left out a snapshot older than the published one
+     * (`isOlderThanPublished`). Before the first install (OPENED) nothing
+     * checked it against a proof, so it does not set the order: the
+     * install's own chain snapshot is handled after it. It is kept as seen
+     * before the install (`hasSnapshotNewerThan`).
+     */
     public publishOnChainSnapshot(snapshot: StateSnapshotStruct): void {
+        if (snapshot.snapshotData.participants.length > 0) {
+            if (this.stateManager.status === Status.OPENED)
+                this.snapshotSeenBeforeInstall = StateSnapshot.from(snapshot);
+            else this.publishedSnapshot = StateSnapshot.from(snapshot);
+        }
         this.onChainEligibility = new Set(
             snapshot.snapshotData.participants.map((participant) =>
                 getChecksumAddress(String(participant))
@@ -96,35 +88,74 @@ export default class MembershipService {
         const inbound = this.stateManager.storage.inboundMessages;
         const lowerBlockHash =
             snapshot.snapshotData.latestInboundMessageBlockHash;
+        const snapshotInboundHeight = Number(
+            snapshot.snapshotData.latestInboundMessageBlockHeight
+        );
         const head = inbound.headNotBehind(
             lowerBlockHash,
-            Number(snapshot.snapshotData.latestInboundMessageBlockHeight)
+            snapshotInboundHeight
         );
         const pending = inbound.tryGetMessageBlocksInRange({
             upperBlockHash: head.hash,
             lowerBlockHash
         });
-        for (const block of pending.blocks)
-            this.observeInboundMembership(block);
+        for (const joiner of getJoiners(pending.blocks))
+            this.onChainEligibility.add(getChecksumAddress(joiner));
     }
 
-    public observeInboundMembership(block: MessageBlockStruct): void {
-        for (const message of block.messages) {
-            if (message.messageType !== id("JOIN_CHANNEL_MESSAGE")) continue;
-            const join = Codec.decode(message.data, Type.JoinChannel);
-            this.onChainEligibility.add(getChecksumAddress(join.participant));
-            // this signer's own join is observed by ChannelJoinService: it
-            // subscribes to the inbound and snapshot events and reads the
-            // chain's pending set
-        }
+    /**
+     * Whether `snapshot` is older than the published one, by content: on the
+     * same fork behind it, inbound height first (`StateSnapshot.isLower`, the order the
+     * proof's re-root uses), or on another fork this node left (the chain
+     * never posts on a fork again after its successor). It must not replace
+     * the newer one, which was handled already. A closing snapshot is never
+     * older: it is the channel's last.
+     */
+    public isOlderThanPublished(snapshot: StateSnapshot): boolean {
+        const published = this.publishedSnapshot;
+        const isClosing = snapshot.snapshotData.participants.length === 0;
+        if (!published || isClosing) return false;
+        if (snapshot.forkID === published.forkID)
+            return snapshot.isLower(published);
+        return this.stateManager.isLeftFork(snapshot.forkID);
     }
 
-    /** The handler ran for an event of `blockNumber` that changes the pending set. */
-    public observePendingSetChangedAt(blockNumber: BlockNumber): void {
-        this.lastPendingSetChangeBlock = Math.max(
-            this.lastPendingSetChangeBlock ?? blockNumber,
-            blockNumber
+    /**
+     * Whether the chain held a snapshot newer than `genesis`, published or
+     * seen before the first install: one on the genesis fork above it, or
+     * one on any other fork (every other fork of the channel succeeds its
+     * genesis fork).
+     */
+    public hasSnapshotNewerThan(genesis: StateSnapshot): boolean {
+        return [this.publishedSnapshot, this.snapshotSeenBeforeInstall].some(
+            (snapshot) =>
+                snapshot !== undefined &&
+                (snapshot.forkID !== genesis.forkID ||
+                    genesis.isLower(snapshot))
         );
+    }
+
+    /**
+     * A handled inbound block's JOINs are eligible while they are pending.
+     * A block the published snapshot already consumed adds no one: an older
+     * replay (a membership refresh read before that snapshot) must not
+     * restore a joiner the snapshot seated and a later one removed.
+     */
+    public observeInboundMembership(block: MessageBlockStruct): void {
+        // a JOIN at or below the published snapshot's inbound height is in
+        // its participants, or was dropped by the chain
+        const published = this.publishedSnapshot;
+        if (
+            published &&
+            Number(block.blockHeight) <=
+                Number(published.latestInboundMessageBlockHeight)
+        )
+            return;
+        // this signer's own join is observed by ChannelJoinService: it
+        // subscribes to the inbound and snapshot events and reads the
+        // chain's pending set
+        for (const joiner of getJoiners([block]))
+            this.onChainEligibility.add(getChecksumAddress(joiner));
     }
 
     public publishOffChainEligibility(participants: readonly Address[]): void {
@@ -137,20 +168,54 @@ export default class MembershipService {
         this.knownSlashes.add(getChecksumAddress(participant));
     }
 
+    /**
+     * The chain cleared the channel's storage for a snapshot, which is
+     * published next. It keeps the slash records of that snapshot's
+     * participants, so the known slashes it still holds stay known. Returns
+     * the slashes the chain holds, none when no slash was known.
+     */
+    public async onStorageCleared(
+        channelId: ChannelId
+    ): Promise<readonly ChecksumAddress[]> {
+        this.onChainEligibility.clear();
+        this.offChainEligibility.clear();
+        // a slash observed during the read is newer than its answer
+        const known = [...this.knownSlashes];
+        if (known.length === 0) return [];
+        const slashed = (
+            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
+                channelId
+            )
+        ).map(getChecksumAddress);
+        for (const participant of known)
+            if (!slashed.includes(participant))
+                this.knownSlashes.delete(participant);
+        return slashed;
+    }
+
     public resetEligibility(): void {
         this.onChainEligibility.clear();
         this.offChainEligibility.clear();
         this.knownSlashes.clear();
     }
 
+    /**
+     * Forgets the selected channel: its eligibility and the order of its
+     * published snapshots.
+     */
+    public resetChannel(): void {
+        this.resetEligibility();
+        this.publishedSnapshot = undefined;
+        this.snapshotSeenBeforeInstall = undefined;
+    }
+
     public async refreshOnChainEligibility(): Promise<boolean> {
         if (this.eligibilityRefresh) return this.eligibilityRefresh;
         this.eligibilityRefresh = (async () => {
             const sm = this.stateManager;
-            const membership =
-                await sm.eventSyncService.readPinnedChainMembership(
-                    sm.channelId
-                );
+            const membership = await sm.eventSyncService.readChainMembership(
+                sm.channelId
+            );
             for (const participant of membership.slashed)
                 this.observeOnChainSlash(participant);
             const synchronized =
@@ -172,14 +237,32 @@ export default class MembershipService {
         }
     }
 
+    /**
+     * The chain's participants and pending participants, both read in one
+     * call at the same chain state.
+     */
     public async getOnChainParticipantUnion(
         channelId: ChannelId = this.stateManager.channelId
     ): Promise<Address[]> {
-        const sm = this.stateManager;
-        const [participants, pendingParticipants] = await Promise.all([
-            sm.stateChannelManagerContract.getParticipants(channelId),
-            sm.stateChannelManagerContract.getPendingParticipants(channelId)
-        ]);
+        const contract = this.stateManager.stateChannelManagerContract;
+        const [participantsResult, pendingResult] =
+            await contract.multicall.staticCall([
+                contract.interface.encodeFunctionData("getParticipants", [
+                    channelId
+                ]),
+                contract.interface.encodeFunctionData(
+                    "getPendingParticipants",
+                    [channelId]
+                )
+            ]);
+        const [participants] = contract.interface.decodeFunctionResult(
+            "getParticipants",
+            participantsResult
+        );
+        const [pendingParticipants] = contract.interface.decodeFunctionResult(
+            "getPendingParticipants",
+            pendingResult
+        );
         return [
             ...union(new Set(participants), new Set(pendingParticipants))
         ].map(String) as Address[];
@@ -192,90 +275,38 @@ export default class MembershipService {
     }
 
     /**
-     * Whether the chain's pending set lists this signer as of the block of
-     * the last event this peer handled that changes it (an inbound batch or a
-     * snapshot update). The join service starts its force-join bounds from
-     * this observation: a read at the head could list a JOIN whose inbound
-     * messages this peer has not handled, and must not start them early.
-     * False before any such event was handled. Undefined when no read
-     * answered: not observed, but not known to be unlisted either.
-     * A failed read at the pin moves the pin to the newest fully handled block
-     * (below the completed-block watermark) when that is later, and reads
-     * there: no pending-set event was handled between the two, so the answer
-     * is the same at a block the node still holds. When that read fails too
-     * (or the watermark is not past the pin), the node synchronizes its chain
-     * membership at the chain's head block, which moves the pin there, and
-     * reads at the new pin. A failed head read or an inbound run that cannot
-     * be recovered leaves the pin, and the join is not observed.
+     * Whether the chain's pending set lists this signer and this peer handled
+     * every inbound batch the chain holds (both read in one call at the
+     * head). The join service starts its force-join bounds from this
+     * observation: the chain could list a JOIN whose inbound messages this
+     * peer has not handled, and must not start them early.
      */
-    public async isSignerPendingAtLastPendingSetChange(
-        channelId: ChannelId = this.stateManager.channelId
-    ): Promise<boolean | undefined> {
-        const pinBlock = this.lastPendingSetChangeBlock;
-        if (pinBlock === undefined) return false;
-        const isPendingAtPin = await this.readSignerPendingAt(
-            pinBlock,
-            channelId
+    public async isSignerPendingInHandledInbound(): Promise<boolean> {
+        const { channelId, stateChannelManagerContract: contract } =
+            this.stateManager;
+        const [pendingResult, balanceResult] =
+            await contract.multicall.staticCall([
+                contract.interface.encodeFunctionData(
+                    "getPendingParticipants",
+                    [channelId]
+                ),
+                contract.interface.encodeFunctionData("getChannelBalance", [
+                    channelId
+                ])
+            ]);
+        const [pending] = contract.interface.decodeFunctionResult(
+            "getPendingParticipants",
+            pendingResult
         );
-        if (isPendingAtPin !== undefined) return isPendingAtPin;
-        const watermark =
-            this.stateManager.storage.eventSync.getLatestProcessedBlock(
-                channelId
-            );
-        if (watermark !== undefined && watermark - 1 > pinBlock) {
-            this.observePendingSetChangedAt(watermark - 1);
-            const isPendingAtWatermark = await this.readSignerPendingAt(
-                watermark - 1,
-                channelId
-            );
-            if (isPendingAtWatermark !== undefined) return isPendingAtWatermark;
-        }
-        const failedPin = this.lastPendingSetChangeBlock ?? pinBlock;
-        try {
-            await this.refreshOnChainEligibility();
-        } catch (error) {
-            // a handler failure is not a failed read: it rejects
-            if (!(error instanceof ChainReadFailedError)) throw error;
-            this.warnPinUnread(failedPin, error);
-            return undefined;
-        }
-        // judged by the pin: the refresh answers false also after it moved the pin
-        const movedPin = this.lastPendingSetChangeBlock;
-        if (movedPin === undefined || movedPin <= failedPin) return undefined;
-        return this.readSignerPendingAt(movedPin, channelId);
-    }
-
-    private async readSignerPendingAt(
-        blockNumber: BlockNumber,
-        channelId: ChannelId
-    ): Promise<boolean | undefined> {
-        try {
-            const pending = await this.stateManager.eventHandler.readAtBlock(
-                blockNumber,
-                (blockTag) =>
-                    readChain(() =>
-                        this.stateManager.stateChannelManagerContract.getPendingParticipants(
-                            channelId,
-                            { blockTag }
-                        )
-                    )
-            );
-            return !!pending && this.includesSigner(pending as Address[]);
-        } catch (error) {
-            // a revert with data or a refusal is an answer: it propagates
-            if (!(error instanceof ChainReadFailedError)) throw error;
-            // e.g. a node that no longer holds the state at the pin: not observed there
-            this.warnPinUnread(blockNumber, error);
-            return undefined;
-        }
-    }
-
-    private warnPinUnread(blockNumber: BlockNumber, error: unknown): void {
-        if (this.lastWarnedPinBlock === blockNumber) return;
-        this.lastWarnedPinBlock = blockNumber;
-        this.logger.warn(
-            "The pending set could not be read at the last pending-set change; the join is not observed yet",
-            { blockNumber, error: errorMessage(error) }
+        const [balance] = contract.interface.decodeFunctionResult(
+            "getChannelBalance",
+            balanceResult
+        );
+        return (
+            this.includesSigner(pending as Address[]) &&
+            !!this.stateManager.storage.inboundMessages.getMessageBlock(
+                balance.latestInboundMessageBlockHash
+            )
         );
     }
 
@@ -319,6 +350,38 @@ export default class MembershipService {
      */
     public async isSignerInThresholdSet(): Promise<boolean> {
         return this.includesSigner(await this.getOnChainThresholdSet());
+    }
+
+    /**
+     * Punishes peer misconduct: blacklists each offender. A
+     * spectator aborts only when an offender is a participant or pending
+     * participant (the chain's threshold set); an outsider, another
+     * spectator too, is only blacklisted, so it can never make an honest
+     * spectator abort.
+     */
+    public async punishOffenders(
+        offenders: ReadonlySet<Address>,
+        reason: string
+    ): Promise<void> {
+        const sm = this.stateManager;
+        for (const offender of offenders)
+            sm.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
+                offender,
+                reason
+            );
+        if (
+            offenders.size === 0 ||
+            isCommittedParticipantStatus(sm.status) ||
+            sm.abortFlush !== undefined
+        )
+            return;
+        const thresholdSet = await this.getOnChainThresholdSet();
+        if (
+            [...offenders].some((offender) =>
+                thresholdSet.some((member) => addressesEqual(member, offender))
+            )
+        )
+            sm.abortSpectator(reason);
     }
 
     /**

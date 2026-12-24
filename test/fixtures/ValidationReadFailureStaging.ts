@@ -14,9 +14,8 @@ import type {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers } from "ethers";
 
-/** The reads of a block's validation that the queue executor restores the block for. */
+/** Reads of a block's validation, each of which can fail in the queue executor. */
 export type ValidationRead =
-    | "head"
     | "getBlockCallDataCommitment"
     | "hasInvalidTimestamp"
     | "recovery"
@@ -32,12 +31,11 @@ const RECOVERY_TIME_CONFIG = {
 
 /**
  * A real next block, authored off the wire, is queued on the observer and
- * drained by hand. Its validation `read` fails once with `fault`; then the
- * queue timeout and the executor run by hand again, as the restored entry's
- * timeout would run them. The "recovery" read is the recovery of the
- * previous block's calldata: the chain holds the previous block's calldata,
- * the observer does not, and the recovery's commitment read (the validation's
- * own read of it passes first) fails.
+ * drained by hand. Its validation `read` fails once with `fault` in the
+ * executor, run by hand as its scheduled task. The "recovery" read is the
+ * recovery of the previous block's calldata: the chain holds the previous
+ * block's calldata, the observer does not, and the recovery's commitment
+ * read (the validation's own read of it passes first) fails.
  */
 export async function runExecutorWithFailingValidationRead(
     read: ValidationRead,
@@ -52,20 +50,14 @@ export async function runExecutorWithFailingValidationRead(
               : await stageNextBlock(f);
     const observedRead =
         read === "recovery" ? "getBlockCallDataCommitment" : read;
-    const observed =
-        observedRead === "head"
-            ? undefined
-            : await f.h.chainReads.observe(observer.index, observedRead);
-    if (observedRead === "head")
-        await f.h.chainReads.failNextHeadRead(observer.index);
-    else
-        await f.h.chainReads.failNextChainRead(
-            observer.index,
-            observedRead,
-            fault,
-            // the validation's own commitment read passes, the recovery's fails
-            read === "recovery" ? 1 : 0
-        );
+    const observed = await f.h.chainReads.observe(observer.index, observedRead);
+    await f.h.chainReads.failNextChainRead(
+        observer.index,
+        observedRead,
+        fault,
+        // the validation's own commitment read passes, the recovery's fails
+        read === "recovery" ? 1 : 0
+    );
     // one host call: the entry's agreement time must not run out between the steps
     const result = await f.h.execOnHost(
         observer,
@@ -88,7 +80,7 @@ export async function runExecutorWithFailingValidationRead(
                     origin: args.origin,
                     senderAddress: args.source
                 });
-                await sm.blockQueueManager.tryExecuteFromQueue();
+                await sm.blockQueueManager["tryExecuteFromQueue"](sm.forkId);
                 const dequeued = !isQueued();
                 if (stub.getHeldScheduledTaskCount(executor) !== 1)
                     throw new Error("the drain scheduled no executor");
@@ -101,23 +93,9 @@ export async function runExecutorWithFailingValidationRead(
                     queueTimeoutsArmed:
                         stub.getHeldScheduledTaskCount(queueTimeout) -
                         timeoutsBefore,
-                    nextHeight: sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    )
+                    nextHeight: sm.stateProof.getNextBlockHeight(args.forkId)
                 };
-                // the restored entry's timeout runs, and the executor it schedules with it
-                if (afterFailure.isQueued) {
-                    await stub.runNextHeldScheduledTask(queueTimeout);
-                    await stub.runNextHeldScheduledTask(executor);
-                }
-                return {
-                    dequeued,
-                    afterFailure,
-                    isQueuedAfterRetry: isQueued(),
-                    nextHeightAfterRetry: sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    )
-                };
+                return { dequeued, afterFailure };
             } finally {
                 // the drain is released without running
                 for (const prefix of prefixes)
@@ -133,8 +111,8 @@ export async function runExecutorWithFailingValidationRead(
             forkId
         }
     );
-    const observation = await observed?.observation();
-    await observed?.restore();
+    const observation = await observed.observation();
+    await observed.restore();
     return { ...result, startHeight, observation };
 }
 
@@ -253,7 +231,9 @@ export async function runAuthorCheckWithFailingChainRead(
                 for (let run = 0; run < 2; run++)
                     try {
                         outcomes.push(
-                            String(await Reflect.apply(check, service, [entry]))
+                            String(
+                                await Reflect.apply(check, service, [{ entry }])
+                            )
                         );
                     } catch (error) {
                         outcomes.push(
@@ -337,7 +317,7 @@ export async function runWrongGenesisWithFailingChainRead(
                     args.fault
                 );
                 try {
-                    await target.wrongGenesisDetected(entry);
+                    await target.wrongGenesisDetected({ entry });
                     return "returned";
                 } catch (error) {
                     const code =
@@ -364,7 +344,7 @@ export async function runWrongGenesisWithFailingChainRead(
     } finally {
         await observed.restore();
         await f.h.execOnHost(observer, (sm) => {
-            sm.blockQueueManager.clearFork(sm.forkId);
+            sm.storage.queues.clearFork(sm.forkId);
         });
     }
 }

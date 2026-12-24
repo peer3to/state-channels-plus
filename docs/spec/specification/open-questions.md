@@ -12,48 +12,44 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 - [Register assumptions and constraints](#register-assumptions-and-constraints)
 - [Security impact](#security-impact)
 - [Verification impact](#verification-impact)
-- [Detailed open questions](#oq-1-ntjba1--kill-period-and-dispute-fraud-proof-slashing-semantics)
+- [Detailed open questions](#oq-1-ntjba1--remaining-dispute-economics-and-timing-policy)
 
 ## Index
 
-| ID                                                                                         | Question                                                                                                                                                    | Source                                         | Affected documents                                                                                                                                                                                                         | Status                            |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| [`OQ-1-NTJBA1`](open-questions.md#oq-1-ntjba1)                                             | Exact kill-period and dispute-fraud-proof slashing semantics                                                                                                | Specification analysis                         | [protocol/disputes.md](./disputes/disputes.md), [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                     | Open                              |
-| [`OQ-2-7WTV16`](open-questions.md#oq-2-7wtv16)                                             | Penalty for submitting an invalid fraud proof                                                                                                               | Specification analysis                         | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Resolved                          |
-| [`OQ-3-1AHKGW`](open-questions.md#oq-3-1ahkgw)                                             | Leader election beyond round-robin: revert attribution, long-range proofs                                                                                   | Specification analysis                         | [protocol/finality.md](./protocol-model/finality.md), [protocol/state-proofs.md](./disputes/state-proofs.md)                                                                                                               | Open                              |
-| [`OQ-6-4JPNE5`](open-questions.md#oq-6-4jpne5)                                             | P2P gossip rate-limiting policy                                                                                                                             | Specification analysis                         | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-7-M5G9M3`](open-questions.md#oq-7-m5g9m3)                                             | Whether adjudication requires a self-call-only authorization boundary                                                                                       | Specification analysis                         | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq)                                             | Clock-skew and bias values to be validated empirically                                                                                                      | Specification analysis                         | [protocol/time.md](./protocol-model/time.md)                                                                                                                                                                               | Open                              |
-| [`OQ-9-XR1MFS`](open-questions.md#oq-9-xr1mfs)                                             | Timeout precedence edge rules: same-fork definition, height comparison, evidence timing                                                                     | Specification analysis                         | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Resolved                          |
-| [`OQ-10-04YNC4`](open-questions.md#oq-10-04ync4)                                           | Spectate/join failure-point details: deadlines, refunds, forced-inclusion proof                                                                             | Specification analysis                         | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Partially resolved                |
-| [`OQ-11-38S3SE`](open-questions.md#oq-11-38s3se)                                           | Channel-balance invariant: definition per balance model and check points                                                                                    | Specification analysis                         | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md), [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                 | Open                              |
-| [`OQ-12-B45Q7N`](open-questions.md#oq-12-b45q7n)                                           | Book-like overview vs. tree as the authoritative reference                                                                                                  | Specification analysis                         | [README.md](../README.md), [governance.md](../governance.md)                                                                                                                                                               | Provisionally resolved            |
-| [`OQ-16-6AVF5B`](open-questions.md#oq-16-6avf5b)                                           | Slash-set lifetime: cleared on channel-storage clear, questioned in code                                                                                    | Code                                           | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                              |
-| [`OQ-18-2NK97T`](open-questions.md#oq-18-2nk97t)                                           | Whether removal and slashing use the same canonical exit-recording behavior                                                                                 | Specification analysis                         | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Resolved (implemented 2026-09-07) |
-| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance; residual funds on close                                               | Code                                           | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Open                              |
-| [`OQ-26-XH59SP`](open-questions.md#oq-26-xh59sp)                                           | Whether every adjudication path generically enforces next-author authorization                                                                              | Specification analysis                         | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Open                              |
-| [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09)                                           | Reducer eligibility check is disabled in `reduceAndFinalize` — anyone can reduce                                                                            | Code                                           | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-28-RP46PW`](open-questions.md#oq-28-rp46pw)                                           | Equal-height reduction tie-break by smaller block hash — unapproved rule, hash-grinding surface                                                             | Code                                           | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-29-EFY4NF`](open-questions.md#oq-29-efy4nf)                                           | No signature domain separation: signatures replayable across deployments/chains                                                                             | Code                                           | security/open-security-review.md                                                                                                                                                                                           | Open                              |
-| [`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)                                           | Proof and audit size bounds (milestones, tail blocks, signatures, auditing bytes, replay gas, block byte length (decode budget))                            | Specification analysis                         | [protocol/state-proofs.md](./disputes/state-proofs.md), [security/data-availability.md](./security/data-availability.md)                                                                                                   | Open                              |
-| [`OQ-33-1N5BY1`](open-questions.md#oq-33-1n5by1)                                           | Maximum participant count and required enforcement boundary                                                                                                 | Specification analysis                         | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-34-FY08V2`](open-questions.md#oq-34-fy08v2)                                           | RPC boundary decisions: protocol versioning, ban persistence, and failure-outcome policy                                                                    | Code and specification                         | [peer-communication/rpc.md](./peer-communication/rpc.md)                                                                                                                                                                   | Open                              |
-| [`OQ-38-EY27T5`](open-questions.md#oq-38-ey27t5)                                           | Runtime budgets and targets under the mid-range-phone envelope; multi-peer test scheduling determinism and isolation                                        | Code and specification                         | runtime/execution.md                                                                                                                                                                                                       | Open                              |
-| [`OQ-39-C3EAMN`](open-questions.md#oq-39-c3eamn)                                           | Reduce: stateful (reads on-chain slashes / inbound tip) vs stateless fold over the committed dispute inputs                                                 | Engineer question                              | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-40-M12S72`](open-questions.md#oq-40-m12s72)                                           | `challengeDisputeReduction`: dormant scaffolding for optimistic reduction, or dead code to remove                                                           | Specification analysis                         | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-43-HWRTNF`](open-questions.md#oq-43-hwrtnf)                                           | Delegated contest authorization: a keyless watchtower can only kill invalid disputes via fraud proofs - opening contests requires the participant's own key | Engineer question                              | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-44-3Y5MD7`](open-questions.md#oq-44-3y5md7)                                           | Watchtower deployment shape: an ordinary peer with spectator-equivalent access, versus a distinct delegate role                                             | Engineer question                              | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-45-ACZCDE`](open-questions.md#oq-45-aczcde)                                           | Subjective post-authentication engagement policy: how a node decides whether to keep interacting with a proven identity                                     | Engineer direction                             | [peer-communication/handshake.md](./peer-communication/handshake.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                     | Open                              |
-| [`OQ-SPEC-LOBBY-1-D65YTT`](open-questions.md#oq-spec-lobby-1-d65ytt)                       | Per-transport cap and overflow outcome for deferred pre-readiness RPC admission                                                                             | Security hardening                             | [peer-communication/rpc.md](./peer-communication/rpc.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                         | Open                              |
-| [`OQ-SPEC-OPEN-1-12RH7A`](open-questions.md#oq-spec-open-1-12rh7a)                         | Whether the base-layer open operation must reject opening terms whose deadline has passed                                                                   | Security review                                | [enforcement/admission-and-funds.md](./enforcement/admission-and-funds.md), [settlement/lifecycle.md](./settlement/lifecycle.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md) | Resolved                          |
-| [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                                | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
-| [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                           | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking              |
-| [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26)  | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
-| [`OQ-SPEC-JOIN-PIN-1-E12PV3`](open-questions.md#oq-spec-join-pin-1-e12pv3)                 | A join whose inbound block no node serves any more stays unobserved                                                                                         | Pinned pending-set read exit rule (2026-12-01) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Resolved                          |
-| [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26)  | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
-| [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)           | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                      |
-| [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn)                             | Light client choices the engineer has not confirmed                                                                                                         | Light client card 399 (2026-11-20)             | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                                                                       | Open                              |
-| [`OQ-SPEC-LC-2-XQ3PR7`](open-questions.md#oq-spec-lc-2-xq3pr7)                             | Where the light client departs from card 399                                                                                                                | Light client card 399 (2026-11-22)             | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                                                                       | Open                              |
+| ID                                                                                         | Question                                                                                                                                                    | Source                                        | Affected documents                                                                                                                                                             | Status                            |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| [`OQ-1-NTJBA1`](open-questions.md#oq-1-ntjba1)                                             | Dispute bond, slash-value destination, repeatedly emptied windows, late calldata                                                                            | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md), [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                         | Open                              |
+| [`OQ-2-7WTV16`](open-questions.md#oq-2-7wtv16)                                             | Penalty for submitting an invalid fraud proof                                                                                                               | Specification analysis                        | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                         | Resolved                          |
+| [`OQ-3-1AHKGW`](open-questions.md#oq-3-1ahkgw)                                             | Leader election beyond round-robin: revert attribution                                                                                                      | Specification analysis                        | [protocol/finality.md](./protocol-model/finality.md), [protocol/state-proofs.md](./disputes/state-proofs.md)                                                                   | Open                              |
+| [`OQ-6-4JPNE5`](open-questions.md#oq-6-4jpne5)                                             | P2P gossip rate-limiting policy                                                                                                                             | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                           | Open                              |
+| [`OQ-7-M5G9M3`](open-questions.md#oq-7-m5g9m3)                                             | Whether adjudication requires a self-call-only authorization boundary                                                                                       | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                           | Open                              |
+| [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq)                                             | Clock-skew and bias values to be validated empirically                                                                                                      | Specification analysis                        | [protocol/time.md](./protocol-model/time.md)                                                                                                                                   | Open                              |
+| [`OQ-9-XR1MFS`](open-questions.md#oq-9-xr1mfs)                                             | Timeout precedence edge rules: same-fork definition, height comparison, evidence timing                                                                     | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                 | Resolved                          |
+| [`OQ-10-04YNC4`](open-questions.md#oq-10-04ync4)                                           | Spectate/join failure-point details: deadlines, refunds, forced-inclusion proof                                                                             | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                       | Partially resolved                |
+| [`OQ-11-38S3SE`](open-questions.md#oq-11-38s3se)                                           | Channel-balance invariant: definition per balance model and check points                                                                                    | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md), [concepts/state-machines.md](./protocol-model/state-machines.md)                                     | Open                              |
+| [`OQ-12-B45Q7N`](open-questions.md#oq-12-b45q7n)                                           | Book-like overview vs. tree as the authoritative reference                                                                                                  | Specification analysis                        | [README.md](../README.md), [governance.md](../governance.md)                                                                                                                   | Provisionally resolved            |
+| [`OQ-18-2NK97T`](open-questions.md#oq-18-2nk97t)                                           | Whether removal and slashing use the same canonical exit-recording behavior                                                                                 | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                               | Resolved (implemented 2026-09-07) |
+| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance; residual funds on close                                               | Code                                          | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                       | Open                              |
+| [`OQ-26-XH59SP`](open-questions.md#oq-26-xh59sp)                                           | Whether every adjudication path generically enforces next-author authorization                                                                              | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                               | Open                              |
+| [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09)                                           | Reducer eligibility check is disabled in `reduceAndFinalize` — anyone can reduce                                                                            | Code                                          | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                 | Open                              |
+| [`OQ-29-EFY4NF`](open-questions.md#oq-29-efy4nf)                                           | No signature domain separation: signatures replayable across deployments/chains                                                                             | Code                                          | security/open-security-review.md                                                                                                                                               | Open                              |
+| [`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)                                           | Final dispute-size cap, auditing-data size, and aggregate reduction size                                                                                    | Specification analysis                        | [protocol/state-proofs.md](./disputes/state-proofs.md), [security/data-availability.md](./security/data-availability.md)                                                       | Open                              |
+| [`OQ-33-1N5BY1`](open-questions.md#oq-33-1n5by1)                                           | Maximum participant count and required enforcement boundary                                                                                                 | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                           | Open                              |
+| [`OQ-34-FY08V2`](open-questions.md#oq-34-fy08v2)                                           | RPC boundary decisions: protocol versioning, ban persistence, and failure-outcome policy                                                                    | Code and specification                        | [peer-communication/rpc.md](./peer-communication/rpc.md)                                                                                                                       | Open                              |
+| [`OQ-38-EY27T5`](open-questions.md#oq-38-ey27t5)                                           | Runtime budgets and targets under the mid-range-phone envelope; multi-peer test scheduling determinism and isolation                                        | Code and specification                        | runtime/execution.md                                                                                                                                                           | Open                              |
+| [`OQ-39-C3EAMN`](open-questions.md#oq-39-c3eamn)                                           | Reduce: stateful (reads on-chain slashes / inbound tip) vs stateless fold over the committed dispute inputs                                                 | Engineer question                             | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                 | Open                              |
+| [`OQ-43-HWRTNF`](open-questions.md#oq-43-hwrtnf)                                           | Delegated contest authorization: a keyless watchtower can only kill invalid disputes via fraud proofs - opening contests requires the participant's own key | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                           | Open                              |
+| [`OQ-44-3Y5MD7`](open-questions.md#oq-44-3y5md7)                                           | Watchtower deployment shape: an ordinary peer with spectator-equivalent access, versus a distinct delegate role                                             | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                           | Open                              |
+| [`OQ-45-ACZCDE`](open-questions.md#oq-45-aczcde)                                           | Subjective post-authentication engagement policy: how a node decides whether to keep interacting with a proven identity                                     | Engineer direction                            | [peer-communication/handshake.md](./peer-communication/handshake.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                         | Open                              |
+| [`OQ-SPEC-LOBBY-1-D65YTT`](open-questions.md#oq-spec-lobby-1-d65ytt)                       | Per-transport cap and overflow outcome for deferred pre-readiness RPC admission                                                                             | Security hardening                            | [peer-communication/rpc.md](./peer-communication/rpc.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                             | Open                              |
+| [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                          | Current queue admission and optional promotion                                                                                                                                 | Future; non-blocking              |
+| [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                         | Open (later)                      |
+| [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)          | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                     | Open (later)                      |
+| [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn)                             | Light client choices the engineer has not confirmed                                                                                                         | Light client card 399 (2026-11-20)            | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                           | Open                              |
+| [`OQ-SPEC-LC-2-XQ3PR7`](open-questions.md#oq-spec-lc-2-xq3pr7)                             | Where the light client departs from card 399                                                                                                                | Light client card 399 (2026-11-22)            | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                           | Open                              |
+| [`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ`](open-questions.md#oq-spec-evidence-race-1-tknwbj)       | Interpreting a lost evidence race                                                                                                                           | Implementation review                         | [disputes/dispute-processing.md](./disputes/dispute-processing.md)                                                                                                             | Partially resolved                |
+| [`OQ-SPEC-SYNC-DEADLINE-1-HRAGR3`](open-questions.md#oq-spec-sync-deadline-1-hragr3)       | Whether a check or sync that runs at the initial-sync deadline may finish                                                                                   | Implementation review                         | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [peer-communication/targeted-channel-join.md](./peer-communication/targeted-channel-join.md) | Resolved                          |
+| [`OQ-SPEC-SYNC-DOUBLE-SIGN-1-C1YHPW`](open-questions.md#oq-spec-sync-double-sign-1-c1yhpw) | Whether a spectator aborts for a double signer inside one sync proof                                                                                        | Implementation review                         | [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                               | Resolved                          |
 
 ## Register assumptions and constraints
 
@@ -87,8 +83,7 @@ its own dispute to gain time (engineer decision 2026-10-08). Those choices are n
 
 Remaining questions concern a dispute bond, the destination of slash value, the policy for
 repeatedly emptied windows, and calldata arrival after a kill decision. No additional policy
-is selected here. Loss of the only higher-state commitment and late-challenge recovery have
-separate questions below.
+is selected here. Loss of the only higher-state commitment has a separate question below.
 
 <a id="oq-2-7wtv16"></a>
 
@@ -120,9 +115,7 @@ The carried-forward-suffix safety argument depends on round-robin leader electio
 policy, a valid non-final suffix may be reverted, with different safety, liveness, and
 accountability risks. Unresolved: the exact attribution and penalty rules for each objectively
 provable violation under a non-round-robin schedule, its interaction with virtual voting and
-longest-valid-chain reduction, the circumstances in which a state may revert, and how long-lived
-channels keep milestone-chain proofs bounded and prevent or recover from long-range conflicting
-histories.
+reduction, and the circumstances in which a state may revert.
 
 <a id="oq-6-4jpne5"></a>
 
@@ -200,18 +193,16 @@ an already proposed timeout.
    a genesis — never divergent block histories inside one `forkId`. Leader election is
    deterministic as a function of state, so exactly one block exists per state: intra-`forkId`
    divergence implies a double-sign by construction.
-3. **Height comparison across proven histories is sound as implemented.** Fork choice inside a
-   `forkId` is longest-chain (the `latestBlock` reduction rule); a submitter bringing a divergent
+3. **Height comparison across proven histories is sound.** Fork choice inside a
+   `forkId` is the ranking of [`REQ-DIS-18-46V55N`](disputes/disputes.md#req-dis-18-46v55n); a submitter bringing a divergent
    history to the dispute game discloses the double-sign, and the resulting slash suppresses any
-   timeout — so raw `transactionCnt`/`blockHeight` comparison needs no one-chain proof.
+   timeout — so the comparison needs no one-chain proof.
 4. **Evidence availability needs no finer definition.** Evidence changes an already-proposed
    timeout only via the slash set at reduction time or by killing the dispute during the kill
    period — intended; the observation moment of non-slash inputs is immaterial.
 
 [protocol/disputes.md](./disputes/disputes.md) §5, §6.1, and §6.2 record the decisions.
-Remaining mechanics are implementation-tracked in [`OQ-14-5C8KV7` (Empty-timeout fold can suppress a real timeout)](../implementation/open-questions.md#oq-14-5c8kv7): the fold fix
-(empty timeout structs must not participate — a defect in the slash-free case) and the exact
-inclusive/exclusive boundary comparisons of the `Timeout*` dispute-fraud-proof rules.
+[`REQ-DIS-10-SAHJBN`](disputes/disputes.md#req-dis-10-sahjbn) owns the time boundaries of the `Timeout*` rules.
 Unquantified underlying-chain timestamp-manipulation bounds relative to the protocol windows
 remain with [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq) / [protocol/time.md](./protocol-model/time.md) §5.3.
 
@@ -219,33 +210,19 @@ remain with [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq) / [protocol/time.md](
 
 ## OQ-10-04YNC4 — Spectate/join failure-point details
 
-The admission flow (spectate → unanimous join authorization → deposit → inbound inclusion →
-forced inclusion via dispute if ignored) needs exact parameters for every failure point: the
-deadlines, required signatures and message contents, ordering rules, the forced-inclusion proof,
-and the refund or exit behavior when a deposit is acknowledged on-chain but never included.
+The admission flow is spectate → unanimous join authorization → deposit → inbound inclusion →
+forced inclusion via dispute if ignored. The force-join bound is specified
+([`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)). Open: the refund or exit behavior when a
+deposit is acknowledged on chain but can never be included, and the points below.
 
 Code-derived specifics: the SDK auto-signs any structurally valid join request (a code TODO marks
 the missing admission-policy hook), so unanimity is currently signature collection, not consent;
-the inclusion deadline is a heuristic (`participants + 1` blocks), not a normative rule;
 concurrent-join semantics are undefined; spectate-time simulation of consumer side effects is
 stubbed; and the first inbound block's height is not bound to the lower snapshot. See
 [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md) §3–4.
 
-Additional implementation gaps: the SDK promotes itself to `PENDING_PARTICIPANT`
-**before** the join transaction is even sent (never waiting for a canonical chain event; a
-dropped transaction leaves the node pending — candidate rule: stage locally, promote on the
-canonical event, roll back on reorg; the roll-back-on-reorg part is pending on the chain-finality
-assumption, [chain finality](runtime/chain-observation.md#assumptions-and-constraints)); and the spectate path **blacklists a peer for any request
-failure**, including plain timeouts and transport errors — conflating unavailability with
-Byzantine behavior, contrary to the fault taxonomy in
-[security/trust-model.md](./security/trust-model.md).
-
-**Partially resolved (2026-08-31):** initial channel load now selects one authenticated peer and uses
-two independent local agreement windows; selected-peer failure aborts the uncommitted runtime without
-fallback. First-join and top-up deadlines are assigned internally, and `PENDING_PARTICIPANT` is set only
-after the membership receipt succeeds. Accepted pending or participating state is preserved after later
-operational failure. Refund/exit behavior for a deposit that is never included, and the full forced-inclusion
-proof contract, remain open.
+The local promotion to `PENDING_PARTICIPANT` is not rolled back on a chain reorganization. This waits for the
+chain-finality decision ([chain finality](runtime/chain-observation.md#assumptions-and-constraints)).
 
 <a id="oq-11-38s3se"></a>
 
@@ -266,15 +243,6 @@ How to retain a book-like, top-to-bottom onboarding overview while keeping the d
 as the maintainable authority. **Current resolution:** the root [README.md](../README.md) is the
 onboarding overview; the tree is the authoritative reference; both must stay consistent (see
 [governance.md](../governance.md) §5). Revisit only if the two drift in practice.
-
-<a id="oq-16-6avf5b"></a>
-
-## OQ-16-6AVF5B — Slash-set lifetime across parallel windows
-
-`_clearDisputeData` deletes the on-chain slash set when channel storage is cleared, and a code
-`TODO!` questions this: a slash consumed by one fork's reduction could be needed by a parallel
-window. Define the slash set's ownership and lifetime rules. See
-[protocol/fraud-proofs.md](./disputes/fraud-proofs.md) §6.
 
 <a id="oq-18-2nk97t"></a>
 
@@ -340,18 +308,6 @@ reduce, but only eligible participants can upload or challenge. Decide who may r
 fallback, or a threshold-signed fast path with fallback. Then make every entry point consistent.
 See [protocol/disputes.md](./disputes/disputes.md) §5.
 
-<a id="oq-28-rp46pw"></a>
-
-## OQ-28-RP46PW — Equal-height reduction tie-break
-
-When two valid dispute candidates carry the same `transactionCnt`, `reduce()` picks the one with
-the numerically smaller block hash. The rule is deterministic and cheap but has never been
-engineer-approved, and it gives a block author a hash-grinding surface: transaction encoding can
-be varied to win same-height ties. Alternatives: prefer stronger confirmation evidence, or treat
-same-height distinct valid candidates as slashable equivocation. Decision criteria: no benefit
-from grinding, compatibility with virtual votes and membership changes, bounded gas, and a clear
-fraud target. See [protocol/disputes.md](./disputes/disputes.md) §5.
-
 <a id="oq-29-efy4nf"></a>
 
 ## OQ-29-EFY4NF — Signature domain separation
@@ -364,20 +320,16 @@ deployments and across chains that host the same channelId. Decide the signed-do
 (bind protocol version, chain, manager deployment, object type; keep on-chain verification
 affordable) and the migration plan for proofs signed under the old scheme. Feeds the
 completeness review ([`OQ-5-4Q38M5` (Fraud-proof completeness security review)](../audit/open-questions.md#oq-5-4q38m5)). See
-security/open-security-review.md.
+the open security review.
 
 <a id="oq-32-5ndd24"></a>
 
 ## OQ-32-5NDD24 — Proof and audit size bounds
 
-No admission policy for milestone length or proof-walk gas has been selected. The pointed-step
-counter avoids re-walking earlier milestones, but binding, copying and hashing the supplied data
-still grows with proof size. These are separate limits: a short walk does not imply a constant
-cost challenge, and a transport frame cap does not establish safe chain gas. Bounds need
-measurements on the target chain and client. Block byte length (decode budget) is one of them: a
-block whose decode budget plus the rest of a check exceeds the per-transaction gas cap cannot be
-judged on chain ([`FIND-DECODE-2-CZ3FE5`](../audit/open-findings.md#find-decode-2-cz3fe5)), accepted as a limitation pending this
-question (decided by Luke 2026-11-23). See
+A milestone has a deployed block bound, and the encoded dispute has a provisional size cap. Both limit one
+proof, not the total cost. Open: the final dispute cap, the size and gas of an upload with its auditing data, and the total size
+of a reduction over all committed disputes. These need measurements on the target chain and client. A short proof walk does not
+imply a cheap challenge, because binding, copying, and hashing the data grow with its size. See
 [state proofs](./disputes/state-proofs.md) and [data availability](./security/data-availability.md).
 
 <a id="oq-33-1n5by1"></a>
@@ -487,7 +439,7 @@ Follow-ons to the 2026-08-10 runtime decisions ([`REQ-RUN-13-27YE2T` (Isolated p
 statelessly fold only the committed dispute inputs? `For this protocol version:` the fold is
 stateful in exactly two fields ([disputes.md §5](./disputes/disputes.md#5-reduction-rules-and-order-independence)):
 `slashedParticipants` unions in the channel's authoritative on-chain slash set (filtered to
-entries with timestamp ≤ window expiry and to the participant union), and
+entries strictly before the kill-period end and to the participant union), and
 `latestInboundMessageBlockHash/Height` is taken from the chain's inbound stream walked back to
 window expiry. Everything else reduces the committed dispute set alone. Reading and verifying the
 included commitments is required under either answer (`areDisputesCommitted` one-to-one matching);
@@ -496,9 +448,8 @@ the question is only whether chain state beyond those commitments feeds the fold
 - **Stateless direction.** A pure fold over verified committed inputs is reproducible from the
   committed data alone (no chain view at a particular height or time), simplifies the
   order-independence and convergence analysis ([`INV-DIS-5-J1QZ92`](disputes/disputes.md#inv-dis-5-j1qz92)), keeps the off-chain
-  reducer and the on-chain apply path trivially in agreement, and fits the optimistic-reduction
-  direction where challengers must cheaply re-derive the result (couples to the dormant
-  `challengeDisputeReduction` question, [`OQ-40-M12S72`](open-questions.md#oq-40-m12s72)). But both stateful
+  reducer and the on-chain apply path trivially in agreement, and fits a future optimistic reduction,
+  where challengers must cheaply re-derive the result. But both stateful
   reads exist for omission resistance: chain injection of the slash set is what makes per-dispute
   subset listing safe, and the chain-read inbound tip is what makes forced inbound inclusion
   effective. A stateless reduce must re-establish both guarantees explicitly — for example,
@@ -513,29 +464,6 @@ the question is only whether chain state beyond those commitments feeds the fold
 forced inbound inclusion are enforced instead. If stateful: specify the exact chain reads —
 source, expiry filtering, and the chain view an off-chain recomputation requires — as normative
 inputs of the reduction.
-
-<a id="oq-40-m12s72"></a>
-
-## OQ-40-M12S72 — `challengeDisputeReduction`: dormant scaffolding or dead code
-
-**Question.** `For this protocol version:` every reduction commit path passes
-`reductionTimestamp = now − evidenceTime`, so the reduce-challenge period is already expired at
-commit time and finalization is immediate — the reduction is recomputed on-chain from the
-committed set, so the result is objectively correct at commit. Consequently
-`challengeDisputeReduction` (which requires a _non-expired_ challenge period, and on a successful
-challenge slashes the previous reducer and re-commits, or slashes the challenger on a failed one)
-is unreachable from any current commit path ([disputes.md §4.3](./disputes/disputes.md#43-reduction-and-finalization)). Decide whether it is
-intentionally dormant scaffolding for the optimistic-reduction design or dead code to remove.
-
-`Intended:` under the optimistic design the reduced result would be committed as a bare hash with
-a real challenge period; the current immediate-finalization behavior would become the fast path.
-
-**Couplings.** The optimistic direction interacts with [`OQ-39-C3EAMN`](open-questions.md#oq-39-c3eamn) (a stateless reduce is
-cheaper for challengers to re-derive) and with [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09) (reducer eligibility is
-enforced in `challengeDisputeReduction` but disabled in `reduceAndFinalize`). If dead code:
-remove the function and the challenge-period machinery it implies. If scaffolding: keep it
-non-normative until the optimistic design is specified, and state explicitly that no current
-commit path can be challenged.
 
 <a id="oq-43-hwrtnf"></a>
 
@@ -607,69 +535,6 @@ temporary refusal, and termination; new evidence arrives after an earlier decisi
 is reevaluated. Requested decision: whether and when to specify this policy, and its default until
 then (the current default is the no-opinion baseline).
 
-<a id="oq-spec-open-1-12rh7a"></a>
-
-## OQ-SPEC-OPEN-1-12RH7A — On-chain enforcement of the opening deadline
-
-The opening terms carry a deadline (`OpenChannel.deadlineTimestamp`). Negotiation treats an opening
-as failed when that deadline expires
-([channel-negotiation.md](./peer-communication/channel-negotiation.md)). No requirement states
-whether the base-layer open operation must reject terms whose deadline has passed. The open entry
-point in [admission-and-funds.md](./enforcement/admission-and-funds.md) and the opening phase in
-[lifecycle.md](./settlement/lifecycle.md) list no deadline check. Join and top-up do state the
-rule ([`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](enforcement/admission-and-funds.md#req-enfadm-1-v926ca)).
-
-Requested engineer decision: must open reject opening terms after their deadline?
-
-- **Reject on-chain.** Open MUST fail when chain time is past the deadline, the same rule as join.
-  A signature on opening terms then stops authorizing a channel when its window ends.
-- **Leave it to the integrator.** The deadline stays an off-chain negotiation bound, and the
-  integrator's deposit adapter may enforce it. A counterparty that kept the signatures can then
-  open the channel at any later time, after the other side abandoned the attempt.
-
-Blocking effect: the two answers give a different observable result for a late open, and the
-question is security-relevant because it decides how long an opening signature authorizes a
-channel. Until the decision, no requirement owns this behavior, so no planned test covers open
-before, at, and after the deadline. The chosen rule needs a requirement and permutations in
-[admission-and-funds.md](./enforcement/admission-and-funds.md), plus matching updates in the
-implementation, verification, and audit layers.
-
-**Resolved (2026-10-04, engineer decision):** reject on-chain. Open MUST fail when chain time is past
-the opening deadline, with the same boundary as join: the terms are valid up to and including the
-deadline. The check runs before any deposit or channel state change. The rule is normative in
-[`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](enforcement/admission-and-funds.md#req-enfadm-4-2nn96f), with planned permutations for open
-before, at, and after the deadline and for retained signatures submitted after SDK expiry. The
-opening phase in [lifecycle.md](./settlement/lifecycle.md) and the negotiation flow in
-[channel-negotiation.md](./peer-communication/channel-negotiation.md) link it. Rejected alternative:
-leave the deadline to the integrator, which kept a retained opening signature valid indefinitely.
-Consequence: once chain time is past the deadline, retained signatures cannot open the channel for any
-integrator. The SDK's own expiry observation runs `agreementTime` after the deadline on its chain-synced
-clock, not on chain time, so a negotiation the SDK treats as expired cannot open the channel as long as
-chain time does not trail that clock by more than `agreementTime`.
-
-<a id="oq-spec-open-2-yqtttb"></a>
-
-## OQ-SPEC-OPEN-2-YQTTTB — Minimum remaining window for an opening proposal
-
-Open rejects terms past their deadline
-([`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)).
-The higher peer accepted any proposed deadline after its current time and up to 120 seconds later.
-A lower peer could therefore propose a deadline one or two seconds ahead. The higher peer then signs,
-submits, and pays for an `open` that reverts as expired, and the failed receipt is not the proposer's
-fault, so the proposer takes no strike and can repeat it.
-
-Requested engineer decision: must the higher peer refuse a deadline that leaves less than a minimum
-window, and is a too-close deadline an invalid deadline or a no-strike decline?
-
-**Resolved (2026-10-05, engineer decision):** reject it as an invalid deadline. The higher peer rejects
-a proposal whose deadline is less than 30 seconds after its current time, half of the 60-second window
-an honest proposer uses. Exactly 30 seconds is accepted. The rejection is the existing invalid-deadline
-outcome in [channel-negotiation.md](./peer-communication/channel-negotiation.md): exclude the proposer
-before anything is signed or submitted. The rule is covered by
-[`INV-NEG-1-6FW90P.T1.P11`](peer-communication/channel-negotiation.md#inv-neg-1-6fw90p.t1.p11). Rejected
-alternatives: skip submission below the minimum as a no-strike decline, which saves gas but lets the
-proposer waste matches without limit; and accepting and documenting the risk.
-
 <a id="oq-spec-spectator-relay-1-v6f216"></a>
 
 ## OQ-SPEC-SPECTATOR-RELAY-1-V6F216 — Future spectator relaying
@@ -698,30 +563,6 @@ remaining lower-state result; neither is selected. This blocks a recovery guaran
 not the selected best-effort implementation. Requested decision: how, if at all, must a peer preserve or
 resubmit the higher state after admission closes? The scenario remains deferred.
 
-<a id="oq-spec-sp-late-1-t4j935"></a>
-
-## OQ-SPEC-SP-LATE-1-T4J935 — Recovery after a late challenge fails
-
-Audit still runs best-effort after the kill window expires. A known-expired kill preflight sends nothing;
-a sent late kill that fails propagates a fatal error. Owner: [dispute processing](disputes/dispute-processing.md)
-and [fraud proofs](disputes/fraud-proofs.md). The engineer must choose whether to retain the fatal stop or define
-a recovery procedure, including replacement evidence. No retry or recovery is implied. This blocks a future
-recovery guarantee; it does not block documentation of the selected fatal-failure behavior.
-
-<a id="oq-spec-sync-stale-1-cjtj6s"></a>
-
-## OQ-SPEC-SYNC-STALE-1-CJTJ6S — Too-old sync and fork-adoption blacklist policy
-
-Current sync rejects and blacklists a responder whose proof endpoint is below local finality, even if the peer is honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. Whether to soften the too-old policy remains open. An honest response can also race fork adoption and be blacklisted; the adoption-time policy is not selected.
-
-Owner: [synchronization](peer-communication/synchronization.md), its requester-anchored validation and failure
-rules. Alternatives are retaining current exclusion or defining a distinct stale/racing-response outcome with
-specified retry and attribution rules. Requested engineer decision: whether either honest stale case should
-avoid blacklisting, and under what evidence. This blocks a softer policy, not the current rejection behavior.
-
-Related finding: a chain block that lands during one sync verification can fail an honest payload
-([`FIND-SYNC-8-E9K3YP`](../audit/open-findings.md#find-sync-8-e9k3yp)).
-
 <a id="oq-spec-clock-1-z8tbfe"></a>
 
 ## OQ-SPEC-CLOCK-1-Z8TBFE — Keeping runtime clocks in agreement over a session
@@ -745,22 +586,25 @@ while chain time tracks wall time within `agreementTime` for the whole session.
 
 ## OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ — Interpreting a lost evidence race
 
-Raised 2026-10-08. A kill-and-dispute (or fraud proofs and a dispute) goes out in one transaction
-whose upload is best effort: the kill lands even when the upload is refused. An upload refused
-because the evidence period already expired lost the race to another participant's evidence. For now
-that refusal is a no-op, with or without a kill in front of it
-([dispute processing](disputes/dispute-processing.md), [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)).
+**Partially resolved (2026-12, engineer decision):** a required view that misses the evidence period is fatal. The rule is the same for an
+upload that the chain refuses because the period closed and for an audit that ends after the period, before any upload. The attempt ends quietly when the window's surviving disputes
+together already decide the same, when a kill was sent with the upload, when the dispute
+forces a join, or when the node no longer participates or has left the fork. A missing self-removal alone is no loss
+([`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)).
+Audit and submission run without internal cutoff timers. Rejected alternative: every lost race ends quietly. A reduction could then drop a higher state that an honest node held, and
+no node would report it. Consequence: a node that is too slow for the evidence period stops.
+Affected layers: specification, implementation, verification and audit.
 
-A leaver's self-removal upload can lose the same race;
-[`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay) requires it
-to wait for the committed window's reduction, which removes the leaver or restarts the exit on the successor fork
-(engineer decision 2026-10-10).
+**Open:** two cases in which the check cannot confirm the loss.
 
-Owner: [dispute processing](disputes/dispute-processing.md), the kill-and-dispute and replacement rules.
-Requested engineer decision: whether the node should do more after a lost race. Examples: rebuild
-and upload when a kill emptied the window after the evidence end, check that the committed evidence
-covers its own, or record a metric for lost races. Until the decision, the no-op stands and no
-recovery is implied. This blocks a recovery guarantee for a lost race, not the selected no-op.
+1. With one surviving dispute the kill period ends together with the evidence period, so the node's own reduction can install the
+   successor fork during the check. The node has then left the fork, although its view can be missing.
+2. The comparison evidence is unavailable: the window has no surviving dispute, or the record of a surviving dispute cannot be read yet. In the first case the observed
+   kill triggers the node's own view again. In the second case the unread dispute can already carry the view.
+
+Owner: [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8). Alternatives for each case: (1) end quietly; (2) report the possible loss as fatal; (3) wait until the
+comparison is possible. Blocking effect: none for the decided cases. Requested engineer decision: which alternative applies to each case, after an investigation.
+[Follow-up](https://trello.com/c/VkoPyppX).
 
 <a id="oq-spec-topup-1-g3d2mf"></a>
 
@@ -799,55 +643,6 @@ submission. Requested engineer decision: whether this race is a defect, and whet
 wait for an undisputed snapshot. Affected layers: implementation
 ([JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md)).
 
-<a id="oq-spec-join-pin-1-e12pv3"></a>
-
-## OQ-SPEC-JOIN-PIN-1-E12PV3 — A join whose inbound block no node serves any more stays unobserved
-
-Resolved (engineer, 2026-12-03): alternative (2), with the bound counted from the authorization deadline and the
-outcome "observed". Past the authorization deadline, with the chain listing the signer and the pinned read
-answering false, the join check synchronizes the chain membership at the chain's head block, which recovers the
-inbound blocks the node lacks from the chain's logs, and reads the pinned pending set again at once. When no
-node serves the lost block's log any more, the join stays unobserved and the check reads again after a fixed 8 s while its reads answer, and the join is treated as observed once chain time reaches the authorization deadline plus the
-force-join deadline duration: the chain lists the signer, so the join stands, and its force-join bounds start
-then; it is not dropped. The bound is a timer of its own, which ends with the join's other timers, and it applies
-as well when the pinned read gets no answer. Alternatives (1) and (3) are not taken: reading again without end
-holds the force-join bounds back for ever, and requiring nodes to keep state for the authorization window is an
-operating condition that no code can enforce, although archive state is one for other reasons
-([`REQ-CHAINOBS-6-ZFK0BR`](runtime/chain-observation.md#req-chainobs-6-zfk0br)). Before: a joiner observes its
-own join from the chain's pending set read at the block of the last pending-set event it handled. When the
-joiner never received the JOIN's inbound event and no node serves that block's log any more, the run cannot be
-recovered, the pin stays, and the join was not observed; the check read again every eight seconds with no end,
-while the chain lists the signer.
-
-Owner: [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75).
-Strongest rejected alternative: (1) keep reading again, which costs one synchronization attempt per check and
-holds the join unobserved. Consequences: a join whose event is lost for good starts its force-join bounds late,
-at the bound, never early. Affected layers: implementation
-([ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md),
-[MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)).
-
-<a id="oq-spec-reduce-spectator-1-1ywdc5"></a>
-
-## OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5 — Spectator reduction without the reduced latest state snapshot
-
-Resolved (Luke, 2026-10-30): alternative (2). A node that does not hold the reduced head's snapshot and
-state has no reduction yet: a non-participant aborts cleanly, a committed participant retries after
-`chainFallbackTime`, a reduction it cannot back is not challenged, and a sync responder fails the request
-without blacklisting the requester ([`FIND-REDUCE-BEHIND-1-S07637`](../audit/open-findings.md#find-reduce-behind-1-s07637)).
-Before: found in the shared poker client manager implementation
-review. `AgreementManager.getReduceData` threw "Missing latestStateSnapshot for reducedOutput in
-storage for syncing" when the reduced output's latest block is a block whose state snapshot the runtime
-never stored. A spectator that never executed the reduced latest block reaches it when it computes a
-reduction (`ReductionComputationService`).
-
-Owner: [`REQ-DISPUTE-PIPE-3-PHE3SQ` (Deterministic reduction)](disputes/dispute-processing.md#req-dispute-pipe-3-phe3sq).
-Alternatives: (1) throw (current); (2) the reduction returns no result, as it does when the inbound view
-cannot back the chain's reduced head. Blocking effect: none for participants that executed the block; a
-spectator in this case fails the reduction. Requested engineer decision: which alternative applies.
-Affected layers: [synchronization](peer-communication/synchronization.md), implementation
-([ReductionComputationService](../implementation/source/src/stateManager/reduction/ReductionComputationService.ts.md),
-[AgreementManager](../implementation/source/src/agreementManager/AgreementManager.ts.md)).
-
 <a id="oq-spec-relay-1-sw2bkp"></a>
 
 ## OQ-SPEC-RELAY-1-SW2BKP — Confirmation re-broadcast volume delays counter-signatures past the agreement window
@@ -869,7 +664,7 @@ bursts the mobile devices committed 2–3 s after the first player, leaving abou
 to reach the author. Proof verification is not the cause (about 4 ms per ordered contribution).
 
 Owner: [`REQ-GOSSIP-3-HQZNQX` (Re-broadcast on growth)](peer-communication/block-gossip.md#req-gossip-3-hqznqx).
-Alternatives: (1) keep re-broadcasting all growth (current); (2) re-broadcast only while this peer can
+Alternatives: (1) keep re-broadcasting all growth above the final point (current); (2) re-broadcast only while this peer can
 still add signatures, and stop once everyone has signed; (3) send only the new signatures, not the whole
 block; (4) each peer sends only its own signature and nobody relays others'. `agreementTime` stays the
 calldata posting deadline (Luka, 2026-10-28). Blocking effect: none for safety; avoidable calldata posts
@@ -987,3 +782,23 @@ rejects items 1 to 9. Affected layers: [light-client.md](runtime/light-client.md
 [local-mirror.md](enforcement/local-mirror.md), and the report (`docs/light-client-report.md`).
 
 Owner: [`REQ-LC-1-JT5PKT`](runtime/light-client.md#req-lc-1-jt5pkt).
+
+<a id="oq-spec-sync-deadline-1-hragr3"></a>
+
+## OQ-SPEC-SYNC-DEADLINE-1-HRAGR3 — Work that runs at the initial-sync deadline
+
+**Resolved (2026-12, engineer decision):** a participant check or sync that runs at the deadline ends first and its result counts. No check,
+sync or retry starts at or after the deadline. With nothing running, an incomplete initial sync aborts
+([`REQ-SYNC-10-J8A5X2` (Initial sync)](peer-communication/synchronization.md#req-sync-10-j8a5x2)). Rejected alternative: the attempt ends at the
+deadline also with work running. It gives a fixed maximum wait, but it discards an almost complete sync. Consequence: the attempt can end later than
+two agreement windows. Affected layers: specification, implementation and verification.
+
+<a id="oq-spec-sync-double-sign-1-c1yhpw"></a>
+
+## OQ-SPEC-SYNC-DOUBLE-SIGN-1-C1YHPW — Spectator and a double signer inside one sync proof
+
+**Resolved (2026-12, engineer decision):** a spectator aborts when a participant or pending participant signed two different blocks at one
+height of one sync proof. Participants and pending participants continue and dispute with the double-sign evidence. Without such a double signer the
+conflict alone does not abort a spectator ([`REQ-SYNC-13-REKZQ3` (Conflict inside one proof)](peer-communication/synchronization.md#req-sync-13-rekzq3)).
+Rejected alternative: the spectator only rejects the proof, blacklists the responder and asks another peer. It keeps the join possible, but in a
+channel with a proven double signer. Affected layers: specification, implementation and verification.

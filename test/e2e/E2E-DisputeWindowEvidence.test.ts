@@ -1,4 +1,5 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
+import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     commitmentOf,
@@ -93,7 +94,8 @@ describe("E2E: evidence in the dispute window", function () {
         expect(Number(lower.dispute.input.timeout.blockHeight)).to.equal(
             height
         );
-        // its timeout claim is audited on its own and countered
+        // its timeout claim is audited on its own and countered: the window
+        // opened before the claimed wait passed, which needs no replay state
         await h.event.waitForPeers(
             "onDisputeKilled",
             [leader.index, opener.index],
@@ -101,8 +103,7 @@ describe("E2E: evidence in the dispute window", function () {
             { mode: "atLeast" }
         );
         await h.assert.storage.honestPeersStoredDisputeFraudProof({
-            disputeFraudProofType:
-                DisputeFraudProofType.TimeoutParticipantNotNext,
+            disputeFraudProofType: DisputeFraudProofType.TimeoutTooEarly,
             atLeastOneHonestPeer: true
         });
         const killed = await killedDisputeLogs(h);
@@ -130,7 +131,8 @@ describe("E2E: evidence in the dispute window", function () {
             forkId
         );
         expect(commitments).to.include(commitmentOf(higher));
-        expect(commitments).to.not.include(commitmentOf(lower.dispute));
+        // the killed lower dispute's commitment is kept, marked killed
+        expect(commitments).to.include(commitmentOf(lower.dispute));
 
         const period = await waitPastKillPeriod(h, forkId, opener.index);
         expect(period.isExpired).to.equal(true);
@@ -209,7 +211,8 @@ describe("E2E: evidence in the dispute window", function () {
         await h.event.waitUntilTimestamp(lower.evidenceEnd + 1);
 
         expect(await auditorUploads.submissions()).to.deep.equal([]);
-        expect(await comparisons.comparisons()).to.have.length(1);
+        // each audited dispute is compared on its own
+        expect(await comparisons.comparisons()).to.have.length(2);
         const answers = (await comparisons.audits()).map(
             (audit) => audit.answer
         );
@@ -307,25 +310,35 @@ describe("E2E: evidence in the dispute window", function () {
         expect(latestProofBlock(higher).hash).to.equal(authored.hash);
         await restoreLeaderNetwork();
 
-        // the opener's audit of the higher dispute stores the off-wire block,
-        // its snapshot and its state
-        const storedChain = (peerIndex: number) =>
-            h
-                .control(h.getPeer(peerIndex))
-                .query.assertStoredBlockChain(forkId, height)
+        // the opener's audit of the higher dispute keeps the off-wire
+        // block's snapshot and state for the reduction; auditing leaves the
+        // proof unchanged, so the block itself is not stored
+        const keptReductionState = async (peerIndex: number) => {
+            const query = h.control(h.getPeer(peerIndex)).query;
+            const stored = await query
+                .getStateSnapshotStructByHash(authored.stateSnapshotHash)
                 .request();
+            if (!stored) return false;
+            const snapshot = Codec.decode(
+                stored.encodedSnapshot,
+                Type.StateSnapshot
+            );
+            return (
+                (await query
+                    .getStateMachineState(
+                        snapshot.snapshotData.stateMachineStateHash as Hash
+                    )
+                    .request()) !== null
+            );
+        };
         await waitFor(
-            async () => (await storedChain(opener.index)).ok,
+            () => keptReductionState(opener.index),
             h.event.protocolEventTimeoutMs()
         );
         await waitFor(
-            async () => (await storedChain(late.index)).ok,
+            () => keptReductionState(late.index),
             h.event.protocolEventTimeoutMs()
         );
-        expect(await storedChain(opener.index)).to.deep.equal({
-            ok: true,
-            blockHash: authored.hash
-        });
 
         const assertFrozen = async () => {
             const query = h.control(opener).query;
@@ -342,9 +355,9 @@ describe("E2E: evidence in the dispute window", function () {
                     .control(h.getPeer(index))
                     .query.getBlockByHeight(forkId, height)
                     .request();
-                expect(stored?.confirmationSignerAddresses).to.not.include(
-                    opener.address
-                );
+                expect(
+                    stored?.confirmationSignerAddresses ?? []
+                ).to.not.include(opener.address);
             }
         };
         await assertFrozen();

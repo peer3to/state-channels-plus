@@ -13,7 +13,8 @@ the on-chain calldata path and executes only after its predecessor, queued and s
 non-participant signatures that are stripped with the supplying peer blacklisted while the block
 itself survives. The other arm drives each objective fault class — double sign, wrong genesis,
 unexpected next leader, invalid timestamp, broken inbound message chain, forged inbound message,
-`applyTransaction` failure, and stateSnapshotHash mismatch — and asserts the dispute is initiated
+`applyTransaction` failure, a block that calls a view and commits the snapshot of its unchanged state,
+and stateSnapshotHash mismatch — and asserts the dispute is initiated
 and committed, every honest peer stored a fraud proof of the exact `FraudProofType` against the
 malicious peer, and after on-chain dispute resolution only the honest peers remain in sync; the
 snapshot-hash case additionally proves the honest VMs roll back the aborted transition. A final
@@ -33,9 +34,9 @@ removes the offender on-chain may also carry valid-application permutations from
 applies a proof); the remaining contract-side handler permutations (`REQ-FP-2-CH4DA1.T1`._`,
 `REQ-ENFFP-_`) remain with the contract suites.
 
-One wrong-genesis case first posts a snapshot past the genesis; another author than block 0's
-then gossips an unlinked block 0. Every honest participant blacklists it, stores no fraud proof
-against it and starts no dispute, and the on-chain slash set does not change.
+One wrong-genesis case first posts a snapshot that moves the fork past its genesis. The forger also
+signed the stored block one, so its forged block gives a conflicting-histories proof, and the honest
+peers resolve without it.
 
 ## Tests
 
@@ -47,10 +48,11 @@ against it and starts no dispute, and the on-chain slash set does not change.
 - `canonical block encoding rejects Byzantine relay and calldata posting`: REQ-BLOCK-PIPE-2-PCXNT6.T1.P11
 - `double sign → BlockDoubleSign`: REQ-BLOCK-PIPE-8-N529VH.T1.P1, INV-FIN-2-MK27J6.T1.P4, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P1
 - `wrong genesis → WrongGenesis`: REQ-BLOCK-PIPE-8-N529VH.T1.P5, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P7
-- `wrong genesis after a snapshot moved the fork past genesis → the forger is cut, no fraud proof, no dispute, nobody slashed`: INV-ENFFP-1-BGVZN4.T1.P22
+- `wrong genesis after a snapshot moved the fork past genesis → ConflictingHistories: the forger, a signer of the stored block one, is slashed`: INV-ENFFP-1-BGVZN4.T1.P22
 - `unexpected next leader → BlockInvalidStateTransition`: REQ-FIN-5-DH29VZ.T1.P4
 - `invalid timestamp → InvalidTimestamp`: REQ-BLOCK-PIPE-8-N529VH.T1.P6, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P8
 - `broken inbound chain → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P8
 - `forged inbound message → ForgedInboundMessageBlock`: REQ-BLOCK-PIPE-8-N529VH.T1.P7, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9
 - `applyTransaction failure → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P9
+- `a block that leaves the state unchanged → BlockInvalidStateTransition`: REQ-SM-13-GMM7D1.T1.P1
 - `stateSnapshotHash mismatch → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P4, INV-BLOCK-PIPE-1-1AB2ME.T1.P12

@@ -265,6 +265,18 @@ export class LightClientProviderFixture {
         return pushed;
     }
 
+    /**
+     * Runs `read` with the number of the node's newest block. The node seals
+     * blocks on its own: a run during which one was sealed is repeated.
+     */
+    async readAtOneBlock<T>(read: (at: number) => Promise<T>): Promise<T> {
+        for (;;) {
+            const at = await this.node.headNumber();
+            const result = await read(at);
+            if ((await this.node.headNumber()) === at) return result;
+        }
+    }
+
     /** Resolves with the number of the next block pushed to the provider's socket. */
     async nextPushedBlock(): Promise<number> {
         const pushedBefore = this.pushedBlockNumbers().length;

@@ -1,10 +1,11 @@
-import ADiamondStateMachine from "../ADiamondStateMachine";
-import AgreementManager from "../agreementManager";
-import type { BuiltStateProof } from "../agreementManager/AgreementManager";
+import { STALE_FRAUD_PROOF_RACES } from "./DisputeBundleSender";
 import { StateSnapshot } from "../models";
-import { Address, ChannelId, ForkId, Hash } from "../types/types";
-import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
-import Storage from "@/storage";
+import { Address, ForkId, Hash } from "../types/types";
+import type StateManager from "@/stateManager/StateManager";
+import {
+    ProofScope,
+    type BuiltStateProof
+} from "@/stateProof/StateProofModule";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import {
     hash,
@@ -12,32 +13,30 @@ import {
     Codec,
     Type,
     SignatureUtils,
-    difference,
     getChecksumAddress,
     Logger,
     tryDecodeCustomError
 } from "@/utils";
-import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
-import { StateChannelManagerInterface } from "@typechain-types";
-import {
-    SnapshotDataStruct,
-    StateSnapshotStruct
-} from "@typechain-types/contracts/V1/types/DataTypes";
+import { SnapshotDataStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeConfirmationStruct,
     DisputeStruct,
     DisputeAuditingDataStruct,
     DisputeInputStruct,
+    ReduceOutputStructOutput,
     TimeoutStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
+import {
+    FraudProofStruct,
+    StateProofStruct
+} from "@typechain-types/contracts/V1/types/ProofTypes";
 import { ethers, BytesLike } from "ethers";
 import { isEqual } from "lodash";
 
-export type ConstructDisputeResult = {
+/** Our dispute as built, before it is signed. */
+export type BuiltDispute = {
     dispute: DisputeStruct;
-    disputeConfirmation: DisputeConfirmationStruct;
     auditingData: DisputeAuditingDataStruct;
     fraudProofsToApply: FraudProofStruct[];
     observedOnChainSlashes: Address[];
@@ -45,166 +44,179 @@ export type ConstructDisputeResult = {
 
 /** What a dispute is built from; equal inputs build an equal dispute. */
 type DisputeInputs = {
-    latestBlockHeight: number;
+    fraudProofsToApply: FraudProofStruct[];
+    builtStateProof: BuiltStateProof;
     latestStateSnapshot: StateSnapshot;
     latestStateMachineState: BytesLike;
-    fraudProofsToApply: FraudProofStruct[];
+    /** the full state at the proof's final point, read with the proof: a finality move during construction prunes it */
+    finalizedState: BytesLike;
     onChainSlashes: Address[];
     observedOnChainSlashes: Address[];
     timeout: TimeoutStruct;
     selfRemoval: boolean;
     inboundHead: { hash: Hash; height: number };
+    /** the chain's anchor when the inputs were read */
+    onChainSnapshot: StateSnapshot;
 };
 
 /**
- * Builds this peer's dispute of a fork and decides whether it adds evidence to
- * another peer's dispute. The inputs are its fingerprint: while a fork's
- * inputs are unchanged, the dispute built from them is reused, unless it
- * omits its auditing data and the chain no longer allows that.
+ * What a reduction takes from its disputes alone. Slashes and the inbound head
+ * come from the chain, and a self-removal continues without the dispute. The
+ * timeout's other fields only prove it: two honest timeouts of one writer can
+ * differ in them.
  */
-function fingerprintOf(inputs: DisputeInputs): string {
+function getDecision({ latestBlock, timeout }: ReduceOutputStructOutput) {
+    return {
+        latestBlock,
+        timedOutParticipant: timeout.participant,
+        timedOutBlockHeight: timeout.blockHeight
+    };
+}
+
+/** Two reads of a fork's inputs with the same fingerprint build the same dispute. */
+function fingerprintOf({
+    builtStateProof,
+    finalizedState: _finalizedState,
+    onChainSnapshot,
+    ...inputs
+}: DisputeInputs): string {
     return ethers.id(
-        JSON.stringify(inputs, (_key, value: unknown) =>
-            typeof value === "bigint" ? value.toString() : value
+        JSON.stringify(
+            {
+                ...inputs,
+                onChainSnapshot: onChainSnapshot.hash,
+                stateProof: hash(
+                    Codec.encode(builtStateProof.stateProof, Type.StateProof)
+                )
+            },
+            (_key, value: unknown) =>
+                typeof value === "bigint" ? value.toString() : value
         )
     );
 }
 
+/**
+ * Builds this peer's dispute of a fork and decides whether it adds evidence to
+ * another peer's dispute. The dispute it uploads is always built from
+ * current storage. For the comparisons the inputs are its fingerprint: while
+ * a fork's inputs are unchanged, the dispute built from them is reused,
+ * unless it omits its auditing data and the chain no longer allows that.
+ */
 export default class DisputeBuilder {
     private readonly built = new Map<
         ForkId,
-        { fingerprint: string; result: ConstructDisputeResult }
+        { fingerprint: string; dispute: DisputeStruct }
     >();
-    // per disputed fork, whether our dispute adds evidence to the first
-    // audited one
-    private readonly evidenceChecks = new Map<ForkId, Promise<boolean>>();
 
     constructor(
-        public channelId: ChannelId,
-        private readonly signer: ethers.Signer,
-        private readonly signerAddress: Address,
-        private readonly agreementManager: AgreementManager,
-        private readonly stateChannelManagerContract: StateChannelManagerInterface,
-        private readonly storage: Storage,
-        private readonly diamondStateMachine: ADiamondStateMachine,
-        private readonly eventSyncService: EventSyncService,
+        private readonly stateManager: StateManager,
         private readonly logger: Logger
     ) {}
 
     /**
-     * Whether this node should add its own dispute to the window of `forkId`.
-     * A node that already disputed the fork has committed its evidence. A
-     * leaving node (the force-exit flag) answers yes at once, without a
-     * comparison: any dispute makes it submit its self-removal dispute.
-     * Otherwise the comparison runs once per disputed fork: reduction merges evidence
-     * monotonically, so a dispute of ours that adds nothing to the first audited
-     * dispute adds nothing once more disputes land. That holds only while the
-     * compared dispute stays in the window, so a kill drops the cached answer
-     * (clearCache). Concurrent audits share the in-flight comparison; a
-     * failed one is not kept, and a positive answer stays positive so a failed
-     * upload is retried by the next audit.
+     * Whether this node should add its own dispute to the window of `forkId`
+     * next to the audited `dispute`, when it has not disputed the fork yet. A leaving node (the force-exit flag) answers yes
+     * at once, without a comparison: any dispute makes it submit its
+     * self-removal dispute. Otherwise each audited dispute is compared on its
+     * own: another dispute that outranks ours can still be killed, so an
+     * answer against one dispute says nothing about the next. A dispute our
+     * audit skips as proven losing always answers yes: our view ranks above
+     * it, and reduction needs it.
      */
     public canAddEvidence(
         forkId: ForkId,
-        dispute: DisputeStruct,
-        latestStateProof?: Promise<BuiltStateProof | undefined>
+        dispute: DisputeStruct
     ): Promise<boolean> {
-        if (this.storage.disputes.didIDispute(forkId))
-            return Promise.resolve(false);
-        if (this.storage.forceExit.getForceExit()) return Promise.resolve(true);
-        let check = this.evidenceChecks.get(forkId);
-        if (!check) {
-            const forget = () => {
-                if (this.evidenceChecks.get(forkId) === check)
-                    this.evidenceChecks.delete(forkId);
-            };
-            check = this.hasMoreEvidence(
-                forkId,
-                dispute,
-                latestStateProof
-            ).catch((error: unknown) => {
-                forget();
-                throw error;
-            });
-            this.evidenceChecks.set(forkId, check);
-        }
-        return check;
+        if (this.stateManager.storage.forceExit.getForceExit())
+            return Promise.resolve(true);
+        return this.hasMoreEvidence(forkId, dispute);
     }
 
-    /** Drops the fork's evidence comparison and built dispute: after a kill (the compared dispute may be gone) or the fork's committed reduced result. */
+    /**
+     * Whether the window's reduction reaches another latest block or times out
+     * another writer without `ourDispute`, which came too late, next to the `standing`
+     * ones.
+     */
+    public async isViewMissing(
+        ourDispute: DisputeStruct,
+        standing: DisputeStruct[]
+    ): Promise<boolean> {
+        return !isEqual(
+            getDecision(await this.reduce(standing)),
+            getDecision(await this.reduce([...standing, ourDispute]))
+        );
+    }
+
+    /** Drops the fork's dispute built for comparisons: after a kill or the fork's committed reduced result. */
     public clearCache(forkId: ForkId): void {
-        this.evidenceChecks.delete(forkId);
         this.built.delete(forkId);
     }
 
     /**
-     * This peer's dispute of `forkId` from its active view: the proof
-     * through its latest block (persistence-only replay never moves it).
-     * `expectedSlashes` are slashes a kill in the same multicall lands first.
-     * `latestStateProof` is used when it still reaches the latest block.
-     * undefined when the latest block is below the anchor: this view is
-     * behind the chain.
+     * This peer's dispute of `forkId` from its maintained proof through the
+     * tip (frozen while we dispute). `expectedSlashes` are slashes a kill in
+     * the same bundle lands first. undefined when this node keeps no
+     * proof of the fork or its proof is not provable yet.
      */
     public async constructDispute(
         forkId: ForkId,
-        options?: {
-            expectedSlashes?: Address[];
-            latestStateProof?: Promise<BuiltStateProof | undefined>;
-        }
-    ): Promise<ConstructDisputeResult | undefined> {
+        options?: { expectedSlashes?: Address[] }
+    ): Promise<BuiltDispute | undefined> {
         const inputs = await this.readInputs(forkId, options?.expectedSlashes);
-        const built = this.built.get(forkId);
-        if (
-            built?.fingerprint === fingerprintOf(inputs) &&
-            (await this.isReusable(built.result))
-        )
-            return built.result;
-        const latestStateProof = await options?.latestStateProof;
-        const builtStateProof =
-            latestStateProof?.blockHeight === inputs.latestBlockHeight
-                ? latestStateProof
-                : await this.agreementManager.tryBuildStateProof(
-                      forkId,
-                      inputs.latestBlockHeight
-                  );
-        if (!builtStateProof) return undefined;
-        // evidence stored while the proof was built goes in too
-        const latest = await this.readInputs(forkId, options?.expectedSlashes);
-        // a block that landed meanwhile needs its own proof
-        if (latest.latestBlockHeight !== inputs.latestBlockHeight)
-            return this.constructDispute(forkId, options);
-        const result = await this.build(forkId, latest, builtStateProof);
-        this.built.set(forkId, { fingerprint: fingerprintOf(latest), result });
-        return result;
+        if (!inputs) return undefined;
+        return this.build(forkId, inputs);
+    }
+
+    /** Our signed `dispute`, ready to submit: only the submitted dispute is signed. */
+    public async sign(
+        dispute: DisputeStruct
+    ): Promise<DisputeConfirmationStruct> {
+        const signedDispute = await SignatureUtils.signDispute(
+            dispute,
+            this.stateManager.signer
+        );
+        return {
+            signedDispute: {
+                encodedDispute: signedDispute.encoded,
+                signature: signedDispute.signature as BytesLike
+            },
+            signatures: []
+        };
     }
 
     /**
-     * The auditing data this peer builds for a dispute input: its proof
-     * through the input's latest state, bounded by the input's inbound head.
+     * The stored fraud proofs that add a participant of `forkId`'s tip to the
+     * on-chain slash set, for sending alone after our dispute.
      */
-    public async reconstructAuditingData(
-        input: DisputeInputStruct
-    ): Promise<DisputeAuditingDataStruct> {
-        const forkId = String(input.forkId) as ForkId;
-        const latestStateSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                String(input.latestStateSnapshotHash) as Hash
-            );
-        if (!latestStateSnapshot)
-            throw new Error(
-                `reconstructAuditingData - no stored snapshot ${input.latestStateSnapshotHash}`
-            );
-        // the genesis has the empty proof
-        const built = await this.agreementManager.buildStateProof(
+    public async getUnappliedFraudProofs(
+        forkId: ForkId
+    ): Promise<FraudProofStruct[]> {
+        const { participants, onChainSlashes } = await this.readSlashInputs(
             forkId,
-            latestStateSnapshot.isGenesis ? -1 : latestStateSnapshot.blockHeight
+            this.stateManager.stateProof.getNextBlockHeight(forkId) - 1
         );
-        return this.buildAuditingData(
-            forkId,
-            built,
-            latestStateSnapshot,
-            String(input.latestInboundMessageBlockHash) as Hash
-        );
+        return this.selectFraudProofs(participants, new Set(onChainSlashes));
+    }
+
+    /**
+     * Our unsigned dispute of `forkId` for an evidence comparison: reused
+     * while the fork's inputs are unchanged (`fingerprintOf`).
+     */
+    private async getComparisonDispute(
+        forkId: ForkId
+    ): Promise<DisputeStruct | undefined> {
+        const inputs = await this.readInputs(forkId);
+        if (!inputs) return undefined;
+        const fingerprint = fingerprintOf(inputs);
+        const built = this.built.get(forkId);
+        if (
+            built?.fingerprint === fingerprint &&
+            (await this.isReusable(built.dispute))
+        )
+            return built.dispute;
+        const { dispute } = await this.build(forkId, inputs);
+        this.built.set(forkId, { fingerprint, dispute });
+        return dispute;
     }
 
     /**
@@ -212,12 +224,10 @@ export default class DisputeBuilder {
      * valid. An omission holds only while the chain still allows it: a moved
      * anchor or threshold set can take it back. Only the chain answers.
      */
-    private async isReusable({
-        dispute
-    }: ConstructDisputeResult): Promise<boolean> {
+    private async isReusable(dispute: DisputeStruct): Promise<boolean> {
         return (
             dispute.postedAuditingData ||
-            (await this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
+            (await this.stateManager.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
                 dispute
             ))
         );
@@ -225,12 +235,9 @@ export default class DisputeBuilder {
 
     private async hasMoreEvidence(
         forkId: ForkId,
-        dispute: DisputeStruct,
-        latestStateProof?: Promise<BuiltStateProof | undefined>
+        dispute: DisputeStruct
     ): Promise<boolean> {
-        const ourDispute = (
-            await this.constructDispute(forkId, { latestStateProof })
-        )?.dispute;
+        const ourDispute = await this.getComparisonDispute(forkId);
         if (!ourDispute) return false;
 
         this.logger.verbose("Constructed our own dispute for comparison", {
@@ -238,21 +245,21 @@ export default class DisputeBuilder {
             theirDispute: LoggerUtils.getDisputeMetadata(dispute)
         });
 
-        let isEvidenceAdded;
+        const isEvidenceAdded = !isEqual(
+            await this.reduce([dispute]),
+            await this.reduce([ourDispute, dispute])
+        );
+        this.logger.debug(`hasMoreEvidence=${isEvidenceAdded}`);
+        return isEvidenceAdded;
+    }
+
+    /** The chain's reduction of `disputes`. */
+    private async reduce(
+        disputes: DisputeStruct[]
+    ): Promise<ReduceOutputStructOutput> {
         try {
-            // Compare reduced disputes to see if we have more evidence
-            const singleDisputeReduction =
-                await this.stateChannelManagerContract.reduce.staticCall([
-                    dispute
-                ]);
-            const combinedDisputeReduction =
-                await this.stateChannelManagerContract.reduce.staticCall([
-                    ourDispute,
-                    dispute
-                ]);
-            isEvidenceAdded = !isEqual(
-                singleDisputeReduction,
-                combinedDisputeReduction
+            return await this.stateManager.stateChannelManagerContract.reduce.staticCall(
+                disputes
             );
         } catch (error) {
             const custom = tryDecodeCustomError(error);
@@ -262,130 +269,50 @@ export default class DisputeBuilder {
             });
             throw error;
         }
-        this.logger.debug(`hasMoreEvidence=${isEvidenceAdded}`);
-        return isEvidenceAdded;
     }
 
+    /** The dispute's inputs; undefined while the fork's proof is not held or not provable. */
     private async readInputs(
         forkId: ForkId,
         expectedSlashes: Address[] = []
-    ): Promise<DisputeInputs> {
-        const latestBlockHeight =
-            this.storage.blocks.getLatestBlockHeight(forkId);
+    ): Promise<DisputeInputs | undefined> {
+        // the tip and its proof are read together, with no await between
+        // them: one consistent view, the executed one (the proof through the
+        // tip ends at the tip)
+        const builtStateProof = this.stateManager.stateProof.getProof(
+            forkId,
+            ProofScope.Dispute
+        );
+        if (!builtStateProof) return undefined;
+        const tip = this.stateManager.stateProof.getTip(forkId)!;
+        const finalizedState =
+            this.stateManager.stateProof.getFinalPoint(forkId)!.state;
+        const latestBlockHeight = tip.block.height;
+        const latestStateSnapshot = tip.snapshot;
+        const latestStateMachineState = tip.state;
+        const { participants, onChainSlashes: _onChainSlashes } =
+            await this.readSlashInputs(forkId, latestBlockHeight);
 
-        const [latestStateSnapshot, _onChainSlashes, _participants] =
-            await Promise.all([
-                this.storage.getStateSnapshot({
-                    forkId,
-                    height: latestBlockHeight
-                }),
-                this.stateChannelManagerContract.getOnChainSlashedParticipants(
-                    this.channelId
-                ),
-                this.storage.getParticipantsUnion({
-                    forkId,
-                    height: latestBlockHeight
-                })
-            ]).catch((error) => {
-                this.logger.error(
-                    "Error constructing dispute - failed to get inputData",
-                    {
-                        forkId,
-                        channelId: this.channelId,
-                        latestBlockHeight,
-                        error: errorMessage(error)
-                    }
-                );
-                throw error;
-            });
+        // a view behind the chain's anchor (a leaver whose exit snapshot
+        // the remaining participants posted) is no dispute
+        const onChainSnapshot =
+            await this.stateManager.agreementManager.readChainSnapshot();
+        if (
+            onChainSnapshot.forkID === forkId &&
+            onChainSnapshot.blockHeight > latestBlockHeight
+        )
+            return undefined;
 
-        // Construction uses the local observation. A refused conditional upload
-        // recovers missing chain slashes before normal reconstruction. The kill
-        // in the same multicall lands `expectedSlashes` first.
+        // Construction uses the local observation. The kill in the same
+        // bundle lands `expectedSlashes` first.
         const slashedOnChain = new Set<Address>([
             ..._onChainSlashes,
             ...expectedSlashes
         ]);
-        const participants = new Set<Address>(_participants);
-
-        //sanity check
-        if (!latestStateSnapshot) {
-            throw new Error("createDispute - missing state snapshot");
-        }
-
-        const latestStateMachineState =
-            this.storage.stateMachineStates.getStateMachineState(
-                latestStateSnapshot.stateMachineStateHash
-            );
-
-        if (!latestStateMachineState) {
-            throw new Error(
-                "createDispute - missing state machine state in storage for hash: " +
-                    latestStateSnapshot.stateMachineStateHash
-            );
-        }
-
-        // sanity/race condition check
-        if (
-            latestStateSnapshot.stateMachineStateHash !==
-            hash(latestStateMachineState)
-        ) {
-            throw new Error(
-                "createDispute - latestStateSnapshot.stateMachineStateHash !== hash(latestStateMachineState)"
-            );
-        }
-
-        const fraudProofsToApply: FraudProofStruct[] = [];
-        // read once, and only when a WrongGenesis proof is stored
-        let chainSnapshot: StateSnapshotStruct | undefined;
-        for (const participant of difference(participants, slashedOnChain)) {
-            for (const fraudProof of this.storage.fraudProofs.getFraudProofsForParticipant(
-                participant
-            )) {
-                // a forged-inbound proof the chain no longer judges reverts the whole multicall -> try the next proof
-                if (
-                    Number(fraudProof.proofType) ===
-                        toSolidityFraudProofType(
-                            FraudProofType.ForgedInboundMessageBlock
-                        ) &&
-                    !(await this.stateChannelManagerContract.isUncommittedInboundMessageBlock(
-                        this.channelId,
-                        Codec.decode(
-                            fraudProof.encodedProof,
-                            FraudProofType.ForgedInboundMessageBlock
-                        ).forgedInboundMessageBlock
-                    ))
-                )
-                    continue;
-                // a WrongGenesis proof the chain no longer judges (its fork past genesis) reverts the multicall too
-                if (
-                    Number(fraudProof.proofType) ===
-                    toSolidityFraudProofType(FraudProofType.WrongGenesis)
-                ) {
-                    chainSnapshot ??=
-                        await this.stateChannelManagerContract.getStateSnapshot(
-                            this.channelId
-                        );
-                    const invalidBlock = Codec.decode(
-                        Codec.decode(
-                            fraudProof.encodedProof,
-                            FraudProofType.WrongGenesis
-                        ).invalidBlock.encodedBlock,
-                        Type.Block
-                    );
-                    if (
-                        await this.diamondStateMachine.isForkPastGenesis(
-                            chainSnapshot,
-                            String(invalidBlock.transaction.header.forkId)
-                        )
-                    )
-                        continue;
-                }
-                fraudProofsToApply.push(fraudProof);
-                slashedOnChain.add(participant);
-                break;
-            }
-        }
+        const fraudProofsToApply = await this.selectFraudProofs(
+            participants,
+            slashedOnChain
+        );
         // Only participants of the latest state may be listed: a slash of
         // anyone else, e.g. a participant an ancestor fork already removed,
         // makes the dispute provably invalid (InvalidDisputeReason).
@@ -402,10 +329,11 @@ export default class DisputeBuilder {
         // block. A lower one names a height this node passed (block accepted
         // or later state installed) -> drop it. A higher one was stored after
         // a later block landed during construction -> keep it, not attached.
-        const storedTimeout = this.storage.timeout.getTimeout(forkId);
+        const storedTimeout =
+            this.stateManager.storage.timeout.getTimeout(forkId);
         const nextHeight = BigInt(latestBlockHeight + 1);
         if (storedTimeout && BigInt(storedTimeout.blockHeight) < nextHeight)
-            this.storage.timeout.removeTimeout(forkId);
+            this.stateManager.storage.timeout.removeTimeout(forkId);
         const timeoutStruct =
             storedTimeout && BigInt(storedTimeout.blockHeight) === nextHeight
                 ? storedTimeout
@@ -413,78 +341,229 @@ export default class DisputeBuilder {
 
         // latestStateSnapshot proves its own inbound head -> naming anything
         // below it is objective fraud against ourselves
-        const inboundHead = this.storage.inboundMessages.headNotBehind(
-            latestStateSnapshot.latestInboundMessageBlockHash,
-            latestStateSnapshot.latestInboundMessageBlockHeight
-        );
+        const inboundHead =
+            this.stateManager.storage.inboundMessages.headNotBehind(
+                latestStateSnapshot.latestInboundMessageBlockHash,
+                latestStateSnapshot.latestInboundMessageBlockHeight
+            );
 
         return {
-            latestBlockHeight,
+            builtStateProof,
             latestStateSnapshot,
             latestStateMachineState,
+            finalizedState,
             fraudProofsToApply,
             onChainSlashes: Array.from(onChainSlashes),
             observedOnChainSlashes: Array.from(_onChainSlashes),
             timeout: timeoutStruct,
-            selfRemoval: this.storage.forceExit.getForceExit(),
-            inboundHead
+            selfRemoval: this.stateManager.storage.forceExit.getForceExit(),
+            inboundHead,
+            onChainSnapshot
         };
+    }
+
+    /**
+     * The participant union of `forkId` at `tipHeight`, captured before the
+     * chain read, and the chain's slash set: what fraud proofs are selected
+     * against.
+     */
+    private async readSlashInputs(
+        forkId: ForkId,
+        tipHeight: number
+    ): Promise<{ participants: Set<Address>; onChainSlashes: Address[] }> {
+        const participants = new Set<Address>(
+            this.stateManager.stateProof.getParticipantsUnion({
+                forkId,
+                height: tipHeight
+            })
+        );
+        const onChainSlashes =
+            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
+                this.stateManager.channelId
+            );
+        return { participants, onChainSlashes };
+    }
+
+    /**
+     * The stored proofs that slash a participant in `participants` not in
+     * `slashed`; `slashed` grows by what they slash. A proof the chain no
+     * longer judges makes no slash our dispute could list, so it is left out.
+     */
+    private async selectFraudProofs(
+        participants: Set<Address>,
+        slashed: Set<Address>
+    ): Promise<FraudProofStruct[]> {
+        const fraudProofsToApply: FraudProofStruct[] = [];
+        for (const participant of participants) {
+            // slashed on chain, or by a proof picked for another participant
+            if (slashed.has(participant)) continue;
+            for (const fraudProof of this.stateManager.storage.fraudProofs.getFraudProofsForParticipant(
+                participant
+            )) {
+                // a forged-inbound proof the chain no longer judges -> try the next proof
+                if (
+                    Number(fraudProof.proofType) ===
+                        toSolidityFraudProofType(
+                            FraudProofType.ForgedInboundMessageBlock
+                        ) &&
+                    !(await this.stateManager.stateChannelManagerContract.isUncommittedInboundMessageBlock(
+                        this.stateManager.channelId,
+                        Codec.decode(
+                            fraudProof.encodedProof,
+                            FraudProofType.ForgedInboundMessageBlock
+                        ).forgedInboundMessageBlock
+                    ))
+                )
+                    continue;
+                // a WrongGenesis proof the chain refuses now is dropped, not
+                // kept for a later retry
+                if (
+                    Number(fraudProof.proofType) ===
+                        toSolidityFraudProofType(FraudProofType.WrongGenesis) &&
+                    !(await this.isWrongGenesisAccepted(fraudProof))
+                ) {
+                    this.stateManager.storage.fraudProofs.deleteFraudProof(
+                        fraudProof
+                    );
+                    continue;
+                }
+                fraudProofsToApply.push(fraudProof);
+                // one proof can slash several participants
+                for (const address of fraudProof.slashes)
+                    slashed.add(getChecksumAddress(String(address)));
+                break;
+            }
+        }
+        return fraudProofsToApply;
+    }
+
+    /**
+     * Whether the chain accepts a WrongGenesis proof now: simulated before
+     * it goes into a submission. The chain answers an invalid proof by
+     * slashing the sender instead, so the proof is accepted only when the
+     * simulated slash set then holds every address it names. A refused one
+     * is dropped: its block stays rejected, and the block timeout covers a
+     * block still missing.
+     */
+    private async isWrongGenesisAccepted(
+        fraudProof: FraudProofStruct
+    ): Promise<boolean> {
+        const manager = this.stateManager.stateChannelManagerContract;
+        let results: string[];
+        try {
+            results = await manager.multicall.staticCall([
+                manager.interface.encodeFunctionData("applyFraudProofs", [
+                    [fraudProof],
+                    { channelId: this.stateManager.channelId }
+                ]),
+                manager.interface.encodeFunctionData(
+                    "getOnChainSlashedParticipants",
+                    [this.stateManager.channelId]
+                )
+            ]);
+        } catch (error) {
+            // anything but a known refusal of the proof is an internal failure
+            const refusal = tryDecodeCustomError(error)?.name;
+            if (
+                refusal &&
+                (STALE_FRAUD_PROOF_RACES.includes(refusal) ||
+                    refusal === "RaceConditionDisputeKillPeriodNotExpired")
+            )
+                return false;
+            throw error;
+        }
+        const [slashed] = manager.interface.decodeFunctionResult(
+            "getOnChainSlashedParticipants",
+            results[1]
+        );
+        const slashedSet = new Set(
+            (slashed as string[]).map(getChecksumAddress)
+        );
+        return fraudProof.slashes.every((address) =>
+            slashedSet.has(getChecksumAddress(String(address)))
+        );
     }
 
     private async build(
         forkId: ForkId,
         {
-            latestBlockHeight,
+            builtStateProof,
             latestStateSnapshot,
             latestStateMachineState,
+            finalizedState,
             fraudProofsToApply,
             onChainSlashes,
             observedOnChainSlashes,
             timeout: timeoutStruct,
             selfRemoval,
-            inboundHead
-        }: DisputeInputs,
-        builtStateProof: BuiltStateProof
-    ): Promise<ConstructDisputeResult> {
+            inboundHead,
+            onChainSnapshot
+        }: DisputeInputs
+    ): Promise<BuiltDispute> {
         // the bound every auditor recomputes with
-        const auditingData = await this.buildAuditingData(
+        const fullAuditingData = await this.buildAuditingData(
             forkId,
             builtStateProof,
+            finalizedState,
             latestStateSnapshot,
-            inboundHead.hash
+            inboundHead.hash,
+            onChainSnapshot
         );
-        const stateProof = builtStateProof.stateProof;
-
-        const disputeAuditingDataHash = hash(
-            Codec.encode(auditingData, Type.DisputeAuditingData)
-        );
-
-        // disputer
-        const disputer = this.signerAddress;
-
-        const disputeInput: DisputeInputStruct = {
-            channelId: this.channelId,
+        const toInput = (
+            stateProof: StateProofStruct,
+            auditingData: DisputeAuditingDataStruct
+        ): DisputeInputStruct => ({
+            channelId: this.stateManager.channelId,
             forkId: forkId,
             latestStateSnapshotHash: latestStateSnapshot.hash,
-            stateProof: stateProof,
+            stateProof,
             onChainSlashes,
-            disputeAuditingDataHash: disputeAuditingDataHash,
-            disputer: disputer,
+            disputeAuditingDataHash: hash(
+                Codec.encode(auditingData, Type.DisputeAuditingData)
+            ),
+            disputer: this.stateManager.signerAddress,
             timeout: timeoutStruct,
             selfRemoval: selfRemoval,
             requireExistingDisputeWindow: false,
             latestInboundMessageBlockHash: inboundHead.hash,
             lastInboundMessageBlockHeight: inboundHead.height
+        });
+
+        // An omitted-data dispute carries only its last milestone: auditors
+        // need not hold the snapshots of earlier hops. Omission is judged on
+        // the last milestone alone.
+        const lastMilestoneAuditingData: DisputeAuditingDataStruct = {
+            ...fullAuditingData,
+            milestoneSnapshots: fullAuditingData.milestoneSnapshots.slice(-1)
         };
+        const lastMilestoneInput = toInput(
+            { milestones: builtStateProof.stateProof.milestones.slice(-1) },
+            lastMilestoneAuditingData
+        );
+        const postedAuditingData =
+            !(await this.stateManager.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
+                {
+                    input: lastMilestoneInput,
+                    outputSnapshotDataHash: ethers.ZeroHash,
+                    postedAuditingData: false
+                }
+            ));
+        const [disputeInput, auditingData] = postedAuditingData
+            ? [
+                  toInput(builtStateProof.stateProof, fullAuditingData),
+                  fullAuditingData
+              ]
+            : [lastMilestoneInput, lastMilestoneAuditingData];
+
         disputeInput.requireExistingDisputeWindow =
-            !(await this.diamondStateMachine.localUtilityChecks.hasDisputeReason(
+            !(await this.stateManager.diamondStateMachine.localUtilityChecks.hasDisputeReason(
                 disputeInput,
                 auditingData.latestStateSnapshot
             ));
         let outputSnapshotData: SnapshotDataStruct;
         try {
             outputSnapshotData =
-                await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
+                await this.stateManager.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
                     disputeInput,
                     auditingData.latestStateSnapshot,
                     latestStateMachineState,
@@ -494,7 +573,7 @@ export default class DisputeBuilder {
             const custom = tryDecodeCustomError(error);
             this.logger.error("Error computing dispute output snapshot data", {
                 forkId,
-                channelId: this.channelId,
+                channelId: this.stateManager.channelId,
                 disputeInput: LoggerUtils.getDisputeInputMetadata(disputeInput),
                 auditingData: LoggerUtils.getAuditingMetadata(auditingData),
                 custom,
@@ -504,24 +583,11 @@ export default class DisputeBuilder {
             throw error;
         }
 
-        const outputSnapshotDataHash = hash(
-            Codec.encode(outputSnapshotData, Type.SnapshotData)
-        );
-
-        const draftDispute: DisputeStruct = {
-            input: disputeInput,
-            outputSnapshotDataHash: outputSnapshotDataHash,
-            postedAuditingData: false
-        };
-
-        const isOmissionAllowed =
-            await this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
-                draftDispute
-            );
-        const postedAuditingData = !isOmissionAllowed;
-
         const dispute: DisputeStruct = {
-            ...draftDispute,
+            input: disputeInput,
+            outputSnapshotDataHash: hash(
+                Codec.encode(outputSnapshotData, Type.SnapshotData)
+            ),
             postedAuditingData
         };
 
@@ -529,26 +595,12 @@ export default class DisputeBuilder {
 
         // TODO - Dispute model (like block), so it's easy doing operations on it
 
-        const signedDispute = await SignatureUtils.signDispute(
-            dispute,
-            this.signer
-        );
-        const disputeConfirmation: DisputeConfirmationStruct = {
-            signedDispute: {
-                encodedDispute: signedDispute.encoded,
-                signature: signedDispute.signature as BytesLike
-            },
-            signatures: []
-        };
         this.logger.debug("CONSTRUCTED DISPUTE:", {
             dispute: LoggerUtils.getDisputeMetadata(dispute),
-            auditingData: auditingData
-                ? LoggerUtils.getAuditingMetadata(auditingData)
-                : undefined
+            auditingData: LoggerUtils.getAuditingMetadata(auditingData)
         });
         return {
             dispute,
-            disputeConfirmation,
             auditingData,
             fraudProofsToApply,
             observedOnChainSlashes
@@ -564,24 +616,19 @@ export default class DisputeBuilder {
     private async buildAuditingData(
         forkId: ForkId,
         built: BuiltStateProof,
+        latestFinalizedStateStateMachineState: BytesLike,
         latestStateSnapshot: StateSnapshot,
-        disputeLatestInboundMessageBlockHash: Hash
+        disputeLatestInboundMessageBlockHash: Hash,
+        /** read with the inputs: a later anchor only shortens the run */
+        onChainSnapshot: StateSnapshot
     ): Promise<DisputeAuditingDataStruct> {
-        const latestFinalizedStateStateMachineState =
-            this.storage.stateMachineStates.getStateMachineState(
-                built.finalizedSnapshot.stateMachineStateHash
-            );
-        if (!latestFinalizedStateStateMachineState)
-            throw new Error(
-                `buildAuditingData - missing the state of the finalized snapshot ${built.finalizedSnapshot.hash}`
-            );
         const inboundMessageBlocks =
-            await this.eventSyncService.loadSynchronizedInboundRun(
+            await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
                 disputeLatestInboundMessageBlockHash,
                 latestStateSnapshot.snapshotData
                     .latestInboundMessageBlockHash as Hash,
                 latestStateSnapshot.timestamp,
-                this.channelId
+                this.stateManager.channelId
             );
         if (!inboundMessageBlocks)
             throw new Error(
@@ -590,21 +637,18 @@ export default class DisputeBuilder {
         // only the run above the chain's anchor serves a later snapshot post;
         // the anchor only moves forward, so this run keeps covering it.
         // An anchor at or above the latest head leaves nothing to carry.
-        const onChainSnapshot = StateSnapshot.from(
-            await this.stateChannelManagerContract.getStateSnapshot(
-                this.channelId
-            )
-        );
         const outboundMessageBlocks =
             onChainSnapshot.latestOutboundMessageBlockHeight >=
             latestStateSnapshot.latestOutboundMessageBlockHeight
                 ? []
-                : this.storage.outboundMessages.getMessageBlocksInRange({
-                      upperBlockHash:
-                          latestStateSnapshot.latestOutboundMessageBlockHash,
-                      lowerBlockHash:
-                          onChainSnapshot.latestOutboundMessageBlockHash
-                  });
+                : this.stateManager.storage.outboundMessages.getMessageBlocksInRange(
+                      {
+                          upperBlockHash:
+                              latestStateSnapshot.latestOutboundMessageBlockHash,
+                          lowerBlockHash:
+                              onChainSnapshot.latestOutboundMessageBlockHash
+                      }
+                  );
 
         const auditingData: DisputeAuditingDataStruct = {
             genesisStateSnapshotData: built.evidence.genesisStateSnapshotData,
@@ -616,7 +660,7 @@ export default class DisputeBuilder {
         };
         this.logger.verbose("Constructed auditing data for dispute", {
             forkId,
-            channelId: this.channelId,
+            channelId: this.stateManager.channelId,
             auditingData: LoggerUtils.getAuditingMetadata(auditingData)
         });
         return auditingData;

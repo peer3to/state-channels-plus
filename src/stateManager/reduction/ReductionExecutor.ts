@@ -3,7 +3,7 @@ import type { ReductionComputation } from "./ReductionComputationService";
 import type StateManager from "../StateManager";
 import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
-import { Status } from "@/types";
+import type { KillPeriod } from "@/types/disputes";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { ForkId, Timestamp } from "@/types/types";
 import { DetachedPromises, Logger, Mutex } from "@/utils";
@@ -20,16 +20,9 @@ import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { TransactionResponse } from "ethers";
 
-type KillPeriodObservation = {
-    windowExists: boolean;
-    isExpired: boolean;
-    killPeriodEnd: Timestamp;
-};
-
 type LocalReductionCandidate = ReductionComputation & {
     disputes: DisputeStruct[];
     reducedGenesisSnapshot: StateSnapshot;
-    genesisTimestamp: Timestamp;
 };
 
 type ReductionCacheKey = string;
@@ -81,8 +74,10 @@ export default class ReductionExecutor {
     // is terminal.
     private readonly killPeriodExpiryCache = new Map<
         ReductionCacheKey,
-        KillPeriodObservation
+        KillPeriod
     >();
+    // the forks whose adoption post or its retry is pending
+    private readonly adoptingForks = new Set<ForkId>();
     private readonly logger: Logger;
 
     constructor(
@@ -99,43 +94,30 @@ export default class ReductionExecutor {
     public async getSyncedForkDisputes(
         forkId: ForkId
     ): Promise<DisputeStruct[] | undefined> {
-        const commitments =
-            await this.stateManager.eventSyncService.loadSynchronizedWindowCommitments(
+        const window =
+            await this.stateManager.eventSyncService.loadSynchronizedWindow(
                 this.stateManager.channelId,
                 forkId
             );
-        if (!commitments) return undefined;
-        return this.stateManager.agreementManager.getForkDisputes(commitments);
+        if (!window) return undefined;
+        return this.stateManager.agreementManager.getForkDisputes(
+            window.commitments
+        );
     }
 
     public async isKillPeriodExpiredCached(
         forkId: ForkId
-    ): Promise<KillPeriodObservation> {
+    ): Promise<KillPeriod> {
         const key = `${this.stateManager.channelId}:${forkId}`;
         const cached = this.killPeriodExpiryCache.get(key);
         if (
             cached &&
             (cached.isExpired ||
-                Clock.getTimeInSeconds() < cached.killPeriodEnd)
+                Clock.getTimeInSeconds() < Number(cached.killPeriodEnd))
         ) {
             return cached;
         }
-
-        // TODO: production must use redundant provider infrastructure. Reduction
-        // treats provider failure as fatal and currently assumes the configured
-        // provider remains available for these reads.
-        const fresh =
-            await this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
-                this.stateManager.channelId,
-                forkId
-            );
-        const observation = {
-            windowExists: fresh.windowExists,
-            isExpired: fresh.isExpired,
-            killPeriodEnd: Number(fresh.killPeriodEnd)
-        };
-        this.killPeriodExpiryCache.set(key, observation);
-        return observation;
+        return this.readKillPeriod(forkId);
     }
 
     public async tryReduce(forkId: ForkId): Promise<void> {
@@ -149,20 +131,27 @@ export default class ReductionExecutor {
         }
     }
 
+    /**
+     * Posts the snapshot of the reduced fork `forkId`, detached. A call
+     * while that post or its retry is pending starts no other.
+     */
+    public adoptReducedFork(forkId: ForkId): void {
+        if (this.adoptingForks.has(forkId)) return;
+        this.adoptingForks.add(forkId);
+        this.postAdoption(forkId, 1);
+    }
+
     private async tryReduceLocked(forkId: ForkId): Promise<void> {
         if (this.isStale(forkId)) return;
 
         const { windowExists, isExpired, killPeriodEnd } =
             await this.isKillPeriodExpiredCached(forkId);
-        // A final dispute can transition the fork while this attempt is waiting
-        // on any provider call. Its completion is authoritative, so the stale
-        // ordinary attempt simply stands down.
         if (this.isStale(forkId)) return;
-        if (!windowExists) return;
+        if (!windowExists) return this.endWithoutWindow(forkId);
         if (!isExpired) {
             this.stateManager.reductionManager.schedule(
                 forkId,
-                killPeriodEnd,
+                Number(killPeriodEnd),
                 true
             );
             return;
@@ -184,27 +173,14 @@ export default class ReductionExecutor {
             );
             return;
         }
+        const freshObservation = await this.readKillPeriod(forkId);
         if (this.isStale(forkId)) return;
-        const freshExpiry =
-            await this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
-                this.stateManager.channelId,
-                forkId
-            );
-        if (this.isStale(forkId)) return;
-        const freshObservation = {
-            windowExists: freshExpiry.windowExists,
-            isExpired: freshExpiry.isExpired,
-            killPeriodEnd: Number(freshExpiry.killPeriodEnd)
-        };
-        this.killPeriodExpiryCache.set(
-            `${this.stateManager.channelId}:${forkId}`,
-            freshObservation
-        );
-        if (!freshObservation.windowExists) return;
+        if (!freshObservation.windowExists)
+            return this.endWithoutWindow(forkId);
         if (!freshObservation.isExpired) {
             this.stateManager.reductionManager.schedule(
                 forkId,
-                freshObservation.killPeriodEnd,
+                Number(freshObservation.killPeriodEnd),
                 true
             );
             return;
@@ -218,15 +194,14 @@ export default class ReductionExecutor {
             return;
         }
 
-        if (this.isStale(forkId)) return;
         const candidate = await this.prepareLocalCandidate(
             forkId,
-            freshObservation.killPeriodEnd,
+            Number(freshObservation.killPeriodEnd),
             disputes
         );
         if (this.isStale(forkId)) return;
         if (!candidate) {
-            // this node cannot back the chain's reduced head yet (its state or inbound run).
+            // this node cannot back the chain's reduced head (its state or inbound run).
             // a non-participant has no stake here -> abort, it can resync later
             const status = this.stateManager.status;
             if (!isCommittedParticipantStatus(status)) {
@@ -237,33 +212,23 @@ export default class ReductionExecutor {
                 this.stateManager.abort();
                 return;
             }
-            // a participant retries, never aborts: it would lose its turns and be slashed for it
-            this.logger.warn("Reduction deferred: reduce data unavailable", {
-                forkId
-            });
-            this.stateManager.reductionManager.schedule(
-                forkId,
-                Clock.getTimeInSeconds() +
-                    this.stateManager.timeConfig.chainFallbackTime,
-                true
+            // a member must hold what the chain selected: its view ranks or it
+            // audited the winner. Missing data is a bug, never waited out
+            throw new Error(
+                `Reduction of fork ${forkId}: the reduced head's state or inbound run is missing`
             );
-            return;
         }
-        if (this.isStale(forkId)) return;
-        const submission = await this.prepareSubmission(candidate);
-        if (this.isStale(forkId)) return;
+        const submission = this.prepareSubmission(candidate);
         // A full-threshold final dispute records the window's reduced fork at
         // upload. An ordinary attempt that computed the same result converges
-        // on it: the local install stands, and the chain write is redundant
-        // (the simulation would accept it, so the race classifier never sees
-        // it). The fork's snapshot moves with the next snapshot post's walk.
+        // on it: the local install stands, and the chain write is redundant.
+        const reducedForkId = await this.readReducedForkOnChain(forkId);
+        if (this.isStale(forkId)) return;
         const submissionStatus =
-            (await this.readReducedForkOnChain(forkId)) ===
-            candidate.reducedForkId
+            String(reducedForkId) === candidate.reducedForkId
                 ? "already-reduced"
                 : await this.simulateSubmission(forkId, candidate, submission);
         if (submissionStatus === "superseded") return;
-        if (this.isStale(forkId)) return;
 
         await this.complete(forkId, candidate, submission, submissionStatus);
     }
@@ -277,15 +242,37 @@ export default class ReductionExecutor {
         return !this.stateManager.isActiveFork(forkId);
     }
 
+    /**
+     * The chain cleared the window of the current fork `forkId`: a
+     * successor's snapshot was adopted. This node has nothing to reduce:
+     * the shared completion settles with nothing installed, and the
+     * successor's snapshot event decides whether this node follows it.
+     */
+    private endWithoutWindow(forkId: ForkId): void {
+        this.logger.warn("Reduction ended: the chain cleared the window", {
+            forkId
+        });
+        this.stateManager.reductionManager.settleForkLeft(forkId);
+    }
+
+    /** Reads the kill period of `forkId` at `latest` and caches it. */
+    private async readKillPeriod(forkId: ForkId): Promise<KillPeriod> {
+        const channelId = this.stateManager.channelId;
+        const killPeriod =
+            await this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
+                channelId,
+                forkId
+            );
+        this.killPeriodExpiryCache.set(`${channelId}:${forkId}`, killPeriod);
+        return killPeriod;
+    }
+
     private async complete(
         forkId: ForkId,
         candidate: LocalReductionCandidate,
         submission: { calldata: string[] },
         submissionStatus: ReductionSubmissionStatus
     ): Promise<void> {
-        const wasMember = isCommittedParticipantStatus(
-            this.stateManager.status
-        );
         const installed =
             await this.stateManager.reductionManager.completeWithGenesis(
                 forkId,
@@ -297,10 +284,14 @@ export default class ReductionExecutor {
                     outboundMessageBlock: candidate.reducedOutboundMessageBlock
                 }
             );
-        // After an install the active fork is the reduced one. A member the
-        // install dropped to SYNCED left the channel and submits nothing.
-        const hasLeft = wasMember && this.stateManager.status === Status.SYNCED;
-        if (installed && submissionStatus === "submit" && !hasLeft) {
+        // After an install the active fork is the reduced one. Only a
+        // participant or pending participant submits: a spectator, and a
+        // member the install dropped to SYNCED (it left), submit nothing.
+        if (
+            installed &&
+            submissionStatus === "submit" &&
+            isCommittedParticipantStatus(this.stateManager.status)
+        ) {
             this.submitDetached(forkId, candidate, submission);
         }
     }
@@ -328,7 +319,7 @@ export default class ReductionExecutor {
             // before anything is persisted.
             if (this.isStale(forkId)) return undefined;
             if (!computation) return undefined;
-            const { genesisSnapshot: reducedGenesisSnapshot } =
+            const reducedGenesisSnapshot =
                 this.stateManager.reductionManager.prepareReducedGenesis(
                     computation,
                     genesisTimestamp
@@ -337,8 +328,7 @@ export default class ReductionExecutor {
             return {
                 ...computation,
                 disputes,
-                reducedGenesisSnapshot,
-                genesisTimestamp
+                reducedGenesisSnapshot
             };
         } catch (error) {
             this.logger.error("Error computing reduced snapshot data", {
@@ -352,7 +342,7 @@ export default class ReductionExecutor {
     }
 
     // the reduce lands alone; adopting the reduced fork is a separate post
-    private async prepareSubmission(candidate: LocalReductionCandidate) {
+    private prepareSubmission(candidate: LocalReductionCandidate) {
         const reduceCalldata =
             this.reductionComputationService.buildReduceAndFinalizeCalldata(
                 candidate.disputes,
@@ -364,13 +354,17 @@ export default class ReductionExecutor {
         return { calldata: [reduceCalldata] };
     }
 
-    // a failed adoption post is retried once; a settled one is final
-    private adoptReducedFork(forkId: ForkId, retries: number): void {
+    // a failed post is retried once; a settled one is final
+    private postAdoption(forkId: ForkId, retries: number): void {
         DetachedPromises.collect(
             this.stateManager.snapshotUpdateService
                 .postStateSnapshotWait(forkId, { forkAdoptionOnly: true })
+                .then(() => this.adoptingForks.delete(forkId))
                 .catch((error) => {
-                    if (isSettledAdoptionError(error)) {
+                    const isSettled = isSettledAdoptionError(error);
+                    if (isSettled || retries === 0)
+                        this.adoptingForks.delete(forkId);
+                    if (isSettled) {
                         this.logger.info("Fork adoption post settled", {
                             forkId,
                             error: errorMessage(error)
@@ -386,7 +380,7 @@ export default class ReductionExecutor {
                         }
                     );
                     this.stateManager.timeoutManager.scheduleTask(
-                        () => this.adoptReducedFork(forkId, retries - 1),
+                        () => this.postAdoption(forkId, retries - 1),
                         this.stateManager.timeConfig.chainFallbackTime * 1000,
                         `adoptReducedFork-${forkId}`
                     );
@@ -433,7 +427,7 @@ export default class ReductionExecutor {
         });
         let txResponse: TransactionResponse | undefined;
         // the reduce is mined -> adopt the latest undisputed fork
-        const onMined = () => this.adoptReducedFork(candidate.reducedForkId, 1);
+        const onMined = () => this.adoptReducedFork(candidate.reducedForkId);
         // Gas comes from the signer's estimate: the dispute execution limit
         // bounds one dispute computation, not the reduce transaction, whose
         // calldata and on-chain checks grow with the disputes it carries.

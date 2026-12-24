@@ -1,11 +1,19 @@
 import { Hash } from "@/types/types";
+import { pinChainHead } from "@test/fixtures/ChainHeadStaging";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
     assertDirectSlashRecovery,
     assertHandledSlashesClearedWithStorage,
     assertRecoveredSlashTimestampAndDedup,
     assertRecoveredSlashQueriesExhausted
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
-import { readPinnedMembershipOutcome } from "@test/fixtures/PinnedPendingSetExitStaging";
+import {
+    loadWindowCommitments,
+    stageFinalDisputeAfterOrdinary,
+    stageReducedOrdinaryWindow
+} from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { readMembershipOutcome } from "@test/fixtures/MembershipReadStaging";
+import { assertKeptSlashSurvivesStorageClearing } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -31,58 +39,44 @@ describe("EventSyncService", function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
     });
 
-    it("a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes", async function () {
+    it("a recovered slash counts as handled, and the chain clearing the channel's storage drops it with the chain's record of a removed participant", async function () {
         await assertHandledSlashesClearedWithStorage(TestSession.getHarness());
     });
 
-    it("authoritative slash recovery rejects a missing chain head", async function () {
-        const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 0);
-        const error = await h.execOnHost(h.getPeer(0), async (sm) => {
-            const provider = sm.stateChannelManagerContract.runner!.provider!;
-            const original = provider.getBlock.bind(provider);
-            provider.getBlock = async () => null;
-            try {
-                await sm.eventSyncService.recoverOnChainSlashes(sm.channelId);
-                return null;
-            } catch (error) {
-                return error instanceof Error
-                    ? { name: error.name, message: error.message }
-                    : null;
-            } finally {
-                provider.getBlock = original;
-            }
-        });
-        expect(error?.name).to.equal("ChainReadFailedError");
-        expect(error?.message).to.contain(
-            "Membership read could not read the chain head"
-        );
+    it("a slash whose record the chain keeps through a storage clearing stays handled and its participant slashed: the next recovery reports no change and queries no log", async function () {
+        await assertKeptSlashSurvivesStorageClearing(TestSession.getHarness());
     });
 
-    it("the pinned membership read rejects a failed head block read with a ChainReadFailedError that carries the cause", async function () {
+    it("the membership read rejects a failed head block read with a ChainReadFailedError that carries the cause", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
-        const error = await readPinnedMembershipOutcome(h, {
+        const error = await readMembershipOutcome(h, {
             fault: "headBlock"
         });
         expect(error?.name).to.equal("ChainReadFailedError");
         expect(error?.message).to.contain("stubbed head block read failure");
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 
-    it("the pinned membership read rejects a failed multicall with a ChainReadFailedError that carries the cause", async function () {
+    it("the membership read rejects a failed multicall with a ChainReadFailedError that carries the cause", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
-        const error = await readPinnedMembershipOutcome(h, {
+        const error = await readMembershipOutcome(h, {
             fault: "multicall"
         });
         expect(error?.name).to.equal("ChainReadFailedError");
         expect(error?.message).to.contain("stubbed multicall read failure");
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 
-    it("the pinned membership read passes a revert with data through unchanged", async function () {
+    it("the membership read passes a revert with data through unchanged", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
-        const error = await readPinnedMembershipOutcome(h, {
+        const error = await readMembershipOutcome(h, {
             fault: "multicallRevert"
         });
         expect(error?.name).to.not.equal("ChainReadFailedError");
@@ -366,7 +360,56 @@ describe("EventSyncService", function () {
         });
     });
 
-    describe("loadSynchronizedWindowCommitments", function () {
+    describe("loadSynchronizedWindow", function () {
+        it("a window a threshold-final dispute settled after ordinary ones → every surviving commitment, the final one last", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, commitments } =
+                await stageFinalDisputeAfterOrdinary(h);
+            expect(
+                commitments.length,
+                "premise: earlier disputes stay listed"
+            ).to.be.greaterThan(1);
+
+            expect(await loadWindowCommitments(h, 0, forkId)).to.deep.equal(
+                commitments
+            );
+        });
+
+        it("an ordinary multi-dispute window reduced on chain and not adopted yet → every surviving commitment", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, commitments, releaseAdoptions } =
+                await stageReducedOrdinaryWindow(h);
+            expect(
+                commitments.length,
+                "premise: several surviving disputes"
+            ).to.be.greaterThan(1);
+
+            const loaded = await loadWindowCommitments(h, 0, forkId);
+            await releaseAdoptions();
+            expect(loaded).to.deep.equal(commitments);
+        });
+
+        it("a threshold-final DisputeCommitted log recovered, not delivered live → its handler runs, the final dispute is stored and the window lists every surviving commitment", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, commitments } =
+                await stageFinalDisputeAfterOrdinary(h, {
+                    observerLosesFinalEvent: true
+                });
+            const observer = h.control(h.getPeer(0)).query;
+            const final = commitments.at(-1)!;
+            expect(
+                await observer.hasDisputeConfirmation(final).request(),
+                "premise: the final dispute never reached the observer"
+            ).to.equal(false);
+
+            expect(await loadWindowCommitments(h, 0, forkId)).to.deep.equal(
+                commitments
+            );
+            expect(
+                await observer.hasDisputeConfirmation(final).request()
+            ).to.equal(true);
+        });
+
         it("dispute recovery defeated → the window is reported unreadable, not thrown", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
@@ -438,7 +481,7 @@ describe("EventSyncService", function () {
             ).to.equal(true);
         });
 
-        it("in-flight dispute log stores its dispute, then fails → recovery resolves with the window", async function () {
+        it("in-flight dispute log stores its dispute, then fails → recovery rejects with that failure, the dispute stays stored", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const { forkId, held } =
@@ -460,16 +503,16 @@ describe("EventSyncService", function () {
             // the final path stores the dispute before this preparation
             await h.rpcStub.failNextFinalDisputePreparation(observerIndex);
 
-            let recoveredCount: number | null;
             try {
-                recoveredCount = await observer.dispute
-                    .recoverCommittedDisputes(forkId)
-                    .request();
+                await expect(
+                    observer.dispute.recoverCommittedDisputes(forkId).request()
+                ).to.be.rejectedWith(
+                    "Forced final-dispute output preparation failure"
+                );
             } finally {
                 await held.release();
             }
 
-            expect(recoveredCount).to.equal(commitments.length);
             expect(
                 await observer.query
                     .hasDisputeConfirmation(commitments[0])
@@ -719,6 +762,66 @@ describe("EventSyncService", function () {
             expect(r.listenersAfter).to.equal(r.listenersBefore);
         });
 
+        it("next block only: repeated notices of the same head do not end the wait; the next block below the target ends it with false at once", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const peer = h.getPeer(0);
+            const head = await pinChainHead(h, peer);
+            let settled = false;
+            const waiting = h
+                .execOnHost(
+                    peer,
+                    (sm, a) =>
+                        sm.eventSyncService.waitForChainHead(
+                            a.target,
+                            60_000,
+                            new AbortController().signal,
+                            true
+                        ),
+                    { target: head.startHead + 2 },
+                    { timeoutMs: h.event.protocolEventTimeoutMs() }
+                )
+                .finally(() => {
+                    settled = true;
+                });
+            await waitFor(async () => (await head.reads()) > 0);
+            for (const readsBefore of [
+                await head.reads(),
+                (await head.reads()) + 1
+            ]) {
+                await head.announce(head.startHead);
+                await waitFor(async () => (await head.reads()) > readsBefore);
+                expect(settled).to.equal(false);
+            }
+            await head.announce(head.startHead + 1);
+            expect(await waiting).to.equal(false);
+            await head.release();
+        });
+
+        it("next block only: the next block reaches the target → true", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const peer = h.getPeer(0);
+            const head = await pinChainHead(h, peer);
+            const waiting = h.execOnHost(
+                peer,
+                (sm, a) =>
+                    sm.eventSyncService.waitForChainHead(
+                        a.target,
+                        60_000,
+                        new AbortController().signal,
+                        true
+                    ),
+                { target: head.startHead + 2 },
+                { timeoutMs: h.event.protocolEventTimeoutMs() }
+            );
+            await waitFor(async () => (await head.reads()) > 0);
+            // one notice can carry a head several blocks on
+            await head.announce(head.startHead + 2);
+            expect(await waiting).to.equal(true);
+            await head.release();
+        });
+
         it("aborted before the call → false at once, with no head read", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
@@ -754,10 +857,7 @@ describe("EventSyncService", function () {
                 const provider =
                     sm.stateChannelManagerContract.runner!.provider!;
                 const listenersBefore = await provider.listenerCount("block");
-                const original = provider.getBlockNumber.bind(provider);
-                provider.getBlockNumber = async () => {
-                    throw new Error("head read failed");
-                };
+                sm.p2pManager.localRpc.chainReads.failNextHeadRead();
                 let error: string | null = null;
                 try {
                     await sm.eventSyncService.waitForChainHead(
@@ -770,8 +870,6 @@ describe("EventSyncService", function () {
                         caught instanceof Error
                             ? caught.message
                             : String(caught);
-                } finally {
-                    provider.getBlockNumber = original;
                 }
                 return {
                     error,
@@ -779,8 +877,13 @@ describe("EventSyncService", function () {
                     listenersAfter: await provider.listenerCount("block")
                 };
             });
-            expect(r.error).to.equal("chain read failed: head read failed");
+            expect(r.error).to.equal(
+                "chain read failed: stubbed head read failure"
+            );
             expect(r.listenersAfter).to.equal(r.listenersBefore);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+            });
         });
 
         it("a head read that never settles → false at the timeout and at the abort, no block listener left", async function () {

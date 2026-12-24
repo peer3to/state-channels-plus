@@ -14,9 +14,10 @@ Enum and failed time metadata
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P1` — formats known and unknown numeric enum members without changing strings
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P2` — logs objective time failure using captured time and previous timestamps
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P3` — omits previous timestamp fields for subjective time failures
-- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P4` — Dispute proof metadata translates chain enum values 0, 1, 19 and 20 into the exact dispute-family names, including the two new counters, without using the overlapping block-fraud names
+- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P4` — Dispute proof metadata translates chain enum values 0, 1, 19, 20 and 21 into the exact dispute-family names, without the block-fraud names of the same small numbers
 - [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P5` — Block-fraud metadata translates chain enum values 0, 1 and 4 into BlockDoubleSign, BlockInvalidStateTransition and ForgedInboundMessageBlock
-- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P6` — Unknown dispute proof value 99 and unknown block-fraud proof value 5 format as UNKNOWN(99) and UNKNOWN(5) in their separate metadata lookups
+- [x] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P6` — Unknown dispute proof value 99 and unknown block-fraud proof value 6 format as UNKNOWN(99) and UNKNOWN(6) in their separate metadata lookups
+- [ ] `UNIT-TEST-LOGGER-UTILS-32-WMBBZA.P7` — Block-fraud metadata translates chain enum value 5 into ConflictingHistories
 
 ## UNIT-TEST-LOGGER-UTILS-33-A11YBZ
 
@@ -39,16 +40,6 @@ Refused block confirmations log without decoding
 - Oracle: The metadata marks `undecodableBlock: true`, keeps the confirmation hash and signatures, and has no block fields; the call does not throw.
 
 - [x] `UNIT-TEST-LOGGER-UTILS-34-HNBMFQ.P1` — undecodable block bytes are marked instead of throwing
-
-## UNIT-TEST-LOGGER-UTILS-35-JKBXPR
-
-Dispute log metadata without a decode
-
-- Setup: Call `getDisputeMetadata` and `getDisputeFraudProofMeta` with a factory dispute whose state proof holds a decodable block, undecodable bytes and an empty milestone, with and without a caller's dispute hash.
-- Oracle: Each state-proof block is reported by the keccak of its bytes, their byte length and its signature count, the undecodable one included, and nothing is decoded; `disputeHash` is the caller's hash, absent when none is passed.
-
-- [x] `UNIT-TEST-LOGGER-UTILS-35-JKBXPR.P1` — every state-proof block named by its bytes' hash and length, undecodable bytes included
-- [x] `UNIT-TEST-LOGGER-UTILS-35-JKBXPR.P2` — dispute hash only from the caller
 
 ## UNIT-TEST-RPC-NODE-METADATA-1-1WC176
 

@@ -43,7 +43,7 @@ export interface BlockBundle {
  * isMilestoneFinal).
  */
 export interface StateProofVerification {
-    /** The block height the proof was built at. */
+    /** The block height the proof reaches (a cut of the kept unfinalized tail below the tip). */
     blockHeight: number;
     milestoneCount: number;
     /** Height of the proof's latest block, or null for an empty proof. */
@@ -64,8 +64,9 @@ export interface StateProofVerification {
     latestSnapshotHash: string;
     /** The builder's final point: the anchor or the last threshold-proven snapshot. */
     finalizedSnapshotHash: string;
-    /** The construction anchor: the local diamond's same-fork anchor, else the genesis. */
+    /** The chain walk's start: the same-fork anchor, else the genesis. */
     startSnapshotHash: string;
+    startHeight: number;
     genesisSnapshotHash: string;
 }
 
@@ -81,8 +82,9 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
 
     // ===== Identity / status =====
 
-    public getStatus(): Status {
-        return this.service.sm.status;
+    /** The SDK's announced channel status: a staged sync's status only once it commits. */
+    public async getStatus(): Promise<Status> {
+        return this.p2pManager.p2pSigner.getChannelStatus();
     }
 
     public getLeaveChannelState() {
@@ -196,7 +198,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         const previous =
             sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
                 forkId,
-                height: sm.storage.blocks.getNextBlockHeight(forkId)
+                height: sm.stateProof.getNextBlockHeight(forkId)
             });
         return sm.blockProductionService["getPendingInboundMessageBlocks"](
             previous
@@ -223,6 +225,20 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         );
     }
 
+    /**
+     * The fork's latest height and the next writer after it, read while no
+     * block is applied: the live state machine runs ahead of the stored
+     * height during a block's execution.
+     */
+    public getSettledNextWriter(
+        forkId: ForkId
+    ): Promise<{ height: BlockHeight | null; next: string }> {
+        return this.service.sm.withMutex(async () => ({
+            height: this.getLatestBlockHeight(forkId),
+            next: await this.getNextToWrite()
+        }));
+    }
+
     /** Hash of the state the local state machine holds right now. */
     public async getLiveStateMachineStateHash(): Promise<Hash> {
         return hash(
@@ -230,34 +246,35 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         ) as Hash;
     }
 
+    /** Whether the local state machine names this peer as the next writer. */
     public async isMyTurn(): Promise<boolean> {
-        return await this.service.sm.blockProductionService["isMyTurn"]();
+        const sm = this.service.sm;
+        return (
+            (await sm.diamondStateMachine.getNextToWrite()) === sm.signerAddress
+        );
     }
 
     // ===== Block / snapshot storage (projections only) =====
 
     public getLatestBlockHash(forkId: ForkId): Hash | null {
-        return this.service.storage.blocks.getLatestBlock(forkId)?.hash ?? null;
+        return this.service.sm.stateProof.getTip(forkId)?.block.hash ?? null;
     }
 
     public getLatestBlockHeight(forkId: ForkId): BlockHeight | null {
-        return (
-            this.service.storage.blocks.getLatestBlock(forkId)?.height ?? null
-        );
+        return this.service.sm.stateProof.getTip(forkId)?.block.height ?? null;
     }
 
     public getNextBlockHeight(forkId: ForkId): BlockHeight {
-        return this.service.storage.blocks.getNextBlockHeight(forkId);
+        return this.service.sm.stateProof.getNextBlockHeight(forkId);
     }
 
     /** Latest block's confirmation for `forkId`, encoded (`Type.BlockConfirmation`), or null. */
-    public getLatestBlockConfirmation(
+    public async getLatestBlockConfirmation(
         forkId: ForkId
-    ): { encodedBlockConfirmation: string } | null {
+    ): Promise<{ encodedBlockConfirmation: string } | null> {
         const struct =
-            this.service.storage.blocks.getLatestBlock(
-                forkId
-            )?.blockConfirmationStruct;
+            this.service.sm.stateProof.getTip(forkId)?.block
+                .blockConfirmationStruct;
         return struct
             ? {
                   encodedBlockConfirmation: Codec.encode(
@@ -268,7 +285,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             : null;
     }
 
-    /** Serializable info about the head block of `forkId` (for forged builds). */
     /**
      * Latest-block sync state for `forkId`: tip hash/height, whether every
      * participant signed it, and signature/union counts (for sync diagnostics).
@@ -279,41 +295,42 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         finalized: boolean;
         signatures: number;
         union: number;
-        /** Null until the tip's snapshot and state-machine state are stored. */
-        stateHash: string | null;
+        stateHash: string;
     } | null {
-        const block = this.service.storage.blocks.getLatestBlock(forkId);
-        if (!block) return null;
-        const stateHash = this.getLatestStateMachineStateHash(forkId);
-        const finalized =
-            this.service.sm.agreementManager.didEveryoneSignBlock(block);
-        const union = this.service.storage.getParticipantsUnion(
-            block.coordinates,
-            block.stateSnapshotHash
-        ).length;
+        const stateProof = this.service.sm.stateProof;
+        const tip = stateProof.getTip(forkId);
+        if (!tip) return null;
+        const { block, snapshot } = tip;
         return {
             hash: String(block.hash),
             height: Number(block.height),
-            finalized,
+            // block zero is implicitly final and signed by no one
+            finalized: block.isGenesis || this.service.didEveryoneSign(block),
             signatures: block.allSignatures.size,
-            union,
-            stateHash: stateHash === null ? null : String(stateHash)
+            union: stateProof.getParticipantsUnion(
+                block.coordinates,
+                block.stateSnapshotHash
+            ).length,
+            stateHash: String(snapshot.stateMachineStateHash)
         };
     }
 
     /** Hash of the block at `forkId:height`, or null if not stored. */
-    public getBlockHashAt(forkId: ForkId, height: BlockHeight): string | null {
-        const block = this.service.storage.blocks.getBlock(forkId, height);
+    public async getBlockHashAt(
+        forkId: ForkId,
+        height: BlockHeight
+    ): Promise<string | null> {
+        const block = this.service.sm.stateProof.getBlock(forkId, height);
         return block ? String(block.hash) : null;
     }
 
-    public getLatestBlockInfo(forkId: ForkId): {
+    public async getLatestBlockInfo(forkId: ForkId): Promise<{
         encodedBlock: string;
         hash: string;
         author: string;
         stateSnapshotHash: string;
-    } | null {
-        const block = this.service.storage.blocks.getLatestBlock(forkId);
+    } | null> {
+        const block = this.service.sm.stateProof.getTip(forkId)?.block;
         if (!block) return null;
         return {
             encodedBlock: Codec.encode(block.blockStruct, Type.Block) as string,
@@ -324,23 +341,25 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     /** Full serializable projection of the block at `forkId:height`, or null. */
-    public getBlockByHeight(
+    public async getBlockByHeight(
         forkId: ForkId,
         height: BlockHeight
-    ): BlockBundle | null {
-        const block = this.service.storage.blocks.getBlock(forkId, height);
+    ): Promise<BlockBundle | null> {
+        const block = this.service.sm.stateProof.getBlock(forkId, height);
         return block ? this.service.toBlockBundle(block) : null;
     }
 
     /** Full serializable projection of the block with `blockHash`, or null. */
-    public getBlockByHash(blockHash: Hash): BlockBundle | null {
-        const block = this.service.storage.blocks.getBlock(blockHash);
+    public async getBlockByHash(blockHash: Hash): Promise<BlockBundle | null> {
+        const block = this.service.sm.stateProof.getBlock(blockHash);
         return block ? this.service.toBlockBundle(block) : null;
     }
 
     /** Latest block of `forkId` as a full serializable projection, or null. */
-    public getLatestBlockBundle(forkId: ForkId): BlockBundle | null {
-        const block = this.service.storage.blocks.getLatestBlock(forkId);
+    public async getLatestBlockBundle(
+        forkId: ForkId
+    ): Promise<BlockBundle | null> {
+        const block = this.service.sm.stateProof.getTip(forkId)?.block;
         return block ? this.service.toBlockBundle(block) : null;
     }
 
@@ -353,15 +372,14 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         return this.service.buildStateProofVerification(forkId, blockHeight);
     }
 
-    public getLatestSignedBlockByParticipant(
+    public async getLatestSignedBlockByParticipant(
         forkId: ForkId,
         participant: Address
-    ): { height: number; signatureRecoversToParticipant: boolean } | null {
-        const result =
-            this.service.sm.agreementManager.getLatestSignedBlockByParticipant(
-                forkId,
-                participant
-            );
+    ): Promise<{
+        height: number;
+        signatureRecoversToParticipant: boolean;
+    } | null> {
+        const result = this.service.findLatestSignedBlock(forkId, participant);
         if (!result) return null;
         return {
             height: Number(result.block.height),
@@ -374,10 +392,8 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         forkId: ForkId,
         height: BlockHeight
     ): boolean | null {
-        const block = this.service.storage.blocks.getBlock(forkId, height);
-        return block
-            ? this.service.sm.agreementManager.didEveryoneSignBlock(block)
-            : null;
+        const block = this.service.sm.stateProof.getBlock(forkId, height);
+        return block ? this.service.didEveryoneSign(block) : null;
     }
     public getParticipantChangeHeights(forkId: ForkId): BlockHeight[] {
         return this.service.getParticipantChangeHeights(forkId);
@@ -417,7 +433,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         const entry = queues.getQueuedEntry(blockHash);
         if (!entry) return null;
         return {
-            origin: entry.origin,
             firstSeenAt: entry.firstSeenAt,
             onChainTimestamp: entry.block.onChainTimestamp ?? null,
             confirmationSignatures: entry.block.confirmationSignatures.size,
@@ -466,11 +481,11 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     /** Encoded (`Type.StateSnapshot`) snapshot with `snapshotHash`, or null. */
-    public getStateSnapshotStructByHash(
+    public async getStateSnapshotStructByHash(
         snapshotHash: Hash
-    ): { encodedSnapshot: string } | null {
-        const struct = this.service.storage.stateSnapshots
-            .getStateSnapshotByHash(snapshotHash)
+    ): Promise<{ encodedSnapshot: string } | null> {
+        const struct = this.service.sm.stateProof
+            .getSnapshot(snapshotHash)
             ?.toStruct();
         return struct
             ? {
@@ -520,12 +535,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
 
     /** Outbound message head (hash + height), or null before any block. */
     public getOutboundHead(): { hash: Hash; height: number } | null {
-        const outbound = this.service.storage.outboundMessages;
-        const hash = outbound.getLatestBlockHash();
-        const height = outbound.getLatestBlockHeight();
-        return hash !== undefined && height !== undefined
-            ? { hash, height: Number(height) }
-            : null;
+        return this.service.messageHead(this.service.storage.outboundMessages);
     }
 
     /** Encoded (`Type.MessageBlock`) outbound message blocks in range. */
@@ -541,13 +551,11 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     /** Encoded (`Type.StateSnapshot`) snapshot at `forkId:height`, or null. */
-    public getStateSnapshotStructAt(
+    public async getStateSnapshotStructAt(
         forkId: ForkId,
         height: BlockHeight
-    ): { encodedSnapshot: string } | null {
-        const struct = this.service.storage
-            .getStateSnapshot({ forkId, height })
-            ?.toStruct();
+    ): Promise<{ encodedSnapshot: string } | null> {
+        const struct = this.service.snapshotAt(forkId, height)?.toStruct();
         return struct
             ? {
                   encodedSnapshot: Codec.encode(
@@ -561,25 +569,23 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     /** Encoded state-machine state for `stateHash`, or null. */
     public getStateMachineState(stateHash: Hash): string | null {
         return (
-            (this.service.storage.stateMachineStates.getStateMachineState(
-                stateHash
-            ) as string | undefined) ?? null
+            (this.service.sm.stateProof.getFullState(stateHash) as
+                | string
+                | undefined) ?? null
         );
     }
 
     public getInboundLatestHeight(): number | null {
-        const height =
-            this.service.storage.inboundMessages.getLatestBlockHeight();
-        return height === undefined ? null : Number(height);
+        return (
+            this.service.messageHead(this.service.storage.inboundMessages)
+                ?.height ?? null
+        );
     }
 
     /** Number of distinct state snapshots stored. */
     public getSnapshotCount(): number {
-        // Reads the storage's private index (no public count accessor).
-        const store = this.service.storage.stateSnapshots as unknown as {
-            snapshotsByHash: Map<string, unknown>;
-        };
-        return store.snapshotsByHash.size;
+        // Reads the store's private index (no public count accessor).
+        return this.service.storage.stateSnapshots["snapshotsByHash"].size;
     }
 
     /**
@@ -589,28 +595,28 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
      * only round-trip to the host for signing/broadcast.
      */
     public getBlockBuildingContext(forkId: ForkId): BlockBuildingContext {
-        const nextBlockHeight =
-            this.service.storage.blocks.getNextBlockHeight(forkId);
-        const latestBlock = this.service.storage.blocks.getLatestBlock(forkId);
-        const prevSnapshot = this.service.storage.getPreviousStateSnapshot({
+        const stateProof = this.service.sm.stateProof;
+        const nextBlockHeight = stateProof.getNextBlockHeight(forkId);
+        const latestBlock = stateProof.getTip(forkId)?.block;
+        const previousSnapshot = stateProof.getPrevious({
             forkId,
             height: nextBlockHeight
-        });
+        }).snapshot;
         return {
             nextBlockHeight,
             previousBlockHash: String(
-                this.getPreviousBlockHash(forkId, nextBlockHeight)
+                this.service.previousBlockHash(forkId, nextBlockHeight)
             ),
-            stateSnapshotHash: String(this.getStateSnapshotHash(forkId)),
+            stateSnapshotHash: String(this.service.stateSnapshotHash(forkId)),
             latestBlockTimestamp: latestBlock
                 ? Number(latestBlock.timestamp)
                 : null,
             latestInboundMessageBlockHash: String(
-                prevSnapshot?.snapshotData.latestInboundMessageBlockHash ??
+                previousSnapshot?.latestInboundMessageBlockHash ??
                     ethers.ZeroHash
             ),
             latestInboundMessageBlockHeight: String(
-                prevSnapshot?.snapshotData.latestInboundMessageBlockHeight ?? 0n
+                previousSnapshot?.latestInboundMessageBlockHeight ?? 0n
             ),
             currentTimestamp: Clock.getTimeInSeconds()
         };
@@ -653,19 +659,11 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     public getGenesisSnapshotHash(forkId: ForkId): Hash | null {
-        return (
-            this.service.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                forkId
-            )?.hash ?? null
-        );
+        return this.service.sm.stateProof.getGenesis(forkId)?.hash ?? null;
     }
 
     public getGenesisSnapshotTimestamp(forkId: ForkId): number | null {
-        return (
-            this.service.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                forkId
-            )?.timestamp ?? null
-        );
+        return this.service.sm.stateProof.getGenesis(forkId)?.timestamp ?? null;
     }
 
     /** Height of the head `forkId`'s dispute window reduces to; null when the window is not readable locally. */
@@ -684,11 +682,11 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         let threw = "";
         let blockCount: number | null = null;
         try {
-            const reduceData =
-                await this.service.sm.agreementManager.getReduceData(
-                    forkId,
-                    window.reducedOutput
-                );
+            const sm = this.service.sm;
+            const reduceData = await sm.agreementManager.getReduceData(
+                forkId,
+                window.reducedOutput
+            );
             blockCount = reduceData
                 ? reduceData.inboundMessageBlocks.length
                 : null;
@@ -703,33 +701,17 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         };
     }
 
-    public getCompletedReductionForkId(forkId: ForkId): ForkId | null {
-        return (
-            this.service.sm.reductionManager["getCompletedReduction"](forkId)
-                ?.reducedForkId ?? null
-        );
+    /** The fork this peer's reduction of `forkId` installed, or null when it has not completed one. */
+    public getCompletedReductionForkId(forkId: ForkId): Promise<ForkId | null> {
+        return this.service.getCompletedReductionForkId(forkId);
     }
 
     /**
-     * Hash of the previous block (or genesis snapshot) at the head of `forkId`,
-     * or at `height` when provided.
+     * Hash of the head block of `forkId` (block zero at the fork genesis), or
+     * of the retained block below `height` when provided.
      */
     public getPreviousBlockHash(forkId: ForkId, height?: BlockHeight): Hash {
-        if (height !== undefined) {
-            const prev = this.service.storage.getPreviousBlockOrSnapshot({
-                forkId,
-                height
-            });
-            return (
-                prev.block ? prev.block.hash : prev.stateSnapshot!.hash
-            ) as Hash;
-        }
-        const prevBlock = this.service.storage.blocks.getLatestBlock(forkId);
-        return (prevBlock?.hash ??
-            this.service.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                forkId
-            )?.hash ??
-            ethers.ZeroHash) as Hash;
+        return this.service.previousBlockHash(forkId, height);
     }
 
     /**
@@ -737,32 +719,15 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
      * snapshot hash, else the fork's genesis snapshot hash.
      */
     public getStateSnapshotHash(forkId: ForkId): Hash {
-        const prevBlock = this.service.storage.blocks.getLatestBlock(forkId);
-        return (prevBlock?.stateSnapshotHash ??
-            this.service.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                forkId
-            )?.hash ??
-            ethers.ZeroHash) as Hash;
+        return this.service.stateSnapshotHash(forkId);
     }
 
     /**
-     * Hash of the latest persisted state-machine state for `forkId`, or null if
-     * the latest-block → snapshot → state chain is not fully present.
+     * Hash of the latest state-machine state held for `forkId`, or null for a
+     * fork not held.
      */
     public getLatestStateMachineStateHash(forkId: ForkId): Hash | null {
-        const latestBlock = this.service.storage.blocks.getLatestBlock(forkId);
-        if (!latestBlock) return null;
-        const snapshot =
-            this.service.storage.stateSnapshots.getStateSnapshotByHash(
-                latestBlock.stateSnapshotHash
-            );
-        if (!snapshot) return null;
-        const state =
-            this.service.storage.stateMachineStates.getStateMachineState(
-                snapshot.stateMachineStateHash
-            );
-        if (!state) return null;
-        return snapshot.stateMachineStateHash as Hash;
+        return this.service.latestStateMachineStateHash(forkId);
     }
 
     // ===== Network queries =====
@@ -822,7 +787,8 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             .getDisputeFraudProofs()
             .map((p) => ({
                 proofType: String(p.proofType),
-                participant: String(p.participant)
+                // a dispute fraud proof slashes its disputer alone
+                participant: String((p.slashes as Address[])[0])
             }));
     }
 
@@ -862,8 +828,10 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     public getLatestInboundMessageHash(): string | null {
-        const hash = this.service.storage.inboundMessages.getLatestBlockHash();
-        return hash === undefined ? null : String(hash);
+        const head = this.service.messageHead(
+            this.service.storage.inboundMessages
+        );
+        return head && String(head.hash);
     }
 
     /**
@@ -875,24 +843,19 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         height: BlockHeight
     ): { ok: true; blockHash: string } | { ok: false; reason: string } {
         const storage = this.service.storage;
-        const block = storage.blocks.getBlock(forkId, height);
+        const proof = this.service.sm.stateProof;
+        const block = proof.getBlock(forkId, height);
         if (!block) {
             return { ok: false, reason: `no persisted block` };
         }
-        const snapshot = storage.stateSnapshots.getStateSnapshotByHash(
-            block.stateSnapshotHash
-        );
+        const snapshot = proof.getSnapshot(block.stateSnapshotHash);
         if (!snapshot) {
             return {
                 ok: false,
                 reason: `missing state snapshot ${block.stateSnapshotHash}`
             };
         }
-        if (
-            !storage.stateMachineStates.getStateMachineState(
-                snapshot.stateMachineStateHash
-            )
-        ) {
+        if (!proof.getFullState(snapshot.stateMachineStateHash)) {
             return {
                 ok: false,
                 reason: `missing state machine state ${snapshot.stateMachineStateHash}`

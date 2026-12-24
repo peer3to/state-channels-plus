@@ -59,6 +59,7 @@ struct Block {
     Transaction transaction;
     bytes32 stateSnapshotHash;   // commitment to the post-state SNAPSHOT (not the raw state)
     bytes32 previousBlockHash;   // hash link to the predecessor
+    uint256 inboundHeight;       // inbound height of the committed snapshot
     MessageBlock[] messageBlocks; // inbound (chain -> channel) message blocks applied by this block
 }
 ```
@@ -75,6 +76,7 @@ flowchart TB
         TX["transaction<br/>(header + calldata)"]
         SSH["stateSnapshotHash"]
         PBH["previousBlockHash"]
+        IH["inboundHeight"]
         MB["messageBlocks[]<br/>(inbound blocks applied here)"]
     end
     SSH -->|"keccak256(abi.encode(StateSnapshot))"| SS
@@ -94,8 +96,8 @@ flowchart TB
         DEP["totalDeposits"]
         WD["totalWithdrawals"]
     end
-    PBH -->|"height > 0: keccak256(previous encodedBlock)"| PREV["Block (height n-1)"]
-    PBH -->|"height 0: keccak256(abi.encode(genesis StateSnapshot))"| GEN["Genesis StateSnapshot"]
+    IH -->|"equals"| IN
+    PBH -->|"keccak256(previous encodedBlock)"| PREV["Block (height n-1); genesis block zero for n = 1"]
 ```
 
 - **[`INV-HIST-1-5N44K9`](history-and-commitments.md#inv-hist-1-5n44k9)** — A block's `stateSnapshotHash` MUST equal
@@ -123,15 +125,12 @@ struct) and, on-chain, `keccak256(abi.encode(...))` of the same struct
 
 ### 3.2 Hash-linking
 
-- **[`INV-HIST-2-27M8VA`](history-and-commitments.md#inv-hist-2-27m8va)** — Blocks MUST be hash-linked: for height > 0, `previousBlockHash` is
-  `keccak256(encodedBlock)` of the predecessor block; for height 0 (the first block of a fork),
-  `previousBlockHash` is `keccak256(abi.encode(StateSnapshot))` of the fork's genesis snapshot.
-  A block whose link does not verify is not part of the history.
+- **[`INV-HIST-2-27M8VA`](history-and-commitments.md#inv-hist-2-27m8va)** — Blocks MUST be hash-linked: `previousBlockHash` is
+  `keccak256(encodedBlock)` of the predecessor block. The first produced block of a fork is block one; its
+  predecessor is the fork's genesis block zero. A block whose link does not verify is not part of the history.
 
-the corresponding participant-state operation uses
-the previous block's hash or, when none exists on the fork, the previous snapshot's hash; the
-on-chain check for height 0 compares against `keccak256(abi.encode(proof.previousStateSnapshot))`
-(fraud-proof verifier.\_hasInvalidTimestamp).
+Genesis block zero is deterministic: every peer derives the same block from the genesis snapshot, so nobody
+produces, signs or sends it. Its fields and its finality are owned by [`REQ-SP-4-NCSEX4`](../disputes/state-proofs.md#req-sp-4-ncsex4). Its `previousBlockHash` is zero.
 
 ### 3.3 Signatures over blocks
 
@@ -155,7 +154,14 @@ thresholds and virtual voting — is specified in
 `Block.messageBlocks` carries the **inbound** message blocks (chain → channel batches, e.g.
 joins) that this block's author packaged and applied. Applying them advances
 `SnapshotData.latestInboundMessageBlockHash/Height` and `totalDeposits` in the committed
-snapshot. Referencing an inbound message block that was never persisted on-chain is fraud
+snapshot. The block repeats that inbound height in `inboundHeight`, so two blocks can be ordered by progress
+([state-proofs.md](../disputes/state-proofs.md#proof-model)) without their snapshots.
+
+- **[`INV-HIST-5-B4A6E3`](history-and-commitments.md#inv-hist-5-b4a6e3)** — A block's `inboundHeight` MUST equal
+  `latestInboundMessageBlockHeight` of the snapshot it commits to. Any other value makes the block an invalid
+  transition: otherwise its author could claim progress that the history does not have.
+
+Referencing an inbound message block that was never persisted on-chain is fraud
 (`ForgedInboundMessageBlock`; detection in
 the corresponding participant-state operation).
 
@@ -190,9 +196,9 @@ Forks arise at channel opening (the first fork's genesis is produced by `openCha
 at dispute resolution: every completed dispute produces a canonical successor fork whose genesis
 snapshot is derived from the dispute's reduced result, with `originForkId` pointing at the
 disputed fork ([../protocol/disputes.md](../disputes/disputes.md)). Execution resumes from the
-successor fork at height 0. Within one fork, height and hash-linking make history linear;
-conflicting blocks at the same `(forkId, height)` are equivocation or invalid-transition
-evidence, not a fork.
+successor fork's genesis block zero with block one. Within one fork, height and hash-linking make history linear;
+conflicting blocks at the same `(forkId, height)` are not a fork: a signer of two of them, or of two histories
+that split there, has equivocated ([fraud-proofs.md](../disputes/fraud-proofs.md)).
 
 ## 5. Snapshots as the on-chain interface
 
@@ -240,11 +246,13 @@ because an otherwise valid commitment can still be too expensive to inspect on-c
 
 **<a id="inv-hist-1-5n44k9"></a>`INV-HIST-1-5N44K9`.** Block commits to the state snapshot hash; serialized state committed indirectly via `SnapshotData.stateMachineStateHash`
 
-**<a id="inv-hist-2-27m8va"></a>`INV-HIST-2-27M8VA`.** Hash-linking: height>0 links to previous block hash; height 0 links to genesis snapshot hash
+**<a id="inv-hist-2-27m8va"></a>`INV-HIST-2-27M8VA`.** Hash-linking: each block links to its predecessor's hash; block one links to the fork's deterministic genesis block zero
 
 **<a id="inv-hist-3-t17t78"></a>`INV-HIST-3-T17T78`.** Snapshots commit to inbound and outbound message-stream tips (hash + height)
 
 **<a id="inv-hist-4-dsmggt"></a>`INV-HIST-4-DSMGGT`.** `forkId = keccak256(abi.encode(genesis SnapshotData))`; `originForkId` chains fork ancestry
+
+**<a id="inv-hist-5-b4a6e3"></a>`INV-HIST-5-B4A6E3`.** A block's `inboundHeight` equals the inbound height of the snapshot it commits to
 
 ## Verification and test plan
 
@@ -255,9 +263,10 @@ Each row is a planned black-box test obligation, not an additional specification
 | Plan item                                               | Requirements / invariants                                           | Setup and stimulus                                                                                                                                    | Expected result                                                                                                          | Required permutations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <a id="inv-hist-1-5n44k9.t1"></a>`INV-HIST-1-5N44K9.T1` | [`INV-HIST-1-5N44K9`](history-and-commitments.md#inv-hist-1-5n44k9) | Use the applicable black-box method in the verification strategy above; exercise the behavior through public inputs without implementation internals. | Block commits to the state snapshot hash; serialized state committed indirectly via `SnapshotData.stateMachineStateHash` | <a id="inv-hist-1-5n44k9.t1.p1"></a>`INV-HIST-1-5N44K9.T1.P1` — valid case<br><a id="inv-hist-1-5n44k9.t1.p2"></a>`INV-HIST-1-5N44K9.T1.P2` — matching commitment<br><a id="inv-hist-1-5n44k9.t1.p3"></a>`INV-HIST-1-5N44K9.T1.P3` — direct invalid/opposite case<br><a id="inv-hist-1-5n44k9.t1.p4"></a>`INV-HIST-1-5N44K9.T1.P4` — mismatched commitment<br><a id="inv-hist-1-5n44k9.t1.p5"></a>`INV-HIST-1-5N44K9.T1.P5` — predecessor link<br><a id="inv-hist-1-5n44k9.t1.p6"></a>`INV-HIST-1-5N44K9.T1.P6` — genesis link<br><a id="inv-hist-1-5n44k9.t1.p7"></a>`INV-HIST-1-5N44K9.T1.P7` — stale fork<br><a id="inv-hist-1-5n44k9.t1.p8"></a>`INV-HIST-1-5N44K9.T1.P8` — foreign fork |
-| <a id="inv-hist-2-27m8va.t1"></a>`INV-HIST-2-27M8VA.T1` | [`INV-HIST-2-27M8VA`](history-and-commitments.md#inv-hist-2-27m8va) | Use the applicable black-box method in the verification strategy above; exercise the behavior through public inputs without implementation internals. | Hash-linking: height>0 links to previous block hash; height 0 links to genesis snapshot hash                             | <a id="inv-hist-2-27m8va.t1.p1"></a>`INV-HIST-2-27M8VA.T1.P1` — valid case<br><a id="inv-hist-2-27m8va.t1.p2"></a>`INV-HIST-2-27M8VA.T1.P2` — matching commitment<br><a id="inv-hist-2-27m8va.t1.p3"></a>`INV-HIST-2-27M8VA.T1.P3` — direct invalid/opposite case<br><a id="inv-hist-2-27m8va.t1.p4"></a>`INV-HIST-2-27M8VA.T1.P4` — mismatched commitment<br><a id="inv-hist-2-27m8va.t1.p5"></a>`INV-HIST-2-27M8VA.T1.P5` — predecessor link<br><a id="inv-hist-2-27m8va.t1.p6"></a>`INV-HIST-2-27M8VA.T1.P6` — genesis link<br><a id="inv-hist-2-27m8va.t1.p7"></a>`INV-HIST-2-27M8VA.T1.P7` — stale fork<br><a id="inv-hist-2-27m8va.t1.p8"></a>`INV-HIST-2-27M8VA.T1.P8` — foreign fork |
+| <a id="inv-hist-2-27m8va.t1"></a>`INV-HIST-2-27M8VA.T1` | [`INV-HIST-2-27M8VA`](history-and-commitments.md#inv-hist-2-27m8va) | Use the applicable black-box method in the verification strategy above; exercise the behavior through public inputs without implementation internals. | Hash-linking: each block links to its predecessor's hash; block one links to the fork's deterministic genesis block zero | <a id="inv-hist-2-27m8va.t1.p1"></a>`INV-HIST-2-27M8VA.T1.P1` — valid case<br><a id="inv-hist-2-27m8va.t1.p2"></a>`INV-HIST-2-27M8VA.T1.P2` — matching commitment<br><a id="inv-hist-2-27m8va.t1.p3"></a>`INV-HIST-2-27M8VA.T1.P3` — direct invalid/opposite case<br><a id="inv-hist-2-27m8va.t1.p4"></a>`INV-HIST-2-27M8VA.T1.P4` — mismatched commitment<br><a id="inv-hist-2-27m8va.t1.p5"></a>`INV-HIST-2-27M8VA.T1.P5` — predecessor link<br><a id="inv-hist-2-27m8va.t1.p6"></a>`INV-HIST-2-27M8VA.T1.P6` — genesis link<br><a id="inv-hist-2-27m8va.t1.p7"></a>`INV-HIST-2-27M8VA.T1.P7` — stale fork<br><a id="inv-hist-2-27m8va.t1.p8"></a>`INV-HIST-2-27M8VA.T1.P8` — foreign fork |
 | <a id="inv-hist-3-t17t78.t1"></a>`INV-HIST-3-T17T78.T1` | [`INV-HIST-3-T17T78`](history-and-commitments.md#inv-hist-3-t17t78) | Use the applicable black-box method in the verification strategy above; exercise the behavior through public inputs without implementation internals. | Snapshots commit to inbound and outbound message-stream tips (hash + height)                                             | <a id="inv-hist-3-t17t78.t1.p1"></a>`INV-HIST-3-T17T78.T1.P1` — valid case<br><a id="inv-hist-3-t17t78.t1.p2"></a>`INV-HIST-3-T17T78.T1.P2` — matching commitment<br><a id="inv-hist-3-t17t78.t1.p3"></a>`INV-HIST-3-T17T78.T1.P3` — direct invalid/opposite case<br><a id="inv-hist-3-t17t78.t1.p4"></a>`INV-HIST-3-T17T78.T1.P4` — mismatched commitment<br><a id="inv-hist-3-t17t78.t1.p5"></a>`INV-HIST-3-T17T78.T1.P5` — predecessor link<br><a id="inv-hist-3-t17t78.t1.p6"></a>`INV-HIST-3-T17T78.T1.P6` — genesis link<br><a id="inv-hist-3-t17t78.t1.p7"></a>`INV-HIST-3-T17T78.T1.P7` — stale fork<br><a id="inv-hist-3-t17t78.t1.p8"></a>`INV-HIST-3-T17T78.T1.P8` — foreign fork |
 | <a id="inv-hist-4-dsmggt.t1"></a>`INV-HIST-4-DSMGGT.T1` | [`INV-HIST-4-DSMGGT`](history-and-commitments.md#inv-hist-4-dsmggt) | Use the applicable black-box method in the verification strategy above; exercise the behavior through public inputs without implementation internals. | `forkId = keccak256(abi.encode(genesis SnapshotData))`; `originForkId` chains fork ancestry                              | <a id="inv-hist-4-dsmggt.t1.p1"></a>`INV-HIST-4-DSMGGT.T1.P1` — valid case<br><a id="inv-hist-4-dsmggt.t1.p2"></a>`INV-HIST-4-DSMGGT.T1.P2` — matching commitment<br><a id="inv-hist-4-dsmggt.t1.p3"></a>`INV-HIST-4-DSMGGT.T1.P3` — direct invalid/opposite case<br><a id="inv-hist-4-dsmggt.t1.p4"></a>`INV-HIST-4-DSMGGT.T1.P4` — mismatched commitment<br><a id="inv-hist-4-dsmggt.t1.p5"></a>`INV-HIST-4-DSMGGT.T1.P5` — predecessor link<br><a id="inv-hist-4-dsmggt.t1.p6"></a>`INV-HIST-4-DSMGGT.T1.P6` — genesis link<br><a id="inv-hist-4-dsmggt.t1.p7"></a>`INV-HIST-4-DSMGGT.T1.P7` — stale fork<br><a id="inv-hist-4-dsmggt.t1.p8"></a>`INV-HIST-4-DSMGGT.T1.P8` — foreign fork |
+| <a id="inv-hist-5-b4a6e3.t1"></a>`INV-HIST-5-B4A6E3.T1` | [`INV-HIST-5-B4A6E3`](history-and-commitments.md#inv-hist-5-b4a6e3) | Judge blocks whose `inboundHeight` equals and differs from that of their snapshot, alone and inside a dispute.                                        | Only an equal value is valid.                                                                                            | <a id="inv-hist-5-b4a6e3.t1.p1"></a>`INV-HIST-5-B4A6E3.T1.P1` — equal value: no invalid transition<br><a id="inv-hist-5-b4a6e3.t1.p2"></a>`INV-HIST-5-B4A6E3.T1.P2` — another value: the invalid-transition proof slashes the author<br><a id="inv-hist-5-b4a6e3.t1.p3"></a>`INV-HIST-5-B4A6E3.T1.P3` — a dispute that carries such a block is killed                                                                                                                                                                                                                                                                                                                                        |
 
 ## Future Work
 

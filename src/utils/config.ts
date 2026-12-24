@@ -58,6 +58,31 @@ export type Config = {
     SIGNER_RECOVERY_CACHE_MAX: number;
     // Local liveness deadline before terminal leave starts self-removal.
     LEAVE_CHANNEL_WATCHDOG_MS: number;
+    // Encoded bytes of the whole state proof (every milestone and the tail)
+    // at which the node posts its final snapshot, or disputes when no final
+    // point is above the anchor. Provisional: kept well under the 50,016-byte
+    // dispute cap; sizing is followed up on Trello card 469.
+    SNAPSHOT_POST_PROOF_BYTES: number;
+    // Percent above SNAPSHOT_POST_PROOF_BYTES a synced proof may reach: the
+    // sender's snapshot post or dispute may be on its way.
+    SYNC_PROOF_BYTES_TOLERANCE_PERCENT: number;
+    // Most encoded bytes of one block, and of the start snapshot of a sync
+    // answer. A peer that sends more is blacklisted, and this node signs no
+    // block above it. 0 (the default) follows the chain's cap on an encoded
+    // dispute. Every peer of a channel needs the same value: a peer with a
+    // lower one blacklists the others for blocks they are allowed to write.
+    MAX_BLOCK_BYTES: number;
+    // Most dispute windows of one sync answer. A peer that sends more is
+    // blacklisted; a responder with more posts the snapshot of the latest
+    // fork, which moves the chain past them, and answers still syncing.
+    // Every peer of a channel needs the same value.
+    MAX_SYNC_DISPUTE_WINDOWS: number;
+    // Most encoded bytes of one whole sync answer. A peer that sends more is
+    // blacklisted before the answer is decoded: decoding blocks the thread,
+    // longer than in proportion to the size. A responder whose own answer is
+    // above it answers still syncing. Every peer of a channel needs the same
+    // value; a channel with many participants or large states may need more.
+    MAX_SYNC_ANSWER_BYTES: number;
     // Chain seconds a join authorization stays valid after it is prepared;
     // no block after its deadline admits the join.
     JOIN_CHANNEL_DEADLINE_SECONDS: number;
@@ -116,6 +141,11 @@ const DEFAULT_CONFIG: Config = {
     EVENT_LOOP_MONITOR_STARTUP: false,
     SIGNER_RECOVERY_CACHE_MAX: 100_000,
     LEAVE_CHANNEL_WATCHDOG_MS: 15_000,
+    SNAPSHOT_POST_PROOF_BYTES: 16_000,
+    SYNC_PROOF_BYTES_TOLERANCE_PERCENT: 50,
+    MAX_BLOCK_BYTES: 0,
+    MAX_SYNC_DISPUTE_WINDOWS: 6,
+    MAX_SYNC_ANSWER_BYTES: 512 * 1024,
     JOIN_CHANNEL_DEADLINE_SECONDS: DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS,
     GAS_USAGE_SETTLE_BLOCKS: 3,
     // the peer3 parachain runtime's MAX_TX_GAS (TransactionGasLimit). startup
@@ -141,6 +171,22 @@ export function assertLogQueryMaxBlocks(maxBlocks: number): void {
         throw new Error(
             `LOG_QUERY_MAX_BLOCKS must be a positive integer, got ${maxBlocks}`
         );
+}
+
+/**
+ * The most encoded bytes of one block: the configured `MAX_BLOCK_BYTES`, or
+ * the chain's cap on an encoded dispute when that is 0. Rejects a configured
+ * value that is no whole number of bytes.
+ */
+export function resolveMaxBlockBytes(
+    configuredBytes: number,
+    maxEncodedDisputeBytes: number
+): number {
+    if (!Number.isSafeInteger(configuredBytes) || configuredBytes < 0)
+        throw new Error(
+            `MAX_BLOCK_BYTES must be 0 or a positive integer, got ${configuredBytes}`
+        );
+    return configuredBytes === 0 ? maxEncodedDisputeBytes : configuredBytes;
 }
 
 export function isNodeRuntime() {

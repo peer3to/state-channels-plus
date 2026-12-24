@@ -1,6 +1,8 @@
 import {
     canonicalBlockCorpus,
     codecValues,
+    encodeSyncPayloadClaimingMessages,
+    encodeSyncPayloadRepeatingBlock,
     codecTestAddress,
     expectCodecRoundTrip
 } from "../fixtures/CodecFixtures";
@@ -330,6 +332,19 @@ describe("Codec", function () {
         );
     });
 
+    it("round-trips ConflictingHistories fraud proof", function () {
+        const value = codecValues.conflictingHistoriesProof();
+        const encoded = Codec.encode(
+            value,
+            FraudProofType.ConflictingHistories
+        );
+        expectCodecRoundTrip(
+            value,
+            encoded,
+            Codec.decode(encoded, FraudProofType.ConflictingHistories)
+        );
+    });
+
     it("round-trips DisputeNotLatestState fraud proof", function () {
         const value = codecValues.disputeNotLatestStateProof();
         const type = DisputeFraudProofType.DisputeNotLatestState;
@@ -473,16 +488,16 @@ describe("Codec", function () {
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
 
-    it("round-trips DisputeConflictsWithFinalState fraud proof", function () {
-        const value = codecValues.disputeConflictsWithFinalStateProof();
-        const type = DisputeFraudProofType.DisputeConflictsWithFinalState;
+    it("round-trips DisputeInvalidOutboundRun fraud proof", function () {
+        const value = codecValues.disputeInvalidOutboundRunProof();
+        const type = DisputeFraudProofType.DisputeInvalidOutboundRun;
         const encoded = Codec.encode(value, type);
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
 
-    it("round-trips DisputeInvalidOutboundRun fraud proof", function () {
-        const value = codecValues.disputeInvalidOutboundRunProof();
-        const type = DisputeFraudProofType.DisputeInvalidOutboundRun;
+    it("round-trips DisputeInvalidFinalizedState fraud proof", function () {
+        const value = codecValues.disputeInvalidFinalizedStateProof();
+        const type = DisputeFraudProofType.DisputeInvalidFinalizedState;
         const encoded = Codec.encode(value, type);
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
@@ -723,6 +738,10 @@ describe("Codec", function () {
                 FraudProofType.ForgedInboundMessageBlock
             ],
             [
+                codecValues.conflictingHistoriesProof(),
+                FraudProofType.ConflictingHistories
+            ],
+            [
                 codecValues.disputeNotLatestStateProof(),
                 DisputeFraudProofType.DisputeNotLatestState
             ],
@@ -803,12 +822,12 @@ describe("Codec", function () {
                 DisputeFraudProofType.TimeoutSupersededByFinalState
             ],
             [
-                codecValues.disputeConflictsWithFinalStateProof(),
-                DisputeFraudProofType.DisputeConflictsWithFinalState
-            ],
-            [
                 codecValues.disputeInvalidOutboundRunProof(),
                 DisputeFraudProofType.DisputeInvalidOutboundRun
+            ],
+            [
+                codecValues.disputeInvalidFinalizedStateProof(),
+                DisputeFraudProofType.DisputeInvalidFinalizedState
             ]
         ];
         const testedTypes = new Set(cases.map(([, type]) => type));
@@ -841,6 +860,46 @@ describe("Codec", function () {
                 `type ${type} must reject a trailing word`
             ).to.throw("Non-canonical encoding");
         }
+    });
+
+    it("refuses a sync payload that names the same bytes many times by its layout, before its values are decoded", function () {
+        const encodedPayload = encodeSyncPayloadRepeatingBlock(
+            codecValues.syncPayload(),
+            20
+        );
+        expect(() => Codec.decode(encodedPayload, Type.SyncPayload)).to.throw(
+            "Non-canonical encoding: unexpected layout"
+        );
+    });
+
+    it("refuses a sync payload whose 4,000 blocks name one list that claims 40,000 messages by its layout, before its values are decoded", function () {
+        // so many that ethers, if it decoded them first, would not finish in time
+        const encodedPayload = encodeSyncPayloadClaimingMessages(
+            codecValues.syncPayload(),
+            4_000,
+            40_000
+        );
+        expect(() => Codec.decode(encodedPayload, Type.SyncPayload)).to.throw(
+            "Non-canonical encoding: unexpected layout"
+        );
+    });
+
+    it("refuses a sync payload whose last list claims the most entries a word can hold by its layout, before its values are decoded", function () {
+        const encodedPayload = Codec.encode(
+            {
+                ...codecValues.syncPayload(),
+                outboundMessageBlocksOfTheLatestFork: []
+            },
+            Type.SyncPayload
+        ) as string;
+        // the empty list's count is the last word
+        const encodedCount = ethers.toBeHex(ethers.MaxUint256).slice(2);
+        expect(() =>
+            Codec.decode(
+                encodedPayload.slice(0, -encodedCount.length) + encodedCount,
+                Type.SyncPayload
+            )
+        ).to.throw("Non-canonical encoding: unexpected layout");
     });
 
     it("Block model wrappers enforce canonical decoding failure policy", function () {

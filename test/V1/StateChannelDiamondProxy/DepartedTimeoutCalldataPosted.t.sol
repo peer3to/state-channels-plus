@@ -9,9 +9,9 @@ import {TimeoutCalldataPosted} from "../../../contracts/V1/types/DisputeFraudPro
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
-/// U126: Alice signed her departure at height 0 and left the participant set, but the chain still
-/// holds her (no exit snapshot), so she can dispute. Her dispute ends at that departure state and
-/// times out Bob, the next author, at height 1. Bob posted that block as calldata. Only qualifying
+/// U126: Alice signed her departure at height 1 (the block after the fork's block zero) and left the
+/// participant set, but the chain still holds her (no exit snapshot), so she can dispute. Her dispute
+/// ends at that departure state and times out Bob, the next author, at height 2. Bob posted that block as calldata. Only qualifying
 /// posted evidence kills her timeout; posted data that fails the timing, block identity or block
 /// validity condition is not a refutation, and its submitter is slashed instead.
 // test naming: test_<plan case>_<scenario>
@@ -47,8 +47,8 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
         return abi.encode(state);
     }
 
-    /// Alice's departure block at height 0 (her last signed state) and the base it leaves:
-    /// the set without her, Bob next to write.
+    /// Alice's departure block at height 1 after block zero (her last signed state) and the base it
+    /// leaves: the set without her, Bob next to write.
     function _departure(uint256 departureTimestamp)
         internal
         view
@@ -58,7 +58,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
         bytes memory departureState = _encodedState(departureParticipants);
         // Deep copy: a memory struct assignment would alias the genesis snapshot.
         StateSnapshot memory departureSnapshot = abi.decode(abi.encode(genesis), (StateSnapshot));
-        departureSnapshot.blockHeight = 0;
+        departureSnapshot.blockHeight = 1;
         departureSnapshot.timestamp = departureTimestamp;
         departureSnapshot.snapshotData.participants = departureParticipants;
         departureSnapshot.snapshotData.stateMachineStateHash = keccak256(departureState);
@@ -67,16 +67,19 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
         departureBlock.transaction.header.channelId = CHANNEL_ID;
         departureBlock.transaction.header.forkId = genesis.forkId;
         departureBlock.transaction.header.participant = vm.addr(ALICE_PK);
-        departureBlock.transaction.header.transactionCnt = 0;
+        departureBlock.transaction.header.transactionCnt = 1;
         departureBlock.transaction.header.timestamp = departureTimestamp;
-        departureBlock.previousBlockHash = keccak256(abi.encode(genesis));
+        departureBlock.previousBlockHash = keccak256(_encodedGenesisBlock(CHANNEL_ID, genesis));
         departureBlock.stateSnapshotHash = keccak256(abi.encode(departureSnapshot));
+        departureBlock.inboundHeight = departureSnapshot.snapshotData.latestInboundMessageBlockHeight;
         bytes memory encodedDeparture = abi.encode(departureBlock);
 
-        stateProof.milestones = new MilestoneProof[](1);
-        stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
-        stateProof.milestones[0].blockConfirmations[0].signedBlock =
-            SignedBlock({encodedBlock: encodedDeparture, signature: _sign(ALICE_PK, encodedDeparture)});
+        // block zero, then the departure block
+        stateProof = _genesisProof(CHANNEL_ID, genesis);
+        BlockConfirmation[] memory run = new BlockConfirmation[](2);
+        run[0] = stateProof.milestones[0].blockConfirmations[0];
+        run[1].signedBlock = SignedBlock({encodedBlock: encodedDeparture, signature: _sign(ALICE_PK, encodedDeparture)});
+        stateProof.milestones[0].blockConfirmations = run;
         base = PostedBlockBase(departureSnapshot, departureState, keccak256(encodedDeparture));
     }
 
@@ -92,11 +95,11 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
         );
         assertEq(dispute.input.disputer, vm.addr(ALICE_PK));
         assertEq(dispute.input.timeout.participant, vm.addr(BOB_PK));
-        assertEq(dispute.input.timeout.blockHeight, 1, "the timeout names the height after her departure");
+        assertEq(dispute.input.timeout.blockHeight, 2, "the timeout names the height after her departure");
         assertTrue(
             diamond.canParticipateInDisputes(CHANNEL_ID, vm.addr(ALICE_PK)), "the departed Alice is chain-eligible"
         );
-        assertTrue(_isDisputeCommitted(diamond, dispute), "her timeout dispute is committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "her timeout dispute is committed");
     }
 
     /// `proofs` presenting `postedBlock`, posted on chain by its author at the current time.
@@ -132,7 +135,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
     /// The counter failed: Alice's timeout stays committed, she keeps standing, and the
     /// submitter of the non-qualifying evidence is slashed.
     function _assertCounterFailed(Dispute memory dispute, uint256 submitterPk) internal view {
-        assertTrue(_isDisputeCommitted(diamond, dispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(ALICE_PK)), "Alice is not slashed");
         assertTrue(
             diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(submitterPk)),
@@ -149,7 +152,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
             _stageDepartedTimeout(block.timestamp, abi.encodeCall(MathStateMachine.add, (1)));
         Block memory posted = _postedBlock(proofs);
         assertEq(posted.transaction.header.participant, vm.addr(BOB_PK), "Bob authored the accused block");
-        assertEq(posted.transaction.header.transactionCnt, 1, "at the accused height");
+        assertEq(posted.transaction.header.transactionCnt, 2, "at the accused height");
         // the posted calldata carries Bob's signature alone: Alice's is not needed
         TimeoutCalldataPosted memory proof = abi.decode(proofs[0].encodedProof, (TimeoutCalldataPosted));
         (address signer,) =
@@ -158,7 +161,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
 
         _submit(proofs, BOB_PK);
 
-        assertFalse(_isDisputeCommitted(diamond, dispute), "the false timeout is killed");
+        assertFalse(_isDisputeSurviving(diamond, dispute), "the false timeout is killed");
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(ALICE_PK)), "Alice is slashed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(BOB_PK)), "Bob keeps standing");
     }
@@ -191,7 +194,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
             _stageDepartedTimeout(block.timestamp, abi.encodeCall(MathStateMachine.add, (1)));
         TimeoutCalldataPosted memory accused = abi.decode(proofs[0].encodedProof, (TimeoutCalldataPosted));
         Block memory laterBlock = _postedBlock(proofs);
-        laterBlock.transaction.header.transactionCnt = 2;
+        laterBlock.transaction.header.transactionCnt = 3;
         laterBlock.previousBlockHash = keccak256(accused.postedBlock.encodedBlock);
         DisputeFraudProof[] memory presented = _presentPostedBlock(proofs, BOB_PK, laterBlock);
 

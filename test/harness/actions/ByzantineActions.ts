@@ -145,7 +145,10 @@ export class ByzantineActions<
                 authentic: options.authentic,
                 previousBlockHash: options.previousBlockHash
             })
-            .request();
+            // waits for the transaction's receipt
+            .request({
+                timeoutMs: this.harness.event.protocolEventTimeoutMs()
+            });
 
         this.logger.info(`Junk calldata posted on-chain by peer ${peerIndex}`);
         return {
@@ -491,14 +494,15 @@ export class ByzantineActions<
 
     /**
      * Craft the next block authored + signed by `author`, but declaring the
-     * state-snapshot hash of the block at `staleSnapshotHeight` instead of the
-     * head's.
+     * stale state-snapshot hash `staleSnapshotHash` (read by the caller while
+     * the block committing it was still held: blocks below the final point
+     * are pruned) instead of the head's.
      */
     async craftStaleMembershipBlockConfirmation(
         sourcePeerIndex: number,
         forkId: ForkId,
         author: Signer,
-        staleSnapshotHeight: BlockHeight
+        staleSnapshotHash: string
     ): Promise<{ encodedBlockConfirmation: string }> {
         const source = this.harness.control(
             this.harness.getPeer(sourcePeerIndex)
@@ -506,20 +510,10 @@ export class ByzantineActions<
         const headBundle = await source.query
             .getLatestBlockBundle(forkId)
             .request();
-        const staleBundle = await source.query
-            .getBlockByHeight(forkId, staleSnapshotHeight)
-            .request();
         if (!headBundle) throw new Error("missing head block");
-        if (!staleBundle)
-            throw new Error(
-                `missing block at stale height ${staleSnapshotHeight}`
-            );
 
         const head = Block.fromSignedBlock(
             Codec.decode(headBundle.encodedSignedBlock, Type.SignedBlock)
-        );
-        const stale = Block.fromSignedBlock(
-            Codec.decode(staleBundle.encodedSignedBlock, Type.SignedBlock)
         );
         const authorAddress = (await author.getAddress()) as Address;
         const nextBlockStruct = {
@@ -529,7 +523,7 @@ export class ByzantineActions<
             }),
             previousBlockHash: headBundle.hash,
             // the lever: a snapshot whose participant set still contains `author`
-            stateSnapshotHash: stale.stateSnapshotHash
+            stateSnapshotHash: staleSnapshotHash
         };
         const staleSignedBlock = (
             await Block.fromBlockStruct(nextBlockStruct, author)

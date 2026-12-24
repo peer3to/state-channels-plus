@@ -1,8 +1,8 @@
-import Block from "@/models/Block";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash } from "@test/factory";
 import { stageStaleGenesisDispute } from "@test/fixtures/ConsumedInboundStaging";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
     constructTimeoutOfCalldataPostedBlock,
     stageBlindPendingAuditor
@@ -38,11 +38,12 @@ describe("Unit: DisputeValidationService chain reads", function () {
         it("milestones[-1].blockConfirmations[-1] header.forkId = random -> one chain read, false + DisputeStateProofHeaderMismatch", async function () {
             const h = TestSession.getHarness();
             // no block is final while peer 2 is away: the proof is one
-            // genesis-linked run from block 0, so its last block is eligible
+            // genesis-linked run from block 0, so its last block is eligible;
+            // the implicitly final genesis lets it omit auditing data
             await h.scenario.preDisputeSetupDisconnectedPeer();
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
-            expect(dispute.postedAuditingData).to.equal(true);
+            expect(dispute.postedAuditingData).to.equal(false);
             await h.tamper.mismatchLastMilestoneHeader(dispute, {
                 forkId: randomHash()
             });
@@ -157,6 +158,9 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.failureCodes).to.not.include("CALL_EXCEPTION");
             expect(run.outcome).to.equal("threw");
             expect(run.disputeFraudProofCount).to.equal(0);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+            });
         });
     });
 
@@ -203,8 +207,8 @@ describe("Unit: DisputeValidationService chain reads", function () {
 
             const run = await h.dispute.auditDispute(1, dispute);
 
-            // the chain's anchor is above the genesis claim: the below-anchor
-            // counter kills it before the latest-state check runs
+            // the chain's anchor is above the genesis claim: that counter
+            // kills it before the data obligation and the latest-state check
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.disputeFraudProofCount).to.equal(1);
             expect(run.storedProof?.disputeFraudProofType).to.equal(
@@ -235,17 +239,20 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.failureCodes).to.not.include("CALL_EXCEPTION");
             expect(run.outcome).to.equal("threw");
             expect(run.disputeFraudProofCount).to.equal(0);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+            });
         });
     });
 
-    describe("verifyBalanceInvariantCheckSnapshot", function () {
-        it("chain valid -> one chain read, no local diamond read, true, no proof", async function () {
+    describe("isBalanceInvariantBroken", function () {
+        it("chain not broken -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             const reads = await h.chainReads.observe(
                 1,
-                "verifyBalanceInvariantCheckSnapshot"
+                "isBalanceInvariantBroken"
             );
 
             const run = await h.dispute.auditDispute(1, dispute);
@@ -254,10 +261,10 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(run.disputeFraudProofCount).to.equal(0);
             const { local, chain } = await reads.observation();
             expect(local.reads).to.equal(0);
-            expect(chain.answers).to.deep.equal([true]);
+            expect(chain.answers).to.deep.equal([false]);
         });
 
-        it("forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant", async function () {
+        it("forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain broken -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             // the colluders' head is one the auditor never finalized
@@ -302,7 +309,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             dispute.postedAuditingData = true;
             const reads = await h.chainReads.observe(
                 auditorIndex,
-                "verifyBalanceInvariantCheckSnapshot"
+                "isBalanceInvariantBroken"
             );
 
             const run = await h.dispute.auditDispute(
@@ -317,7 +324,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             );
             const { local, chain } = await reads.observation();
             expect(local.reads).to.equal(0);
-            expect(chain.answers).to.deep.equal([false]);
+            expect(chain.answers).to.deep.equal([true]);
         });
     });
 
@@ -345,45 +352,23 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([true]);
         });
 
-        it("store behind the chain on the previous block's calldata: chain invalid -> one chain read, no local diamond read, true, no proof", async function () {
+        it("the store's posting time of the accused block differs from the chain's: chain invalid -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
-            const {
-                dispute,
-                auditorIndex,
-                previousBlock: block1
-            } = await constructTimeoutOfCalldataPostedBlock(h, {
-                blocksBefore: 2
-            });
-            const auditor = h.getPeer(auditorIndex);
-            const applied = auditor.eventSpies.onPostedCalldata?.callCount ?? 0;
-            const block1Author = h.peers.find(
-                (p) => p.address === block1!.author
-            )!;
-            await h.transition.postBlockCalldataOnChainWait(
-                block1Author,
-                block1!.encodedSignedBlock
-            );
-            // the hook fires after the auditor stored the commitment
-            await h.event.waitForPeers(
-                "onPostedCalldata",
-                [auditor.index],
-                applied + 1,
-                { mode: "atLeast" }
-            );
-            // then its store falls behind with a stale timestamp
-            await h
-                .control(auditor)
-                .validation.stageBlockCalldata(block1!.encodedSignedBlock, 1)
+            const { dispute, auditorIndex, forkId } =
+                await constructTimeoutOfCalldataPostedBlock(h, {
+                    blocksBefore: 2
+                });
+            dispute.input.timeout.isForced = true;
+            const auditor = h.control(h.getPeer(auditorIndex));
+            const accused = await auditor.query
+                .getBlockByHeight(
+                    forkId,
+                    Number(dispute.input.timeout.blockHeight)
+                )
                 .request();
-            // the timed-out participant's signature forfeits the calldata
-            // clock, so the late post does not make the timeout too early
-            const timedOut = h.peers.find(
-                (p) => p.address === dispute.input.timeout.participant
-            )!;
-            dispute.input.timeout.participantSignatureOnPreviousBlock =
-                (await Block.fromSignedBlock(
-                    Codec.decode(block1!.encodedSignedBlock, Type.SignedBlock)
-                ).sign(timedOut.signer)) as string;
+            await auditor.validation
+                .stageBlockCalldata(accused!.encodedSignedBlock, 1)
+                .request();
             const reads = await h.chainReads.observe(
                 auditorIndex,
                 "validateTimeoutCalldataPostedProof"
@@ -422,27 +407,9 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.failureCodes).to.not.include("CALL_EXCEPTION");
             expect(run.outcome).to.equal("threw");
             expect(run.disputeFraudProofCount).to.equal(0);
-        });
-    });
-
-    describe("getOnChainSlashedParticipants", function () {
-        it("a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 3);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const reads = await h.chainReads.observe(
-                1,
-                "getOnChainSlashedParticipants"
-            );
-
-            const run = await h.dispute.auditDispute(1, dispute);
-
-            expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(run.disputeFraudProofCount).to.equal(0);
-            const { local, chain } = await reads.observation();
-            await reads.restore();
-            expect(local.reads).to.equal(0);
-            expect(chain.reads).to.be.greaterThan(0);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+            });
         });
     });
 });

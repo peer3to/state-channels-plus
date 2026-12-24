@@ -28,8 +28,6 @@ error ErrorOutboundMessageBlocksInvalid(
 );
 // `addBalance` ran out of gas while summing an outbound run: no verdict, the caller must fund the call.
 error ErrorOutboundBalanceSumOutOfGas();
-// block decode ran out of gas -> no verdict; resend with more gas
-error ErrorBlockDecodeOutOfGas();
 error ErrorOutboundMessageBalanceMismatch(address participant, uint256 expectedAmount, uint256 actualAmount);
 error ErrorInboundMessageBlockAlreadyPersisted(bytes32 channelId, bytes32 blockHash);
 error ErrorSnapshotsNotProvided();
@@ -38,7 +36,6 @@ error ErrorSnapshotsNotProvided();
 /// submitted snapshot claimed.
 error ErrorNotGenesisSnapshot(bytes32 expectedForkId, bytes32 actualForkId, uint256 blockHeight);
 error ErrorSnapshotGenesisTimestampMismatch(uint256 expectedTimestamp, uint256 actualTimestamp);
-error ErrorSnapshotDataForkMismatch(bytes32 expectedForkId, bytes32 actualForkId);
 error ErrorInvalidStateSnapshotHash(bytes32 expectedStateSnapshotHash, bytes32 actualStateSnapshotHash);
 error ErrorOutboundMessageTypeUnsupported(bytes32 messageType);
 
@@ -73,6 +70,8 @@ error ErrorDisputeAlreadyPosted(bytes32 forkId, address disputer);
 error ErrorCantParticipateInDispute(bytes32 channelId, address participant);
 error ErrorAuditingDataHashMismatch(bytes32 expectedAuditingDataHash, bytes32 providedAuditingDataHash);
 error ErrorDisputePostedAuditingDataMismatch(bool expectedPostedAuditingData, bool actualPostedAuditingData);
+error ErrorDisputeTooLarge(uint256 size, uint256 maxSize);
+error ErrorMilestoneTooLong(uint256 milestoneIndex, uint256 blocks, uint256 maxBlocks);
 
 //Reduce errors
 error ErrorNoDisputesProvided();
@@ -124,7 +123,6 @@ error RaceConditionBlockHeightTooOld(uint256 currentBlockHeight, uint256 submitt
 error RaceConditionJoinChannelExpired(uint256 deadlineTimestamp, uint256 currentTimestamp);
 error RaceConditionDisputeEvidencePeriodExpired(uint256 evidencePeriodEnd, uint256 currentTimestamp);
 error RaceConditionDisputeKillPeriodNotExpired(uint256 killPeriodEnd, uint256 currentTimestamp);
-error RaceConditionDisputeKillPeriodExpired(uint256 killPeriodEnd, uint256 currentTimestamp);
 error RaceConditionDisputeAlreadyReduced(bytes32 forkId, bytes32 existingReducedForkId, bytes32 submittedReducedForkId);
 error RaceConditionReductionExpectationDoesntMatch(bytes32 expectedReducedForkId, bytes32 actualReducedForkId);
 error RaceConditionDisputeTimeoutCalldataPosted(
@@ -135,9 +133,6 @@ error RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch(
 );
 error RaceConditionDisputeTimeoutNotMinTimestamp(uint256 minTimestamp, uint256 currentTimestamp);
 error RaceConditionDisputeTimeoutWindowCreatedTooEarly(uint256 windowCreationTimestamp, uint256 minTimestamp);
-error RaceConditionUnexpectedBlockCalldataPosted(
-    bytes32 forkId, uint256 blockHeight, address participant, bytes32 blockCalldataCommitment
-);
 error RaceConditionGenesisTimestampNotAvailable(bytes32 channelId, bytes32 originForkId, bytes32 forkId);
 /// `disputeSlashes` is the slash set the dispute listed, `onChainSlashes` the
 /// set recorded on chain - the two compared sets, not their sizes.

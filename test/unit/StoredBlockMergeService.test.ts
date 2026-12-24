@@ -1,9 +1,22 @@
-import { BlockValidationResult } from "@/types";
+import { BlockValidationResult, Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import {
+    assertIneligibleLateFinalSignatureNotMergedNorPunished,
+    assertLateFinalSignatureShrinksJoinRun
+} from "@test/fixtures/LateFinalSignatureStaging";
+import {
+    mergeHeldBlockFromMixedSources,
+    relayHeldBlockFromOutsider
+} from "@test/fixtures/OutsiderRelayStaging";
+import {
     assertStoredCopyQuota,
-    assertStoredMalformedNetworkCopy
+    assertStoredMalformedNetworkCopy,
+    mergeStoredCopyPastItsBound
 } from "@test/fixtures/QueueNetworkRetentionFixture";
+import {
+    assertGossipedSignatureVariantsKeepOne,
+    assertOtherAuthorSignatureNotRelayed
+} from "@test/fixtures/SignatureVariantStaging";
 import { assertSpectatorStoredMerge } from "@test/fixtures/SpectatorSilenceFixture";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -23,6 +36,47 @@ const MERGE_TIME_CONFIG = {
 };
 
 describe("Unit: StoredBlockMergeService", function () {
+    it("a retained JOIN milestone below the final point whose run needs supporting blocks gets the change block's missing direct signatures by gossip → merged, the run shrinks to the change block, its supporting blocks pruned; DUPLICATE: not relayed, no verdict on the relayer", async function () {
+        await assertLateFinalSignatureShrinksJoinRun(TestSession.getHarness());
+    });
+
+    it("a gossiped copy of a retained block below the final point with an added signature of a signer outside the channel → that signature not merged and not judged: DUPLICATE, the relayer not blacklisted and still connected, its eligible signatures merged", async function () {
+        await assertIneligibleLateFinalSignatureNotMergedNorPunished(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a gossiped copy of a block above the final point carrying many valid signatures of its author with other bytes → none stored: one signature per signer, the proof bytes unchanged, no snapshot post or force exit; DUPLICATE: not relayed; the double signer blacklisted, the relayer not", async function () {
+        await assertGossipedSignatureVariantsKeepOne(TestSession.getHarness());
+    });
+
+    it("a gossiped copy of a block above the final point with another valid author signature and a missing confirmation → the confirmation merges; BROADCAST relays the held author signature, the other one neither stored nor relayed; the double signer blacklisted, the relayer not", async function () {
+        await assertOtherAuthorSignatureNotRelayed(TestSession.getHarness());
+    });
+
+    it("a live copy of a held block above the final point from a sender outside its participants → no sync, that sender is blacklisted and its real missing signature is not merged", async () => {
+        expect(
+            await relayHeldBlockFromOutsider(TestSession.getHarness())
+        ).to.deep.equal({
+            mergedSignatures: 0,
+            isOutsiderBlacklisted: true,
+            syncRequests: 0,
+            status: Status.PARTICIPATING
+        });
+    });
+
+    it("one entry of a held block supplied by an outsider and by a participant, each with another missing signature → only the outsider is blacklisted; the participant's signature merges, the outsider's does not", async () => {
+        expect(
+            await mergeHeldBlockFromMixedSources(TestSession.getHarness())
+        ).to.deep.equal({
+            result: BlockValidationResult.BROADCAST,
+            isParticipantSignatureMerged: true,
+            isOutsiderSignatureMerged: false,
+            isParticipantBlacklisted: false,
+            isOutsiderBlacklisted: true
+        });
+    });
+
     it("a real synced spectator persists late signatures without an outgoing confirmation", async () => {
         await assertSpectatorStoredMerge();
     });
@@ -31,8 +85,15 @@ describe("Unit: StoredBlockMergeService", function () {
         await assertSpectatorStoredMerge(true);
     });
 
-    it("each stored copy is bounded before ordinary signature validation", async () => {
+    it("repeated stored copies from one source while the first merge is held: a copy filling the source's quota with distinct eligible signers adds exactly the missing signature, the held bytes stay; valid signature variants of the held source add none, its held bytes stay and it is blacklisted", async () => {
         await assertStoredCopyQuota(false);
+    });
+    it("a stored copy whose missing signature comes after its participant bound → the signature is ignored, nothing is merged", async () => {
+        const { results, lacking, before, after } =
+            await mergeStoredCopyPastItsBound();
+        expect(before).to.not.include(lacking);
+        expect(results).to.deep.equal(["DUPLICATE"]);
+        expect(after).to.have.members(before);
     });
     it("unrecoverable confirmations are removed while the stored block remains committed", async () => {
         await assertStoredMalformedNetworkCopy();
@@ -133,7 +194,6 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
 
         expect(writerBundle!.hash).to.equal(silencedBundle!.hash);
         const newSignatures = silencedBundle!.confirmationSignatures.filter(
@@ -154,6 +214,9 @@ describe("Unit: StoredBlockMergeService", function () {
                 signatures: silencedBundle!.confirmationSignatures.map(String)
             }
         });
+        // silent until after the merge, so no live gossip can deliver its
+        // signature first
+        await h.control(silenced).stub.restoreBroadcast().request();
         expect(r.result).to.equal(BlockValidationResult.BROADCAST);
         expect(r.persistedSignatures).to.include.members(newSignatures);
     });
@@ -213,7 +276,6 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
 
         const newSignatures = silencedBundle!.confirmationSignatures.filter(
             (s) => !writerBundle!.confirmationSignatures.includes(s)
@@ -237,6 +299,9 @@ describe("Unit: StoredBlockMergeService", function () {
                 ]
             }
         });
+        // silent until after the merge, so no live gossip can deliver its
+        // signature first
+        await h.control(silenced).stub.restoreBroadcast().request();
         expect(r.result).to.equal(BlockValidationResult.BROADCAST);
         expect(r.persistedSignatures).to.include.members(newSignatures);
         expect(r.persistedSignatures).to.not.include(straySignature);
@@ -270,7 +335,6 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
 
         const newSignatures = silencedBundle!.confirmationSignatures.filter(
             (s) => !writerBundle!.confirmationSignatures.includes(s)
@@ -289,6 +353,9 @@ describe("Unit: StoredBlockMergeService", function () {
             },
             strategy: "spectating"
         });
+        // silent until after the merge, so no live gossip can deliver its
+        // signature first
+        await h.control(silenced).stub.restoreBroadcast().request();
         expect(
             (await h.control(writer).stub.getAdmissionObservation().request())
                 .broadcasts
@@ -352,7 +419,6 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
         expect(
             silencedBundle!.confirmationSignatures.filter(
                 (s) => !writerBundle!.confirmationSignatures.includes(s)
@@ -373,6 +439,9 @@ describe("Unit: StoredBlockMergeService", function () {
             },
             strategy: "calldata"
         });
+        // silent until after the merge, so no live gossip can deliver its
+        // signature first
+        await h.control(silenced).stub.restoreBroadcast().request();
         expect(r.result).to.equal(BlockValidationResult.BROADCAST);
         expect(r.persistedSignatures).to.include.members(newSignatures);
     });
@@ -406,7 +475,7 @@ describe("Unit: StoredBlockMergeService", function () {
         expect(r.persistedSignatures).to.not.include(straySignature);
     });
 
-    it("under DisputeValidationStrategy a genuine new signature → DUPLICATE, not re-gossiped", async function () {
+    it("under DisputeValidationStrategy a genuine new signature → DUPLICATE: not merged into the active proof, not re-gossiped", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1, { timeConfig: MERGE_TIME_CONFIG });
         const forkId = h.activeForkId!;
@@ -436,7 +505,6 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
 
         const newSignatures = silencedBundle!.confirmationSignatures.filter(
             (s) => !writerBundle!.confirmationSignatures.includes(s)
@@ -454,8 +522,21 @@ describe("Unit: StoredBlockMergeService", function () {
             },
             strategy: "dispute"
         });
+        // the silenced peer stays silent until after the merge, so no live
+        // gossip can deliver its signature first
+        await h.control(silenced).stub.restoreBroadcast().request();
         expect(r.result).to.equal(BlockValidationResult.DUPLICATE);
-        // the signature still merges - only the re-gossip is withheld
-        expect(r.persistedSignatures).to.include.members(newSignatures);
+        // auditing never merges into the active proof (plan: "Auditing
+        // leaves the active proof unchanged")
+        // the silenced peer's own signature: no other path delivered it
+        const silencedSignature = silencedBundle!.confirmationSignatures.find(
+            (signature) =>
+                ethers.verifyMessage(
+                    ethers.getBytes(writerBundle!.hash),
+                    signature
+                ) === silenced.address
+        );
+        expect(newSignatures).to.include(silencedSignature);
+        expect(r.persistedSignatures).to.not.include(silencedSignature);
     });
 });

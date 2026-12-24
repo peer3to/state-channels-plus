@@ -20,12 +20,13 @@ describe("E2E: Gas Usage", function () {
 
         const block = await h
             .control(h.getPeer(0))
-            .query.getBlockByHeight(forkId, 0)
+            .query.getBlockByHeight(forkId, 1)
             .request();
-        expect(block, "block 0 must be stored").to.not.be.null;
+        // block one: block zero is the genesis block, authored by no one
+        expect(block, "block 1 must be stored").to.not.be.null;
         // only the block's own author may post its calldata
         const author = h.peers.find((peer) => peer.address === block!.author)!;
-        expect(author, "block 0 author must be a peer").to.not.be.undefined;
+        expect(author, "block 1 author must be a peer").to.not.be.undefined;
 
         await h.transition.postBlockCalldataOnChainWait(
             author,

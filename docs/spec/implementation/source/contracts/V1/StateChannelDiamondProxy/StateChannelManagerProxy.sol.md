@@ -68,7 +68,7 @@ Selector routing, interface agreement and confinement
 
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P1` — every routed dispute-manager selector resolves to that facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P2` — depositAssetsComposable direct revert
-- [ ] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P3` — multicall bubbling
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P3` — `multicall` whose last call reverts reverts whole with the exact revert data of that call
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P4` — every routed dispute-verification selector resolves to that facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P5` — every routed fraud-proof selector resolves to that facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P6` — every routed dispute-fraud-proof selector resolves to that facet
@@ -100,6 +100,10 @@ Selector routing, interface agreement and confinement
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P33` — a registered selector executes on a deployed facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P34` — routed open-channel count and page selectors resolve through the utility facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P35` — an atomic deposit failure reached through `joinChannel` names the failing batch index and that join’s participant
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P36` — `multicall` whose earlier call reverts reverts whole and keeps no effect
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P37` — `multicall` whose calls all succeed returns each result in order
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P38` — `multicall` with an empty list returns no results
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P39` — `multicall` whose sole call reverts reverts with its exact revert data
 
 ## UNIT-TEST-MANAGER-PROXY-3-C3NY4X
 
@@ -124,17 +128,17 @@ Funded replay or no verdict
 
 ## UNIT-TEST-MANAGER-PROXY-4-4H4FFY
 
-Best-effort last call
+Independent calls
 
-- Setup: On a deployed diamond, call `multicallBestEffortLast` with two opens of one channel, with an earlier failing open in front of a last open of another channel, and with an open followed by a read; compare the all-succeed result with `multicall` on the same state
-- Oracle: A reverted last call keeps the earlier effects and emits `MulticallLastCallFailed` with the exact revert data; a reverted earlier call reverts the whole call with its error and leaves no effect; when every call succeeds the results equal `multicall`'s and no failure event is emitted
+- Setup: On a deployed diamond, call `multicallIndependent` with failing calls in the middle, alone and several times, with a call that fails after an own effect, with an empty list, and with a gas sweep below the cost of the calls
+- Oracle: A failed call undoes only its own effects and emits `MulticallCallFailed` with its index and exact revert data; every other call keeps its effects; a lack of gas reverts every call and emits no report
 
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P1` — last call reverts: earlier effects persist, event carries the exact revert data
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P2` — earlier call reverts: whole call reverts with that error, no effect
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P3` — every call succeeds: results equal `multicall`, no failure event
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P4` — empty call list: no results, no failure event
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P5` — a sole call that succeeds: its result equals `multicall`, its effect is kept, no failure event
-- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P6` — a sole call that reverts: one empty result slot and `MulticallLastCallFailed` with that revert data, no revert of the whole call
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P7` — a failed middle call keeps the effects of the earlier and later calls and is reported
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P8` — a failed call undoes its own effects
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P9` — several failed calls are each reported with their index and exact revert data
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P10` — a sole failed call does not revert the transaction and is reported
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P11` — an empty call list succeeds and emits no report
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P12` — a lack of gas reverts every call and is never reported as a failed call
 
 ## UNIT-TEST-SM-MANAGER-PROXY-1-8GBCH7
 

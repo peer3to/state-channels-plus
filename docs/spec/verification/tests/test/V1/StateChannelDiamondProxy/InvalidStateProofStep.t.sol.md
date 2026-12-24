@@ -11,7 +11,13 @@ Challenges individual milestone steps with optional block pointers. Cases distin
 - `test_U99_skippedMilestoneAfterAKeptOneKillsAtThatStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P80
 - `test_U99_validFirstStepOfAProofWithASkipAfterAKeptMilestoneIsRejected`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P81
 - `test_U99_anchorBlockCommittingAnotherSnapshotKillsTheAnchorRunStep`: REQ-FP-7-4DD0D7.T3.P3, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P82
-- `test_U99_genesisBlockZeroNotLinkedToTheGenesisKillsItsStep`: REQ-FP-7-4DD0D7.T3.P4, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P83
+- `test_U99_genesisBlockOneNotLinkedToBlockZeroKillsItsStep`: REQ-FP-7-4DD0D7.T3.P4, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P83
+- `test_U99_blockZeroCommittingAnotherSnapshotKillsTheFirstStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P276
+- `test_U99_blockPointerAtABlockZeroCommittingAnotherSnapshotIsRejected`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P277
+- `test_U99_blockZeroWithAnotherTimestampKillsTheFirstStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P278
+- `test_U99_blockZeroWithABlockSignatureKillsTheFirstStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P279
+- `test_U99_blockZeroWithAConfirmationSignatureKillsTheFirstStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P280
+- `test_U99_timeoutDisputeEndingAtABackdatedBlockZeroIsKilledAtTheFirstStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P281
 - `test_U99_missingThresholdKillsThroughTheMilestonePointer`: REQ-FP-7-4DD0D7.T2.P23, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P59
 - `test_U99_hopWhoseInboundRunTheChainDoesNotHoldKillsItsStep`: REQ-FP-7-4DD0D7.T2.P24, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P60
 - `test_U99_milestoneStartingBelowThePreviousOneKillsItsStep`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P84
@@ -21,9 +27,6 @@ Challenges individual milestone steps with optional block pointers. Cases distin
 - `test_U99_brokenLinkKillsThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T2.P27, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P63
 - `test_U99_blockOnAnotherForkKillsThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T2.P28, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P64
 - `test_U99_blockOnAnotherChannelKillsThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T2.P29, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P65
-- `test_U99_hugeLengthBlockKillsThroughTheBlockPointerAtBoundedGas`: REQ-SP-7-70EMAT.T5.P17
-- `test_U99_aliasOffsetBlockKillsThroughTheBlockPointerAtBoundedGas`: REQ-SP-7-70EMAT.T5.P14
-- `test_U99_pointerAtBlockOneKillsTheDispute`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84
 - `test_U99_wrongAuthorSignatureKillsThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T2.P30, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P66
 - `test_U99_unrecoverableConfirmationSignatureKillsThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T2.P31, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P67
 - `test_U99_validBlockOfARunWithABrokenLinkIsRejected`: REQ-FP-7-4DD0D7.T2.P32, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P68
@@ -48,5 +51,5 @@ Challenges individual milestone steps with optional block pointers. Cases distin
 - `test_U99_listedButUnsignedJoinerIsKilledAtTheJoinHop`: REQ-FP-7-4DD0D7.T3.P24, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P103
 - `test_U99_joinerBlockSplicedFromAnotherRunIsKilledThroughTheBlockPointer`: REQ-FP-7-4DD0D7.T3.P25, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P104
 - `test_U99_control_linkedJoinerBlockMakesTheJoinHopAValidStep`: REQ-FP-7-4DD0D7.T3.P26, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P105
-- `test_U99_pointedStepDecodesNoHopBeforeItsPredecessor`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P106
+- `test_U99_pointedStepStaysBoundedAsHopsBeforeItGrow`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P106
 - `test_PO1_omittedDataStepDoesNotWalkTheUnrelatedFinalRun`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P201

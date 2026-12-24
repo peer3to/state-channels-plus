@@ -12,9 +12,8 @@ Exercises proof-related dispute challenges and omission decisions through the co
 - `test_U45_equalHeightSameForkAnchorDoesNotCounter`: REQ-FP-7-4DD0D7.T3.P28, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P108
 - `test_U45_lowerSameForkAnchorDoesNotCounter`: REQ-FP-7-4DD0D7.T3.P29, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P109
 - `test_U46_higherAnchorOnAnotherForkDoesNotCounter`: REQ-FP-7-4DD0D7.T3.P30, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P110
-- `test_U47_genesisAnchorGivesNoCounterToTheEmptyGenesisClaim`: REQ-FP-7-4DD0D7.T3.P31, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P111
-- `test_U47_blockZeroAnchorCountersTheEmptyGenesisClaimAtEqualHeightZero`: REQ-FP-7-4DD0D7.T3.P32, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P112
-- `test_U47_laterSameForkAnchorCountersTheEmptyGenesisClaim`: REQ-FP-7-4DD0D7.T3.P33, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P113
+- `test_U47_genesisAnchorGivesNoCounterToTheBlockZeroGenesisClaim`: REQ-FP-7-4DD0D7.T3.P31, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P111
+- `test_U47_laterSameForkAnchorCountersTheBlockZeroGenesisClaim`: REQ-FP-7-4DD0D7.T3.P33, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P113
 - `test_U48_anchorAloneCountersADisputerThatNeverSignedIt`: REQ-FP-7-4DD0D7.T3.P34, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P114
 - `test_U49_milestoneStartBeforeTheAnchorIsIneligible`: REQ-FP-7-4DD0D7.T3.P35, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P12
 - `test_U49_anchorBlockIsIneligible`: REQ-FP-7-4DD0D7.T3.P36, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P13
@@ -24,30 +23,27 @@ Exercises proof-related dispute challenges and omission decisions through the co
 - `test_U49_faultAtTheAnchorBoundaryIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P40, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P115
 - `test_U49_positionAfterTheBoundaryNamesTheSameBlockWithTheAnchorMidMilestone`: REQ-FP-7-4DD0D7.T3.P41, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P116
 - `test_U49_positionAfterTheBoundaryNamesTheSameBlockWithTheAnchorAtTheMilestoneStart`: REQ-FP-7-4DD0D7.T3.P42, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P117
-- `test_U50_unfinalizedZeroWithAGenesisAnchorIsEligible`: REQ-FP-7-4DD0D7.T3.P43, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P17
-- `test_U50_thresholdFinalZeroWithAGenesisAnchorIsEligible`: REQ-FP-7-4DD0D7.T3.P44, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P18
-- `test_U50_unfinalizedZeroWithAGenesisAnchorIsKilledByABlockChallenge`: REQ-FP-7-4DD0D7.T3.P45, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P118
-- `test_U50_blockZeroResultingSnapshotAnchorProtectsZero`: REQ-FP-7-4DD0D7.T3.P46, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P19
+- `test_U50_blockZeroWithAGenesisAnchorIsTheBoundary`: REQ-FP-7-4DD0D7.T3.P43, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P17
+- `test_U50_blockOneAfterAGenesisAnchorIsKilledByABlockChallenge`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P118
 - `test_U51_earlierMilestoneBlockCannotBeNamedByABlockChallenge`: REQ-FP-7-4DD0D7.T3.P47, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P119
 - `test_U52_anchorOnlyLastMilestoneHasNoCandidate`: REQ-FP-7-4DD0D7.T3.P48, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P20
 - `test_U52_singleThresholdFinalLastMilestoneHasNoCandidate`: REQ-FP-7-4DD0D7.T3.P49, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P21
 - `test_U53_anchorAdvancingAcrossTheTargetMakesItIneligible`: REQ-FP-7-4DD0D7.T3.P50, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P120
-- `test_U92_structureAtAnchorFinalZeroIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P51, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P121
-- `test_U92_structureAtThresholdFinalZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P52, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P122
+- `test_U92_structureAtGenesisBlockZeroIsNotChallengeable`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P121
+- `test_U92_structureAtBlockOneAfterGenesisBlockZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P52, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P122
 - `test_U92_structureAtALaterFinalPointIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P53, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P123
 - `test_U92_structureInTheUnfinalizedTailIsChallengeable`: REQ-FP-7-4DD0D7.T3.P54, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P124
-- `test_U92_outsiderAuthorAtAnchorFinalZeroIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P55, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P125
-- `test_U92_outsiderAuthorAtThresholdFinalZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P56, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P126
+- `test_U92_outsiderAuthorAtGenesisBlockZeroIsNotChallengeable`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P125
+- `test_U92_outsiderAuthorAtBlockOneAfterGenesisBlockZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P56, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P126
 - `test_U92_outsiderAuthorAtALaterFinalPointIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P57, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P127
 - `test_U92_outsiderAuthorInTheUnfinalizedTailIsChallengeable`: REQ-FP-7-4DD0D7.T3.P58, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P128
-- `test_U92_wrappedFraudAtAnchorFinalZeroIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P59, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P129
-- `test_U92_wrappedFraudAtThresholdFinalZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P60, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P130
+- `test_U92_wrappedFraudAtBlockOneAfterGenesisBlockZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P60, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P130
 - `test_U92_wrappedFraudAtALaterFinalPointIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P61, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P131
 - `test_U92_wrappedFraudInTheUnfinalizedTailIsChallengeable`: REQ-FP-7-4DD0D7.T3.P62, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P132
 - `test_U92_headerMismatchAtALaterFinalPointIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P63, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P133
 - `test_U92_headerMismatchInTheUnfinalizedTailIsChallengeable`: REQ-FP-7-4DD0D7.T3.P64, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P134
-- `test_U92_headerMismatchAtAnchorFinalZeroIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P65, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P135
-- `test_U92_headerMismatchAtThresholdFinalZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P66, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P136
+- `test_U92_headerMismatchAtGenesisBlockZeroIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P65, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P135
+- `test_U92_headerMismatchAtBlockOneAfterGenesisBlockZeroIsChallengeable`: REQ-FP-7-4DD0D7.T3.P66, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P136
 - `test_U106_structureDefectBelowTheAnchorIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P67, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P137
 - `test_U106_structureDefectInTheRetainedTailIsChallengeable`: REQ-FP-7-4DD0D7.T3.P68, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P138
 - `test_U106_headerDefectBelowTheAnchorIsNotChallengeable`: REQ-FP-7-4DD0D7.T3.P69, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P139
@@ -89,3 +85,6 @@ Exercises proof-related dispute challenges and omission decisions through the co
 - `test_U44_finalizedPassesLatestFailsIsCountered`: REQ-FP-7-4DD0D7.T3.P95, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P165
 - `test_U44_finalizedFailsLatestPassesIsNotCountered`: REQ-FP-7-4DD0D7.T3.P96, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P166
 - `test_U44_failingFinalizedStateIsNotTheLatestStateAndIsNotCountered`: REQ-FP-7-4DD0D7.T3.P97, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P167
+- `test_notLatestState_disputerBlockWithLowerHeightAndHigherInboundHeightKills`: REQ-FP-7-4DD0D7.T11.P1, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P286
+- `test_notLatestState_disputerBlockWithHigherHeightAndLowerInboundHeightDoesNotKill`: REQ-FP-7-4DD0D7.T11.P2, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P287
+- `test_notLatestState_emptyProofHasNoLatestStateAndIsNotCountered`: REQ-FP-7-4DD0D7.T11.P3, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P288

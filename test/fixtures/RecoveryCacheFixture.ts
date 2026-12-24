@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: shared fixture drives the real recovery caches; executable evidence belongs to its calling test declarations
+import type * as SignerRecoveryCache from "@/cache/SignerRecoveryCache";
 import { createEvm } from "@/evm/EvmFactory";
 import { createLogger } from "@/utils";
 import { EVM } from "@ethereumjs/evm";
@@ -145,4 +146,20 @@ export function recordSignerRecoveries(): {
             SigningKey.recoverPublicKey = original;
         }
     };
+}
+
+/**
+ * A new instance of the signer recovery cache module, as another worker
+ * thread holds it: empty memos and no listeners. It shares the config.
+ */
+export function newSignerRecoveryCache(): typeof SignerRecoveryCache {
+    const file = require.resolve("../../src/cache/SignerRecoveryCache");
+    const loaded = require.cache[file];
+    delete require.cache[file];
+    try {
+        return require(file);
+    } finally {
+        if (loaded) require.cache[file] = loaded;
+        else delete require.cache[file];
+    }
 }

@@ -6,7 +6,6 @@ export * from "@platform/DeployUtils";
 export * from "@platform/LocalDiscoveryServer";
 export * from "./Mutex";
 export * from "./retry";
-export * from "./scheduler";
 export * from "./set";
 export * from "./SignatureCollectionMap";
 export * from "./Codec";

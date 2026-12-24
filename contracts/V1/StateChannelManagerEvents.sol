@@ -45,8 +45,8 @@ interface StateChannelManagerEvents {
 
     event DisputeKilled(bytes32 indexed channelId, bytes32 forkId, address disputer, bytes32 disputeHash);
 
-    event InboundMessagesProcessed(bytes32 indexed channelId, MessageBlock messageBlock);
+    /// The call `failedIndex` of a `multicallIndependent` failed with `failure` (its revert data)
+    event MulticallCallFailed(uint256 failedIndex, bytes failure);
 
-    /// @dev The last call of `multicallBestEffortLast` reverted with `revertData`.
-    event MulticallLastCallFailed(bytes revertData);
+    event InboundMessagesProcessed(bytes32 indexed channelId, MessageBlock messageBlock);
 }

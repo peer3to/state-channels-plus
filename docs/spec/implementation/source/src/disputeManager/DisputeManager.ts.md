@@ -14,35 +14,36 @@
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
-- [`REQ-SP-1-9YABY1` (A milestone normally proves its first block final, directly or through…)](../../../../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
+- [`REQ-SP-1-9YABY1` (Every milestone starts with a final block)](../../../../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
 - [`REQ-SP-2-ST4JJ4` (Proofs connect the trusted start through required final membership hops to the…)](../../../../specification/disputes/state-proofs.md#req-sp-2-st4jj4)
 - [`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
 - [`REQ-DISPUTE-PIPE-11-HRGJ43` (Release a timeout refused for posted calldata)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43)
 - [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
-- [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
-  Partial: `fraudProofGasLimit` funds one replay per transaction within `MAX_TRANSACTION_GAS`, but `dispute` bundles every fraud proof into one multicall, so a dispute carrying several replays can need more than the cap; it is then sent at the cap and fails on-chain ([`FIND-GASEST-2-94YFZ6`](../../../../audit/open-findings.md#find-gasest-2-94yfz6)).
 - [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
 - [`REQ-IX-5-6XHJJB` (On-chain adjudication)](../../../../specification/interactions.md#req-ix-5-6xhjjb)
 - [`REQ-ID-3-KR0BE3` (Confined signing authority)](../../../../specification/protocol-model/identity.md#req-id-3-kr0be3)
 - [`REQ-DIS-11-WQK8P2` (A dispute MUST list on-chain slashes only of participants of its latest state…)](../../../../specification/disputes/disputes.md#req-dis-11-wqk8p2)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-DISPUTE-PIPE-13-R2QJZN` (Time out only the next height)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-13-r2qjzn)
+- [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)
+- [`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../../../../specification/disputes/disputes.md#req-dis-17-yxp422) (- Timeout race-condition checks run before acceptance (§6.3))](../../../../specification/disputes/disputes.md#req-dis-17-yxp422)
+- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied before the kill-period end marks the…)](../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 
 ## UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD
 
-Escalation guard: once per fork, rollback on failure, serialized
+Own upload: once per fork, retry or end after a refusal, fatal on an unknown failure
 
-- Setup: `dispute(forkId)` against a stubbed contract and populated storage
-- Oracle: Exactly one upload per fork while the flag holds; failed submission rolls the flag back and a retry submits; no double upload under concurrent calls
+- Setup: `dispute(forkId)` and `dispute(forkId, { kill })` on running peers, with real refusals of the chain or decoded refusals injected at the send or the receipt
+- Oracle: One accepted upload per fork while the marker holds; a refusal with a meaning releases the marker and rebuilds or ends quietly; a repeated refused call, a required dispute that cannot be sent and an unknown failure are fatal and send nothing more; no double upload under concurrent calls
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1` — first call submits, second skips
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P3` — concurrent calls serialize to one upload
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P4` — ErrorCantParticipateInDispute revert warns
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P5` — RaceConditionDisputeTimeoutWindowCreatedTooEarly revert no-op
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P4` — `ErrorCantParticipateInDispute` while the chain still lists this participant is fatal after one upload
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P5` — `RaceConditionDisputeTimeoutWindowCreatedTooEarly`: the refused timeout is dropped with no recheck; with no other reason nothing more is sent and the marker is released
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P7` — after that rollback a retry submits, and its marker closes the fork to this node's block work
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P8` — a dispute in flight: the node's own turn produces no block
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P9` — a dispute parked in construction: a delivered block gets no signature and is dropped
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P9` — a dispute parked in construction: a delivered block gets no signature of this node and is not stored while the marker holds
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P11` — admitted authoring signs and stores before dispute capture
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P12` — admitted commit completes before dispute capture
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P13` — pending signer call and storage complete before dispute capture
@@ -58,119 +59,107 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P24` — background fraud-triggered recovery read failure reaches inline top-level handling while the diagnostic drain observes the original promise without reporting its result
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P25` — background fraud-triggered recovery read failure reaches SDK-worker top-level handling while the diagnostic drain observes the original promise without reporting its result
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P27` — dispute admission refuses a changed fork before construction
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P28` — a non-timeout dispute refused as early does not schedule a timeout retry
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55` — a dispute built on a view behind the chain's anchor (its latest block below the mirrored anchor) is a no-op, like an `ErrorCantParticipateInDispute` refusal: it resolves with no upload and the marker rolls back
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P31` — RaceConditionDisputeTimeoutCalldataPosted: the stored candidate is dropped and the withheld posted block reaches the pipeline once, with no check re-armed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P28` — a non-timeout dispute refused as early schedules no timeout retry
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55` — a dispute built on a view behind the chain's anchor resolves with no upload, and the fork stays undisputed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P31` — `RaceConditionDisputeTimeoutCalldataPosted`: the stored candidate is dropped and the posted block queued during the freeze is stored, with no check re-armed
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P32` — RaceConditionDisputeTimeoutCalldataPosted over a posted block that fails its state transition: the following fraud-proof dispute carries no timeout
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P33` — a refusal for another reason while a posted block was withheld: the re-armed check still ends with that block judged
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P33` — `RaceConditionDisputeTimeoutNotMinTimestamp` while a posted block is queued: the check is re-armed and the queued block is stored
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P34` — A refused upload loads the advanced inbound head, rebuilds and succeeds on its next upload
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P35` — A refused upload whose inbound run cannot be loaded fails fatally and rolls back the local dispute marker
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P36` — A second refusal naming the same inbound head fails fatally, rolls back and sends no third upload
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P37` — A refusal naming the construction anchor as the chain head fails fatally without retry
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P38` — A refused kill-carrying upload lands its kill separately and retries the replacement without resending that kill
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P35` — A refused upload whose inbound run cannot be loaded fails fatally with the marker released; the fraud proof before it in the bundle stays landed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P36` — A second refusal naming the same inbound head is fatal with the proof still frozen and sends no third upload
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P37` — A refusal naming the construction anchor as the chain head is fatal without a retry
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P38` — A bundle whose upload is refused for the inbound head lands its kill, and the retry uploads the dispute alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P39` — A peer immediately submits its higher frozen-state evidence above an opening dispute; a later lower false-timeout dispute triggers its own counter without duplicate higher-state upload, and actual reduction retains the higher state and slashes both offenders
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P40` — When the opening dispute already represents a peer evidence, a later lower self-removal dispute causes no duplicate upload; both commitments survive, and actual reduction retains the higher state and both declared self removals
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P41` — On first observation of a valid empty-genesis self-removal dispute, a peer with newer evidence completes a valid audit and commits its own nonempty-proof dispute
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P42` — After one valid first dispute causes a negative evidence comparison, a later valid lower-state dispute is audited without repeating the comparison or submitting a redundant own dispute
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P43` — An invalid reasonless first dispute causes one successful multicall with fraud-proof application first and replacement upload last; the replacement includes the expected spammer slash and lands in chain commitments with that slash
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P44` — A held kill-and-replacement multicall carries the expected slash; before it lands another peer rejects the replacement slash subset, then successful execution establishes the slash and a fresh auditor accepts the same replacement without a counter
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P45` — a non-timeout dispute refused as a predecessor mismatch queues no mismatch retry
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P41` — On first observation of a valid self-removal dispute at genesis block zero, a peer with newer evidence completes a valid audit and commits its own dispute with the newer view
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P42` — After a first dispute that equals the peer's view, a later valid lower-state dispute is compared on its own and the peer submits its own view once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P43` — An invalid reasonless first dispute causes one bundle with the kill first and the upload last; the upload lists the killed submitter's slash and lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P44` — A held kill-and-dispute bundle lists the expected slash; before it lands that slash is not on chain, then the landed bundle establishes the slash and a fresh auditor accepts the same dispute
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P45` — a non-timeout dispute refused as a predecessor mismatch is fatal: one upload, no rebuilt dispute, no mismatch recheck, and the proof stays frozen
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P46` — send-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P47` — receipt-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P48` — a slow auditor's kill-and-dispute lands after another auditor's kill and replacement closed the evidence period: the best-effort multicall lands its kill, the upload refusal is read from the receipt and is a no-op, no kill is sent alone, the marker rolls back, no contract-event block fails, and the runtime is not aborted
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49` — a kill lands alone while a slow auditor's kill-and-dispute is in construction: after the evidence period closed with a replacement in the window, both the multicall's upload and the queued lone replacement are refused with RaceConditionDisputeEvidencePeriodExpired, both are no-ops, and the node stays live
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P50` — a slow auditor past the evidence period whose best-effort multicall estimate is the least gas at which the multicall succeeds (a searching estimator): the all-or-nothing estimate is refused with RaceConditionDisputeEvidencePeriodExpired, the mined upload still reaches its evidence check and is refused with that race, which is a no-op; the kill landed in the multicall and none is sent alone
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P51` — a slow auditor past the evidence period whose mined upload refusal carries no revert data (`0x`): the decoded refusal of the failed all-or-nothing estimate classifies it as the lost evidence race, a no-op; the kill landed in the multicall, none is sent alone and the event pipeline stays live
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P52` — the same with the upload facet reverting without data, which the proxy reports as its "Delegatecall failed" `Error(string)`: classified by the estimate refusal as the lost evidence race, a no-op
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a mined kill-and-dispute multicall is refused with a custom error no dispute handler takes (`ErrorDisputerNotMsgSender`): the kill landed once in the multicall, the marker rolls back, `dispute` rejects with that refusal and no kill is sent alone
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded: nothing classifies the refusal, so `dispute` rejects, the marker rolls back, the kill landed once in the multicall and none is sent alone
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — a snapshot that passes a stored forged-inbound proof's height between construction and mining reverts the multicall with `RaceConditionBlockHeightTooOld`: no rejection, and the dispute is rebuilt once and sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P48` — a slow auditor's kill-and-dispute lands after another auditor's kill and dispute closed the evidence period: the already satisfied kill is accepted, the upload refusal ends the attempt quietly, no kill is sent alone and the marker is released
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49` — a kill lands while a slow auditor's kill-and-dispute is in construction: its upload and the queued one after it are refused as the lost evidence race, both end quietly and the node stays live
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a kill-and-dispute bundle is refused with a custom error no handler takes (`ErrorDisputerNotMsgSender`): `dispute` rejects fatally with the proof frozen, the kill landed and none goes alone
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a kill-and-dispute bundle reverts without revert data: the whole bundle reverts, `dispute` rejects fatally, nothing landed and no kill goes alone
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — the chain passes genesis while a wrong-genesis proof and the dispute that lists its slash are in flight: both are refused, and one rebuilt dispute without the proof lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P66` — a too-early timeout refusal of a dispute without another reason drops the timeout and re-arms its check; nothing more is sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P67` — a too-early timeout refusal of a dispute with another reason: the dispute is rebuilt at once without the timeout and sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P68` — the upload of a kill-and-dispute bundle reverts with a reason string (`Error(string)`): `dispute` rejects fatally with the proof frozen, the kill landed and none goes alone
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P69` — a kill inside the evidence period while this node keeps no provable proof of the fork: the required dispute cannot be built, `dispute` rejects fatally and nothing is sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P70` — the leaver's upload is refused with `ErrorCantParticipateInDispute` before it received its exit snapshot event: the membership read proves the exit, the attempt ends quietly and the leave completes once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P71` — an upload refused for a missing listed slash whose rebuilt dispute is the same is fatal before the second send, with the proof frozen
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P72` — an upload refused for a moved inbound head after a synchronization left the fork: no inbound run is loaded, no retry and no fatal error
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P73` — the writer's timeout becomes due after this node's dispute was accepted for another reason: the timeout is stored and nothing more is uploaded
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P74` — the writer's timeout becomes due while an upload is in flight that the chain then refuses: the rebuilt dispute claims the timeout and lands, and nothing more is uploaded
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P75` — a top-up is pending on chain when the writer times out: the dispute names the chain's inbound head, its timeout follows the latest block at that block's inbound height, and an auditor accepts it
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P76` — the latest block consumed the top-up: the timeout of the next writer follows it at the new inbound height, and an auditor accepts it
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P77` — an upload is refused and this node holds neither participant role at its retry: no second upload and no fatal error
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P78` — an own dispute whose state proof has a milestone above the chain's block bound is fatal before any send
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P79` — an own encoded dispute one word above the size cap is fatal before any send
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P80` — an own encoded dispute exactly at the size cap is uploaded and lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P81` — an upload the evidence period closed on while a posted block is queued ends quietly, and the queued block is stored
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P82` — a dispute under construction while the runtime is disposed, which then fails because the executor ended: the attempt rejects and no runtime error is reported
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 
 Submission composition
 
 - Setup: `dispute(forkId)` observing populated transactions
-- Oracle: Proofs present → single batched call ordering proofs before upload; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9))
+- Oracle: Proofs present → one bundle of independent calls with the proofs before the upload; absent → plain upload; calldata variant iff decided; the gas limit of each send is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeBundleSender.ts.md#unit-test-dispute-manager-6-yrbgq9)
 
-- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1` — batched ordering
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1` — fraud proofs on a settled fork: one bundle of independent calls with the proofs before the upload
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P2` — plain upload without proofs
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P3` — calldata upload variant when auditing decided
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P4` — hook fires with the dispute identity
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P5` — plain upload variant when auditing not decided
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P22` — fraud proofs on an unfinalized fork: one bundle of independent calls with the proofs before the upload that posts auditing data
 
 ## UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB
 
-Kill preconditions and races
+Kills and fraud proofs sent without our upload
 
-- Setup: `killDispute(dispute)` with/without a stored proof; window states open/expired/absent
-- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission
+- Setup: `dispute(forkId, { kill })` when the own dispute is already accepted or cannot land any more, with and without a stored proof, in an open, expired and absent window, with real and injected refusals; block fraud proofs stored after the own dispute was accepted
+- Oracle: The kill is sent only with a stored proof while the kill period is open; the chain ignores a kill that lands later; a chain-state race has the killed dispute audited again and the fresh verdict acts; a repeated refused call and an unknown failure are fatal; a block fraud proof goes alone while it can still slash
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P1` — valid kill
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — missing stored proof
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P3` — window absent no-op
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P4` — RaceConditionDisputeKillPeriodExpired revert is fatal: logged and rethrown
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P5` — window expired no-op
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P6` — RaceConditionOnChainSlashes revert tolerated
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P7` — RaceConditionGenesisTimestampNotAvailable revert tolerated
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P8` — RaceConditionUnexpectedBlockCalldataPosted revert tolerated
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P9` — A kill held past the real kill deadline makes exactly one apply attempt, propagates the kill-period-expired contract error without a successful receipt, and leaves the submitter unslashed
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P10` — An unrecognized upload send failure rejects with the original error and clears the local disputed marker
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P11` — An unrecognized upload receipt failure rejects with the original error and clears the local disputed marker
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P12` — An unrecognized kill send failure rejects with the original error after one apply attempt, without retry or slashing the submitter
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P13` — An unrecognized kill receipt failure rejects with the original error after one apply attempt, without retry or slashing the submitter
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14` — a nested forged-inbound proof whose inbound block is at or below the snapshot's inbound head reverts `RaceConditionBlockHeightTooOld`: `killDispute` handles it as a no-op
-
-## UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9
-
-Replay sends funded upfront
-
-- Setup: `dispute(forkId)` with a held fraud proof and `killDispute(dispute)` with a stored proof and an open window on a running peer; a replaying kill refutes a timeout with posted calldata (`TimeoutCalldataPosted`), a non-replaying kill answers a spam dispute (`InvalidDisputeReason`), each also sent as the kill of a kill-and-dispute `multicall`; a replaying kill challenges a self-removal dispute whose state proof ends in an invalid transition (`DisputeInvalidBlockInStateProofApplyFraudProof`); record-only stubs record each send's overrides, scale the chain's `estimateGas` answer (no signer headroom), all of them or only the first `times`, to a fraction or a multiple of the real estimate or leave it real (`stubScaleReplayGasEstimates`), answer the retry's preflight at the caller's limit as passed once (`stubPassReplayPreflight`), record or fail the `getStateTransitionReplayGas` reads, and answer or fail the latest-block read (or answer the replay gas alone, a limit below what the replay needs); the gas usage table counts each mined send, resends included; a dispute whose only fraud proof is a `BlockDoubleSign` proof; a kill-and-dispute `multicall` whose non-replaying kill bundles an invalid-transition fraud proof (four peers); one kill runs on a 6.5M (poker-sized) transition budget
-- Oracle: A send whose proof replays a transition carries `gasLimit` = min(estimate + replay gas, `MAX_TRANSACTION_GAS`, latest block gas limit), without the block term when the block read fails, and lands (the disputer or spammer is slashed on a kill); a send whose proofs replay nothing carries the estimate plus the signer's headroom; the plain and calldata uploads carry no `gasLimit`; one read serves every later replaying send; a failed read sends nothing and the next send reads again; a replaying send capped below its need is mined and reverts, is not resent, and rejects: a kill leaves the dispute committed and nobody slashed, a kill-and-dispute `multicall` is followed by the kill sent alone; a retry of a replaying send keeps its capped limit, a non-replaying send's retry takes a fresh estimate; a send whose proofs replay nothing reads neither the replay gas nor the latest block and lands even when the replay-gas read would fail; one replaying proof anywhere in a `multicall` makes the whole send replaying
-
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P3` — an upload without fraud proofs (plain or calldata) carries no gas limit and reads no replay gas
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P14` — a dispute whose `multicall` estimate is a fraction of the real one is sent at that estimate plus the replay gas
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P15` — a replaying kill whose `applyDisputeFraudProofs` estimate is a fraction of the real one, below the gas the kill uses, is sent at that estimate plus the replay gas, is mined, and slashes the disputer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P10` — a dispute and a later kill share one replay-gas read
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P11` — concurrent replay sends share the one in-flight replay-gas read
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P12` — a rejected replay-gas read on the dispute path sends no dispute, is not kept, and the next dispute reads again and sends
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P13` — a rejected replay-gas read on the kill path sends no kill, is not kept, and the next kill reads again, lands, and slashes the disputer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P18` — a replaying kill whose estimate plus replay gas exceeds the latest block's gas limit (below `MAX_TRANSACTION_GAS`) is sent with that block's gas limit
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P19` — a replaying kill whose latest-block read fails is sent at its estimate plus the replay gas (below `MAX_TRANSACTION_GAS`), is mined, and slashes the disputer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P17` — a kill whose stored proof is a `TimeoutCalldataPosted` refutation (a dispute fraud proof that replays the posted block) is sent at its `applyDisputeFraudProofs` estimate plus the replay gas, is mined, slashes the disputer, and removes the timeout dispute's commitment
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P20` — a kill whose stored proof replays no transition (`InvalidDisputeReason`) is sent at its estimate plus the signer's headroom, without the replay gas, reads neither the replay gas nor the latest block, is mined, and slashes the spammer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P23` — a dispute that kills a spam dispute (`InvalidDisputeReason`, no replay) sends its kill-and-dispute `multicall` at its estimate plus the signer's headroom, without the replay gas, reading neither the replay gas nor the latest block, and the kill lands
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P21` — a replaying kill whose estimate plus replay gas exceeds `MAX_TRANSACTION_GAS` is sent at `MAX_TRANSACTION_GAS`, is mined, and slashes the disputer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P22` — a replaying kill on a 6.5M transition budget is sent at its estimate plus the replay gas, within `MAX_TRANSACTION_GAS`, is mined, slashes the disputer, and removes the timeout dispute's commitment
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P24` — a dispute that kills a timeout dispute by refuting it with posted calldata (`TimeoutCalldataPosted`, the only replaying proof) sends its kill-and-dispute `multicall` at its estimate plus the replay gas, the kill lands, slashes the disputer, and removes the timeout dispute's commitment
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P25` — a kill whose stored proof is a `DisputeInvalidBlockInStateProofApplyFraudProof` (a state-proof block with an invalid transition) is sent at its estimate plus the replay gas, is mined, and slashes the submitter
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P26` — a dispute whose `multicall` estimate plus replay gas exceeds `MAX_TRANSACTION_GAS` sends the `multicall` at `MAX_TRANSACTION_GAS`
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P27` — a dispute whose `multicall` estimate plus replay gas exceeds the latest block's gas limit (below `MAX_TRANSACTION_GAS`) sends the `multicall` at that block's gas limit
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P28` — a replaying kill capped at the replay gas alone (below its need) is mined once and reverts, is not resent, rejects, leaves the timeout dispute committed, and slashes nobody
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P29` — a replaying kill-and-dispute `multicall` capped at the replay gas alone is mined once and reverts, is not resent, and `dispute` rejects; the kill sent alone reads the block again, lands, slashes the disputer, and removes the timeout dispute's commitment
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P30` — a replaying kill capped at the replay gas alone whose retry preflight passes is resent at the replay gas, not a fresh estimate: both sends revert and the kill rejects
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P31` — a non-replaying kill whose estimate plus headroom runs out of gas is resent at a fresh estimate plus headroom, lands, and slashes the spammer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P32` — a non-replaying kill lands at its estimate plus the signer's headroom while the replay-gas read would fail, because it never reads it
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P33` — a dispute whose only fraud proof replays nothing (`BlockDoubleSign`) sends its `multicall` at its estimate plus the signer's headroom and reads neither the replay gas nor the latest block
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P34` — a dispute that kills a spam dispute (no replay) and bundles an invalid-transition fraud proof (replays) sends its `multicall` at its estimate plus the replay gas, and the kill lands
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P35` — a replaying kill whose latest-block read fails and whose estimate plus replay gas exceeds `MAX_TRANSACTION_GAS` is sent at `MAX_TRANSACTION_GAS`, is mined, and slashes the disputer
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — the counter is no longer stored: nothing is sent and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P3` — the window was cleared by a later same-fork snapshot: nothing is sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P5` — expired kill period: no dispute fraud proof is sent, alone or with an upload
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P6` — `RaceConditionOnChainSlashes` on a lone kill: the dispute is audited again; the same kill again is fatal before a second send
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P7` — `RaceConditionGenesisTimestampNotAvailable` on a lone kill: its wrong-genesis proof is dropped, with no second audit and no retry
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P9` — a kill sent inside the kill period that lands after it: the chain ignores it, nobody is slashed, one send, and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P10` — an unrecognized upload send failure rejects with the original error as fatal, with the proof still frozen
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P11` — an unrecognized upload receipt failure rejects with the original error as fatal, with the proof still frozen
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P12` — an unrecognized kill send failure rejects with the original error as fatal after one send, without a retry or a slash
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P13` — an unrecognized kill receipt failure rejects with the original error as fatal after one send, without a retry or a slash
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14` — `RaceConditionBlockHeightTooOld` on a lone kill: the dispute is audited again; the same kill again is fatal before a second send
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P16` — a peer that already disputed audits an invalid dispute: its kill goes alone and lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P17` — the listed slash lands before the kill: the chain refuses the kill, the fresh audit finds the dispute valid, no second kill is sent and its submitter stays unslashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P18` — a refused lone kill whose fresh audit finds another reason: the new kill is sent and lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P19` — one bundle meets a kill race and the end of the evidence period: the upload is not retried, and the fresh audit's kill goes alone and lands inside the kill period
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P20` — a signer of two histories found after this node's dispute was accepted: the block fraud proof goes alone and slashes it, with no second dispute
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P21` — a signer of two histories found after the kill period ended: the block fraud proof still goes alone and slashes it
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P22` — the signer of two histories is already slashed on chain: nothing is sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P23` — a proof the chain can no longer judge stored next to a good one: the good one goes alone and slashes its offender, the other slashes nobody
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P24` — the dispute is killed and its slash is on chain: nothing is sent
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P25` — the dispute is killed and its proof names a slash the chain misses: the proof goes alone once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P26` — two lone kills inside one open kill period: one slash, and the later one lands without an effect or an error
 
 ## UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM
 
-Once-per-fork evidence comparison
+Evidence comparison per audited dispute
 
-- Setup: Real committed disputes audited by a running peer whose own dispute initiation is suppressed (so it only audits), with a record-only probe on `shouldAddOwnEvidence` (the audits) and on the builder's evidence comparison inside it (`DisputeBuilder.hasMoreEvidence`, the comparisons) that can fail, partially fail, or hold the next comparison before or after its construction, and that counts the builder `build` runs outside an audit (the builds of `dispute`; a construction that returns the cached result runs none); disputers and non-disputers of one fork; a dispute killed between or during comparisons; an upload that fails once; a reduced result committed; a `dispute` with a kill after a kept comparison; an exiting node (force-exit flag set) that audits
-- Oracle: The number and outcome of comparisons and audits per peer, the audits that complete (`onDisputeCommitted`), the auditor's uploads, detached errors, and the peer's own `DisputeCommitted`: zero comparisons for a disputer; one for two audits by a non-disputer; a rejected or partial-data comparison is followed by a new one; a held comparison is shared; after a kill or a reduced result the next request compares again; a dropped comparison settling late does not erase its replacement; no upload without an outcome-changing comparison; `dispute` uploads the compared dispute with no second build while the fork's latest block and the self-removal flag are unchanged, and builds once more for changed dispute inputs or on a kill; extra signatures on the unchanged latest block alone require no rebuild; an exiting node answers yes with no comparison and uploads its self-removal dispute
+- Setup: Real committed disputes audited by a running peer whose own upload is suppressed or observed, with a record-only probe on the comparison and on the builds of its own dispute; the next comparison can fail or be held; a dispute of the fork killed between or during comparisons; a reduced result committed; an exiting node
+- Oracle: A disputer compares nothing; a non-disputer compares each audited dispute on its own; no answer is kept for the next audit; `dispute` builds the dispute it uploads from current storage; an exiting node answers yes with no comparison and uploads its self-removal dispute
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P1` — a node that already disputed the fork audits another peer's dispute of it and never runs the comparison
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P2` — a node that has not disputed the fork audits two disputes of it and runs the comparison once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P2` — a node that has not disputed the fork compares each of two audited disputes on its own
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P3` — a rejected comparison is not kept: that audit fails with the rejection, and the next audit of the fork compares again
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P4` — a positive comparison stays positive: after its upload failed, the next audit uploads again without a new comparison
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P5` — a comparison that fails (own construction or the local reduction comparison throws) is not kept: that audit fails with the error, and the next audit of the fork compares again
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P6` — a dispute of the fork is killed after a negative comparison: the next audit compares again and, when its own evidence now changes the outcome, uploads its dispute
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P7` — the fork's reduced result is committed: the kept comparison is dropped and the next request for the fork compares again
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P8` — concurrent audits of one fork share one in-flight comparison: while the first is held the second starts no construction, and both get its answer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P9` — a comparison dropped by a kill while it was held settles later without erasing the replacement comparison's kept answer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P10` — a positive comparison followed by the counter-dispute with the fork's latest block and the self-removal flag unchanged: `dispute` uploads the dispute the comparison built: its `constructDispute` call returns the cached result and runs no second builder `build`
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P12` — `dispute` with a kill after a kept positive comparison: the kill changes the construction inputs, so it runs one more builder `build` and uploads, in the kill's multicall, a dispute that lists the killed submitter's slash, not the compared one
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P7` — no comparison is kept: asked again before and after the fork's reduced result is committed, the fork compares again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P9` — a held comparison that fails after a kill does not affect the comparison that replaced it; asked again, the audit compares again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P10` — a positive comparison followed by the upload with unchanged inputs: `dispute` builds once more from current storage, and the uploaded dispute equals the compared one
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P12` — `dispute` with a kill after a positive comparison uploads a dispute that lists the killed submitter's slash, not the compared one
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P13` — an exiting node (force-exit flag set) audits a valid dispute: `shouldAddOwnEvidence` answers yes with no comparison, and the node uploads its self-removal dispute with one build

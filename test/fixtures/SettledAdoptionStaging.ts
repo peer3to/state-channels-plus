@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: staging for a reducer's held fork adoption that the chain refuses as settled
 import type { ForkId } from "@/types";
+import type { Config } from "@/utils/config";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -34,9 +35,11 @@ export type HeldSuccessorAdoption = {
  * successor itself.
  */
 export async function stageHeldSuccessorAdoption(
-    h: MathPeerTestHarness
+    h: MathPeerTestHarness,
+    options?: { configOverrides?: Partial<Config> }
 ): Promise<HeldSuccessorAdoption> {
-    const { sourceForkId } = await h.scenario.stageReducibleDisputedFork();
+    const { sourceForkId } =
+        await h.scenario.stageReducibleDisputedFork(options);
     await Promise.all(
         h.peers.map((peer) => h.rpcStub.suppressTimeoutCheck(peer.index))
     );
@@ -67,6 +70,84 @@ export async function stageHeldSuccessorAdoption(
             (await tasks.tasks()).filter((task) =>
                 task.taskName.startsWith("adoptReducedFork-")
             ).length
+    };
+}
+
+/** The reducer's adopt-only post and its one retry both failed; the reduce is on chain. */
+export type FailedAdoption = {
+    sourceForkId: ForkId;
+    /** Adopt-only posts the reducer sent, the failed ones included. */
+    adoptionPosts: () => Promise<number>;
+    /** `adoptReducedFork-*` retries the reducer scheduled. */
+    adoptionRetries: () => Promise<number>;
+    /** The reducer asks for the post of its active fork. */
+    requestAdoption: () => Promise<void>;
+    restore: () => Promise<void>;
+};
+
+/**
+ * The reducer's adopt-only post and its retry fail at the send; a later post
+ * is sent for real. The reducer is asked for the post once more while the
+ * retry is pending. Every peer's timeout check is suppressed: an idle
+ * successor must not open another dispute while the retry is pending.
+ */
+export async function stageAdoptionFailedTwice(
+    h: MathPeerTestHarness
+): Promise<FailedAdoption> {
+    const { sourceForkId } = await h.scenario.stageReducibleDisputedFork();
+    await Promise.all(
+        h.peers.map((peer) => h.rpcStub.suppressTimeoutCheck(peer.index))
+    );
+    const reducer = h.getPeer(REDUCER_INDEX);
+    const adoption = await h.rpcStub.failFirstAdoptionPost(reducer.index, 2);
+    await h.control(reducer).stub.restoreReductionTasks(true).request();
+    // after the reduction-task restore, which resets scheduleTask
+    const tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
+    const adoptionPosts = async () =>
+        (await adoption.recorded()).filter(
+            (names) =>
+                names.length === 1 && names[0] === "updateStateSnapshotFork"
+        ).length;
+    const adoptionRetries = async () =>
+        (await tasks.tasks()).filter((task) =>
+            task.taskName.startsWith("adoptReducedFork-")
+        ).length;
+    const requestAdoption = async () => {
+        await h.execOnHost(reducer, (sm) => {
+            sm.reductionManager.adoptActiveFork(sm.forkId);
+            return true;
+        });
+    };
+    const restore = async () => {
+        await tasks.restore();
+        await adoption.restore();
+    };
+    try {
+        await waitFor(
+            async () => (await adoptionRetries()) === 1,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(await adoptionPosts(), "premise: the retry is pending").to.equal(
+            1
+        );
+        await requestAdoption();
+        await waitFor(
+            async () => (await adoptionPosts()) === 2,
+            h.event.protocolEventTimeoutMs()
+        );
+        await TestSession.settleDetached({
+            expectedErrorIncludes: "injected adoption post send failure"
+        });
+    } catch (error) {
+        await restore();
+        throw error;
+    }
+    return {
+        sourceForkId,
+        adoptionPosts,
+        adoptionRetries,
+        requestAdoption,
+        restore
     };
 }
 

@@ -1,4 +1,14 @@
 import { hash as randomHash } from "../factory";
+import {
+    runPostCheckAt,
+    runPostTaskAcrossForkCleanup,
+    stageHeldPostTasks
+} from "@test/fixtures/DelayedCalldataStaging";
+import { missingBlockHeights } from "@test/fixtures/MilestoneSyncStaging";
+import {
+    postAnchor,
+    stageFinalityFromNextBlock
+} from "@test/fixtures/ProofOwnerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -14,16 +24,17 @@ describe("Unit: CalldataPostingService", function () {
             await h.assert.sync.peersInSyncWait();
             h.event.resetEventSpies();
 
+            // the tip: blocks below the final point are pruned
             const block = await h
                 .control(h.getPeer(0))
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             const author = h.peers.find((p) => p.address === block!.author)!;
             const signed = await h
                 .control(author)
-                .query.didEveryoneSignBlockAt(forkId, 1)
+                .query.didEveryoneSignBlockAt(forkId, 2)
                 .request();
-            expect(signed, "block 1 is fully signed").to.equal(true);
+            expect(signed, "block 2 is fully signed").to.equal(true);
 
             await h.execOnHost(
                 author,
@@ -40,7 +51,7 @@ describe("Unit: CalldataPostingService", function () {
             expect(
                 await h
                     .control(author)
-                    .query.getBlockCalldataTimestamp(forkId, 1, author.address)
+                    .query.getBlockCalldataTimestamp(forkId, 2, author.address)
                     .request()
             ).to.equal(null);
         });
@@ -102,6 +113,52 @@ describe("Unit: CalldataPostingService", function () {
             } finally {
                 await h.control(leader).stub.restoreCalldataPost().request();
             }
+        });
+
+        it("the delayed tasks of blocks that became final and were pruned, also below an adopted anchor → every task ends with no error and posts nothing", async function () {
+            const h = TestSession.getHarness();
+            const tasks = await stageHeldPostTasks(h);
+            await h.transition.advanceState({
+                count: 3,
+                waitForFinalization: true
+            });
+            await postAnchor(h);
+            const forkId = h.activeForkId!;
+            expect(
+                await missingBlockHeights(h, h.getPeer(0), forkId, 1, 3),
+                "premise - only the final point is retained"
+            ).to.deep.equal([1, 2]);
+            h.event.resetEventSpies();
+
+            expect(await tasks.runHeld()).to.deep.equal({
+                ran: 3,
+                errors: []
+            });
+            h.assert.calldata.noCalldataPosted();
+        });
+
+        it("the delayed task of a block made final by the next block's signatures alone → no error, nothing posted", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observerIndex, height } =
+                await stageFinalityFromNextBlock(h);
+            h.event.resetEventSpies();
+
+            expect(
+                await runPostCheckAt(h, observerIndex, forkId, height)
+            ).to.equal(null);
+            h.assert.calldata.noCalldataPosted();
+        });
+
+        it("the delayed task of an unfinalized block whose fork was left, and again once the fork was deleted → no missing-predecessor error, nothing posted", async function () {
+            expect(
+                await runPostTaskAcrossForkCleanup(TestSession.getHarness())
+            ).to.deep.equal({
+                isHeldAfterLeaving: true,
+                afterLeaving: null,
+                isHeldAfterCleanup: false,
+                afterCleanup: null,
+                startedPosts: 0
+            });
         });
 
         it("a block nobody else signed → author posts its calldata on-chain", async function () {

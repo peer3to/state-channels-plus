@@ -3,6 +3,7 @@
 import { runtimeIsClosed } from "./RuntimeRootObservation";
 import { Status } from "@/types";
 import { sleep } from "@/utils";
+import { REDUCTION_GENESIS_READ_FAILURE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -62,8 +63,8 @@ export async function assertAbortedReductionSendsNothing(
 
 /**
  * Stage a reducible disputed fork on peer 0 and make the selected read
- * reject after the canonical `setState`; the application aborts the runtime
- * without committing and the caller sees no rejection.
+ * reject after the canonical `setState`; the failure aborts the runtime
+ * without committing and rejects the caller.
  */
 export async function assertReadFailureDuringGenesisApplication(
     h: MathPeerTestHarness,
@@ -86,11 +87,17 @@ export async function assertReadFailureDuringGenesisApplication(
         expect(await control.entered()).to.equal(1);
         await control.release();
 
-        // The application handles the failed read itself: it aborts the state
-        // manager and commits nothing; the read error is not the caller's error.
-        expect((await stub.getTryReduceOutcome().request())?.settled).to.equal(
-            false
+        // An internal failure: it aborts the runtime with nothing committed,
+        // and the caller's reduction rejects with it.
+        await waitFor(
+            async () =>
+                (await stub.getTryReduceOutcome().request())?.settled === true
         );
+        expect(await stub.getTryReduceOutcome().request()).to.deep.equal({
+            settled: true,
+            result: null,
+            rejected: REDUCTION_GENESIS_READ_FAILURE
+        });
         expect(await query.getForkId().request()).to.equal(sourceForkId);
         expect(await query.getStatus().request()).to.equal(Status.OPENED);
         expect(h.event.getEventCallCount(0, "onSetState")).to.equal(

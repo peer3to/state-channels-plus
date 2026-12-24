@@ -1129,6 +1129,9 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(heldWatermark).not.to.equal(null);
         expect(heldWatermark!).to.be.lessThan(laterLog.blockNumber);
 
+        // either node may answer a read of a block it holds: only the first
+        // one can answer this one
+        backup.failRequests("eth_getLogs");
         first.stopAnsweringRequests("eth_blockNumber");
         await waitFor(
             async () =>
@@ -1217,6 +1220,9 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(heldWatermark).not.to.equal(null);
         expect(heldWatermark!).to.be.lessThan(laterLog.blockNumber);
 
+        // either node may answer a read of a block it holds: only the first
+        // one can answer this one
+        backup.failRequests("eth_getLogs");
         first.stopAnsweringRequests("eth_blockNumber");
         await waitFor(
             async () =>
@@ -1236,6 +1242,7 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(
             h.event.getEventCallCount(proxied, "onInboundMessagesProcessed")
         ).to.equal(callsBefore + 2);
+        backup.stopFailingRequests("eth_getLogs");
     });
 
     it("releases a catch-up's watermark hold at once when the channel listener is cleared while the backup's head request is retried", async function () {
