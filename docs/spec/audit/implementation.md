@@ -2035,5 +2035,14 @@ on card 482: a call waits for the proof, and has its own EVM
 [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)).
 
 **Residual.** Values no push holds are asked for one by one, also where they do not depend on each other. A call that
-needs more than 256 such proofs goes to the endpoint, whose answer is unproven; the number was chosen, not measured. No error of a proof can be taken for one of the EVM: the EVM passes on
-every error that is not its own.
+needs more than 256 such proofs goes to the endpoint, whose answer is unproven; the number was chosen, not measured. An error of a proof
+is not taken for one of the EVM: the EVM passes on every error of a read that is not its own, out of sub-calls too. It keeps an error of a
+write as its frame's, but a write waits for no proof, because the run read the account before it. The simulation's own check that
+an account exists before a credit is noted, not thrown, for the same reason.
+
+**Limits added on review, 2026-12-25.** Engineer decision: a call or estimate that has not ended after four block times fails, and the
+endpoint answers it ([`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)).
+The limit was chosen, not measured. It does not cover the start of the first local EVM, and it cannot stop a run that computes without
+waiting: such a run is bounded by its gas, and the limit only applies once it yields. A call keeps a view of what each partition held at its
+block, so a push during the call no longer sends it to the endpoint for values it was pushed. When a call finds no idle EVM at
+its block, the idle ones forget the state of older blocks.

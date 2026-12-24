@@ -14,6 +14,16 @@ export type PartitionDecision = {
     undecided: AccountStateRead[];
 };
 
+/**
+ * The state a partition held at one block. It stays as it is when the
+ * partition takes its next block, so a call reads it for as long as it runs.
+ */
+export type PartitionView = {
+    readonly block: ProvenBlock;
+    /** What the proof held at {@link block} decides of `reads`. */
+    decide(reads: AccountStateRead[]): PartitionDecision;
+};
+
 /** A pushed block a partition took. */
 export type AcceptedBlock = {
     block: ProvenBlock;
@@ -37,6 +47,9 @@ export type AcceptedBlock = {
 export default abstract class APushedPartition {
     /** The block whose state the partition holds; undefined before a sync or after a refusal. */
     abstract get block(): ProvenBlock | undefined;
+
+    /** The state held at {@link block}, the same object until the next accepted block. */
+    abstract get view(): PartitionView | undefined;
 
     /** The block values a call reads, of {@link block}. */
     abstract get environment(): BlockEnvironment | undefined;

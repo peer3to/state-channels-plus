@@ -284,6 +284,9 @@ export function chainOpcodes(
     ] as const)
         surcharges[op] = async (state) => {
             const address = addressAt(state, 1);
+            // the EVM reads the account of these next: asked for first, it is proven together with the code
+            if (op === CALL || op === STATICCALL)
+                await state.stateManager.getAccount(address);
             meter.codeRead(address, await codeSize(state, address), true);
             if (transfers) meter.accountRead();
             return (

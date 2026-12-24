@@ -86,6 +86,8 @@ whose CPU and memory are then measured there.
 What the light client does today when a call reads state that no push holds: the call waits while the
 value is proven by one `state_getReadProof` at the same block, and goes on. It runs once. This is the
 card's strategy 1 (prove each missing value as the call reaches it), chosen on 2026-12-24 (Choice, below).
+A call that needs more than 256 such proofs is left to the node, and one that has not ended after four block
+times fails, is logged and counted, and the node answers it. Both limits were chosen, not measured.
 
 The other two:
 
@@ -102,8 +104,9 @@ The other two:
   node, a remote simulation shares the node with the pushes, so its latency there includes that load.
 
 The driver, `scripts/bench/lightClientCalls.ts` (`yarn bench:light-client`), runs the current path
-and both light client strategies over one node, on the same blocks and calls, each behind its own
-proxy. The calls cover a slot the followed channel holds, a simulated write, a read of another
+and the light client over one node, on the same blocks and calls, each behind its own
+proxy. In the 22 Nov runs it ran both light client strategies; until 2026-12-24 the light client's path was
+named `batchPerPass`, and it is `lightClient` since. The calls cover a slot the followed channel holds, a simulated write, a read of another
 contract (one slot, four slots known together, eight slots that each name the next), the same
 dependent read repeated at the same block, a call without a sender, a call that writes and reverts
 with an error message (added after the 22 Nov runs: a revert is compared as `revert:<data>`, and in

@@ -29,3 +29,12 @@ Reads that share the proofs other reads asked for
 - Oracle: A proof the node's endpoint refuses reaches every read that shares it as its own `StorageProofError`, also a read still waiting for another proof when the refusal comes; no read fails as a proof that is not kept.
 
 - [x] `UNIT-TEST-LC-13-CMGH9D.P1` — a request for the account is refused while a call waits for the code request it shares
+
+## UNIT-TEST-LC-16-1FGQ6W
+
+What idle EVMs hold of an older block
+
+- Setup: A `LightClient` over a reader with no node and the recorded pushes of a followed channel; calls at one pushed block leave several idle EVMs.
+- Oracle: Once a call ran at a newer block, nothing proven at the older one is kept: a call back at it asks the node again for the same state.
+
+- [x] `UNIT-TEST-LC-16-1FGQ6W.P1` — three calls at once at a block, one at the next block, then one at the first block again

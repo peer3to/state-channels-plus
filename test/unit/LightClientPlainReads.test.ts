@@ -1,10 +1,8 @@
-import { HeldProofReader } from "@test/fixtures/lightClient/HeldProofReader";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import {
-    lightClientOverReader,
+    lightClientOverHeldProofs,
     SERVING_NODE
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
-import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { expect } from "chai";
 import { getAddress } from "ethers";
 
@@ -23,25 +21,19 @@ async function pass(turns: number): Promise<void> {
 
 describe("LightClient plain reads and calls", function () {
     it("answers a plain read while a call runs in the EVM", async function () {
-        const reader = new HeldProofReader(HELD);
-        const { logger } = recordingLogger("error");
-        const lightClient = lightClientOverReader(logger, reader);
+        const { lightClient, reader } = lightClientOverHeldProofs([HELD]);
         // the loop's code and its account, proven first
         const code = lightClient.getCode(HELD);
-        await reader.requested(1);
-        reader.requests[0].resolve([
-            { address: HELD, storage: [], code: COUNTING_LOOP }
-        ]);
+        reader.answerAccount(
+            await reader.requestFor(HELD, "code"),
+            COUNTING_LOOP
+        );
         await code;
         const balance = lightClient.getBalance(HELD);
-        await reader.requested(2);
-        reader.requests[1].resolve([
-            {
-                address: HELD,
-                storage: [],
-                account: { nonce: 1n, balance: 0n }
-            }
-        ]);
+        reader.answerAccount(
+            await reader.requestFor(HELD, "account"),
+            COUNTING_LOOP
+        );
         await balance;
 
         // the EVM starts on the first call, which takes more than microtask turns
@@ -61,30 +53,20 @@ describe("LightClient plain reads and calls", function () {
     });
 
     it("keeps the EVM state at the block of a call waiting for a proof while a plain read moves to a newer block", async function () {
-        const reader = new HeldProofReader(HELD);
-        const { logger } = recordingLogger("error");
-        const lightClient = lightClientOverReader(logger, reader);
+        const { lightClient, reader } = lightClientOverHeldProofs([HELD]);
         lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE);
         const push = (index: number) =>
             lightClient.pushed(SUBSCRIPTION, messages[index], Date.now());
         push(0);
         push(1);
-        // the call at this block asks the node for what the push does not hold of the sender, then for HELD
+        // the call at this block asks the node for what the push does not hold of the sender, then for the account of HELD, whose empty code the push proves
         const call = lightClient.call({ from: sender, to: HELD, data: "0x" });
-        await reader.requested(2);
-        const held = reader.requests[1];
+        const held = await reader.requestFor(HELD, "account");
 
         push(2);
         // a plain read moves to the pushed block, the newest
         const balance = await lightClient.getBalance(sender);
-        held.resolve(
-            held.reads.map(({ address }) => ({
-                address,
-                storage: [],
-                account: { nonce: 0n, balance: 0n },
-                code: "0x00"
-            }))
-        );
+        reader.answerAccount(held, "0x00");
         const answer = await call;
 
         // the call kept the state it had read at its own block

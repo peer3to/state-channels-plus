@@ -642,6 +642,29 @@ describe("Light client provider", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
+    it("asks the node, logs an error and counts the failure when a call's proof does not come within four block times", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        await node.transact(address, abi.encodeFunctionData("setValue", [42n]));
+        const proofs = proxy.holdReplies("state_getReadProof");
+
+        expect(await new Contract(address, abi, provider).getValue()).to.equal(
+            42n
+        );
+        expect(proofs.heldReplies()).to.be.greaterThan(0);
+        proofs.release();
+
+        expect(provider.lightClientCounters).to.deep.include({
+            withFallbackRead: 0,
+            leftToNodes: 0,
+            failed: 1
+        });
+        expect(fixture.forwardedCount("eth_call")).to.equal(1);
+        expect(fixture.loggedErrors()).to.have.length(1);
+    });
+
     it("asks the node, logs an error and counts the failure when a proof is refused", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;

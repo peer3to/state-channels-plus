@@ -663,7 +663,7 @@ Specification cases tested: 7/7.
 Specification cases tested: 31/33. Untested: T1.P4, T1.P16.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
-Specification cases tested: 3/3.
+Specification cases tested: 5/5.
 
 [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46)
 Specification cases tested: 7/7.
@@ -678,7 +678,7 @@ Specification cases tested: 5/5.
 Specification cases tested: 11/11.
 
 [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43)
-Specification cases tested: 20/20.
+Specification cases tested: 23/23.
 
 [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w)
 Specification cases tested: 2/2.
@@ -699,10 +699,10 @@ Specification cases tested: 8/8.
 Specification cases tested: 19/19.
 
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
-Specification cases tested: 4/4.
+Specification cases tested: 5/5.
 
 [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)
-Specification cases tested: 19/19.
+Specification cases tested: 20/20.
 
 [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
 Specification cases tested: 14/14.

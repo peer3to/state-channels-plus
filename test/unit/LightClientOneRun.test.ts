@@ -1,16 +1,13 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { sleep } from "@/utils";
 import { Address } from "@ethereumjs/util";
-import {
-    HeldProofReader,
-    type HeldRequest
-} from "@test/fixtures/lightClient/HeldProofReader";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import {
-    lightClientOverReader,
+    BLOCK_TIME_MS,
+    lightClientOverHeldProofs,
     SERVING_NODE
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
-import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import { rejectionOf } from "@test/utils/rejectionOf";
 import { expect } from "chai";
 import { concat, getAddress, toBeHex } from "ethers";
 
@@ -19,6 +16,8 @@ const SUBSCRIPTION = "recorded followed topic";
 const HELD = getAddress("0x1000000000000000000000000000000000000001");
 /** An account the chain holds nothing of, which the reader answers at once. */
 const EMPTY = getAddress("0x2000000000000000000000000000000000000002");
+/** A contract that calls {@link HELD}. */
+const OUTER = getAddress("0x3000000000000000000000000000000000000003");
 /** Where the application registers a precompile that counts its calls. */
 const COUNTED = "0x0000000000000000000000000000000000000101";
 /** STATICCALL of the counted precompile, then the sum of slots 0 and 1 returned. */
@@ -28,61 +27,32 @@ const READS_NAMED_SLOT = "0x6000355460005260206000f3";
 /** More calls at once than the light client keeps idle EVMs for. */
 const CALLS_AT_ONCE = 12;
 
+/** STATICCALLs `target`, drops how it went and returns 1. */
+function toleratesFailureOf(target: string): string {
+    return `0x600060006000600073${target.slice(2)}5afa50600160005260206000f3`;
+}
+
 /** A light client whose node proofs of {@link HELD} the test settles, and what reached the counted precompile. */
 function heldClient() {
-    const reader = new HeldProofReader(HELD);
-    const { logger } = recordingLogger("error");
     const runs = { reached: 0 };
-    const lightClient = lightClientOverReader(logger, reader, [
-        {
-            address: Address.fromString(COUNTED),
-            function: () => {
-                runs.reached++;
-                return { executionGasUsed: 0n, returnValue: new Uint8Array() };
-            }
-        }
-    ]);
-    return { lightClient, reader, runs };
-}
-
-/** The first request for the state of {@link HELD} from request `from` on that names a slot, or its code. */
-async function heldRequest(
-    reader: HeldProofReader,
-    kind: "code" | "slot",
-    from = 0
-): Promise<HeldRequest> {
-    for (let count = from + 1; ; count++) {
-        await reader.requested(count);
-        const request = reader.requests[count - 1];
-        const [read] = request.reads;
-        if (
-            read.address.toLowerCase() === HELD.toLowerCase() &&
-            (kind === "code" ? read.code : read.slots.length > 0)
+    return {
+        runs,
+        ...lightClientOverHeldProofs(
+            [HELD],
+            [
+                {
+                    address: Address.fromString(COUNTED),
+                    function: () => {
+                        runs.reached++;
+                        return {
+                            executionGasUsed: 0n,
+                            returnValue: new Uint8Array()
+                        };
+                    }
+                }
+            ]
         )
-            return request;
-    }
-}
-
-/** Answers `request` for the account and code of {@link HELD}, whose code is `code`. */
-function answerAccount(request: HeldRequest, code: string): void {
-    request.resolve(
-        request.reads.map(({ address }) => ({
-            address,
-            storage: [],
-            account: { nonce: 1n, balance: 0n },
-            code
-        }))
-    );
-}
-
-/** Answers `request` for one slot with `value`. */
-function answerSlot(request: HeldRequest, value: number): void {
-    request.resolve(
-        request.reads.map(({ address }) => ({
-            address,
-            storage: [toBeHex(value, 32)]
-        }))
-    );
+    };
 }
 
 describe("LightClient calls that find state missing", function () {
@@ -90,11 +60,17 @@ describe("LightClient calls that find state missing", function () {
         const { lightClient, reader, runs } = heldClient();
 
         const call = lightClient.call({ to: HELD, data: "0x" });
-        answerAccount(await heldRequest(reader, "code"), COUNTS_THEN_ADDS);
-        const first = await heldRequest(reader, "slot");
+        reader.answerAccount(
+            await reader.requestFor(HELD, "code"),
+            COUNTS_THEN_ADDS
+        );
+        const first = await reader.requestFor(HELD, "slot");
         const askedBefore = reader.requests.length;
-        answerSlot(first, 40);
-        answerSlot(await heldRequest(reader, "slot", askedBefore), 2);
+        reader.answerSlot(first, 40);
+        reader.answerSlot(
+            await reader.requestFor(HELD, "slot", askedBefore),
+            2
+        );
 
         const { value, source } = await call;
         expect(value).to.deep.equal({ kind: "return", data: toBeHex(42, 32) });
@@ -108,14 +84,14 @@ describe("LightClient calls that find state missing", function () {
 
         // nothing is pushed yet: the call runs at the node's best block
         const call = lightClient.call({ to: HELD, data: toBeHex(7, 32) });
-        const account = await heldRequest(reader, "code");
+        const account = await reader.requestFor(HELD, "code");
         // the first recorded push has the number of the node's best block, the second a higher one
         for (const message of messages.slice(0, 2))
             lightClient.pushed(SUBSCRIPTION, message, Date.now());
         const newer = await lightClient.call({ to: EMPTY, data: "0x" });
-        answerAccount(account, READS_NAMED_SLOT);
-        const slot = await heldRequest(reader, "slot");
-        answerSlot(slot, 9);
+        reader.answerAccount(account, READS_NAMED_SLOT);
+        const slot = await reader.requestFor(HELD, "slot");
+        reader.answerSlot(slot, 9);
 
         const { value, block } = await call;
         expect(value).to.deep.equal({ kind: "return", data: toBeHex(9, 32) });
@@ -173,7 +149,10 @@ describe("LightClient calls that find state missing", function () {
     it("do not hold up another call while they wait for a proof, and each of many calls at once answers with its own state", async function () {
         const { lightClient, reader } = heldClient();
         const code = lightClient.getCode(HELD);
-        answerAccount(await heldRequest(reader, "code"), READS_NAMED_SLOT);
+        reader.answerAccount(
+            await reader.requestFor(HELD, "code"),
+            READS_NAMED_SLOT
+        );
         await code;
 
         const calls = Array.from({ length: CALLS_AT_ONCE }, (_, slot) =>
@@ -185,7 +164,7 @@ describe("LightClient calls that find state missing", function () {
         for (let count = 1; slotsAsked().length < CALLS_AT_ONCE; count++) {
             await reader.requested(count);
             const request = reader.requests[count - 1];
-            if (request.reads[0].account) answerAccount(request, "0x");
+            if (request.reads[0].account) reader.answerAccount(request, "0x");
             await sleep(0);
         }
 
@@ -195,7 +174,7 @@ describe("LightClient calls that find state missing", function () {
 
         // answered last to first
         for (const request of slotsAsked().reverse())
-            answerSlot(request, 100 + Number(request.reads[0].slots[0]));
+            reader.answerSlot(request, 100 + Number(request.reads[0].slots[0]));
         const answers = await Promise.all(calls);
         expect(answers.map(({ value }) => value)).to.deep.equal(
             answers.map((_, slot) => ({
@@ -212,20 +191,155 @@ describe("LightClient calls that find state missing", function () {
             () => undefined,
             (error: unknown) => error
         );
-        answerAccount(await heldRequest(reader, "code"), READS_NAMED_SLOT);
+        reader.answerAccount(
+            await reader.requestFor(HELD, "code"),
+            READS_NAMED_SLOT
+        );
         const refused = new StorageProofError("the node's proof is refused");
-        (await heldRequest(reader, "slot")).reject(refused);
+        (await reader.requestFor(HELD, "slot")).reject(refused);
 
         expect(await failing).to.equal(refused);
 
         const asked = reader.requests.length;
         const answered = lightClient.call(request);
-        answerSlot(await heldRequest(reader, "slot", asked), 5);
+        reader.answerSlot(await reader.requestFor(HELD, "slot", asked), 5);
         expect((await answered).value).to.deep.equal({
             kind: "return",
             data: toBeHex(5, 32)
         });
         // what was proven for the call that failed is kept
         expect(reader.requests).to.have.length(asked + 1);
+    });
+
+    it("read what a partition pushed at their block from it after it moved on, and ask the node for none of it", async function () {
+        const request = {
+            from: sender,
+            to: contract,
+            data: concat([
+                followedTopic,
+                ...[5, 10, 7].map((word) => toBeHex(word, 32))
+            ])
+        };
+        // slot 5 decides what the contract writes, and so the gas; the next push changes it
+        const estimate = async (pushedMeanwhile: number[]) => {
+            const { lightClient, reader } = lightClientOverHeldProofs([
+                contract
+            ]);
+            lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE);
+            const push = (index: number) =>
+                lightClient.pushed(SUBSCRIPTION, messages[index], Date.now());
+            push(0);
+            push(1);
+            const answer = lightClient.estimateGas(request);
+            const account = await reader.requestFor(contract, "account");
+            pushedMeanwhile.forEach(push);
+            reader.answerAccount(account, "0x");
+            const { value, block } = await answer;
+            return { value, block, requests: reader.requests };
+        };
+
+        const undisturbed = await estimate([]);
+        const overtaken = await estimate([2]);
+
+        expect(undisturbed.value.kind).to.equal("estimate");
+        expect(overtaken.value).to.deep.equal(undisturbed.value);
+        expect(overtaken.block.number).to.equal(2);
+        expect(
+            overtaken.requests.flatMap(({ reads }) =>
+                reads.flatMap(({ slots }) => slots)
+            )
+        ).to.be.empty;
+    });
+
+    it("fail as a whole when a proof is refused inside a sub-call whose failure the caller tolerates, and the next call answers", async function () {
+        for (const refusedKind of ["slot", "account"] as const) {
+            const { lightClient, reader } = lightClientOverHeldProofs([
+                OUTER,
+                HELD
+            ]);
+            const request = { to: OUTER, data: "0x" };
+            const failing = rejectionOf(lightClient.call(request));
+            reader.answerAccount(
+                await reader.requestFor(OUTER, "code"),
+                toleratesFailureOf(HELD)
+            );
+            const account = await reader.requestFor(HELD, "account");
+            const refused = new StorageProofError(
+                "the node's proof is refused"
+            );
+            if (refusedKind === "account") account.reject(refused);
+            else {
+                reader.answerAccount(account, READS_NAMED_SLOT);
+                (await reader.requestFor(HELD, "slot")).reject(refused);
+            }
+
+            expect(await failing, refusedKind).to.equal(refused);
+
+            const from = reader.requests.length;
+            const answered = lightClient.call(request);
+            if (refusedKind === "account")
+                reader.answerAccount(
+                    await reader.requestFor(HELD, "account", from),
+                    READS_NAMED_SLOT
+                );
+            reader.answerSlot(await reader.requestFor(HELD, "slot", from), 5);
+            expect((await answered).value, refusedKind).to.deep.equal({
+                kind: "return",
+                data: toBeHex(1, 32)
+            });
+        }
+    });
+
+    it("fail once they have waited four block times for proofs, and a later call answers", async function () {
+        const { lightClient, reader } = heldClient();
+        const request = { to: HELD, data: toBeHex(3, 32) };
+        lightClient.servingChanged({ node: SERVING_NODE, blockTimeMs: 20 });
+
+        const failure = await rejectionOf(lightClient.call(request));
+
+        expect(failure)
+            .to.be.instanceOf(Error)
+            .and.have.property("message")
+            .that.matches(/did not end within 80 ms/);
+
+        // the proofs come after all, and the next call uses them
+        lightClient.servingChanged({
+            node: SERVING_NODE,
+            blockTimeMs: BLOCK_TIME_MS
+        });
+        const answered = lightClient.call(request);
+        reader.answerAccount(
+            await reader.requestFor(HELD, "code"),
+            READS_NAMED_SLOT
+        );
+        reader.answerSlot(await reader.requestFor(HELD, "slot"), 9);
+        expect((await answered).value).to.deep.equal({
+            kind: "return",
+            data: toBeHex(9, 32)
+        });
+    });
+
+    it("forget what they had proven at a block once a call runs at another one", async function () {
+        const { lightClient, reader } = heldClient();
+        lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE);
+        const push = (index: number) =>
+            lightClient.pushed(SUBSCRIPTION, messages[index], Date.now());
+        const call = async () =>
+            await lightClient.call({ from: sender, to: EMPTY, data: "0x" });
+        push(0);
+        const [{ block }] = await Promise.all([call(), call(), call()]);
+        const askedAtBlock = () =>
+            reader.requests.filter((asked) => asked.block.hash === block.hash)
+                .length;
+        const asked = askedAtBlock();
+        expect(asked).to.be.greaterThan(0);
+
+        push(1);
+        await call();
+        // the recorded sync again: the partition goes back to the first block
+        push(0);
+        expect((await call()).block.hash).to.equal(block.hash);
+
+        expect(askedAtBlock()).to.equal(2 * asked);
     });
 });

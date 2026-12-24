@@ -30,6 +30,7 @@ import type {
     ProvenBlock
 } from "./proof/AProvenStateReader";
 import type APushedPartition from "./proof/APushedPartition";
+import type { PartitionView } from "./proof/APushedPartition";
 import { Address } from "@ethereumjs/util";
 import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
 
@@ -49,6 +50,11 @@ const MAX_PROVEN_BLOCK_HASHES = 256;
  * The value was chosen, not measured or derived.
  */
 const MAX_STATE_PROOFS_PER_CALL = 256;
+/**
+ * The longest a call or estimate runs here, in block times: past it the read fails and a node answers it.
+ * As long as a read waits for a root to start (ROOT_START_READ_WAIT_BLOCKS); an engineer decision of 2026-12-25, not measured.
+ */
+const CALL_TIME_LIMIT_BLOCKS = 4;
 
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
@@ -91,6 +97,8 @@ type ReadPoint = {
     block: ProvenBlock;
     proofs: BlockProofs;
     pushed?: PushedBlock;
+    /** What the partitions held at the block as the read started: a later push leaves it as it is. */
+    views: PartitionView[];
 };
 
 /** The local EVMs of one kind no call runs in now, the last used one last, and how one more is made. */
@@ -138,6 +146,30 @@ function shared<K, V>(proofs: Map<K, Promise<V>>, key: K): Promise<V> {
     const proof = proofs.get(key);
     if (!proof) throw new Error("A proof asked for is not kept");
     return proof;
+}
+
+/** Ends the waits of one call `limitMs` after it started; none end with `limitMs` undefined. */
+function startTimeLimit(limitMs: number | undefined) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+        if (limitMs === undefined) return;
+        timer = setTimeout(
+            () =>
+                reject(
+                    new Error(
+                        `The call did not end within ${limitMs} ms: its proofs came too slowly`
+                    )
+                ),
+            limitMs
+        );
+    });
+    // it may end while the call waits for nothing
+    expired.catch(() => undefined);
+    return {
+        /** What `work` comes to, or the error of the limit once that has passed. */
+        within: <T>(work: Promise<T>) => Promise.race([work, expired]),
+        stop: () => clearTimeout(timer)
+    };
 }
 
 /** `value`, which the node's proof decides whenever it was asked. */
@@ -598,7 +630,12 @@ export class LightClient {
         const proofs = this.proofsAt(block);
         proofs.readers++;
         try {
-            return await read({ block, proofs, pushed });
+            return await read({
+                block,
+                proofs,
+                pushed,
+                views: this.servingViewsAt(block)
+            });
         } finally {
             proofs.readers--;
             this.dropUnusedProofs();
@@ -622,44 +659,65 @@ export class LightClient {
     ): Promise<ProvenAnswer<T>> {
         // the first EVM takes long to start: started later, the read's block would be old by then
         await this.getRules();
-        return await this.atBlock(async ({ block, proofs, pushed }) => {
-            const environment =
-                pushed?.environment ??
-                (await this.environmentOf(block, proofs));
-            const evm = await this.takeEvm(pool, block);
-            const { state } = evm;
-            let stateProofs = 0;
-            try {
-                // a read counts only the state it reads itself
-                state.takeUsedNodeProof();
-                const value = await read(evm, environment, {
-                    state: async (missing) => {
-                        const undecided = this.fillFromPartitions(
-                            state,
-                            block,
-                            [missing]
-                        );
-                        if (undecided.length === 0) return;
-                        if (stateProofs >= MAX_STATE_PROOFS_PER_CALL)
-                            throw new NotLocalError(
-                                "tooManyStateProofs",
-                                "The call needs more proofs of missing state than one call waits for"
+        const blockTimeMs = this.serving?.blockTimeMs;
+        const limit = startTimeLimit(
+            blockTimeMs && blockTimeMs * CALL_TIME_LIMIT_BLOCKS
+        );
+        // each wait for the node ends with the limit too, so that the EVM is free again
+        const answer = this.atBlock(
+            async ({ block, proofs, pushed, views }) => {
+                const environment =
+                    pushed?.environment ??
+                    (await limit.within(this.environmentOf(block, proofs)));
+                const evm = await this.takeEvm(pool, block);
+                const { state } = evm;
+                let stateProofs = 0;
+                try {
+                    // a read counts only the state it reads itself
+                    state.takeUsedNodeProof();
+                    const value = await read(evm, environment, {
+                        state: async (missing) => {
+                            const undecided = this.fillFromPartitions(
+                                state,
+                                block,
+                                views,
+                                [missing]
                             );
-                        stateProofs++;
-                        state.fill(
-                            undecided,
-                            await this.prove(block, proofs, undecided),
-                            true
-                        );
-                    },
-                    blockHash: (number) =>
-                        this.proveBlockHash(block, proofs, number)
-                });
-                return this.answerOf(value, block, pushed === undefined, state);
-            } finally {
-                if (pool.idle.length < MAX_IDLE_EVMS) pool.idle.push(evm);
-            }
-        }, blockNumber);
+                            if (undecided.length === 0) return;
+                            if (stateProofs >= MAX_STATE_PROOFS_PER_CALL)
+                                throw new NotLocalError(
+                                    "tooManyStateProofs",
+                                    "The call needs more proofs of missing state than one call waits for"
+                                );
+                            stateProofs++;
+                            const proven = await limit.within(
+                                this.prove(block, proofs, undecided)
+                            );
+                            state.fill(undecided, proven, true);
+                        },
+                        blockHash: (number) =>
+                            limit.within(
+                                this.proveBlockHash(block, proofs, number)
+                            )
+                    });
+                    return this.answerOf(
+                        value,
+                        block,
+                        pushed === undefined,
+                        state
+                    );
+                } finally {
+                    if (pool.idle.length < MAX_IDLE_EVMS) pool.idle.push(evm);
+                }
+            },
+            blockNumber
+        );
+        try {
+            // the limit also covers the wait for the block to read at
+            return await limit.within(answer);
+        } finally {
+            limit.stop();
+        }
     }
 
     /**
@@ -672,7 +730,7 @@ export class LightClient {
         read: (state: LightClientState) => T,
         blockNumber?: number
     ): Promise<ProvenAnswer<T>> {
-        return await this.atBlock(async ({ block, proofs, pushed }) => {
+        return await this.atBlock(async ({ block, proofs, pushed, views }) => {
             const held = this.plainHeld;
             let askedNode = pushed === undefined;
             const fetched: Fetched[] = [];
@@ -688,6 +746,7 @@ export class LightClient {
                 const undecided = this.fillFromPartitions(
                     held.state,
                     block,
+                    views,
                     misses
                 );
                 if (undecided.length === 0) continue;
@@ -751,13 +810,28 @@ export class LightClient {
 
     /**
      * An EVM of `pool` for one call at `block`: an idle one that holds state
-     * proven at that block, else the last used one, else a new one.
+     * proven at that block, else the last used one, else a new one. With none
+     * at the block, the idle EVMs of both kinds forget what they hold at the
+     * blocks before it: reads move on to newer blocks.
      */
     private async takeEvm<E extends LocalEvm>(
         { idle, create }: EvmPool<E>,
         block: ProvenBlock
     ): Promise<E> {
         const atBlock = idle.findIndex((evm) => evm.block?.hash === block.hash);
+        if (atBlock === -1)
+            for (const held of [
+                ...this.ethereumEvms.idle,
+                ...this.chainEvms.idle
+            ])
+                if (
+                    held.block &&
+                    held.block.hash !== block.hash &&
+                    held.block.number <= block.number
+                ) {
+                    held.state.forgetProvenState();
+                    held.block = undefined;
+                }
         // with none at the block, -1 takes the last one
         const evm = idle.splice(atBlock, 1).at(0) ?? (await create());
         this.moveTo(evm, block, []);
@@ -975,17 +1049,18 @@ export class LightClient {
             );
     }
 
-    /** Fills what the serving node's partitions pushed at `block` decide of `misses`; the rest, for the node. */
+    /** Fills what `views` and the serving node's partitions at `block` decide of `misses`; the rest, for the node. */
     private fillFromPartitions(
         state: LightClientState,
         block: ProvenBlock,
+        views: PartitionView[],
         misses: AccountStateRead[]
     ): AccountStateRead[] {
         let undecided = misses;
-        for (const partition of this.servingPartitions()) {
+        // a partition may also have reached the block since the read started
+        for (const view of new Set([...views, ...this.servingViewsAt(block)])) {
             if (undecided.length === 0) break;
-            if (partition.block?.hash !== block.hash) continue;
-            const decision = partition.decide(undecided);
+            const decision = view.decide(undecided);
             state.fill(
                 decision.decided.map(({ read }) => read),
                 decision.decided.map(({ proven }) => proven),
@@ -994,6 +1069,13 @@ export class LightClient {
             undecided = decision.undecided;
         }
         return undecided;
+    }
+
+    /** What the serving node's partitions hold at `block`, where one is at it. */
+    private servingViewsAt(block: ProvenBlock): PartitionView[] {
+        return this.servingPartitions().flatMap(({ view }) =>
+            view?.block.hash === block.hash ? [view] : []
+        );
     }
 
     /** The partitions of the subscriptions on the node the chain access sends its requests to now. */

@@ -5,6 +5,7 @@ import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/
 import type AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import type { NodeRequest } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import type { Logger } from "@/utils/logging/Logger";
+import { HeldProofReader } from "@test/fixtures/lightClient/HeldProofReader";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
@@ -16,6 +17,9 @@ const CHAIN_ID = 0x668ean;
 
 /** A chain id of the recorded dev node and its pushes: see {@link peer3PartitionPushes}. */
 export { CHAIN_ID as RECORDED_CHAIN_ID };
+
+/** The block time these light clients are told: a call that waits for proofs is given four of them. */
+export const BLOCK_TIME_MS = 2_000;
 
 /** The name of the node that serves a light client: only its identity matters, since its subscriptions' pushes are the state. */
 export const SERVING_NODE = "recorded node";
@@ -47,8 +51,24 @@ export function lightClientOverReader(
         getChainId: async () => CHAIN_ID,
         logger
     });
-    lightClient.servingChanged({ node: SERVING_NODE, blockTimeMs: 0 });
+    lightClient.servingChanged({
+        node: SERVING_NODE,
+        blockTimeMs: BLOCK_TIME_MS
+    });
     return lightClient;
+}
+
+/** A light client whose node proofs of the accounts `held` the test settles. */
+export function lightClientOverHeldProofs(
+    held: string[],
+    customPrecompiles: EvmNativeCustomPrecompile[] = []
+) {
+    const reader = new HeldProofReader(...held);
+    const { logger } = recordingLogger("error");
+    return {
+        reader,
+        lightClient: lightClientOverReader(logger, reader, customPrecompiles)
+    };
 }
 
 /**

@@ -235,6 +235,8 @@ export class LocalEvm<
         meter.transaction(
             transactionProofSize(this.options.gasPricing, request, request.fees)
         );
+        // the run reads the recipient's account next: asked for first, it is proven together with the code
+        await this.state.getAccount(to);
         meter.recipientRead(
             to,
             BigInt((await this.state.getContractCode(to)).length)
