@@ -121,7 +121,8 @@ reduction, and the circumstances in which a state may revert.
 
 ## OQ-6-4JPNE5 — P2P gossip rate limiting
 
-No gossip rate-limiting policy is designed yet. Needed: the unit of limiting, identity/peer scope,
+The [per-peer rate limiting proposal](../../design/rate-limiting.md) is under review. The question remains open.
+The policy needs to cover the unit of limiting, identity and peer scope,
 burst behavior, queue and backpressure rules, prioritization of protocol-critical messages,
 consequences of exceeding limits, and interaction with retries, offline peers, and transport
 differences — without preventing honest recovery, block confirmation, or dispute escalation. The
