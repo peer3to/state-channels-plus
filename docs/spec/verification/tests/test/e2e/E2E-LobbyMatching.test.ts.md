@@ -24,8 +24,9 @@ consumer whose genesis folds that data in. It checks that the recorded state has
 the opening's own joins and data and not of empty data, that both runtimes run the chain's fork with that hash, and that both hold block one with two signatures.
 
 The rejected-terms case matches two real peers whose deposits overflow the Math genesis hook's sum. The lower peer
-suspends the higher one, neither blacklists the other and no channel opens. The higher peer then leaves, a third peer
-joins, and the lower opens the only channel with it.
+suspends the higher one, neither blacklists the other and no channel opens. Both stay in the lobby, a third peer
+joins, and the lower opens the only channel with it. The higher peer then holds exactly one strike against the lower:
+the lost first match, with no second one.
 
 The promotion case holds matched negotiation on both peers and asserts that each already lists the other
 in ordinary connection tracking while no channel ID exists, so the first block is broadcast to it.

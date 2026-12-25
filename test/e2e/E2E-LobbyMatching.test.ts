@@ -291,8 +291,7 @@ describe("E2E: lobby matching", function () {
             openBefore
         );
 
-        // the lower stays in the lobby and opens with the next peer
-        await h.network.leaveLobby([higherIndex], topic);
+        // both stay in the lobby, so only the suspension keeps them apart
         await h.network.joinLobby([2], topic);
         const third = h.control(h.getPeer(2)).query;
         await waitFor(
@@ -314,6 +313,14 @@ describe("E2E: lobby matching", function () {
             ...openBefore,
             channelId
         ]);
+
+        // the strike is the lost first match; a second match would be
+        // rejected too and add another
+        await h.assert.rpc.peerStruckWithoutBlacklist({
+            observer: h.getPeer(higherIndex),
+            target: h.getPeer(lowerIndex)
+        });
+        await h.network.leaveLobby([higherIndex], topic);
     });
 
     it("keeps two caller-supplied lobby topics isolated", async function () {
