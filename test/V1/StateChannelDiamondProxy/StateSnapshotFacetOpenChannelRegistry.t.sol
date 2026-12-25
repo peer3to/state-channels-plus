@@ -2,12 +2,13 @@ pragma solidity ^0.8.8;
 
 import {Vm} from "forge-std/Vm.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
+import {DepositObserver, ReentrantDepositConsumerFacet} from "../harness/ReentrantDepositConsumerFacet.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
-contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
+contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, DepositObserver {
     StateChannelManagerInterface internal diamond;
 
     uint256 internal constant ALICE_PK = 0xA11CE;
@@ -16,23 +17,45 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     bytes32 internal constant CHANNEL_B = keccak256("registry-channel-b");
     bytes32 internal constant CHANNEL_C = keccak256("registry-channel-c");
 
+    // the open that the next deposit makes, empty for none
+    bytes internal reentrantOpen;
+
     function setUp() public {
         diamond = deployDiamond();
+    }
+
+    function onDeposit() external override {
+        bytes memory encoded = reentrantOpen;
+        if (encoded.length == 0) return;
+        delete reentrantOpen;
+        diamond.open(abi.decode(encoded, (OpenChannelConfirmation)));
+    }
+
+    function test_open_reenteredByItsOwnDeposit_listsTheChannelOnce() public {
+        vm.etch(address(consumerFacet), address(new ReentrantDepositConsumerFacet(this)).code);
+        OpenChannelConfirmation memory confirmation =
+            _openChannelConfirmation(CHANNEL_A, _twoPartyPrivateKeys(), new uint256[](2));
+        reentrantOpen = abi.encode(confirmation);
+
+        diamond.open(confirmation);
+
+        assertEq(reentrantOpen.length, 0, "the deposit did not open the channel again");
+        _assertRegistry(_oneId(CHANNEL_A));
     }
 
     function test_updateStateSnapshotSameFork_finalCloseRemovesFirstAndRepairsMovedIndex() public {
         _openThreeChannels();
 
-        _closeChannel(CHANNEL_A);
+        _closeChannel(CHANNEL_A, _twoPartyPrivateKeys());
         _assertRegistry(_twoIds(CHANNEL_C, CHANNEL_B));
-        _closeChannel(CHANNEL_C);
+        _closeChannel(CHANNEL_C, _twoPartyPrivateKeys());
         _assertRegistry(_oneId(CHANNEL_B));
     }
 
     function test_updateStateSnapshotSameFork_finalCloseRemovesMiddle() public {
         _openThreeChannels();
 
-        _closeChannel(CHANNEL_B);
+        _closeChannel(CHANNEL_B, _twoPartyPrivateKeys());
 
         _assertRegistry(_twoIds(CHANNEL_A, CHANNEL_C));
     }
@@ -40,27 +63,27 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     function test_updateStateSnapshotSameFork_finalCloseRemovesLast() public {
         _openThreeChannels();
 
-        _closeChannel(CHANNEL_C);
+        _closeChannel(CHANNEL_C, _twoPartyPrivateKeys());
 
         _assertRegistry(_twoIds(CHANNEL_A, CHANNEL_B));
     }
 
     // the close deletes the channel's inbound records: an absent block proves nothing about its author any more
     function test_isUncommittedInboundMessageBlock_finalCloseGivesNoVerdict() public {
-        _openChannel(CHANNEL_A, _privateKeys());
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
         MessageBlock memory absent;
         absent.blockHeight = diamond.getStateSnapshot(CHANNEL_A).snapshotData.latestInboundMessageBlockHeight + 1;
         assertTrue(diamond.isUncommittedInboundMessageBlock(CHANNEL_A, absent), "open: never committed");
 
-        _closeChannel(CHANNEL_A);
+        _closeChannel(CHANNEL_A, _twoPartyPrivateKeys());
 
         assertFalse(diamond.isUncommittedInboundMessageBlock(CHANNEL_A, absent), "closed: no verdict");
     }
 
     function test_updateStateSnapshotSameFork_repeatedFinalCloseDoesNotChangeRegistry() public {
-        _openChannel(CHANNEL_A, _privateKeys());
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
         (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
-            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _privateKeys());
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _twoPartyPrivateKeys());
         MessageBlock[] memory outbound = new MessageBlock[](0);
         diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, outbound);
 
@@ -74,40 +97,91 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     }
 
     function test_open_afterFinalCloseAppendsChannelExactlyOnce() public {
-        _openChannel(CHANNEL_A, _privateKeys());
-        _closeChannel(CHANNEL_A);
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
+        _closeChannel(CHANNEL_A, _twoPartyPrivateKeys());
 
-        _openChannel(CHANNEL_A, _privateKeys());
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
 
         _assertRegistry(_oneId(CHANNEL_A));
         (bool open,) = diamond.isChannelOpen(CHANNEL_A);
         assertTrue(open);
     }
 
-    function test_updateStateSnapshotSameFork_finalClosePrunesTheInboundHeadWithOneStorageClear() public {
-        _openChannel(CHANNEL_A, _privateKeys());
-        bytes32 openInboundHash = diamond.getChannelBalance(CHANNEL_A).latestInboundMessageBlockHash;
-        bytes32 headInboundHash = keccak256(abi.encode(_deposit(CHANNEL_A, ALICE_PK, 5)));
+    function test_finalClose_keepsTheFreedTailSlotWritten_pagesStopAtTheCount() public {
+        _openThreeChannels();
 
-        vm.recordLogs();
-        _closeChannel(CHANNEL_A);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
+        _closeChannel(CHANNEL_C, _twoPartyPrivateKeys());
 
-        uint256 clearCount;
-        for (uint256 i = 0; i < logs.length; i++) {
-            if (logs[i].topics[0] != StateChannelManagerEvents.ChannelStorageCleared.selector) continue;
-            clearCount += 1;
-            assertEq(abi.decode(logs[i].data, (bytes32)), headInboundHash, "the close names the snapshot head");
+        assertEq(uint256(vm.load(address(diamond), bytes32(OPEN_CHANNEL_COUNT_SLOT))), 2, "count slot");
+        assertEq(vm.load(address(diamond), _positionSlot(2)), CHANNEL_C, "tail slot keeps the closed id");
+        assertEq(diamond.getOpenChannelIds(2, 1).length, 0, "page at the count");
+        assertEq(diamond.getOpenChannelIds(1, 10).length, 1, "page past the count");
+        _assertRegistry(_twoIds(CHANNEL_A, CHANNEL_B));
+    }
+
+    function test_open_afterCloseOverwritesTheFreedSlot_createsNoListSlot() public {
+        _openThreeChannels();
+        _closeChannel(CHANNEL_B, _twoPartyPrivateKeys());
+        bytes32 channelD = keccak256("registry-channel-d");
+
+        vm.startStateDiffRecording();
+        _openChannel(channelD, _twoPartyPrivateKeys());
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+
+        bool listWrite;
+        for (uint256 i = 0; i < accesses.length; i++) {
+            for (uint256 j = 0; j < accesses[i].storageAccesses.length; j++) {
+                Vm.StorageAccess memory access = accesses[i].storageAccesses[j];
+                if (access.account != address(diamond) || !access.isWrite) continue;
+                if (access.slot == _positionSlot(2)) {
+                    assertEq(access.previousValue, CHANNEL_C, "the freed tail slot still holds the moved entry");
+                    assertEq(access.newValue, channelD, "the open overwrites it");
+                    listWrite = true;
+                }
+                if (access.slot == bytes32(OPEN_CHANNEL_COUNT_SLOT)) {
+                    assertEq(uint256(access.previousValue), 2, "count before");
+                }
+            }
         }
-        assertEq(clearCount, 1, "one storage clear");
-        assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, headInboundHash), "head pruned");
-        assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, openInboundHash), "below the head pruned");
+        assertTrue(listWrite, "the open wrote the freed slot");
+        _assertRegistry(_threeIds(CHANNEL_A, CHANNEL_C, channelD));
+    }
+
+    function test_onlyChannelClose_emptiesTheList_reopenTakesPositionZero() public {
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
+
+        _closeChannel(CHANNEL_A, _twoPartyPrivateKeys());
+        _assertRegistry(new bytes32[](0));
+
+        _openChannel(CHANNEL_B, _twoPartyPrivateKeys());
+        _assertRegistry(_oneId(CHANNEL_B));
+        assertEq(vm.load(address(diamond), _positionSlot(0)), CHANNEL_B, "position 0 rewritten");
+    }
+
+    function test_packedPosition_survivesInboundHeightWrites_andLeavesTheHeightIntact() public {
+        _openThreeChannels();
+        // channel C sits at position 2; a deposit moves its inbound height, which shares the slot
+        _deposit(CHANNEL_C, ALICE_PK, 5);
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 2, "height after deposit");
+
+        // closing A moves C to position 0 through the packed half
+        _closeChannel(CHANNEL_A, _twoPartyPrivateKeys());
+        _assertRegistry(_twoIds(CHANNEL_C, CHANNEL_B));
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 2, "height kept by the move");
+
+        _deposit(CHANNEL_C, BOB_PK, 7);
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 3, "height after the move");
+        // the position written by the move is the one the close reads
+        _closeChannel(CHANNEL_C, _twoPartyPrivateKeys());
+        _assertRegistry(_oneId(CHANNEL_B));
+        _closeChannel(CHANNEL_B, _twoPartyPrivateKeys());
+        _assertRegistry(new bytes32[](0));
     }
 
     function test_lifecycleEvents_reconstructPagedOpenChannelRegistry() public {
         vm.recordLogs();
         _openThreeChannels();
-        _closeChannel(CHANNEL_B);
+        _closeChannel(CHANNEL_B, _twoPartyPrivateKeys());
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
         bytes32[] memory live = new bytes32[](3);
@@ -141,33 +215,10 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     }
 
     function _openThreeChannels() internal {
-        uint256[] memory pks = _privateKeys();
+        uint256[] memory pks = _twoPartyPrivateKeys();
         _openChannel(CHANNEL_A, pks);
         _openChannel(CHANNEL_B, pks);
         _openChannel(CHANNEL_C, pks);
-    }
-
-    function _closeChannel(bytes32 channelId) internal {
-        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
-            _makeSameForkSnapshot(channelId, new address[](0), _privateKeys());
-        diamond.updateStateSnapshotSameFork(channelId, proofs, snapshots, new MessageBlock[](0));
-        (bool open,) = diamond.isChannelOpen(channelId);
-        assertFalse(open);
-    }
-
-    function _deposit(bytes32 channelId, uint256 pk, uint256 amount)
-        internal
-        returns (MessageBlock memory messageBlock)
-    {
-        JoinChannel[] memory joins = new JoinChannel[](1);
-        joins[0] = JoinChannel({
-            channelId: channelId,
-            participant: vm.addr(pk),
-            deadlineTimestamp: block.timestamp + 1 days,
-            balance: Balance({amount: amount, data: ""})
-        });
-        vm.prank(address(diamond));
-        (messageBlock,,) = diamond.depositAssetsComposable(joins, true);
     }
 
     function _assertRegistry(bytes32[] memory expected) internal view {
@@ -179,10 +230,8 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         }
     }
 
-    function _privateKeys() internal pure returns (uint256[] memory pks) {
-        pks = new uint256[](2);
-        pks[0] = ALICE_PK;
-        pks[1] = BOB_PK;
+    function _positionSlot(uint256 position) internal pure returns (bytes32) {
+        return keccak256(abi.encode(position, OPEN_CHANNEL_IDS_SLOT));
     }
 
     function _oneId(bytes32 a) internal pure returns (bytes32[] memory ids) {
@@ -194,5 +243,12 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         ids = new bytes32[](2);
         ids[0] = a;
         ids[1] = b;
+    }
+
+    function _threeIds(bytes32 a, bytes32 b, bytes32 c) internal pure returns (bytes32[] memory ids) {
+        ids = new bytes32[](3);
+        ids[0] = a;
+        ids[1] = b;
+        ids[2] = c;
     }
 }

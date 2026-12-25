@@ -3560,6 +3560,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreOnChainSlashesRead();
     }
 
+    /** Make the local genesis hook fail with `message`, as a local EVM revert or an executor failure. */
+    public stubFailGenesisHook(
+        message: string,
+        failure: "revert" | "executor"
+    ): boolean {
+        this.service.failGenesisHook(message, failure);
+        return true;
+    }
+
     /** Make every provider getLogs answer no logs, so no recovery query finds a missing log. */
     public stubHideChainLogs(): boolean {
         this.service.hideChainLogs();

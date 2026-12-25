@@ -129,7 +129,7 @@ Specification cases tested: 0/8.
 Specification cases tested: 1/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7.
 
 [`INV-NEG-1-6FW90P` (Negotiated-terms-only signing)](../specification/peer-communication/channel-negotiation.md#inv-neg-1-6fw90p)
-Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
+Specification cases tested: 9/16. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9.
 
 [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 Specification cases tested: 3/6. Untested: T1.P2, T1.P4, T1.P5.
@@ -381,7 +381,7 @@ Specification cases tested: 0/9.
 Specification cases tested: 4/15. Untested: T1.P2, T1.P4, T1.P6, T1.P7, T1.P8, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)
-Specification cases tested: 20/36. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P42.
+Specification cases tested: 22/38. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P42.
 
 [`REQ-DIS-3-C4KYSF` (An uploaded dispute records its commitment immediately)](../specification/disputes/disputes.md#req-dis-3-c4kysf)
 Specification cases tested: 9/28. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P17, T1.P18, T1.P20, T1.P21, T1.P27, T1.P29.
@@ -486,7 +486,7 @@ Specification cases tested: 11/12. Untested: T1.P2.
 Specification cases tested: 6/7. Untested: T1.P5.
 
 [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
-Specification cases tested: 4/4.
+Specification cases tested: 3/3.
 
 [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)
 Specification cases tested: 4/4.
@@ -496,6 +496,9 @@ Specification cases tested: 8/11. Untested: T1.P1, T1.P2, T1.P7.
 
 [`REQ-ENFDIS-2-VV9FPR` (Bounded participation)](../specification/enforcement/dispute-window.md#req-enfdis-2-vv9fpr)
 Specification cases tested: 5/7. Untested: T1.P2, T1.P3.
+
+[`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)
+Specification cases tested: 5/5.
 
 [`REQ-ENFFP-1-BREACW` (Symmetric stake on submission)](../specification/enforcement/fraud-slashing.md#req-enffp-1-breacw)
 Specification cases tested: 2/4. Untested: T1.P2, T1.P4.
@@ -741,10 +744,19 @@ Specification cases tested: 0/6.
 Specification cases tested: 5/6. Untested: T1.P2.
 
 [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
-Specification cases tested: 9/9.
+Specification cases tested: 14/14.
 
 [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 Specification cases tested: 45/47. Untested: T1.P49, T1.P52.
+
+[`REQ-LIF-11-KEEN0N` (Open records the agreed commitment)](../specification/settlement/lifecycle.md#req-lif-11-keen0n)
+Specification cases tested: 7/7.
+
+[`REQ-LIF-12-TSXRBG` (Observers install the agreed genesis)](../specification/settlement/lifecycle.md#req-lif-12-tsxrbg)
+Specification cases tested: 8/8.
+
+[`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../specification/settlement/lifecycle.md#req-lif-13-0mh9jw)
+Specification cases tested: 7/7.
 
 [`REQ-LIF-14-A6EXF8` (Automatic snapshot posting)](../specification/settlement/lifecycle.md#req-lif-14-a6exf8)
 Specification cases tested: 4/5. Untested: T1.P5.
@@ -876,10 +888,10 @@ Specification cases tested: 8/9. Untested: T1.P6.
 Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 
 [`REQ-NEG-2-ED48TZ` (Chain-observed completion)](../specification/peer-communication/channel-negotiation.md#req-neg-2-ed48tz)
-Specification cases tested: 5/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
+Specification cases tested: 7/12. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
 
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
-Specification cases tested: 17/18. Untested: T1.P6.
+Specification cases tested: 18/19. Untested: T1.P6.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.

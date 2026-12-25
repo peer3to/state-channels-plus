@@ -142,18 +142,22 @@ describe("E2E: Participant Lifecycle", function () {
             await h.event.waitUntilPeerStatus(leaver.index, Status.SYNCED);
         });
 
-        it("removes a normally closed channel from registry pages and the event-derived live set", async function () {
+        it("removes a normally closed channel from registry pages and the event-derived live set and keeps no balance tracker", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(2);
             const primaryChannelId = String(h.channelId);
             const extraParticipants = h.peers.map((peer) => peer.address);
             const extraChannels = [
-                createOpenChannelTestObject(extraParticipants, {
-                    channelId: "participant-registry-extra-first"
-                }),
-                createOpenChannelTestObject(extraParticipants, {
-                    channelId: "participant-registry-extra-second"
-                })
+                await createOpenChannelTestObject(
+                    h.channelManager,
+                    extraParticipants,
+                    { channelId: "participant-registry-extra-first" }
+                ),
+                await createOpenChannelTestObject(
+                    h.channelManager,
+                    extraParticipants,
+                    { channelId: "participant-registry-extra-second" }
+                )
             ];
             for (const channel of extraChannels) {
                 const signed = await Promise.all(
@@ -210,6 +214,15 @@ describe("E2E: Participant Lifecycle", function () {
             expect(registry).to.include.members(
                 extraChannels.map((channel) => String(channel.channelId))
             );
+            const closedBalance =
+                await h.channelManager.getChannelBalance(primaryChannelId);
+            expect(closedBalance.latestInboundMessageBlockHash).to.equal(
+                ethers.ZeroHash
+            );
+            expect(closedBalance.latestInboundMessageBlockHeight).to.equal(0n);
+            expect(closedBalance.latestOutboundMessageBlockHeight).to.equal(0n);
+            expect(closedBalance.totalDeposits.amount).to.equal(0n);
+            expect(closedBalance.totalWithdrawals.amount).to.equal(0n);
         });
 
         it("should demote exiting participant to SYNCED when state snapshot is updated on-chain", async function () {

@@ -15,6 +15,7 @@ import { P2pRuntimeClientRoot } from "@/rpc/internal/roots/P2pRuntimeClientRoot"
 import { Codec, SignatureUtils, Type } from "@/utils";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import executorWorkerUrl from "@platform/contractExecutorRootUrl";
+import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
 import { MathStateMachine__factory } from "@typechain-types";
 import { ethers, NonceManager, ContractFactory } from "ethers";
 
@@ -76,7 +77,11 @@ export async function deployStack(providerUrl, openExistingChannel) {
 
     const openConfirmedChannel = async () => {
         const latestBlock = await provider.getBlock("latest");
-        const openChannel = {
+        const manager = connectStateChannelManager(
+            scmDeployment.address,
+            deployerSigner
+        );
+        const terms = {
             channelId,
             participants: [deployerWallet.address, genesisPeerWallet.address],
             balances: [
@@ -84,17 +89,13 @@ export async function deployStack(providerUrl, openExistingChannel) {
                 { amount: 500n, data: "0x5678" }
             ],
             deadlineTimestamp: BigInt(latestBlock.timestamp + 120),
-            isAtomic: true,
             data: "0x"
         };
+        const openChannel = await buildOpenChannel(manager, terms);
         const signatures = await Promise.all(
             [deployerWallet, genesisPeerWallet].map((wallet) =>
                 SignatureUtils.signOpenChannel(openChannel, wallet)
             )
-        );
-        const manager = connectStateChannelManager(
-            scmDeployment.address,
-            deployerSigner
         );
         await (
             await manager.open({

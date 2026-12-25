@@ -78,8 +78,9 @@ at each read instead.
 Notes, none needing a change:
 
 - Closing a channel moves the last open channel's entry into its place in `openChannelIds` and
-  `openChannelIndexPlusOne` and logs only the closed channel's id. Only `getOpenChannelIds` and
-  `getOpenChannelCount` read those slots, and held keys are re-read after any write.
+  logs only the closed channel's id. It also writes the moved channel's new position into that channel's
+  balance tracker, in the slot that holds its inbound height. A partition of the moved channel holds that
+  slot, and held keys are re-read after any write, so its next inbound height read stays correct.
 - `BlockCalldataPosted` also indexes `commitmentHash`, so each post forms one more partition on the
   node that nobody subscribes to, dropped after the node's idle limit. The topic stays indexed:
   `EventSyncService` filters calldata logs by it.

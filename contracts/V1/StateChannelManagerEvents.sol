@@ -4,7 +4,7 @@ import "./types/DisputeTypes.sol";
 import "./types/DataTypes.sol";
 
 interface StateChannelManagerEvents {
-    event ChannelOpened(bytes32 indexed channelId, StateSnapshot stateSnapshot, bytes encodedState);
+    event ChannelOpened(bytes32 indexed channelId, StateSnapshot stateSnapshot, bytes openingData);
 
     event StateSnapshotUpdated(bytes32 indexed channelId, StateSnapshot stateSnapshot);
 
@@ -42,6 +42,10 @@ interface StateChannelManagerEvents {
     event WithdrawalsUpdated(bytes32 indexed channelId, Balance totalWithdrawals);
 
     event ChannelStorageCleared(bytes32 indexed channelId, bytes32 firstPrunedInboundMessageBlockHash);
+
+    /// @dev A dispute window's evidence and kill period ends (0, 0 once its storage is cleared). The peer3
+    /// parachain's free lane builds its deadline table from this event, so its fields are a chain-facing interface.
+    event DisputeWindowUpdated(bytes32 indexed channelId, bytes32 indexed forkId, uint256 evidenceEnd, uint256 killEnd);
 
     event DisputeKilled(bytes32 indexed channelId, bytes32 forkId, address disputer, bytes32 disputeHash);
 

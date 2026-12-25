@@ -440,11 +440,7 @@ export async function deliverOpeningEvent(
         const genesis = sm.stateProof.getGenesis(forkId);
         if (!genesis) throw new Error("No genesis of the opened fork");
         const thrown = await sm.eventHandler
-            .onChannelOpened(
-                sm.channelId,
-                genesis.toStruct(),
-                sm.stateProof.getTip(forkId)!.state
-            )
+            .onChannelOpened(sm.channelId, genesis.toStruct(), "0x00")
             .then(
                 () => null,
                 (error: unknown) =>

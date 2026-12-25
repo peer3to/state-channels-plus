@@ -48,11 +48,13 @@ export async function assertSyncedLeaverSkipsSubmission(
         await waitFor(async () => (await activeSubmit.entered()) === 1);
         expect(await activeSubmit.entered()).to.equal(1);
         await activeSubmit.release();
+        // the leaver's own view must show the removal: it can lag the node
+        // the harness reads, and a leaver still listed there submits
         await waitFor(
             async () =>
-                !(await h.channelManager.getParticipants(h.channelId)).includes(
-                    target.address
-                ),
+                !(await h.execOnHost(target, (sm) =>
+                    sm.membershipService.isSignerOnChain()
+                )),
             h.event.protocolEventTimeoutMs()
         );
         await application.release();

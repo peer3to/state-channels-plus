@@ -20,10 +20,15 @@ import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 abstract contract DiamondHarness is Test {
+    // the manager's storage slots of `openChannelIds` and `openChannelCount`
+    uint256 internal constant OPEN_CHANNEL_IDS_SLOT = 18;
+    uint256 internal constant OPEN_CHANNEL_COUNT_SLOT = 19;
     MathStateMachine internal stateMachine;
     UtilityFacet internal utilityFacet;
     FraudProofFacet internal fraudProofFacet;
     MathConsumerFacet internal consumerFacet;
+    // never etched, so signed opening terms carry the real Math genesis hash
+    MathConsumerFacet internal genesisReference;
     StateChannelManagerInterface internal deployedDiamond;
 
     // non-zero so tests check against a known value, not the contract default
@@ -63,6 +68,7 @@ abstract contract DiamondHarness is Test {
         StateProofFacet stateProof = StateProofFacet(vm.deployCode("StateProofFacet.sol:StateProofFacet"));
         utilityFacet = UtilityFacet(vm.deployCode("UtilityFacet.sol:UtilityFacet"));
         consumerFacet = MathConsumerFacet(vm.deployCode("MathConsumerFacet.sol:MathConsumerFacet"));
+        genesisReference = MathConsumerFacet(vm.deployCode("MathConsumerFacet.sol:MathConsumerFacet"));
 
         diamond = StateChannelManagerInterface(
             address(
@@ -98,6 +104,22 @@ abstract contract DiamondHarness is Test {
         return abi.encodePacked(r, s, v);
     }
 
+    /// deposits `amount` for the address of `pk` as the manager itself, past the join checks
+    function _deposit(bytes32 channelId, uint256 pk, uint256 amount)
+        internal
+        returns (MessageBlock memory messageBlock)
+    {
+        JoinChannel[] memory joins = new JoinChannel[](1);
+        joins[0] = JoinChannel({
+            channelId: channelId,
+            participant: vm.addr(pk),
+            deadlineTimestamp: block.timestamp + 1 days,
+            balance: Balance({amount: amount, data: ""})
+        });
+        vm.prank(address(deployedDiamond));
+        (messageBlock,) = deployedDiamond.depositAssetsComposable(joins);
+    }
+
     /// `join` signed by `joinerPk` and co-signed by each of `signerPks` for the snapshot `expectedSnapshotHash`
     function _joinConfirmation(
         JoinChannel memory join,
@@ -115,6 +137,16 @@ abstract contract DiamondHarness is Test {
         for (uint256 i = 0; i < signerPks.length; i++) {
             confirmation.signatures[i] = _sign(signerPks[i], countersignedData);
         }
+    }
+
+    /// closes through a zero-participant same-fork update; returns the inbound head it consumed
+    function _closeChannel(bytes32 channelId, uint256[] memory pks) internal returns (bytes32 closedHead) {
+        closedHead = deployedDiamond.getChannelBalance(channelId).latestInboundMessageBlockHash;
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(channelId, new address[](0), pks);
+        deployedDiamond.updateStateSnapshotSameFork(channelId, proofs, snapshots, new MessageBlock[](0));
+        (bool open,) = deployedDiamond.isChannelOpen(channelId);
+        assertFalse(open);
     }
 
     /// the 0xA11CE / 0xB0B pair suites open two-party channels with
@@ -172,17 +204,14 @@ abstract contract DiamondHarness is Test {
         return _makeSignedBlock(pk, channelId, forkId, 1, timestamp, previousBlockHash);
     }
 
-    /// An open-channel request signed by every listed participant. `isAtomic`
-    /// false lets a single deposit fail without reverting the whole batch, so a
-    /// caller can reach the guards that run after a partial open.
+    /// An open-channel request signed by every listed participant.
     function _openChannelConfirmation(
         bytes32 channelId,
         uint256[] memory participantPrivateKeys,
-        uint256[] memory amounts,
-        bool isAtomic
+        uint256[] memory amounts
     ) internal view returns (OpenChannelConfirmation memory) {
         return _openChannelConfirmationWithDeadline(
-            channelId, participantPrivateKeys, amounts, isAtomic, block.timestamp + 1 days
+            channelId, participantPrivateKeys, amounts, block.timestamp + 1 days
         );
     }
 
@@ -191,20 +220,26 @@ abstract contract DiamondHarness is Test {
         bytes32 channelId,
         uint256[] memory participantPrivateKeys,
         uint256[] memory amounts,
-        bool isAtomic,
         uint256 deadlineTimestamp
-    ) internal pure returns (OpenChannelConfirmation memory) {
+    ) internal view returns (OpenChannelConfirmation memory) {
         OpenChannel memory openChannel;
         openChannel.channelId = channelId;
         openChannel.participants = new address[](participantPrivateKeys.length);
         openChannel.balances = new Balance[](participantPrivateKeys.length);
         openChannel.deadlineTimestamp = deadlineTimestamp;
-        openChannel.isAtomic = isAtomic;
 
+        JoinChannel[] memory joins = new JoinChannel[](participantPrivateKeys.length);
         for (uint256 i = 0; i < participantPrivateKeys.length; i++) {
             openChannel.participants[i] = vm.addr(participantPrivateKeys[i]);
             openChannel.balances[i] = Balance({amount: amounts[i], data: ""});
+            joins[i] = JoinChannel({
+                channelId: channelId,
+                participant: openChannel.participants[i],
+                deadlineTimestamp: deadlineTimestamp,
+                balance: openChannel.balances[i]
+            });
         }
+        openChannel.genesisStateHash = keccak256(genesisReference.openChannelGenesis(joins, openChannel.data));
 
         bytes memory encodedOpenChannel = abi.encode(openChannel);
         bytes[] memory signatures = new bytes[](participantPrivateKeys.length);
@@ -217,9 +252,7 @@ abstract contract DiamondHarness is Test {
 
     function _openChannel(bytes32 channelId, uint256[] memory participantPrivateKeys) internal {
         deployedDiamond.open(
-            _openChannelConfirmation(
-                channelId, participantPrivateKeys, new uint256[](participantPrivateKeys.length), true
-            )
+            _openChannelConfirmation(channelId, participantPrivateKeys, new uint256[](participantPrivateKeys.length))
         );
     }
 
@@ -230,6 +263,16 @@ abstract contract DiamondHarness is Test {
         view
         returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots)
     {
+        return _makeSameForkSnapshotWithOutbound(channelId, nextParticipants, pks, new MessageBlock[](0));
+    }
+
+    /// the same-fork snapshot whose outbound head, height and withdrawal total move over `outboundBlocks`
+    function _makeSameForkSnapshotWithOutbound(
+        bytes32 channelId,
+        address[] memory nextParticipants,
+        uint256[] memory pks,
+        MessageBlock[] memory outboundBlocks
+    ) internal view returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) {
         StateSnapshot memory currentSnapshot = deployedDiamond.getStateSnapshot(channelId);
         ChannelBalance memory inboundHead = deployedDiamond.getChannelBalance(channelId);
         StateSnapshot memory nextSnapshot = currentSnapshot;
@@ -238,6 +281,15 @@ abstract contract DiamondHarness is Test {
         nextSnapshot.snapshotData.latestInboundMessageBlockHeight = inboundHead.latestInboundMessageBlockHeight;
         nextSnapshot.blockHeight = currentSnapshot.blockHeight + 1;
         nextSnapshot.timestamp = currentSnapshot.timestamp + 1;
+        for (uint256 i = 0; i < outboundBlocks.length; i++) {
+            for (uint256 j = 0; j < outboundBlocks[i].messages.length; j++) {
+                nextSnapshot.snapshotData.totalWithdrawals = stateMachine.addBalance(
+                    nextSnapshot.snapshotData.totalWithdrawals, outboundBlocks[i].messages[j].balance
+                );
+            }
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHash = keccak256(abi.encode(outboundBlocks[i]));
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHeight += 1;
+        }
 
         Block memory nextBlock;
         nextBlock.transaction.header.channelId = channelId;

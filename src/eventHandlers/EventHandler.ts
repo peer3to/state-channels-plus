@@ -69,7 +69,7 @@ export class EventHandler {
     async onChannelOpened(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct,
-        encodedState: Bytes
+        openingData: Bytes
     ): Promise<void> {
         this.logger.debug("Channel opened", {
             channelId,
@@ -110,20 +110,37 @@ export class EventHandler {
                             `onChannelOpened: a newer snapshot of channel ${channelId} was published before this initial participant saw the opening`
                         )
                     );
+                const finalState = await this.rebuildGenesisState(
+                    channelId,
+                    genesis,
+                    openingData
+                );
+                if (finalState === undefined) {
+                    // it signed the hash only after deriving the same one
+                    if (isInitialParticipant)
+                        throw reportFatal(
+                            new Error(
+                                `onChannelOpened: the genesis of channel ${channelId} does not derive from its opening on this initial participant`
+                            )
+                        );
+                    // anyone can open a selected channel ID with any hash
+                    this.logger.warn(
+                        "The opened genesis does not derive from its opening",
+                        { channelId, forkId: stateSnapshot.forkId }
+                    );
+                    return false;
+                }
                 return this.stateManager.stateApplicationService.installLatestState(
-                    {
-                        genesis,
-                        finalState: encodedState
-                    }
+                    { genesis, finalState }
                 );
             },
             { taskName: "onChannelOpened.setGenesisState" }
         );
         if (!isInstalled) {
-            this.logger.info(
-                "Ignoring a channel-open event the installed history already passed",
-                { channelId, forkId: stateSnapshot.forkId }
-            );
+            this.logger.info("The channel-open event installed no genesis", {
+                channelId,
+                forkId: stateSnapshot.forkId
+            });
             return;
         }
 
@@ -354,6 +371,44 @@ export class EventHandler {
         this.stateManager.membershipService.observeInboundMembership(
             messageBlock
         );
+    }
+
+    /**
+     * The genesis state the consumer facet's hook derives from the opening's
+     * JOIN block and its opening data, when it has the hash the chain
+     * recorded; `undefined` otherwise. The JOIN block is recovered from the
+     * chain's logs when this node missed it.
+     */
+    private async rebuildGenesisState(
+        channelId: ChannelId,
+        genesis: StateSnapshot,
+        openingData: Bytes
+    ): Promise<Bytes | undefined> {
+        const joinRun =
+            await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
+                genesis.latestInboundMessageBlockHash,
+                ZeroHash,
+                genesis.timestamp,
+                channelId
+            );
+        if (!joinRun)
+            throw new Error(
+                `rebuildGenesisState: the JOIN block of channel ${channelId} is unavailable`
+            );
+        const joins = joinRun.flatMap((block) =>
+            block.messages.map((message) =>
+                Codec.decode(message.data, Type.JoinChannel)
+            )
+        );
+        const encodedState = await this.diamondStateMachine.deriveGenesisState(
+            joins,
+            openingData
+        );
+        return encodedState !== undefined &&
+            keccak256(encodedState) ===
+                String(genesis.snapshotData.stateMachineStateHash)
+            ? encodedState
+            : undefined;
     }
 
     /**

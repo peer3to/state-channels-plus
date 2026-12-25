@@ -5,6 +5,7 @@ import StubRpcMethods from "./StubRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import {
     failedChainRead,
+    interceptLocalGenesisHook,
     localExecutorConnection
 } from "../chainReads/ChainReadsService";
 import { doesMulticallCarry } from "../chainReads/multicallCalls";
@@ -87,6 +88,7 @@ import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/type
 import {
     type BlockTag,
     type BytesLike,
+    dataSlice,
     getBytes,
     hexlify,
     id,
@@ -6588,6 +6590,18 @@ export class StubService extends ANetworkRpcService<
         return true;
     }
 
+    /**
+     * Make the local genesis hook fail: a real revert (the call runs
+     * with its arguments cut), or `message` thrown outside the EVM, as the
+     * executor itself failing.
+     */
+    failGenesisHook(message: string, failure: "revert" | "executor"): void {
+        interceptLocalGenesisHook(this.sm, async (data, forward) => {
+            if (failure === "executor") throw new Error(message);
+            return forward(dataSlice(data, 0, 4));
+        });
+    }
+
     restoreChainLogQueries(): boolean {
         const original = this.stubOriginals.get("chainLogQueries");
         if (original === undefined) return false;
@@ -7039,10 +7053,7 @@ export class StubService extends ANetworkRpcService<
         if (kind === "emptyRevert")
             return manager.getFunction("multicall")!.selector;
         if (kind === "reasonStringRevert")
-            return manager.encodeFunctionData("depositAssetsComposable", [
-                [],
-                false
-            ]);
+            return manager.encodeFunctionData("depositAssetsComposable", [[]]);
         const upload = manager.parseTransaction({ data: uploadCall })!;
         const confirmation = Codec.decode(
             Codec.encode(upload.args[0], Type.DisputeConfirmation),

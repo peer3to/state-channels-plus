@@ -1,6 +1,9 @@
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
 import { getChecksumAddress } from "@/utils";
-import type { OpenChannelStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import type {
+    JoinChannelStruct,
+    OpenChannelStruct
+} from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers, type BytesLike } from "ethers";
 
 export type Address = string;
@@ -122,9 +125,6 @@ export function getOpenChannelProposalMismatch(
             return `balance ${i} data mismatch`;
         }
     }
-    if (decoded.isAtomic !== true) {
-        return "isAtomic must be true";
-    }
     if (
         ethers.hexlify(decoded.data) !== ethers.hexlify(expected.data ?? "0x")
     ) {
@@ -139,4 +139,17 @@ export function getOpenChannelProposalMismatch(
         return "deadline out of range";
     }
     return null;
+}
+
+/** The opening before its genesis hash is known. */
+export type OpeningTerms = Omit<OpenChannelStruct, "genesisStateHash">;
+
+/** The joins `open` deposits for these terms, in participant order. */
+export function openChannelJoins(terms: OpeningTerms): JoinChannelStruct[] {
+    return terms.participants.map((participant, i) => ({
+        channelId: terms.channelId,
+        participant,
+        deadlineTimestamp: terms.deadlineTimestamp,
+        balance: terms.balances[i]
+    }));
 }

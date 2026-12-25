@@ -1,6 +1,7 @@
 import * as factory from "../factory";
 import { DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT } from "@/evm/contractExecutor/ContractExecutor";
 import { BlockOrigin } from "@/storage/QueueStorage";
+import { Status } from "@/types";
 import type { Address, Bytes, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
@@ -582,14 +583,25 @@ describe("Unit: BlockIngestService", function () {
 
         it("runs above an inbound block this peer never got → recovered from the chain, and the next block starts at the snapshot", async function () {
             const h = TestSession.getHarness();
-            await h.setup(3);
-            // lost from before the channel opens -> no chain event brings peer 2
-            // inbound block 1, so a run starting at block 2 sits above a gap
-            const lagging = 2;
+            await h.lifecycle.start(2);
+            // a spectator synced past the open never saw its genesis join
+            // block, and its later inbound events are lost -> a run starting
+            // at block 2 sits above a gap
+            const lagging = (await h.join.addSpectatorDetached()).index;
+            await h.event.waitUntilPeerStatus(lagging, Status.SYNCED);
             const lost = await h.rpcStub.dropInboundMessageLogs(lagging);
-            await h.lifecycle.openChannel();
             const forkId = h.activeForkId!;
             const synced = h.control(h.getPeer(0));
+            // premise - the spectator does not hold inbound block 1
+            const genesisJoinBlockHash = (
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).snapshotData.latestInboundMessageBlockHash;
+            expect(
+                await h
+                    .control(h.getPeer(lagging))
+                    .query.getInboundMessageBlock(genesisJoinBlockHash)
+                    .request()
+            ).to.equal(null);
 
             // round 1 - a run linked to inbound block 1, which the gapped peer
             // does not hold at all
@@ -874,7 +886,9 @@ describe("Unit: BlockIngestService", function () {
 
         it("a rejected block carrying a real inbound run → the run recovered from the chain stays stored", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
+            // the block under test is the first one: its longer time window
+            // covers the top-up
+            await h.lifecycle.start(3, 0);
             const forkId = h.activeForkId!;
             const writer = await h.query.getNextPeerToWrite();
             const observer = h.peers.find((p) => p.index !== writer.index)!;
@@ -951,7 +965,9 @@ describe("Unit: BlockIngestService", function () {
 
         it("a block whose real inbound run the chain logs cannot establish here → not accepted with no verdict, the run not stored and the head stays put", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
+            // the block under test is the first one: its longer time window
+            // covers the top-up
+            await h.lifecycle.start(3, 0);
             const forkId = h.activeForkId!;
             const writer = await h.query.getNextPeerToWrite();
             const observer = h.peers.find((p) => p.index !== writer.index)!;

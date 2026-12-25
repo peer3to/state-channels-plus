@@ -773,6 +773,9 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
         (bool open,) = diamond.isChannelOpen(CHANNEL);
         assertFalse(open, "the close advance landed");
         assertEq(diamond.getOpenChannelCount(), 0);
+        assertEq(
+            diamond.getChannelBalance(CHANNEL).latestInboundMessageBlockHash, bytes32(0), "balance tracker cleared"
+        );
     }
 
     function _join(StateSnapshot memory current) internal {

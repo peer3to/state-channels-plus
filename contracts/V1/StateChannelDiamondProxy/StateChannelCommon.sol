@@ -216,35 +216,45 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     }
 
     function _appendOpenChannel(bytes32 channelId) internal {
-        if (openChannelIndexPlusOne[channelId] != 0) return;
-        openChannelIds.push(channelId);
-        openChannelIndexPlusOne[channelId] = openChannelIds.length;
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
+        // a deposit hook that opens this same channel already listed it
+        if (channelBalance.openChannelPositionPlusOne != 0) return;
+
+        uint256 count = openChannelCount;
+        openChannelIds[count] = channelId;
+        openChannelCount = count + 1;
+        channelBalance.openChannelPositionPlusOne = uint128(count + 1);
     }
 
+    /// the caller then deletes the channel's balance tracker, which holds its position
     function _removeOpenChannel(bytes32 channelId) internal {
-        uint256 indexPlusOne = openChannelIndexPlusOne[channelId];
-        if (indexPlusOne == 0) return;
+        uint256 positionPlusOne = channelBalances[channelId].openChannelPositionPlusOne;
+        if (positionPlusOne == 0) return;
 
-        uint256 index = indexPlusOne - 1;
-        uint256 lastIndex = openChannelIds.length - 1;
-        if (index != lastIndex) {
-            bytes32 lastChannelId = openChannelIds[lastIndex];
-            openChannelIds[index] = lastChannelId;
-            openChannelIndexPlusOne[lastChannelId] = index + 1;
+        uint256 position = positionPlusOne - 1;
+        uint256 last = openChannelCount - 1;
+        if (position != last) {
+            bytes32 lastChannelId = openChannelIds[last];
+            openChannelIds[position] = lastChannelId;
+            channelBalances[lastChannelId].openChannelPositionPlusOne = uint128(positionPlusOne);
         }
-
-        openChannelIds.pop();
-        delete openChannelIndexPlusOne[channelId];
+        // the slot at `last` keeps its value -> the next open overwrites it instead of creating a slot
+        openChannelCount = last;
     }
 
     function _getChannelBalance(bytes32 channelId) internal view virtual returns (ChannelBalance memory) {
-        return channelBalances[channelId];
+        StoredChannelBalance storage stored = channelBalances[channelId];
+        return ChannelBalance({
+            latestInboundMessageBlockHash: stored.latestInboundMessageBlockHash,
+            latestInboundMessageBlockHeight: stored.latestInboundMessageBlockHeight,
+            latestOutboundMessageBlockHeight: stored.latestOutboundMessageBlockHeight,
+            totalDeposits: stored.totalDeposits,
+            totalWithdrawals: stored.totalWithdrawals
+        });
     }
 
-    function _isChannelOpen(bytes32 channelId) internal view virtual returns (bool, StateSnapshot memory) {
-        StateSnapshot memory snapshot = stateSnapshots[channelId];
-        bool isOpen = snapshot.snapshotData.participants.length > 0;
-        return (isOpen, snapshot);
+    function _isChannelOpen(bytes32 channelId) internal view virtual returns (bool) {
+        return stateSnapshots[channelId].snapshotData.participants.length > 0;
     }
 
     function _isForkDisputed(bytes32 channelId, bytes32 forkId) internal view virtual returns (bool) {
@@ -303,35 +313,6 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
     }
 
-    function _appendInboundMessages(bytes32 channelId, Message[] memory messages)
-        internal
-        returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
-    {
-        if (messages.length == 0) revert ErrorNoInboundMessagesProvided();
-
-        ChannelBalance storage channelBalance = channelBalances[channelId];
-        messageBlock.previousBlockHash = channelBalance.latestInboundMessageBlockHash;
-        uint256 nextBlockHeight = channelBalance.latestInboundMessageBlockHeight + 1;
-        messageBlock.blockHeight = nextBlockHeight;
-        messageBlock.messages = messages;
-
-        newTotalDeposits = channelBalance.totalDeposits;
-        for (uint256 i = 0; i < messages.length; i++) {
-            newTotalDeposits = stateMachineImplementation.addBalance(newTotalDeposits, messages[i].balance);
-        }
-
-        messageBlock.totalBalance = newTotalDeposits;
-        messageBlock.timestamp = block.timestamp;
-
-        bytes32 blockHash = keccak256(abi.encode(messageBlock));
-
-        _persistInboundMessageBlock(channelId, blockHash, messageBlock);
-        channelBalance.latestInboundMessageBlockHash = blockHash;
-        channelBalance.latestInboundMessageBlockHeight = nextBlockHeight;
-        channelBalance.totalDeposits = newTotalDeposits;
-        emit InboundMessagesProcessed(channelId, messageBlock);
-    }
-
     function _resolveTotalDeposits(bytes32 channelId, bytes32 blockHash) internal view returns (Balance memory) {
         Balance memory zeroBalance = stateMachineImplementation.getZeroBalance();
         if (blockHash == bytes32(0)) {
@@ -378,7 +359,13 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
         mapping(bytes32 => DisputeWindow) storage disputeWindowMap = disputeData.disputeWindowMap;
         for (uint256 i = 0; i < disputeData.disputedForks.length; i++) {
+            // every throttled uploader is in some window's hasPosted -> its throttle ends with the windows
+            address[] storage hasPosted = disputeWindowMap[disputeData.disputedForks[i]].evidence.hasPosted;
+            for (uint256 j = 0; j < hasPosted.length; j++) {
+                delete disputerThrottle[channelId][hasPosted[j]];
+            }
             delete disputeWindowMap[disputeData.disputedForks[i]];
+            emit DisputeWindowUpdated(channelId, disputeData.disputedForks[i], 0, 0);
         }
         delete disputeData.disputedForks;
     }
@@ -691,7 +678,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
 
         bytes32 channelId = dispute.input.channelId;
-        ChannelBalance memory channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         bytes32 walkHash = channelBalance.latestInboundMessageBlockHash;
 
         // Follow inbound blocks from latest toward genesis until we find the dispute's hash.
