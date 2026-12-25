@@ -41,7 +41,8 @@ through this system.
 - **Disconnect policy.** Every close states one outcome of a fixed ladder and never inherits another
   caller's: close with reconnect allowed (the identity keeps its standing); a counted close that
   spends one of the peer's bounded retries for the session; suspension of the peer for the rest of
-  the session without a verdict, applied by the counted close that reaches the bound; or close and
+  the session without a verdict, applied by the counted close that reaches the bound, or directly for agreed
+  opening terms that this node's genesis derivation rejects; or close and
   exclude the identity with a persisted verdict. Expected and upgrade-driven closes are always the
   first kind. Only an attributable fault excludes; silence, a timeout, a clock difference, and a
   failure that may be this node's own are counted closes ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](rpc.md#req-rpc-6-e60s4j),

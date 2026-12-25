@@ -217,8 +217,8 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     function _appendOpenChannel(bytes32 channelId) internal {
         StoredChannelBalance storage channelBalance = channelBalances[channelId];
-        // a deposit hook that opens this same channel already listed it
-        if (channelBalance.openChannelPositionPlusOne != 0) return;
+        // a deposit hook opened this same channel -> revert both opens and all their deposits
+        require(channelBalance.openChannelPositionPlusOne == 0, RaceConditionChannelAlreadyOpen(channelId));
 
         uint256 count = openChannelCount;
         openChannelIds[count] = channelId;

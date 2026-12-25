@@ -656,9 +656,9 @@
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition observer checks and asks one participant at a time: the second participant's check starts only after the first one's ended, and then it syncs": {
-      "durationMs": 12980,
-      "avgCores": 0.763,
-      "peakRssGb": 1.059,
+      "durationMs": 17282,
+      "avgCores": 1.653,
+      "peakRssGb": 1.388,
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition observer connect rejects with RootDisposedError when the runtime aborts during the discovery join": {
@@ -3217,6 +3217,12 @@
       "peakRssGb": 0.739,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching opens a channel whose genesis depends on opening data both peers derive, and both sign its first block": {
+      "durationMs": 12457,
+      "avgCores": 0.681,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching promotes the committed peer into the connection set at commitment and drops it when the negotiation fails": {
       "durationMs": 7228,
       "avgCores": 0.703,
@@ -3257,6 +3263,12 @@
       "durationMs": 12904,
       "avgCores": 0.731,
       "peakRssGb": 0.994,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer": {
+      "durationMs": 13989,
+      "avgCores": 0.668,
+      "peakRssGb": 1.014,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic": {
@@ -12193,6 +12205,12 @@
       "peakRssGb": 0.708,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data a targeted attempt whose genesis hook rejects the agreed balances ends without barring the peer": {
+      "durationMs": 9036,
+      "avgCores": 0.675,
+      "peakRssGb": 0.713,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting": {
       "durationMs": 10429,
       "avgCores": 0.679,
@@ -12307,16 +12325,16 @@
       "peakRssGb": 0.717,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the higher address whose genesis hook rejects the agreed balances clears the attempt without blacklisting, co-signing or opening": {
-      "durationMs": 14162,
-      "avgCores": 0.434,
-      "peakRssGb": 0.709,
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the higher address whose genesis hook rejects the agreed balances suspends the peer without a verdict, co-signs nothing and opens nothing": {
+      "durationMs": 9585,
+      "avgCores": 0.617,
+      "peakRssGb": 0.697,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the lower address whose genesis hook rejects the agreed balances clears the attempt without blacklisting the peer or proposing": {
-      "durationMs": 15442,
-      "avgCores": 0.403,
-      "peakRssGb": 0.701,
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the lower address whose genesis hook rejects the agreed balances suspends the peer without a verdict and proposes nothing": {
+      "durationMs": 11858,
+      "avgCores": 0.531,
+      "peakRssGb": 0.718,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the lower address whose signed proposal the higher cannot countersign for its own genesis failure counts one close at the deadline without blacklisting": {

@@ -372,7 +372,8 @@ Grouped decisions surfaced while specifying the peer-RPC model
   WebRTC signaling failures are silently ignored. The policy is now stated once as a four-outcome
   ladder that no close inherits from another caller — close with reconnect allowed; a counted close
   that spends one of the peer's bounded retries for the session; suspension for the session without a
-  verdict, applied by the counted close that reaches the bound; and close and exclude with a persisted
+  verdict, applied by the counted close that reaches the bound, or directly for agreed opening terms
+  that the genesis derivation rejects; and close and exclude with a persisted
   verdict — and only an attributable fault by the peer takes the last
   ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](peer-communication/rpc.md#req-rpc-6-e60s4j),
   [`REQ-AUTH-4-JWCF71` (Penalty requires proof, and clock faults are not proof)](peer-communication/handshake.md#req-auth-4-jwcf71)).

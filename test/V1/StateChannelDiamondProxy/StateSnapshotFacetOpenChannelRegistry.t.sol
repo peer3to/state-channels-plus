@@ -5,6 +5,7 @@ import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import {DepositObserver, ReentrantDepositConsumerFacet} from "../harness/ReentrantDepositConsumerFacet.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
+import "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
@@ -31,16 +32,30 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, DepositObs
         diamond.open(abi.decode(encoded, (OpenChannelConfirmation)));
     }
 
-    function test_open_reenteredByItsOwnDeposit_listsTheChannelOnce() public {
+    function test_open_reenteredByItsOwnDeposit_revertsBothOpens() public {
         vm.etch(address(consumerFacet), address(new ReentrantDepositConsumerFacet(this)).code);
+        uint256[] memory amounts = new uint256[](2);
+        (amounts[0], amounts[1]) = (3, 4);
         OpenChannelConfirmation memory confirmation =
-            _openChannelConfirmation(CHANNEL_A, _twoPartyPrivateKeys(), new uint256[](2));
+            _openChannelConfirmation(CHANNEL_A, _twoPartyPrivateKeys(), amounts);
         reentrantOpen = abi.encode(confirmation);
 
+        vm.expectRevert(abi.encodeWithSelector(RaceConditionChannelAlreadyOpen.selector, CHANNEL_A));
         diamond.open(confirmation);
 
-        assertEq(reentrantOpen.length, 0, "the deposit did not open the channel again");
+        _assertRegistry(new bytes32[](0));
+        (bool open,) = diamond.isChannelOpen(CHANNEL_A);
+        assertFalse(open, "neither open stays");
+        ChannelBalance memory balance = diamond.getChannelBalance(CHANNEL_A);
+        assertEq(balance.latestInboundMessageBlockHash, bytes32(0), "no deposit block stays");
+        assertEq(balance.latestInboundMessageBlockHeight, 0, "no inbound height stays");
+        assertEq(balance.totalDeposits.amount, 0, "no deposit stays");
+
+        // premise - the same terms open the channel when the deposit does not re-enter
+        delete reentrantOpen;
+        diamond.open(confirmation);
         _assertRegistry(_oneId(CHANNEL_A));
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalDeposits.amount, 7, "each deposit counted once");
     }
 
     function test_updateStateSnapshotSameFork_finalCloseRemovesFirstAndRepairsMovedIndex() public {

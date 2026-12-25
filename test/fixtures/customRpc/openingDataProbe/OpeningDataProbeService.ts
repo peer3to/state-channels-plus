@@ -127,6 +127,8 @@ export type DerivationFailureProbe = {
     channelOpen: boolean;
     peerBlacklisted: boolean;
     peerStrikes: number;
+    /** Whether the runtime barred the peer for the session. */
+    peerSuspended: boolean;
     peerTransportClosed: boolean;
 };
 
@@ -324,23 +326,34 @@ export class OpeningDataProbeService extends ANetworkRpcService<
             channelOpen: await this.isChannelOpen(staged.channelId),
             peerBlacklisted: staged.profile.isBlackListed,
             peerStrikes: this.strikesOf(staged.profile),
+            peerSuspended: this.p2pManager.isSuspended(staged.peerAddress),
             peerTransportClosed: staged.transport.isClosed
         };
     }
 
     /**
-     * The agreed counterparty balance makes the genesis hook revert: a local
-     * failure that ends the attempt without blaming the peer.
+     * The agreed counterparty balance makes the genesis hook revert. An
+     * ordinary attempt suspends the peer without a verdict; a targeted one
+     * excludes nobody.
      */
     public async probeGenesisFailure(
-        role: NegotiationRole
+        role: NegotiationRole,
+        mode: NegotiationMode = "ordinary"
     ): Promise<DerivationFailureProbe> {
         await this.resetLifecycle();
         const service = new OpenChannelNegotiationService(this.p2pManager);
-        const staged = await this.stageAttempt(service, role, {
-            amount: ethers.MaxUint256,
-            data: "0x5678"
-        });
+        let targetChannelId: string | undefined;
+        if (mode === "targeted") {
+            targetChannelId = ethers.hexlify(ethers.randomBytes(32));
+            await this.sm.setChannelId(targetChannelId);
+            this.sm.setStatus(Status.NOT_OPENED);
+        }
+        const staged = await this.stageAttempt(
+            service,
+            role,
+            { amount: ethers.MaxUint256, data: "0x5678" },
+            targetChannelId
+        );
         let error = "";
         if (role === "lower") {
             await this.answerTerms(staged);
@@ -369,6 +382,7 @@ export class OpeningDataProbeService extends ANetworkRpcService<
             channelOpen: await this.isChannelOpen(staged.channelId),
             peerBlacklisted: staged.profile.isBlackListed,
             peerStrikes: this.strikesOf(staged.profile),
+            peerSuspended: this.p2pManager.isSuspended(staged.peerAddress),
             peerTransportClosed: staged.transport.isClosed
         };
     }

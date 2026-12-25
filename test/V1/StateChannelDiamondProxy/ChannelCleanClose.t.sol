@@ -202,7 +202,7 @@ contract ChannelCleanCloseTest is DiamondHarness {
 
         vm.recordLogs();
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
-        _assertZeroedWindows(vm.getRecordedLogs(), keccak256("disputed fork 1"), keccak256("disputed fork 2"));
+        _assertZeroedWindows(vm.getRecordedLogs(), _forks(keccak256("disputed fork 1"), keccak256("disputed fork 2")));
     }
 
     function test_disputeWindowUpdated_finalCloseOfTwoWindowsZerosEachOnce() public {
@@ -213,7 +213,80 @@ contract ChannelCleanCloseTest is DiamondHarness {
 
         vm.recordLogs();
         _closeChannel(CHANNEL, pks);
-        _assertZeroedWindows(vm.getRecordedLogs(), keccak256("disputed fork 1"), keccak256("disputed fork 2"));
+        _assertZeroedWindows(vm.getRecordedLogs(), _forks(keccak256("disputed fork 1"), keccak256("disputed fork 2")));
+    }
+
+    // a channel that lives on after adopting the reduced fork keeps the reduced window until its next same-fork update
+    function test_disputeWindowUpdated_adoptionThatKeepsParticipantsReportsNothing_theNextSameForkUpdateZerosTheWindow()
+        public
+    {
+        uint256[] memory pks = _twoPartyPrivateKeys();
+        vm.etch(address(consumerFacet), address(new ReducedForkStagingConsumerFacet()).code);
+        _openChannel(CHANNEL, pks);
+        StateSnapshot memory origin = diamond.getStateSnapshot(CHANNEL);
+        bytes32 originForkId = origin.forkId;
+        _upload(CHANNEL, originForkId, ALICE_PK, pks);
+        address[] memory remaining = new address[](1);
+        remaining[0] = vm.addr(ALICE_PK);
+        StateSnapshot memory adopted = _stageAdoptableFork(origin, remaining);
+
+        vm.recordLogs();
+        diamond.updateStateSnapshotFork(CHANNEL, adopted, new MessageBlock[](0));
+
+        _assertZeroedWindows(vm.getRecordedLogs(), new bytes32[](0));
+        assertEq(diamond.getStateSnapshot(CHANNEL).forkId, adopted.forkId, "the channel lives on the adopted fork");
+        assertGt(diamond.getDisputeWindowCreationTimestamp(CHANNEL, originForkId), 0, "the reduced window stays");
+
+        uint256[] memory remainingPks = new uint256[](1);
+        remainingPks[0] = ALICE_PK;
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL, remaining, remainingPks);
+        vm.recordLogs();
+        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
+        _assertZeroedWindows(vm.getRecordedLogs(), _forks(originForkId));
+        assertEq(diamond.getDisputeWindowCreationTimestamp(CHANNEL, originForkId), 0, "the window is cleared");
+    }
+
+    // the last reported kill end stays the chain's kill end through a kill and a reduction, and neither reports
+    function test_disputeWindowUpdated_killAndReductionReportNothing_theReportedKillEndStaysExact() public {
+        uint256[] memory pks = _twoPartyPrivateKeys();
+        vm.etch(address(consumerFacet), address(new ReducedForkStagingConsumerFacet()).code);
+        ReducedForkStagingConsumerFacet staging = ReducedForkStagingConsumerFacet(address(diamond));
+        address verificationFacet = vm.deployCode("DisputeVerificationFacet.sol:DisputeVerificationFacet");
+        _openChannel(CHANNEL, pks);
+        bytes32 fork = diamond.getStateSnapshot(CHANNEL).forkId;
+        // literal times: via-IR may reread block.timestamp after a warp
+        uint256 created = 1_000_000;
+        DisputeConfirmation memory killed = _disputeConfirmation(CHANNEL, fork, ALICE_PK, pks);
+        _upload(CHANNEL, fork, ALICE_PK, pks);
+        vm.warp(created + 5);
+        vm.recordLogs();
+        _upload(CHANNEL, fork, BOB_PK, pks);
+        (, uint256 killEnd) = abi.decode(
+            _logData(vm.getRecordedLogs(), StateChannelManagerEvents.DisputeWindowUpdated.selector, CHANNEL),
+            (uint256, uint256)
+        );
+
+        // step 1 - a kill of the first dispute
+        vm.warp(created + 6);
+        vm.recordLogs();
+        staging.stageKill(verificationFacet, abi.decode(killed.signedDispute.encodedDispute, (Dispute)));
+        Vm.Log[] memory killLogs = vm.getRecordedLogs();
+        assertGt(_logData(killLogs, StateChannelManagerEvents.DisputeKilled.selector, CHANNEL).length, 0, "killed");
+        _assertZeroedWindows(killLogs, new bytes32[](0));
+        _assertKillPeriodEndsAt(fork, killEnd);
+
+        // step 2 - the reduction, at the first second it may land
+        vm.recordLogs();
+        staging.stageReducedFork(CHANNEL, fork, keccak256("reduced fork"), killEnd, vm.addr(ALICE_PK));
+        Vm.Log[] memory reductionLogs = vm.getRecordedLogs();
+        assertGt(
+            _logData(reductionLogs, StateChannelManagerEvents.DisputeReducedResultCommitted.selector, CHANNEL).length,
+            0,
+            "reduced"
+        );
+        _assertZeroedWindows(reductionLogs, new bytes32[](0));
+        _assertKillPeriodEndsAt(fork, killEnd);
     }
 
     function test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce() public {
@@ -262,21 +335,14 @@ contract ChannelCleanCloseTest is DiamondHarness {
 
         // step 3 - the window reduced to a zero-participant genesis that kept the open block as its inbound head,
         // one member slashed; the challenge period is over
-        uint256 genesisTimestamp = block.timestamp + diamond.getEvidenceTime();
-        StateSnapshot memory adopted;
-        adopted.snapshotData = origin.snapshotData;
-        adopted.snapshotData.participants = new address[](0);
-        adopted.snapshotData.originForkId = originForkId;
-        adopted.timestamp = genesisTimestamp;
-        adopted.forkId = keccak256(abi.encode(adopted.snapshotData));
-        vm.warp(genesisTimestamp + diamond.getEvidenceTime());
-        ReducedForkStagingConsumerFacet(address(diamond))
-            .stageReducedFork(CHANNEL, originForkId, adopted.forkId, genesisTimestamp, vm.addr(BOB_PK));
+        StateSnapshot memory adopted = _stageAdoptableFork(origin, new address[](0));
         assertEq(diamond.getOnChainSlashedParticipants(CHANNEL).length, 1, "slash record staged");
         assertGt(diamond.getDisputeWindowCreationTimestamp(CHANNEL, originForkId), 0, "window open");
 
-        // step 4 - adopting the fork closes the channel
+        // step 4 - adopting the fork closes the channel and reports the window's clear once
+        vm.recordLogs();
         diamond.updateStateSnapshotFork(CHANNEL, adopted, new MessageBlock[](0));
+        _assertZeroedWindows(vm.getRecordedLogs(), _forks(originForkId));
         _collectWrittenSlots(vm.stopAndReturnStateDiff());
 
         uint256 keptSlots;
@@ -400,16 +466,15 @@ contract ChannelCleanCloseTest is DiamondHarness {
         diamond.topUpBalance(confirmation, snapshotHash, snapshot.forkId);
     }
 
-    /// exactly two `DisputeWindowUpdated` logs from the diamond, both 0, 0: one for `forkA`, then one for `forkB`
-    function _assertZeroedWindows(Vm.Log[] memory logs, bytes32 forkA, bytes32 forkB) internal view {
-        bytes32[2] memory forks = [forkA, forkB];
+    /// one `DisputeWindowUpdated` log from the diamond per fork of `forks`, in order, each 0, 0, and no other
+    function _assertZeroedWindows(Vm.Log[] memory logs, bytes32[] memory forks) internal view {
         uint256 found;
         for (uint256 i = 0; i < logs.length; i++) {
             if (
                 logs[i].emitter != address(diamond)
                     || logs[i].topics[0] != StateChannelManagerEvents.DisputeWindowUpdated.selector
             ) continue;
-            assertLt(found, 2, "more than one event per window");
+            assertLt(found, forks.length, "more events than cleared windows");
             assertEq(logs[i].topics[1], CHANNEL, "channel");
             assertEq(logs[i].topics[2], forks[found], "fork");
             (uint256 evidenceEnd, uint256 killEnd) = abi.decode(logs[i].data, (uint256, uint256));
@@ -417,7 +482,47 @@ contract ChannelCleanCloseTest is DiamondHarness {
             assertEq(killEnd, 0, "kill end");
             found++;
         }
-        assertEq(found, 2, "one event per window");
+        assertEq(found, forks.length, "one event per cleared window");
+    }
+
+    /// the chain reads the window's kill period as running one second before `killEnd` and as over at it
+    function _assertKillPeriodEndsAt(bytes32 forkId, uint256 killEnd) internal {
+        vm.warp(killEnd - 1);
+        (, bool isExpired, uint256 chainKillEnd,) = diamond.isKillPeriodExpired(CHANNEL, forkId);
+        assertFalse(isExpired, "running one second before the reported end");
+        assertEq(chainKillEnd, killEnd, "the reported end is the chain's");
+        vm.warp(killEnd);
+        (, isExpired,,) = diamond.isKillPeriodExpired(CHANNEL, forkId);
+        assertTrue(isExpired, "over at the reported end");
+    }
+
+    /// `origin`'s disputed window reduced to a genesis of `participants` that keeps `origin`'s inbound head, bob
+    /// slashed, and its challenge period over: `updateStateSnapshotFork` accepts the returned snapshot
+    function _stageAdoptableFork(StateSnapshot memory origin, address[] memory participants)
+        internal
+        returns (StateSnapshot memory adopted)
+    {
+        uint256 genesisTimestamp = block.timestamp + diamond.getEvidenceTime();
+        bytes32 originForkId = origin.forkId;
+        adopted.snapshotData = origin.snapshotData;
+        adopted.snapshotData.participants = participants;
+        adopted.snapshotData.originForkId = originForkId;
+        adopted.timestamp = genesisTimestamp;
+        adopted.forkId = keccak256(abi.encode(adopted.snapshotData));
+        vm.warp(genesisTimestamp + diamond.getEvidenceTime());
+        ReducedForkStagingConsumerFacet(address(diamond))
+            .stageReducedFork(CHANNEL, originForkId, adopted.forkId, genesisTimestamp, vm.addr(BOB_PK));
+    }
+
+    function _forks(bytes32 fork) internal pure returns (bytes32[] memory forks) {
+        forks = new bytes32[](1);
+        forks[0] = fork;
+    }
+
+    function _forks(bytes32 forkA, bytes32 forkB) internal pure returns (bytes32[] memory forks) {
+        forks = new bytes32[](2);
+        forks[0] = forkA;
+        forks[1] = forkB;
     }
 
     /// `disputerPk` uploads a dispute on `forkId` at the chain's inbound head, its milestone signed by `pks`

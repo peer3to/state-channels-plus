@@ -112,12 +112,13 @@ describe("OpenChannelNegotiationService opening data", function () {
         );
     });
 
-    it("the lower address whose genesis hook rejects the agreed balances clears the attempt without blacklisting the peer or proposing", async function () {
+    it("the lower address whose genesis hook rejects the agreed balances suspends the peer without a verdict and proposes nothing", async function () {
         const result = await fixture
             .probe()
             .probeGenesisFailure("lower")
             .request();
 
+        // barred for the session: no rematch agrees the same terms again
         expect(result).to.deep.equal({
             error: "",
             outcomeStatus: "retry",
@@ -126,8 +127,10 @@ describe("OpenChannelNegotiationService opening data", function () {
             proposalFrames: 0,
             channelOpen: false,
             peerBlacklisted: false,
-            peerStrikes: 0,
-            peerTransportClosed: false
+            // a suspension is an infinite count, which crosses the RPC as null
+            peerStrikes: null,
+            peerSuspended: true,
+            peerTransportClosed: true
         });
     });
 
@@ -162,12 +165,13 @@ describe("OpenChannelNegotiationService opening data", function () {
         await TestSession.settleDetached({ expectedErrorIncludes: failure });
     });
 
-    it("the higher address whose genesis hook rejects the agreed balances clears the attempt without blacklisting, co-signing or opening", async function () {
+    it("the higher address whose genesis hook rejects the agreed balances suspends the peer without a verdict, co-signs nothing and opens nothing", async function () {
         const result = await fixture
             .probe()
             .probeGenesisFailure("higher")
             .request();
 
+        // barred for the session: no rematch agrees the same terms again
         expect(result).to.deep.equal({
             error: "Genesis hook rejects the opening terms",
             outcomeStatus: "retry",
@@ -176,7 +180,30 @@ describe("OpenChannelNegotiationService opening data", function () {
             proposalFrames: 0,
             channelOpen: false,
             peerBlacklisted: false,
+            // a suspension is an infinite count, which crosses the RPC as null
+            peerStrikes: null,
+            peerSuspended: true,
+            peerTransportClosed: true
+        });
+    });
+
+    it("a targeted attempt whose genesis hook rejects the agreed balances ends without barring the peer", async function () {
+        const result = await fixture
+            .probe()
+            .probeGenesisFailure("lower", "targeted")
+            .request();
+
+        expect(result).to.deep.equal({
+            error: "",
+            outcomeStatus: "targeted-failed",
+            attemptCleared: true,
+            // the selected channel stays selected for the next explicit connect
+            channelIdCleared: false,
+            proposalFrames: 0,
+            channelOpen: false,
+            peerBlacklisted: false,
             peerStrikes: 0,
+            peerSuspended: false,
             peerTransportClosed: false
         });
     });
@@ -288,6 +315,7 @@ describe("OpenChannelNegotiationService opening data", function () {
             channelOpen: false,
             peerBlacklisted: false,
             peerStrikes: 0,
+            peerSuspended: false,
             peerTransportClosed: false
         });
     });
@@ -307,6 +335,7 @@ describe("OpenChannelNegotiationService opening data", function () {
             channelOpen: false,
             peerBlacklisted: false,
             peerStrikes: 0,
+            peerSuspended: false,
             peerTransportClosed: false
         });
     });
@@ -425,6 +454,7 @@ describe("OpenChannelNegotiationService opening data", function () {
         expect(result.replacementOutcomePending).to.equal(true);
         expect(result.oldProposalFrames).to.equal(0);
         expect(result.oldPeerBlacklisted).to.equal(false);
+        expect(result.oldPeerStrikes).to.equal(0);
         expect(result.replacementOutcome).to.equal("opened");
         expect(result.replacementChannelOpen).to.equal(true);
     });
@@ -440,6 +470,7 @@ describe("OpenChannelNegotiationService opening data", function () {
             "Genesis hook rejects the opening terms"
         );
         expect(result.oldPeerBlacklisted).to.equal(false);
+        expect(result.oldPeerStrikes).to.equal(0);
         expect(result.oldChannelOpen).to.equal(false);
         expect(result.replacementCurrent).to.equal(true);
         expect(result.replacementChannelKept).to.equal(true);

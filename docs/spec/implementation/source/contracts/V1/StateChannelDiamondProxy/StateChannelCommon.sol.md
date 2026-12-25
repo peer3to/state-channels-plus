@@ -144,4 +144,4 @@ Enumerable live-channel registry
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P11` — an open after a close overwrites the freed position's written slot with its own ID
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P12` — closing the only channel empties the list and the next open takes position 0
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P13` — a channel's position, packed beside its inbound height, survives deposits and a move, and the height survives the move
-- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P14` — an open re-entered by its own deposit hook for the same channel lists the channel once
+- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P14` — an open re-entered by its own deposit hook for the same channel reverts both opens, with no list entry and no deposit

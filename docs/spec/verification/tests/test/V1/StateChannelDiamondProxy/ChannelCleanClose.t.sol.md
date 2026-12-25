@@ -29,7 +29,11 @@ window, the slash record, both throttles, the snapshot and the balance tracker a
 
 The `DisputeWindowUpdated` cases check the event the parachain's free lane reads: a first and a later upload report
 the window's evidence and kill ends, a threshold-final upload reports the upload time as both, and a same-fork clear
-or a final close of two windows reports `(0, 0)` exactly once per window, each with its own fork id.
+or a final close of two windows reports `(0, 0)` exactly once per window, each with its own fork id. An adoption
+of a reduced fork that closes the channel reports it once for the reduced window. An adoption that keeps a participant
+reports nothing and keeps the window; the next same-fork update reports it. A kill
+through the production kill step and a committed reduction report nothing, and the chain's kill period still ends
+exactly at the last reported kill end.
 
 ## Tests
 
@@ -38,10 +42,12 @@ or a final close of two windows reports `(0, 0)` exactly once per window, each w
 - `test_updateStateSnapshotSameFork_finalClosePrunesTheInboundHeadWithOneStorageClear`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P53
 - `test_cleanClose_twoSeats_leavesNoChannelSlotButCalldataCommitments`: REQ-LIF-13-0MH9JW.T1.P1
 - `test_cleanClose_sixSeats_leavesNoChannelSlotButCalldataCommitments`: REQ-LIF-13-0MH9JW.T1.P2
-- `test_forkAdoptionClose_leavesNoChannelSlotButTheInboundBlockAboveTheAdoptedHead`: REQ-LIF-13-0MH9JW.T1.P7
+- `test_forkAdoptionClose_leavesNoChannelSlotButTheInboundBlockAboveTheAdoptedHead`: REQ-LIF-13-0MH9JW.T1.P7, REQ-ENFDIS-3-04V0Y9.T1.P6
 - `test_midLifeClear_endsAnUnexpiredThrottle_disputerUploadsAgainAtOnce`: REQ-DIS-2-PKVZ7E.T1.P45, REQ-DIS-2-PKVZ7E.T1.P46
 - `test_disputeWindowUpdated_reportsEachUploadsEnds_andZerosWhenTheWindowIsCleared`: REQ-ENFDIS-3-04V0Y9.T1.P1, REQ-ENFDIS-3-04V0Y9.T1.P2
 - `test_disputeWindowUpdated_thresholdFinalUploadReportsBothEndsAtTheUploadTime`: REQ-ENFDIS-3-04V0Y9.T1.P3
 - `test_disputeWindowUpdated_sameForkClearOfTwoWindowsZerosEachOnce`: REQ-ENFDIS-3-04V0Y9.T1.P4
 - `test_disputeWindowUpdated_finalCloseOfTwoWindowsZerosEachOnce`: REQ-ENFDIS-3-04V0Y9.T1.P5
+- `test_disputeWindowUpdated_adoptionThatKeepsParticipantsReportsNothing_theNextSameForkUpdateZerosTheWindow`: REQ-ENFDIS-3-04V0Y9.T1.P7
+- `test_disputeWindowUpdated_killAndReductionReportNothing_theReportedKillEndStaysExact`: REQ-ENFDIS-3-04V0Y9.T1.P8
 - `test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce`: REQ-LIF-13-0MH9JW.T1.P4, REQ-LIF-13-0MH9JW.T1.P5

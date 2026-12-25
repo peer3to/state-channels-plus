@@ -28,7 +28,7 @@ import type {
 import type Rpc from "@/rpc/Rpc";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Status } from "@/types";
-import type { ChannelId, Hash, Timestamp } from "@/types/types";
+import type { Bytes, ChannelId, Hash, Timestamp } from "@/types/types";
 import {
     Codec,
     DetachedPromises,
@@ -545,35 +545,48 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
     }
 
     /**
-     * The hash of the genesis the consumer facet's hook derives for `terms`.
-     * `undefined` when the hook rejects them. No hash clears the attempt
-     * with no blame: both peers agreed on the terms, and a hook that fails
-     * to run is this runtime's own (fatal) failure.
+     * The hash of the genesis the consumer facet's hook derives for `terms`,
+     * or `undefined` when the hook rejects them; without a hash the attempt
+     * ends. A hook that fails to run is this runtime's own (fatal)
+     * failure, with no blame for the peer.
      */
     private async deriveSignableGenesisHash(
         attempt: MatchedAttempt,
         terms: OpeningTerms
     ): Promise<Hash | undefined> {
-        let genesisStateHash: Hash | undefined;
+        let encodedGenesisState: Bytes | undefined;
         try {
-            const encodedGenesisState =
+            encodedGenesisState =
                 await this.p2pManager.stateManager.diamondStateMachine.deriveGenesisState(
                     openChannelJoins(terms),
                     terms.data
                 );
-            if (encodedGenesisState !== undefined)
-                genesisStateHash = ethers.keccak256(encodedGenesisState);
         } catch (error) {
-            throw this.p2pManager.stateManager.toFatal(error);
-        } finally {
-            if (genesisStateHash === undefined)
-                await this.clearAttempt(
-                    attempt,
-                    "no genesis derives from the opening terms",
-                    this.failureOutcome(attempt)
-                );
+            const fatal = this.p2pManager.stateManager.toFatal(error);
+            await this.clearAttempt(
+                attempt,
+                "the genesis hook failed to run",
+                this.failureOutcome(attempt)
+            );
+            throw fatal;
         }
-        return genesisStateHash;
+        if (encodedGenesisState !== undefined)
+            return ethers.keccak256(encodedGenesisState);
+        await this.rejectTerms(attempt);
+        return undefined;
+    }
+
+    /**
+     * The genesis hook rejects the agreed terms. Neither peer is proven wrong,
+     * but the same two peers would agree the same terms again, so an ordinary
+     * match bars the peer for this session, with no verdict. A targeted
+     * attempt never rematches on its own and bars nobody.
+     */
+    private async rejectTerms(attempt: MatchedAttempt): Promise<void> {
+        const reason = "no genesis derives from the opening terms";
+        if (this.state.attempt === attempt && attempt.mode === "ordinary")
+            this.closeAttemptPeer(attempt, DisconnectPolicy.SUSPEND, reason);
+        await this.clearAttempt(attempt, reason, this.failureOutcome(attempt));
     }
 
     private async runLowerAddressNegotiation(

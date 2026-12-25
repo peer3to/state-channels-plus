@@ -36,9 +36,10 @@ export class OpeningDataProbeRpcMethods extends ANetworkRpcMethods<OpeningDataPr
     }
 
     public probeGenesisFailure(
-        role: NegotiationRole
+        role: NegotiationRole,
+        mode: NegotiationMode = "ordinary"
     ): Promise<DerivationFailureProbe> {
-        return this.service.probeGenesisFailure(role);
+        return this.service.probeGenesisFailure(role, mode);
     }
 
     public probeGenesisExecutorFailure(

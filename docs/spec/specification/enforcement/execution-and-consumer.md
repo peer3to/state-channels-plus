@@ -109,7 +109,8 @@ recomputes the same genesis off-chain from a copy of the adapter's code, and
 the returned state MUST satisfy the channel-balance invariant over the deposit sum
 ([`INV-MSG-6-1C22RD`](../settlement/cross-layer-messages.md#inv-msg-6-1c22rd)), so the invariant holds from
 the first block. The manager never runs it: it records the hash the signers agreed, and the channel's
-participants are the opening terms' participants.
+participants are the opening terms' participants. The returned state MUST therefore seat exactly the
+participants of the given joins, in their order; no contract compares the two.
 
 ## Assumptions and constraints
 
