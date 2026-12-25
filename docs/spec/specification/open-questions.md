@@ -316,7 +316,10 @@ Every protocol signature (blocks, transactions, joins, opens, disputes) is a pla
 EIP-191 `signMessage(keccak256(abi.encode(struct)))` — no EIP-712 domain, no chainId, no
 verifying-contract address, no protocol version, no object-type tag beyond the struct shape. And
 `OpenChannel.channelId` is caller-chosen. Consequence: signatures are replayable across manager
-deployments and across chains that host the same channelId. Decide the signed-domain policy
+deployments and across chains that host the same channelId. Opens, like every other signature,
+carry no deployment domain: since the open records the signed genesis hash unchecked, a replayed
+open also records a hash that deployment's derivation may not produce, so its deposits sit in a
+channel no runtime follows. Decide the signed-domain policy
 (bind protocol version, chain, manager deployment, object type; keep on-chain verification
 affordable) and the migration plan for proofs signed under the old scheme. Feeds the
 completeness review ([`OQ-5-4Q38M5` (Fraud-proof completeness security review)](../audit/open-questions.md#oq-5-4q38m5)). See
@@ -369,7 +372,8 @@ Grouped decisions surfaced while specifying the peer-RPC model
   WebRTC signaling failures are silently ignored. The policy is now stated once as a four-outcome
   ladder that no close inherits from another caller — close with reconnect allowed; a counted close
   that spends one of the peer's bounded retries for the session; suspension for the session without a
-  verdict, applied by the counted close that reaches the bound; and close and exclude with a persisted
+  verdict, applied by the counted close that reaches the bound, or directly for agreed opening terms
+  that the genesis derivation rejects; and close and exclude with a persisted
   verdict — and only an attributable fault by the peer takes the last
   ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](peer-communication/rpc.md#req-rpc-6-e60s4j),
   [`REQ-AUTH-4-JWCF71` (Penalty requires proof, and clock faults are not proof)](peer-communication/handshake.md#req-auth-4-jwcf71)).

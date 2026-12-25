@@ -13,6 +13,7 @@
 - [`REQ-DISPUTE-PIPE-3-PHE3SQ` (Deterministic reduction)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-3-phe3sq)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay)
+- [`REQ-LIF-12-TSXRBG` (Observers install the agreed genesis)](../../../../specification/settlement/lifecycle.md#req-lif-12-tsxrbg)
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
 - [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-LIF-17-9A230C` (Following chain snapshots)](../../../../specification/settlement/lifecycle.md#req-lif-17-9a230c)
@@ -70,3 +71,19 @@ Dispute-event branches
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P48` — a dispute event whose window read no provider answers fails the event: one read, no action on the window
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P49` — a dispute event whose surviving-commitments read no provider answers fails the event with the chain read failure
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P50` — a dispute event whose surviving-commitments read fails with any other error fails the event with that error
+
+## UNIT-TEST-EVENT-HANDLER-2-Q270TR
+
+Genesis install on open
+
+- Setup: Open on chain with participants and a non-participant observer; select the channel on a fresh runtime only after the open and deliver `ChannelOpened` through the real event pipeline; swallow the genesis join log handling; fail a participant's local genesis hook execution outside the EVM, or make it revert; open with unanimous terms carrying a hash no genesis derives from; open on a consumer whose genesis folds in the opening data
+- Oracle: Every runtime installs the matching rebuild with the chain's fork and state hash, from the genesis join block and the event's opening data; a genesis join block the runtime never received is recovered from logs and stored before the install; an initial participant whose rebuild reverts or has another hash fails fatally; a runtime outside the opened set reports such an open, installs nothing and keeps running; an unavailable join block or a failed execution fails the event; no failure sets a state or completes `onChannelOpened`
+
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P1` — a non-participant observer installs the rebuilt genesis: its fork and state hash equal the chain snapshot's, with no log query when it received the genesis join block
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P2` — a runtime that selected the channel after the open recovers the genesis join block from logs, stores it and installs the genesis
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P3` — an opened hash no genesis derives from is fatal for each initial participant: no `onSetState` and no completed `onChannelOpened`
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P4` — a participant whose local genesis hook reverts fails fatally with nothing installed, while the other participants install
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P5` — a runtime outside the opened participant set observes an opened hash no genesis derives from: no `onAbort`, no `onSetState`, `onChannelOpened` once, the runtime stays open and does not hold the fork
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P6` — a runtime whose genesis join log handling stores nothing fails the event because the join block is unavailable: no `onSetState`, no completed `onChannelOpened`, while the participants install
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P7` — on a consumer whose genesis folds in the opening data, an observer installs the genesis of the signed data `0x00` the opened event carries; the empty data's genesis has another hash
+- [x] `UNIT-TEST-EVENT-HANDLER-2-Q270TR.P8` — a participant whose local genesis hook execution fails outside the EVM fails fatally with that error and installs nothing, while the other participants install

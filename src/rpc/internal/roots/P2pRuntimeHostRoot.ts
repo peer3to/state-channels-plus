@@ -45,7 +45,10 @@ import { runCleanup } from "@/utils/runCleanup";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import { StepTimer } from "@/utils/StepTimer";
 import { reportRootStartupTiming } from "@platform/rootWorkerRuntime";
-import type { StateChannelManagerInterface } from "@typechain-types";
+import {
+    StateChannelManagerInterface__factory,
+    type StateChannelManagerInterface
+} from "@typechain-types";
 import { ethers, type InterfaceAbi } from "ethers";
 
 /**
@@ -160,6 +163,8 @@ export class P2pRuntimeHostRoot<
     private maxChannelParticipants!: number;
     private maxEncodedDisputeBytes!: number;
     private maxMilestoneBlocks!: number;
+    // The deployed consumer facet's code; its pure genesis hook runs on a local copy.
+    private consumerFacetCode!: string;
     private signerAddress!: string;
     private readonly context: HostContext;
     private readonly payload: SetupPayload;
@@ -485,7 +490,15 @@ export class P2pRuntimeHostRoot<
                 connectedScmContract.getStateTransitionReplayGas(),
                 connectedScmContract.getMaxChannelParticipants(),
                 connectedScmContract.getMaxEncodedDisputeBytes(),
-                connectedScmContract.getMaxMilestoneBlocks()
+                connectedScmContract.getMaxMilestoneBlocks(),
+                // the consumer facet's code, read once: its pure genesis hook runs on a local copy
+                connectedScmContract
+                    .facetAddressForSelector(
+                        StateChannelManagerInterface__factory.createInterface().getFunction(
+                            "openChannelGenesis"
+                        ).selector
+                    )
+                    .then((address) => signer.provider!.getCode(address))
             ])
         ]);
         if (clockSync.status === "rejected") throw clockSync.reason;
@@ -496,8 +509,12 @@ export class P2pRuntimeHostRoot<
             stateTransitionReplayGas,
             maxChannelParticipants,
             maxEncodedDisputeBytes,
-            maxMilestoneBlocks
+            maxMilestoneBlocks,
+            consumerFacetCode
         ] = reads.value;
+        if (consumerFacetCode === "0x")
+            throw new Error("the deployed consumer facet has no code");
+        this.consumerFacetCode = consumerFacetCode;
         const timeConfig: TimeConfig = (this.timeConfig = {
             p2pTime: Number(configTimes[0]),
             agreementTime: Number(configTimes[1]),
@@ -569,6 +586,7 @@ export class P2pRuntimeHostRoot<
                 contractExecutor!,
                 localStateMachineAddress,
                 diamondStateMachineAddress,
+                this.consumerFacetCode,
                 stateMachineContract.interface,
                 signer,
                 disputeExecutionGasLimit

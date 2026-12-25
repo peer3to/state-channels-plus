@@ -10,3 +10,4 @@
 - [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)
 - [`REQ-DATA-2-A5HMZP` (Field and collection ordering, duplicate policy, optionality, and nested-byte…)](../../../../../specification/protocol-model/data-types.md#req-data-2-a5hmzp)
 - [`INV-HIST-5-B4A6E3` (A block's inboundHeight equals the inbound height of the snapshot it commits to)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-5-b4a6e3)
+- [`REQ-LIF-11-KEEN0N` (Open records the agreed commitment)](../../../../../specification/settlement/lifecycle.md#req-lif-11-keen0n)

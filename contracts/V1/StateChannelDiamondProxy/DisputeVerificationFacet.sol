@@ -537,7 +537,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         bytes memory encodedStateMachineState,
         MessageBlock[] memory laterOutboundMessageBlocks
     ) public returns (bool) {
-        ChannelBalance storage channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         Balance memory withdrawals = channelBalance.totalWithdrawals;
         if (channelBalance.latestOutboundMessageBlockHeight >= snapshotData.latestOutboundMessageBlockHeight) {
             SnapshotData memory chainHead = stateSnapshots[channelId].snapshotData;

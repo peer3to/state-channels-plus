@@ -64,7 +64,7 @@ Each path that writes channel-keyed storage (`channelBalances`, `inboundMessageB
 set) emits an event with the channel's id as its first indexed argument, in `topics[1]`:
 `ChannelOpened`, `InboundMessagesProcessed`, `BlockCalldataPosted`, `StateSnapshotUpdated`,
 `WithdrawalsUpdated`, `ChannelStorageCleared`, `DisputeCommitted`,
-`DisputeCommittedWithAuditingData`, `DisputeReducedResultCommitted`, `ChainSlashed` and
+`DisputeCommittedWithAuditingData`, `DisputeWindowUpdated`, `DisputeReducedResultCommitted`, `ChainSlashed` and
 `DisputeKilled`. The paths that emit nothing write nothing: the early returns of
 `updateStateSnapshotFork` and `reduceAndFinalize`, fraud-proof batches that slash nobody, and a
 refused call of `multicallIndependent`, whose `MulticallCallFailed` has no indexed argument. The timing and size settings are written only by the constructor. What
@@ -78,11 +78,14 @@ at each read instead.
 Notes, none needing a change:
 
 - Closing a channel moves the last open channel's entry into its place in `openChannelIds` and
-  `openChannelIndexPlusOne` and logs only the closed channel's id. Only `getOpenChannelIds` and
-  `getOpenChannelCount` read those slots, and held keys are re-read after any write.
+  logs only the closed channel's id. It also writes the moved channel's new position into that channel's
+  balance tracker, in the slot that holds its inbound height. A partition of the moved channel holds that
+  slot, and held keys are re-read after any write, so its next inbound height read stays correct.
 - `BlockCalldataPosted` also indexes `commitmentHash`, so each post forms one more partition on the
   node that nobody subscribes to, dropped after the node's idle limit. The topic stays indexed:
   `EventSyncService` filters calldata logs by it.
+- `DisputeWindowUpdated` also indexes `forkId`, so each disputed fork forms one more partition. The topic stays
+  indexed: the peer3 parachain's free lane reads the fork from it. The SDK does not read this event.
 - Coverage is of keys transactions touch. Slots only a call reads, such as an empty calldata
   commitment a timeout check looks up, are proven at each read. The light client benchmark's
   per-slot hit rate measures this.

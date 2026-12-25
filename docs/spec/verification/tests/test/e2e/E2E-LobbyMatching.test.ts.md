@@ -19,6 +19,15 @@ The normal matching case counts on-chain transactions: the higher participant se
 transaction and the lower sends none. The exact submitted payload and both signatures are asserted by the
 `OpenChannelNegotiationService` suite.
 
+The opening-data case runs both peers with a custom root that derives opening data from the agreed terms, on a
+consumer whose genesis folds that data in. It checks that the recorded state hash is the one of
+the opening's own joins and data and not of empty data, that both runtimes run the chain's fork with that hash, and that both hold block one with two signatures.
+
+The rejected-terms case matches two real peers whose deposits overflow the Math genesis hook's sum. The lower peer
+suspends the higher one, neither blacklists the other and no channel opens. Both stay in the lobby, a third peer
+joins, and the lower opens the only channel with it. The higher peer then holds exactly one strike against the lower:
+the lost first match, with no second one.
+
 The promotion case holds matched negotiation on both peers and asserts that each already lists the other
 in ordinary connection tracking while no channel ID exists, so the first block is broadcast to it.
 Both joins then leave and the held negotiations fail: neither peer rematches and both connection sets
@@ -89,6 +98,8 @@ deadline before leaving the lobby.
 ## Tests
 
 - `matches two authenticated peers, derives one ID, and opens one channel`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P1, REQ-LOBBY-1-PZTPKD.T1.P1, REQ-LOBBY-9-N894C0.T1.P8, REQ-NEG-1-RTKPT1.T1.P7
+- `opens a channel whose genesis depends on opening data both peers derive, and both sign its first block`: INV-NEG-1-6FW90P.T1.P20
+- `suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer`: INV-NEG-1-6FW90P.T1.P21
 - `keeps two caller-supplied lobby topics isolated`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P2, REQ-LOBBY-1-PZTPKD.T1.P2
 - `converges four peers on one topic into two exclusive pairs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P3, INV-LOBBY-1-TW7RZT.T1.P1, INV-LOBBY-1-TW7RZT.T1.P3, REQ-LOBBY-4-E0TARV.T1.P3
 - `suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P4, REQ-LOBBY-7-BXQ1QA.T1.P1, REQ-LOBBY-7-BXQ1QA.T1.P3, REQ-LOBBY-7-BXQ1QA.T1.P8

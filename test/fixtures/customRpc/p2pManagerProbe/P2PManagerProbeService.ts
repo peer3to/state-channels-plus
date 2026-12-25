@@ -44,6 +44,7 @@ import {
 import { errorMessage } from "@/utils/errorMessage";
 import type { Logger } from "@/utils/logging";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
+import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
 import {
     RecordingBannablePeerInfo,
     RecordingHolepunchSocket,
@@ -5556,10 +5557,17 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 compareAddresses(localAddress, collisionPeer) < 0
                     ? [localAddress, collisionPeer]
                     : [collisionPeer, localAddress];
-            const openChannel = {
-                ...createOpenChannelTestObject(participants),
+            const collisionTerms = {
+                ...(await createOpenChannelTestObject(
+                    this.p2pManager.stateManager.stateChannelManagerContract,
+                    participants
+                )),
                 channelId: collisionChannelId
             };
+            const openChannel = await buildOpenChannel(
+                this.p2pManager.stateManager.stateChannelManagerContract,
+                collisionTerms
+            );
             const localOpening = await SignatureUtils.signOpenChannel(
                 openChannel,
                 this.p2pManager.stateManager.signer
@@ -5885,7 +5893,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             this.encodeBalance(500)
         );
         const channelId = service.state.attempt!.channelId;
-        const proposal = {
+        const proposalTerms = {
             channelId,
             participants: [peerAddress, localAddress],
             balances: [
@@ -5893,9 +5901,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 { amount: 500, data: "0x" }
             ],
             deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-            isAtomic: true,
             data: "0x"
         };
+        const proposal = await buildOpenChannel(
+            this.p2pManager.stateManager.stateChannelManagerContract,
+            proposalTerms
+        );
         const signed = await SignatureUtils.signOpenChannel(proposal, wallet);
         const manager =
             this.p2pManager.stateManager.stateChannelManagerContract;
@@ -6042,7 +6053,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             this.encodeBalance(500)
         );
         const openChannelId = openService.state.attempt!.channelId;
-        const openProposal = {
+        const openProposalTerms = {
             channelId: openChannelId,
             participants: [openPeer, localAddress],
             balances: [
@@ -6050,9 +6061,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 { amount: 500, data: "0x" }
             ],
             deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-            isAtomic: true,
             data: "0x"
         };
+        const openProposal = await buildOpenChannel(
+            this.p2pManager.stateManager.stateChannelManagerContract,
+            openProposalTerms
+        );
         const signedOpenProposal = await SignatureUtils.signOpenChannel(
             openProposal,
             openWallet
@@ -6156,7 +6170,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 match.advertiserChallenge,
                 this.encodeBalance(500, "0x5678")
             );
-            const proposal = {
+            const proposalTerms = {
                 channelId,
                 participants: [peerAddress, localAddress],
                 balances: [
@@ -6164,9 +6178,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                     { amount: 500n, data: "0x1234" }
                 ],
                 deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-                isAtomic: true,
                 data: "0x"
             };
+            const proposal = await buildOpenChannel(
+                this.p2pManager.stateManager.stateChannelManagerContract,
+                proposalTerms
+            );
             const signed = await SignatureUtils.signOpenChannel(
                 proposal,
                 wallet
@@ -6344,7 +6361,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             ordinaryMatch.advertiserChallenge,
             this.encodeBalance(500, "0x5678")
         );
-        const ordinaryProposal = {
+        const ordinaryProposalTerms = {
             channelId: ordinaryService.state.attempt!.channelId,
             participants: [ordinaryPeer, localAddress],
             balances: [
@@ -6352,9 +6369,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 { amount: 500n, data: "0x" }
             ],
             deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-            isAtomic: true,
             data: "0x"
         };
+        const ordinaryProposal = await buildOpenChannel(
+            this.p2pManager.stateManager.stateChannelManagerContract,
+            ordinaryProposalTerms
+        );
         const ordinarySigned = await SignatureUtils.signOpenChannel(
             ordinaryProposal,
             ordinaryWallet

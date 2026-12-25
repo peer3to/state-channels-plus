@@ -14,6 +14,7 @@
 - [`REQ-SDK-ARCH-6-8DE4ER` (Chain spending is observable)](../../../../../../specification/runtime/sdk.md#req-sdk-arch-6-8de4er)
 - [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../../../../../../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
+- [`REQ-ENFSM-3-JZK0FB` (Genesis derivation)](../../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-3-jzk0fb)
 - [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 - [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)
 - [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)
@@ -108,6 +109,15 @@ Startup chain requests
 
 - [x] `UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P1` — the startup clock log uses the block the clock synchronization read and reads no latest block of its own
 - [x] `UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P2` — the chain id is asked once, by the node socket's own detection
+
+## UNIT-TEST-P2P-RUNTIME-HOST-37-367TNY
+
+Consumer facet code at startup
+
+- Setup: Start a host against a manager whose consumer facet address holds no code
+- Oracle: Readiness rejects with an error naming the missing code, and every runtime root it started is closed
+
+- [x] `UNIT-TEST-P2P-RUNTIME-HOST-37-367TNY.P1` — a consumer facet without code fails host startup and closes every runtime root it started
 
 ## UNIT-TEST-P2P-RUNTIME-HOST-34-517JAX
 

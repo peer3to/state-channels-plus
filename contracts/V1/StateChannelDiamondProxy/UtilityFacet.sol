@@ -373,11 +373,11 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     }
 
     function getOpenChannelCount() public view returns (uint256) {
-        return openChannelIds.length;
+        return openChannelCount;
     }
 
     function getOpenChannelIds(uint256 offset, uint256 limit) public view returns (bytes32[] memory channelIds) {
-        uint256 count = openChannelIds.length;
+        uint256 count = openChannelCount;
         if (offset >= count || limit == 0) return new bytes32[](0);
 
         uint256 available = count - offset;
@@ -397,7 +397,7 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     }
 
     function isChannelOpen(bytes32 channelId) public view returns (bool, StateSnapshot memory) {
-        return _isChannelOpen(channelId);
+        return (_isChannelOpen(channelId), stateSnapshots[channelId]);
     }
 
     /// The time of the block the call runs at: read in one `multicall` with a view, it dates that view's answer

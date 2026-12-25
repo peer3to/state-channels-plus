@@ -166,8 +166,8 @@ describe("E2E: dispute validation / inboundHash", function () {
             }
         });
         // dropped from before the channel opens -> no event moves the lagging
-        // peer's inbound store head: only the recovery of a run a block or
-        // its own dispute needs does
+        // peer's inbound store head: only a recovery does, of the genesis
+        // join block at the open or of a run a block or its own dispute needs
         const dropped = await h.rpcStub.dropInboundMessageLogs(laggingIndex);
         await h.lifecycle.openChannel();
         const forkId = h.activeForkId!;

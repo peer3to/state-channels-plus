@@ -1,8 +1,14 @@
 import { Address, Bytes, ForkId } from "./types/types";
 
-import type { LocalDisputeExecutor, UtilityFacet } from "@typechain-types";
+import { isLocalEvmExecutionFailure } from "@/utils/evmErrorHandler";
+import type {
+    LocalDisputeExecutor,
+    StateChannelManagerInterface,
+    UtilityFacet
+} from "@typechain-types";
 import {
     BalanceStruct,
+    JoinChannelStruct,
     MessageStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -23,6 +29,12 @@ export type LocalUtilityChecks = Pick<
     (typeof LOCAL_UTILITY_CHECKS)[number]
 >;
 
+/** The consumer facet's pure genesis hook, run on a local copy of its code. */
+export type LocalGenesisHook = Pick<
+    StateChannelManagerInterface,
+    "openChannelGenesis"
+>;
+
 /** `successCallback` publishes the call's contract events */
 export type InboundResponse = {
     success: boolean;
@@ -36,13 +48,16 @@ type TransitionResponse = InboundResponse & {
 abstract class ADiamondStateMachine {
     localDisputeExecutor: LocalDisputeExecutor;
     localUtilityChecks: LocalUtilityChecks;
+    protected readonly localGenesisHook: LocalGenesisHook;
 
     constructor(
         localDisputeExecutor: LocalDisputeExecutor,
-        localUtilityChecks: LocalUtilityChecks
+        localUtilityChecks: LocalUtilityChecks,
+        localGenesisHook: LocalGenesisHook
     ) {
         this.localDisputeExecutor = localDisputeExecutor;
         this.localUtilityChecks = localUtilityChecks;
+        this.localGenesisHook = localGenesisHook;
     }
 
     public abstract stateTransition(tx: any): Promise<TransitionResponse>;
@@ -103,6 +118,27 @@ abstract class ADiamondStateMachine {
                 chainSnapshot
             ))
         );
+    }
+
+    /**
+     * The genesis state the consumer facet's pure hook derives from these
+     * joins, run on a local copy of the facet's code (no chain call).
+     * `undefined` when the hook fails inside the EVM: no genesis derives from
+     * the joins. Any other failure is a local one and rejects.
+     */
+    public async deriveGenesisState(
+        joins: JoinChannelStruct[],
+        openingData: Bytes
+    ): Promise<Bytes | undefined> {
+        try {
+            return await this.localGenesisHook.openChannelGenesis(
+                joins,
+                openingData
+            );
+        } catch (error) {
+            if (!isLocalEvmExecutionFailure(error)) throw error;
+            return undefined;
+        }
     }
 
     /** The state machine's address in its executing EVM. */

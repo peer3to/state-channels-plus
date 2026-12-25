@@ -49,6 +49,12 @@
       "peakRssGb": 0.254,
       "measurementReason": null
     },
+    "forge|test/V1/StateChannelDiamondProxy/ChannelCleanClose.t.sol|ChannelCleanCloseTest": {
+      "durationMs": 1182,
+      "avgCores": 0.541,
+      "peakRssGb": 0.169,
+      "measurementReason": null
+    },
     "forge|test/V1/StateChannelDiamondProxy/ConflictingHistoriesProof.t.sol|ConflictingHistoriesProofTest": {
       "durationMs": 2661,
       "avgCores": 0.402,
@@ -650,9 +656,9 @@
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition observer checks and asks one participant at a time: the second participant's check starts only after the first one's ended, and then it syncs": {
-      "durationMs": 12980,
-      "avgCores": 0.763,
-      "peakRssGb": 1.059,
+      "durationMs": 17282,
+      "avgCores": 1.653,
+      "peakRssGb": 1.388,
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition observer connect rejects with RootDisposedError when the runtime aborts during the discovery join": {
@@ -859,6 +865,12 @@
       "peakRssGb": 0.431,
       "measurementReason": null
     },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel 8 participants - success records the signed genesis commitment": {
+      "durationMs": 1934,
+      "avgCores": 0.858,
+      "peakRssGb": 0.445,
+      "measurementReason": null
+    },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel enumerates successful opens in append order with safe page boundaries": {
       "durationMs": 2961,
       "avgCores": 0.952,
@@ -877,10 +889,22 @@
       "peakRssGb": 0.434,
       "measurementReason": null
     },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel opens with a genesis hash no genesis derives from: the chain records it unchecked": {
+      "durationMs": 2429,
+      "avgCores": 0.51,
+      "peakRssGb": 0.215,
+      "measurementReason": null
+    },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel requires the encoded participant to submit the join": {
       "durationMs": 2775,
       "avgCores": 1.085,
       "peakRssGb": 0.17,
+      "measurementReason": null
+    },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel the joins built off-chain for the terms are the JOIN messages open stores, in participant order": {
+      "durationMs": 1551,
+      "avgCores": 1.451,
+      "peakRssGb": 0.52,
       "measurementReason": null
     },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel tops up an existing participant without duplicating membership": {
@@ -1007,6 +1031,12 @@
       "durationMs": 2184,
       "avgCores": 0.888,
       "peakRssGb": 0.443,
+      "measurementReason": null
+    },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing routes the genesis hook through the fallback to the consumer facet": {
+      "durationMs": 1962,
+      "avgCores": 0.698,
+      "peakRssGb": 0.3,
       "measurementReason": null
     },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing uses the canonical routed-facet inventory for every deployed facet": {
@@ -3187,6 +3217,12 @@
       "peakRssGb": 0.739,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching opens a channel whose genesis depends on opening data both peers derive, and both sign its first block": {
+      "durationMs": 12457,
+      "avgCores": 0.681,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching promotes the committed peer into the connection set at commitment and drops it when the negotiation fails": {
       "durationMs": 7228,
       "avgCores": 0.703,
@@ -3227,6 +3263,12 @@
       "durationMs": 12904,
       "avgCores": 0.731,
       "peakRssGb": 0.994,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer": {
+      "durationMs": 13989,
+      "avgCores": 0.668,
+      "peakRssGb": 1.014,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic": {
@@ -3817,10 +3859,10 @@
       "peakRssGb": 1.039,
       "measurementReason": null
     },
-    "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Exit path removes a normally closed channel from registry pages and the event-derived live set": {
-      "durationMs": 14099,
-      "avgCores": 0.723,
-      "peakRssGb": 0.752,
+    "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Exit path removes a normally closed channel from registry pages and the event-derived live set and keeps no balance tracker": {
+      "durationMs": 11763,
+      "avgCores": 0.746,
+      "peakRssGb": 0.747,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Exit path should demote exiting participant to SYNCED when state snapshot is updated on-chain": {
@@ -5795,6 +5837,12 @@
       "durationMs": 13292,
       "avgCores": 0.278,
       "peakRssGb": 0.551,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutorCallGas.test.ts|ContractExecutor call gas a consumer facet without code rejects readiness and closes the runtime": {
+      "durationMs": 15660,
+      "avgCores": 0.176,
+      "peakRssGb": 0.313,
       "measurementReason": null
     },
     "hardhat|test/evm/ContractExecutorCallGas.test.ts|ContractExecutor call gas a dedicated executor thread runs a transition whose replay requirement exceeds the default call gas": {
@@ -11924,9 +11972,9 @@
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService negotiation probe settles at the observed-open handoff boundary": {
-      "durationMs": 4188,
-      "avgCores": 1.266,
-      "peakRssGb": 0.737,
+      "durationMs": 5003,
+      "avgCores": 1.481,
+      "peakRssGb": 0.946,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService opening payload expiry observation chain reads an isChannelOpen read that no RPC provider answers → fatal through the runtime's error funnel: the scheduled task does not swallow it": {
@@ -12020,9 +12068,9 @@
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService targeted authoritative open returns the selected-channel handoff outcome": {
-      "durationMs": 8174,
-      "avgCores": 0.997,
-      "peakRssGb": 0.739,
+      "durationMs": 6917,
+      "avgCores": 1.272,
+      "peakRssGb": 0.962,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService targeted auto-open forwards supplied and default balances with an internal deadline": {
@@ -12127,12 +12175,6 @@
       "peakRssGb": 0.092,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects non-atomic opens": {
-      "durationMs": 2577,
-      "avgCores": 1.071,
-      "peakRssGb": 0.095,
-      "measurementReason": null
-    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects opening data that differs from the locally derived data": {
       "durationMs": 2133,
       "avgCores": 0.811,
@@ -12145,16 +12187,64 @@
       "peakRssGb": 0.094,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data a higher address whose genesis hook run fails outside the EVM fails fatally without blaming the proposer, co-signing or opening": {
+      "durationMs": 10641,
+      "avgCores": 0.627,
+      "peakRssGb": 0.709,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data a lower address whose genesis hook run fails outside the EVM fails fatally without blaming the peer or proposing": {
+      "durationMs": 10465,
+      "avgCores": 0.717,
+      "peakRssGb": 0.689,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data a targeted attempt whose channel another participant set opens with a hash no genesis derives from hands off to the observed open without aborting": {
+      "durationMs": 12047,
+      "avgCores": 0.608,
+      "peakRssGb": 0.708,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data a targeted attempt whose genesis hook rejects the agreed balances ends without barring the peer": {
+      "durationMs": 9036,
+      "avgCores": 0.675,
+      "peakRssGb": 0.713,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting": {
+      "durationMs": 10429,
+      "avgCores": 0.679,
+      "peakRssGb": 0.706,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data blacklists a proposal carrying the agreed opening data whose genesis hash the hook derives from empty data": {
+      "durationMs": 11051,
+      "avgCores": 0.663,
+      "peakRssGb": 0.711,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data blacklists a proposal whose altered counterparty balance the genesis hook would reject": {
+      "durationMs": 12563,
+      "avgCores": 0.591,
+      "peakRssGb": 0.687,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data blacklists and clears a proposal whose genesis hash differs from the locally computed genesis": {
+      "durationMs": 12821,
+      "avgCores": 0.49,
+      "peakRssGb": 0.713,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address accepts empty opening data by default and opens": {
       "durationMs": 11395,
       "avgCores": 0.914,
       "peakRssGb": 0.713,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address derivation failure clears the attempt without co-signing or penalty": {
-      "durationMs": 6928,
-      "avgCores": 1.039,
-      "peakRssGb": 0.713,
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address derivation failure clears the attempt without co-signing or penalizing the proposer": {
+      "durationMs": 14048,
+      "avgCores": 0.55,
+      "peakRssGb": 0.702,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address derives opening data from the exact agreed terms": {
@@ -12173,6 +12263,18 @@
       "durationMs": 9542,
       "avgCores": 0.998,
       "peakRssGb": 0.72,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address late genesis hash after cancellation keeps the replacement attempt": {
+      "durationMs": 13778,
+      "avgCores": 0.576,
+      "peakRssGb": 0.713,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data higher address late genesis hook failure after cancellation keeps the replacement attempt": {
+      "durationMs": 15780,
+      "avgCores": 0.565,
+      "peakRssGb": 0.717,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data lower address derivation failure clears the attempt without a proposal or penalty": {
@@ -12199,6 +12301,18 @@
       "peakRssGb": 0.716,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data lower address late genesis hash after cancellation keeps the replacement attempt": {
+      "durationMs": 13748,
+      "avgCores": 0.534,
+      "peakRssGb": 0.719,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data lower address late genesis hook failure after cancellation keeps the replacement attempt": {
+      "durationMs": 13546,
+      "avgCores": 0.518,
+      "peakRssGb": 0.718,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data lower address proposes empty opening data by default and opens": {
       "durationMs": 8747,
       "avgCores": 0.925,
@@ -12209,6 +12323,24 @@
       "durationMs": 11154,
       "avgCores": 0.926,
       "peakRssGb": 0.717,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the higher address whose genesis hook rejects the agreed balances suspends the peer without a verdict, co-signs nothing and opens nothing": {
+      "durationMs": 9585,
+      "avgCores": 0.617,
+      "peakRssGb": 0.697,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the lower address whose genesis hook rejects the agreed balances suspends the peer without a verdict and proposes nothing": {
+      "durationMs": 11858,
+      "avgCores": 0.531,
+      "peakRssGb": 0.718,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data the lower address whose signed proposal the higher cannot countersign for its own genesis failure counts one close at the deadline without blacklisting": {
+      "durationMs": 8655,
+      "avgCores": 1.096,
+      "peakRssGb": 0.72,
       "measurementReason": null
     },
     "hardhat|test/scripts/LeanHeaders.test.ts|LeanHeaders builds a header once for the same text, however many peers read it, and again for a header of the same number that differs": {
@@ -16927,12 +17059,6 @@
       "peakRssGb": 1.009,
       "measurementReason": null
     },
-    "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService loadSynchronizedInboundRun logs recovered into an empty inbound store set its tip to the recovered head": {
-      "durationMs": 10376,
-      "avgCores": 0.746,
-      "peakRssGb": 1.012,
-      "measurementReason": null
-    },
     "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService loadSynchronizedInboundRun missed inbound log → recovered by query, the run becomes walkable": {
       "durationMs": 14847,
       "avgCores": 0.915,
@@ -16949,6 +17075,12 @@
       "durationMs": 13886,
       "avgCores": 0.873,
       "peakRssGb": 1.011,
+      "measurementReason": null
+    },
+    "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService loadSynchronizedInboundRun the genesis rebuild recovers a lost genesis join log into an empty store, and a later recovery moves the tip": {
+      "durationMs": 19311,
+      "avgCores": 0.719,
+      "peakRssGb": 1.002,
       "measurementReason": null
     },
     "hardhat|test/stateManager/EventSyncService.test.ts|EventSyncService loadSynchronizedInboundRun the widening span stays inside the watermark and the chain": {
@@ -22583,6 +22715,48 @@
       "durationMs": 1856,
       "avgCores": 0.964,
       "peakRssGb": 0.093,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild a genesis hook run that fails outside the local EVM → fatal, nothing installed, the others install": {
+      "durationMs": 21533,
+      "avgCores": 0.875,
+      "peakRssGb": 0.959,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild a genesis join block no recovery finds → fatal, nothing installed": {
+      "durationMs": 9549,
+      "avgCores": 0.915,
+      "peakRssGb": 0.971,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild a participant whose genesis hook reverts → fatal, nothing installed, the others install": {
+      "durationMs": 9122,
+      "avgCores": 0.937,
+      "peakRssGb": 0.973,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild an opened hash that no genesis derives → fatal for the participants, any other runtime installs nothing and keeps running": {
+      "durationMs": 8051,
+      "avgCores": 0.999,
+      "peakRssGb": 0.973,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild installs a genesis that depends on the opening data the open signed": {
+      "durationMs": 20127,
+      "avgCores": 0.647,
+      "peakRssGb": 0.98,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild installs the genesis it rebuilds from the genesis join block and the opening data": {
+      "durationMs": 19117,
+      "avgCores": 0.675,
+      "peakRssGb": 0.968,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/EventHandlerChannelOpened.test.ts|Unit: EventHandler.onChannelOpened genesis rebuild recovers a genesis join block it never received and installs": {
+      "durationMs": 21538,
+      "avgCores": 0.878,
+      "peakRssGb": 0.963,
       "measurementReason": null
     },
     "hardhat|test/unit/EventHandlerEvidence.test.ts|Unit: EventHandler evidence comparison a comparison dropped by a kill fails later without touching its replacement; asked again, the audit compares again": {

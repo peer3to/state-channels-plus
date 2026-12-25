@@ -98,6 +98,11 @@ function localEvmFailureReason(error: unknown): string | undefined {
     return message.slice(at + marker.length).trim();
 }
 
+/** Whether `error` is a call failing inside the local EVM, not a failure of the executor. */
+export function isLocalEvmExecutionFailure(error: unknown): boolean {
+    return localEvmFailureReason(error) !== undefined;
+}
+
 /**
  * Whether a failed local `stateTransition` call means the transaction is an
  * invalid state transition: the transition itself failed inside the EVM,

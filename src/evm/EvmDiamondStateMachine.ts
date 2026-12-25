@@ -11,6 +11,7 @@ import {
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
 import ADiamondStateMachine, {
     type InboundResponse,
+    type LocalGenesisHook,
     type LocalUtilityChecks
 } from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
@@ -19,6 +20,7 @@ import { Address, Bytes } from "@/types/types";
 import { Codec, convertEthersValue, createEthersResultProxy } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
+import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import {
     LocalDisputeExecutor,
     LocalDisputeExecutor__factory,
@@ -53,9 +55,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         stateMachineAddress: Address,
         contractInterface: ethers.Interface,
         localDisputeExecutor: LocalDisputeExecutor,
-        localUtilityChecks: LocalUtilityChecks
+        localUtilityChecks: LocalUtilityChecks,
+        localGenesisHook: LocalGenesisHook
     ) {
-        super(localDisputeExecutor, localUtilityChecks);
+        super(localDisputeExecutor, localUtilityChecks, localGenesisHook);
         this.contractExecutor = contractExecutor;
         this.stateMachineAddress = stateMachineAddress;
         this.contractInterface = contractInterface;
@@ -91,7 +94,8 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
             stateMachineAddress,
             this.contractInterface,
             this.localDisputeExecutor,
-            this.localUtilityChecks
+            this.localUtilityChecks,
+            this.localGenesisHook
         );
     }
 
@@ -423,6 +427,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
     /**
      * Creates a standalone EVM state machine
      * @param deployStateMachine A deployer that creates the replicated state machine locally
+     * @param consumerFacetCode The deployed consumer facet's code: its pure genesis hook runs on a local copy
      * @param contractInterface The interface of the state machine contract
      * @returns A new EvmStateMachine instance
      */
@@ -430,6 +435,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         contractExecutor: AContractExecutor,
         localStateMachineAddress: Address,
         diamondStateMachineAddress: Address,
+        consumerFacetCode: ethers.BytesLike,
         contractInterface: ethers.Interface,
         signer: Signer,
         disputeExecutionGasLimit: number
@@ -449,6 +455,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
             await deployLocalDisputeExecutorWithStateMachineAddress(
                 diamondStateMachineAddress,
                 localSigner,
+                consumerFacetCode,
                 disputeExecutionGasLimit
             );
 
@@ -471,7 +478,11 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 localStateMachineAddress,
                 contractInterface,
                 localDisputeExecutor,
-                localUtilityChecks
+                localUtilityChecks,
+                connectStateChannelManager(
+                    diamondResult.consumerFacetAddress,
+                    localSigner
+                )
             ),
             deploymentResult: diamondResult
         };

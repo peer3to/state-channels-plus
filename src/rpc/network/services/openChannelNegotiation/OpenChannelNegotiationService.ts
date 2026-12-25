@@ -5,7 +5,9 @@ import {
     compareAddresses,
     deriveNegotiatedChannelId,
     getOpenChannelProposalMismatch,
-    type Address
+    openChannelJoins,
+    type Address,
+    type OpeningTerms
 } from "./OpenChannelNegotiationHelpers";
 import OpenChannelNegotiationRpcMethods, {
     type OpenChannelNegotiationP2PManager
@@ -26,7 +28,7 @@ import type {
 import type Rpc from "@/rpc/Rpc";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Status } from "@/types";
-import type { ChannelId, Timestamp } from "@/types/types";
+import type { Bytes, ChannelId, Hash, Timestamp } from "@/types/types";
 import {
     Codec,
     DetachedPromises,
@@ -172,8 +174,9 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
 
     /**
      * Application opening data placed in `OpenChannel.data` and handed to the
-     * consumer facet's genesis hook on-chain. The default root opens with no
-     * data. A custom root overrides this to supply its genesis; the result
+     * consumer facet's genesis hook, which every participant and observer
+     * runs locally. The default root opens with no data. A custom root
+     * overrides this to supply its genesis; the result
      * MUST be a pure function of the agreed channel, participants, and
      * balances, because the lower address builds the proposal with it and the
      * higher address rebuilds it independently and rejects any proposal whose
@@ -444,6 +447,22 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             this.protocolFailure(attempt, `proposal mismatch: ${mismatch}`);
             throw new Error(`Proposal mismatch: ${mismatch}`);
         }
+        const genesisStateHash = await this.deriveSignableGenesisHash(attempt, {
+            channelId: attempt.channelId,
+            participants,
+            balances,
+            deadlineTimestamp: decoded.deadlineTimestamp,
+            data: expectedData
+        });
+        if (genesisStateHash === undefined)
+            throw new Error("Genesis hook rejects the opening terms");
+        if (this.state.attempt !== attempt) {
+            return { status: "submitted" };
+        }
+        if (ethers.hexlify(decoded.genesisStateHash) !== genesisStateHash) {
+            this.protocolFailure(attempt, "genesis state hash mismatch");
+            throw new Error("Genesis state hash mismatch");
+        }
 
         const { signature } = await SignatureUtils.signOpenChannel(
             decoded,
@@ -525,6 +544,51 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         );
     }
 
+    /**
+     * The hash of the genesis the consumer facet's hook derives for `terms`,
+     * or `undefined` when the hook rejects them; without a hash the attempt
+     * ends. A hook that fails to run is this runtime's own (fatal)
+     * failure, with no blame for the peer.
+     */
+    private async deriveSignableGenesisHash(
+        attempt: MatchedAttempt,
+        terms: OpeningTerms
+    ): Promise<Hash | undefined> {
+        let encodedGenesisState: Bytes | undefined;
+        try {
+            encodedGenesisState =
+                await this.p2pManager.stateManager.diamondStateMachine.deriveGenesisState(
+                    openChannelJoins(terms),
+                    terms.data
+                );
+        } catch (error) {
+            const fatal = this.p2pManager.stateManager.toFatal(error);
+            await this.clearAttempt(
+                attempt,
+                "the genesis hook failed to run",
+                this.failureOutcome(attempt)
+            );
+            throw fatal;
+        }
+        if (encodedGenesisState !== undefined)
+            return ethers.keccak256(encodedGenesisState);
+        await this.rejectTerms(attempt);
+        return undefined;
+    }
+
+    /**
+     * The genesis hook rejects the agreed terms. Neither peer is proven wrong,
+     * but the same two peers would agree the same terms again, so an ordinary
+     * match bars the peer for this session, with no verdict. A targeted
+     * attempt never rematches on its own and bars nobody.
+     */
+    private async rejectTerms(attempt: MatchedAttempt): Promise<void> {
+        const reason = "no genesis derives from the opening terms";
+        if (this.state.attempt === attempt && attempt.mode === "ordinary")
+            this.closeAttemptPeer(attempt, DisconnectPolicy.SUSPEND, reason);
+        await this.clearAttempt(attempt, reason, this.failureOutcome(attempt));
+    }
+
     private async runLowerAddressNegotiation(
         attempt: MatchedAttempt
     ): Promise<void> {
@@ -579,13 +643,22 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             if (this.state.attempt !== attempt) return;
             const deadlineTimestamp =
                 Clock.getTimeInSeconds() + OPEN_CHANNEL_DEADLINE_SECONDS;
-            const openChannel: OpenChannelStruct = {
+            const openingTerms: OpeningTerms = {
                 channelId: attempt.channelId,
                 participants,
                 balances,
                 deadlineTimestamp,
-                isAtomic: true,
                 data
+            };
+            const genesisStateHash = await this.deriveSignableGenesisHash(
+                attempt,
+                openingTerms
+            );
+            if (genesisStateHash === undefined) return;
+            if (this.state.attempt !== attempt) return;
+            const openChannel: OpenChannelStruct = {
+                ...openingTerms,
+                genesisStateHash
             };
             const { encoded, signature } = await SignatureUtils.signOpenChannel(
                 openChannel,

@@ -1,10 +1,12 @@
 import { TransportType } from "@/transport/TransportType";
 import { Status } from "@/types";
-import { sleep } from "@/utils";
+import { Codec, Type, sleep } from "@/utils";
+import { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
 } from "@test/harness";
+import { OPENING_DATA_MATH_HARNESS_DEPLOYMENT } from "@test/harness/core/defaultMathHarnessDeployment";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -153,6 +155,172 @@ describe("E2E: lobby matching", function () {
         await h.transition.advanceState({ count: 1 });
         // block one, the first produced block after genesis block zero
         await h.assert.sync.blockHeight({ expectedHeight: 1 });
+    });
+
+    it("opens a channel whose genesis depends on opening data both peers derive, and both sign its first block", async function () {
+        // a standalone harness: its consumer folds the opening data into the genesis
+        const h = new MathPeerTestHarness(OPENING_DATA_MATH_HARNESS_DEPLOYMENT);
+        try {
+            await h.setup(2, {
+                autoConnect: false,
+                customRpcManifest: {
+                    module: `${__dirname}/../fixtures/customRpc/OpeningDataRpcManifest.ts`
+                }
+            });
+            const openingTimeoutMs = h.event.protocolEventTimeoutMs({
+                withFirstBlockGrace: true
+            });
+
+            await h.network.joinLobby(
+                [0, 1],
+                ethers.id("e2e-lobby-opening-data")
+            );
+            await waitFor(
+                async () => {
+                    const statuses = await Promise.all(
+                        h.peers.map((peer) =>
+                            h.control(peer).query.getStatus().request()
+                        )
+                    );
+                    return statuses.every(
+                        (status) => status === Status.PARTICIPATING
+                    );
+                },
+                openingTimeoutMs,
+                200
+            );
+
+            const channelIds = await Promise.all(
+                h.peers.map((peer) =>
+                    h.control(peer).query.getChannelId().request()
+                )
+            );
+            expect(channelIds[0]).to.equal(channelIds[1]);
+            const { forkId, snapshotData } =
+                await h.channelManager.getStateSnapshot(channelIds[0]);
+            // the recorded genesis is the one of the opening's own joins and data, not of empty data
+            const [opened] = await h.channelManager.queryFilter(
+                h.channelManager.filters.ChannelOpened(channelIds[0])
+            );
+            const [deposited] = await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(channelIds[0])
+            );
+            const joins = deposited.args.messageBlock.messages.map((message) =>
+                Codec.decode(message.data, Type.JoinChannel)
+            );
+            const genesisHashOf = async (openingData: string) =>
+                ethers.keccak256(
+                    await h.channelManager.openChannelGenesis(
+                        joins,
+                        openingData
+                    )
+                );
+            expect(joins).to.have.length(2);
+            expect(await genesisHashOf(opened.args.openingData)).to.equal(
+                snapshotData.stateMachineStateHash
+            );
+            expect(await genesisHashOf("0x")).to.not.equal(
+                snapshotData.stateMachineStateHash
+            );
+            for (const peer of h.peers) {
+                const { query } = h.control(peer);
+                expect(await query.getForkId().request()).to.equal(forkId);
+                expect(
+                    await query.getLiveStateMachineStateHash().request()
+                ).to.equal(snapshotData.stateMachineStateHash);
+            }
+
+            await h.transition.advanceState({ count: 1 });
+            await h.assert.sync.blockHeight({ expectedHeight: 1 });
+            await waitFor(
+                async () => {
+                    const tips = await Promise.all(
+                        h.peers.map((peer) =>
+                            h.control(peer).query.getSyncTip(forkId).request()
+                        )
+                    );
+                    return tips.every(
+                        (tip) => tip?.height === 1 && tip.signatures === 2
+                    );
+                },
+                h.event.protocolEventTimeoutMs(),
+                200
+            );
+        } finally {
+            await h.cleanup();
+        }
+    });
+
+    it("suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer", async function () {
+        const h = TestSession.getHarness();
+        await h.setup(3, { autoConnect: false });
+        const topic = ethers.id("e2e-lobby-genesis-rejects-terms");
+        const [lowerIndex, higherIndex] = h.network.lobbyRoleIndices();
+        const lower = h.control(h.getPeer(lowerIndex)).query;
+        const higher = h.control(h.getPeer(higherIndex)).query;
+        const lowerAddress = h.getPeer(lowerIndex).address;
+        const higherAddress = h.getPeer(higherIndex).address;
+        const openingTimeoutMs = h.event.protocolEventTimeoutMs({
+            withFirstBlockGrace: true
+        });
+
+        // the shared test node can hold channels of earlier tests
+        const openBefore = await lower.getOpenChannelIds().request();
+
+        // the Math genesis hook reverts on the overflowing sum of the deposits
+        await Promise.all([
+            h.network.joinLobby([lowerIndex], topic),
+            h.network.joinLobby(
+                [higherIndex],
+                topic,
+                ethers.MaxUint256.toString()
+            )
+        ]);
+        await waitFor(
+            () => lower.isSuspended(higherAddress).request(),
+            openingTimeoutMs,
+            200
+        );
+        expect(await lower.isBlacklisted(higherAddress).request()).to.equal(
+            false
+        );
+        expect(await higher.isBlacklisted(lowerAddress).request()).to.equal(
+            false
+        );
+        expect(await lower.getOpenChannelIds().request()).to.deep.equal(
+            openBefore
+        );
+
+        // both stay in the lobby, so only the suspension keeps them apart
+        await h.network.joinLobby([2], topic);
+        const third = h.control(h.getPeer(2)).query;
+        await waitFor(
+            async () => {
+                const statuses = await Promise.all([
+                    lower.getStatus().request(),
+                    third.getStatus().request()
+                ]);
+                return statuses.every(
+                    (status) => status === Status.PARTICIPATING
+                );
+            },
+            openingTimeoutMs,
+            200
+        );
+        const channelId = await lower.getChannelId().request();
+        expect(await third.getChannelId().request()).to.equal(channelId);
+        expect(await lower.getOpenChannelIds().request()).to.deep.equal([
+            ...openBefore,
+            channelId
+        ]);
+
+        // the strike is the lost first match; a second match would be
+        // rejected too and add another
+        await h.assert.rpc.peerStruckWithoutBlacklist({
+            observer: h.getPeer(higherIndex),
+            target: h.getPeer(lowerIndex)
+        });
+        await h.network.leaveLobby([higherIndex], topic);
     });
 
     it("keeps two caller-supplied lobby topics isolated", async function () {
