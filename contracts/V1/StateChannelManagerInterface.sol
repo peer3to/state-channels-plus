@@ -24,6 +24,8 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         virtual
         returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits);
 
+    function takeDepositsComposable(JoinChannel[] memory joinChannels) public virtual;
+
     function withdrawAssetsComposable(ExitChannel memory exitChannel) public virtual returns (bool);
 
     function executeStateTransition(bytes32 channelId, bytes memory encodedState, Transaction memory _tx)

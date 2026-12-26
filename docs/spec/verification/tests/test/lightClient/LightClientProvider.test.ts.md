@@ -29,6 +29,8 @@ waits the four block times and rejects it with a `ChainReadFailedError`, and the
 - `runs a call into one of Ethereum's precompiles without proving the precompile's account`: REQ-LC-1-JT5PKT.T1.P9
 - `answers the block values a call reads as the node's block has them`: REQ-LC-1-JT5PKT.T1.P32
 - `answers storage, code, balance and nonce reads with the node's own answers`: REQ-LC-1-JT5PKT.T1.P5
+- `answers the latest block with its proven header as the node has it, without asking the node, and refuses its transactions`: REQ-LC-1-JT5PKT.T1.P34
+- `asks the node for the latest block with its transactions and for an earlier block`: REQ-LC-23-SBA62Q.T1.P9
 - `answers from the block a mined transaction is in`: REQ-LC-1-JT5PKT.T1.P6
 - `keeps nothing a call wrote`: REQ-LC-1-JT5PKT.T1.P7
 - `keeps the answers of reads made at once apart`: REQ-LC-1-JT5PKT.T1.P8

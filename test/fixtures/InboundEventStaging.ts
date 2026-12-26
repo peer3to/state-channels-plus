@@ -14,33 +14,42 @@ const machineInterface = MathStateMachine__factory.createInterface();
 
 /**
  * Creation code of a contract in front of the state machine at `target`:
- * each call it gets emits one `Addition` event whose first number is the
- * called function's selector (the other two are zero), then runs on `target`
- * and returns its result. So an inbound message emits an event too.
+ * each inbound message and transition it gets emits one `Addition` event whose
+ * first number is the called function's selector (the other two are zero), then
+ * every call runs on `target` and returns its result. So an inbound message
+ * emits an event too. Other calls emit nothing: some are read-only.
  */
 function emittingFrontCode(target: string): Bytes {
     const topic = machineInterface.getEvent("Addition").topicHash.slice(2);
-    const runtime = [
-        "60003560e01c600052", // memory[0..32] = the selector
-        `7f${topic}60606000a1`, // LOG1(memory[0..96], topic)
-        "366000600037", // memory = the calldata
-        `60006000366000600073${target.slice(2)}5af1`, // CALL(target)
-        "3d600060003e", // memory = its return data
-        "60RR573d6000fd", // revert with it on failure
-        "5b3d6000f3" // return it
+    const selector = (name: "processInboundMessage" | "stateTransition") =>
+        machineInterface.getFunction(name).selector.slice(2);
+    const offsetAfter = (code: string) =>
+        (code.length / 2).toString(16).padStart(2, "0");
+
+    const select = [
+        "60003560e01c80600052", // memory[0..32] = the selector, kept on the stack
+        `8063${selector("processInboundMessage")}14`, // is it an inbound message
+        `9063${selector("stateTransition")}14`, // or a transition
+        "1715" // neither
     ].join("");
-    const returnOffset = (runtime.indexOf("5b3d6000f3") / 2)
-        .toString(16)
-        .padStart(2, "0");
-    const code = runtime.replace("RR", returnOffset);
-    const size = (code.length / 2).toString(16).padStart(2, "0");
+    const emit = `7f${topic}60606000a1`; // LOG1(memory[0..96], topic)
+    // each jump is 3 bytes: PUSH1 <destination> JUMPI
+    const emitting = `${select}60${offsetAfter(`${select}000000${emit}`)}57${emit}`;
+    const forward = [
+        emitting,
+        "5b366000600037", // memory = the calldata
+        `60006000366000600073${target.slice(2)}5af1`, // CALL(target)
+        "3d600060003e" // memory = its return data
+    ].join("");
+    const fail = "3d6000fd"; // revert with it on failure
+    const runtime = `${forward}60${offsetAfter(`${forward}000000${fail}`)}57${fail}5b3d6000f3`;
     // CODECOPY the runtime behind these 11 bytes and return it
-    return `0x60${size}80600b6000396000f3${code}`;
+    return `0x60${offsetAfter(runtime)}80600b6000396000f3${runtime}`;
 }
 
 /**
  * The next writer assembles its `add(1)` block, which also consumes a pending
- * top-up, on a state machine that emits an event for each call it gets
+ * top-up, on a state machine that emits an event for each of the two calls
  * (`emittingFrontCode`, in front of the writer's own machine). The block's
  * events are then published as at its commit. Returns the application's
  * contract events before and after the publication, in order.

@@ -5,6 +5,10 @@ error ErrorInvalidJoinChannel();
 error ErrorAtLeastTwoParticipantsRequired(uint256 participantCount);
 error ErrorTooManyParticipants(uint256 requested, uint256 maximum);
 error ErrorDuplicateParticipant(address participant);
+// Open, join and top-up refuse the zero address as a participant by name, as defence in depth:
+// retrieveSignerAddresses fills a failed slot with the zero address, which then matches no participant
+// open, join or top-up admits.
+error ErrorZeroAddressParticipant();
 
 //State transition replay
 error ErrorStateTransitionFrameOutOfGas();
@@ -53,10 +57,13 @@ error ErrorJoinChannelParticipantAlreadyExists(bytes32 channelId, address partic
 error ErrorTopUpBalanceParticipantNotFound(bytes32 channelId, address participant);
 error ErrorTopUpBalanceParticipantSlashed(address participant);
 error ErrorNoJoinChannelProvided();
-error ErrorJoinChannelAtomicFailure(uint256 joinChannelIndex, address participant);
+/// The deposit of `participant` failed: `reason` is the consumer hook's revert data, empty when the hook returned false.
+error ErrorJoinChannelAtomicFailure(uint256 joinChannelIndex, address participant, bytes reason);
 
 //Exit channel
 error ErrorWithdrawalFailed(uint256 blockIndex, uint256 messageIndex, address participant);
+// The consumer refused a closing channel's residual, its exit to address(0).
+error ErrorResidualWithdrawalFailed(bytes32 channelId, uint256 residualAmount);
 error CantWithdrawMoreThanDeposits(uint256 totalDepositAmount, uint256 totalWithdrawalAmount);
 
 //Dispute errors

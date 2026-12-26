@@ -40,8 +40,27 @@ export type ProvenBlock = {
     stateRoot: string;
 };
 
-/** The block values a contract call can read. */
+/** A block's header as a node answers `eth_getBlockByNumber`: hex values. */
+export type BlockHeader = {
+    hash: string;
+    parentHash: string;
+    number: string;
+    /** Seconds. */
+    timestamp: string;
+    nonce: string;
+    difficulty: string;
+    gasLimit: string;
+    gasUsed: string;
+    miner: string;
+    extraData: string;
+    stateRoot: string;
+    receiptsRoot: string;
+    baseFeePerGas: string;
+};
+
+/** The block values a contract call can read, and the header they come from. */
 export type BlockEnvironment = {
+    header: BlockHeader;
     number: bigint;
     /** Seconds. */
     timestamp: bigint;

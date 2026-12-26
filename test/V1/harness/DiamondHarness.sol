@@ -17,6 +17,7 @@ import {MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/
 import {MathConsumerFacet} from "../../../contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol";
 
 import "../../../contracts/V1/types/DataTypes.sol";
+import {MESSAGE_TYPE_EXIT} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 abstract contract DiamondHarness is Test {
@@ -263,33 +264,49 @@ abstract contract DiamondHarness is Test {
         view
         returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots)
     {
-        return _makeSameForkSnapshotWithOutbound(channelId, nextParticipants, pks, new MessageBlock[](0));
+        return _makeSameForkSnapshot(channelId, nextParticipants, pks, new MessageBlock[](0));
     }
 
-    /// the same-fork snapshot whose outbound head, height and withdrawal total move over `outboundBlocks`
-    function _makeSameForkSnapshotWithOutbound(
+    /// as above, and the successor commits `outbound` on top of the chain snapshot's outbound head
+    function _makeSameForkSnapshot(
         bytes32 channelId,
         address[] memory nextParticipants,
         uint256[] memory pks,
-        MessageBlock[] memory outboundBlocks
+        MessageBlock[] memory outbound
+    ) internal view returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) {
+        StateSnapshot memory currentSnapshot = deployedDiamond.getStateSnapshot(channelId);
+        return _makeSameForkSnapshot(
+            channelId, nextParticipants, pks, outbound, currentSnapshot.snapshotData.stateMachineStateHash
+        );
+    }
+
+    /// the same successor in state `nextStateHash`, whose outbound head and withdrawal total also take in the
+    /// `outbound` run that the caller links above the chain snapshot's outbound head
+    function _makeSameForkSnapshot(
+        bytes32 channelId,
+        address[] memory nextParticipants,
+        uint256[] memory pks,
+        MessageBlock[] memory outbound,
+        bytes32 nextStateHash
     ) internal view returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) {
         StateSnapshot memory currentSnapshot = deployedDiamond.getStateSnapshot(channelId);
         ChannelBalance memory inboundHead = deployedDiamond.getChannelBalance(channelId);
         StateSnapshot memory nextSnapshot = currentSnapshot;
         nextSnapshot.snapshotData.participants = nextParticipants;
+        nextSnapshot.snapshotData.stateMachineStateHash = nextStateHash;
         nextSnapshot.snapshotData.latestInboundMessageBlockHash = inboundHead.latestInboundMessageBlockHash;
         nextSnapshot.snapshotData.latestInboundMessageBlockHeight = inboundHead.latestInboundMessageBlockHeight;
-        nextSnapshot.blockHeight = currentSnapshot.blockHeight + 1;
-        nextSnapshot.timestamp = currentSnapshot.timestamp + 1;
-        for (uint256 i = 0; i < outboundBlocks.length; i++) {
-            for (uint256 j = 0; j < outboundBlocks[i].messages.length; j++) {
+        for (uint256 i = 0; i < outbound.length; i++) {
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHash = keccak256(abi.encode(outbound[i]));
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHeight += 1;
+            for (uint256 j = 0; j < outbound[i].messages.length; j++) {
                 nextSnapshot.snapshotData.totalWithdrawals = stateMachine.addBalance(
-                    nextSnapshot.snapshotData.totalWithdrawals, outboundBlocks[i].messages[j].balance
+                    nextSnapshot.snapshotData.totalWithdrawals, outbound[i].messages[j].balance
                 );
             }
-            nextSnapshot.snapshotData.latestOutboundMessageBlockHash = keccak256(abi.encode(outboundBlocks[i]));
-            nextSnapshot.snapshotData.latestOutboundMessageBlockHeight += 1;
         }
+        nextSnapshot.blockHeight = currentSnapshot.blockHeight + 1;
+        nextSnapshot.timestamp = currentSnapshot.timestamp + 1;
 
         Block memory nextBlock;
         nextBlock.transaction.header.channelId = channelId;
@@ -305,6 +322,28 @@ abstract contract DiamondHarness is Test {
         proofs[0].blockConfirmations[0] = _blockConfirmation(abi.encode(nextBlock), pks);
         snapshots = new StateSnapshot[](1);
         snapshots[0] = nextSnapshot;
+    }
+
+    /// one outbound block after the chain snapshot's outbound head, holding one EXIT of `amount` to `participant`;
+    /// its `totalBalance` is the running withdrawal total, as production builds it
+    function _exitBlock(bytes32 channelId, address participant, uint256 amount)
+        internal
+        view
+        returns (MessageBlock[] memory outbound)
+    {
+        SnapshotData memory head = deployedDiamond.getStateSnapshot(channelId).snapshotData;
+        Balance memory balance = Balance({amount: amount, data: ""});
+        outbound = new MessageBlock[](1);
+        outbound[0].previousBlockHash = head.latestOutboundMessageBlockHash;
+        outbound[0].blockHeight = head.latestOutboundMessageBlockHeight + 1;
+        outbound[0].messages = new Message[](1);
+        outbound[0].messages[0] = Message({
+            messageType: MESSAGE_TYPE_EXIT,
+            participant: participant,
+            balance: balance,
+            data: abi.encode(ExitChannel({participant: participant, balance: balance}))
+        });
+        outbound[0].totalBalance = Balance({amount: head.totalWithdrawals.amount + amount, data: ""});
     }
 
     /// one-block milestone authored by `pks[0]` and co-signed by the rest

@@ -208,6 +208,52 @@ describe("Light client provider", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
+    it("answers the latest block with its proven header as the node has it, without asking the node, and refuses its transactions", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+
+        const block = await provider.getBlock("latest");
+
+        if (!block) throw new Error("Expected a latest block");
+        expect(proxy.forwardedCount("eth_getBlockByNumber")).to.equal(0);
+        expect(provider.lightClientCounters).to.deep.equal({
+            fromPushedState: 0,
+            withFallbackRead: 1,
+            ...NO_NODE_ANSWER
+        });
+        const ofNode = await node.provider.getBlock(block.number);
+        for (const field of [
+            "hash",
+            "parentHash",
+            "timestamp",
+            "gasLimit",
+            "gasUsed",
+            "baseFeePerGas",
+            "miner",
+            "stateRoot",
+            "receiptsRoot",
+            "extraData"
+        ] as const)
+            expect(block[field], field).to.equal(ofNode![field]);
+        const refusal = /holds the block's header, not its transactions/;
+        expect(() => block.transactions).to.throw(refusal);
+        expect(() => block.prefetchedTransactions).to.throw(refusal);
+        expect(() => block.length).to.throw(refusal);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("asks the node for the latest block with its transactions and for an earlier block", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { provider, proxy } = fixture;
+
+        const latest = await provider.getBlock("latest", true);
+        const earlier = await provider.getBlock(1);
+
+        expect(latest!.prefetchedTransactions).to.be.an("array");
+        expect(earlier!.transactions).to.be.an("array");
+        expect(proxy.forwardedCount("eth_getBlockByNumber")).to.equal(2);
+    });
+
     it("answers from the block a mined transaction is in", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;

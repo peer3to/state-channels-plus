@@ -7,6 +7,8 @@ export type FrontierChainConstants = {
     existentialDeposit: bigint;
     /** What a contract reads as the block's base fee: the runtime's minimum gas price. */
     baseFeePerGas: bigint;
+    /** The base fee the node shows in a block it answers: Frontier's default, as the runtime stores none. */
+    shownBaseFeePerGas: bigint;
 };
 
 /**
@@ -16,5 +18,6 @@ export type FrontierChainConstants = {
  */
 export const PEER3_CHAIN_CONSTANTS: FrontierChainConstants = {
     existentialDeposit: 1_000_000_000n,
-    baseFeePerGas: 0n
+    baseFeePerGas: 0n,
+    shownBaseFeePerGas: 1_000_000_000n
 };

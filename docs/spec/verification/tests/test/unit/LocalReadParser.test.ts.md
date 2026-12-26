@@ -22,6 +22,7 @@ client: the live provider suite does.
 - `runs a call as the sender it names`: none
 - `answers a returned call with its data, and a reverted one with the node's revert error and data`: UNIT-TEST-LC-1-CNNW3S.P15
 - `answers a call that failed locally without reverting with the node's error for it, and leaves one the node has no name for here to the node`: UNIT-TEST-LC-1-CNNW3S.P16
+- `answers the latest block's header locally, and leaves another block, or one with its transactions, to the node`: UNIT-TEST-LC-1-CNNW3S.P18
 - `answers storage, balance, code and transaction count at the latest block locally`: UNIT-TEST-LC-1-CNNW3S.P3
 - `leaves every pending read to the node`: UNIT-TEST-LC-1-CNNW3S.P4
 - `leaves a read at any block other than the latest to the node`: UNIT-TEST-LC-1-CNNW3S.P5

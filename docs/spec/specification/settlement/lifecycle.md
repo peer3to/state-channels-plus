@@ -58,7 +58,7 @@ stateDiagram-v2
     Disputing --> Executing: reduction produces the canonical successor fork — valid state carried forward
     Executing --> Settling: finalized snapshot submitted on-chain (tx 2)
     Disputing --> Settling: successor-fork snapshot adopted after the reduce challenge period
-    Settling --> [*]: outbound stream processed incrementally — withdrawals released, storage cleared at 0 participants
+    Settling --> [*]: outbound stream processed incrementally — withdrawals released; at 0 participants the residual leaves as one exit and storage is cleared
 ```
 
 Fraud proofs run on a separate, immediate path beside this lifecycle: an objective violation seen
@@ -88,10 +88,11 @@ the first produced block is block one.
 
 `open()` requires a non-zero channel id, opening terms whose deadline has not passed on chain
 ([`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)), at least two and at most a bounded maximum of participants (both
-checked before any deposit), no duplicate participants, and a signature from **every** listed participant
+checked before any deposit), no duplicate participants, no zero-address
+participant ([`REQ-ENFADM-5-4BC624`](../enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), and a signature from **every** listed participant
 over the encoded `OpenChannel`, which carries the signed genesis state hash. Deposits run composably
 through the application boundary (`depositAssetsComposable`) and are atomic: a failing deposit fails the
-whole open. The joins become the first inbound message block. The genesis `SnapshotData` commits to the
+whole open and names its participant with the hook's reason (a hook that reverts without data names nobody). The joins become the first inbound message block. The genesis `SnapshotData` commits to the
 signed genesis state hash, the terms' participants in signed order, the inbound tip of that block,
 an empty outbound stream, and the deposit totals; the snapshot's timestamp is the time at which the
 open is included on chain; and `forkId = keccak256(abi.encode(genesisSnapshotData))` becomes the root
@@ -224,13 +225,15 @@ standalone withdrawal call. `_updateStateSnapshot`:
 1. prunes outbound message blocks the chain already processed (comparing against the stored
    outbound tip),
 2. verifies the supplied range links the old tip to the new snapshot's committed tip,
-3. processes each message (an `EXIT` message runs `withdrawAssetsComposable` → application boundary
-   `withdraw`), accumulating `totalWithdrawals`,
+3. accumulates `totalWithdrawals` over the messages,
 4. **[`INV-LIF-5-ENQB91`](lifecycle.md#inv-lif-5-enqb91):** requires `totalWithdrawals <= totalDeposits` after every message
    (`CantWithdrawMoreThanDeposits`) — settlement conserves value,
-5. stores the new snapshot and advances the outbound accounting; at 0 remaining participants the
-   channel's storage is cleared, the snapshot and balance tracker are deleted
-   ([`REQ-LIF-13-0MH9JW`](lifecycle.md#req-lif-13-0mh9jw)) and its ID is removed from the enumerable open-channel set.
+5. stores the new snapshot and advances the outbound accounting; at 0 remaining participants,
+   the channel's storage is cleared, the snapshot and balance tracker are deleted
+   ([`REQ-LIF-13-0MH9JW`](lifecycle.md#req-lif-13-0mh9jw)) and its ID is removed from the enumerable open-channel set,
+6. pays last, when every effect is stored: it processes each message (an `EXIT` message runs
+   `withdrawAssetsComposable` → application boundary `withdraw`); at a close, the residual, what the channel counted and paid to nobody, is withdrawn as one exit to the zero address that
+   the application boundary routes to its own destination ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)).
 
 ### Automatic snapshot posting
 
@@ -253,6 +256,10 @@ sequenceDiagram
         SS->>SS: totalWithdrawals += balance, require ≤ totalDeposits
     end
     SS->>SS: store new snapshot, advance outbound marker
+    opt 0 participants and a non-zero residual
+        SS->>CF: withdraw(ExitChannel{address(0), residual})
+        SS->>SS: emit WithdrawalsUpdated with the final total
+    end
     SS-->>Submitter: StateSnapshotUpdated / WithdrawalsUpdated
 ```
 
@@ -485,6 +492,5 @@ _Non-normative._
 - Alternative data-availability designs to cut the calldata fallback's fees and recovery latency;
   every candidate must state its new trust assumptions
   ([security/data-availability.md](../security/data-availability.md)).
-- Define the destination of funds stranded in a channel that closes with zero participants.
 - Batch settlement UX: `multicall` on the proxy already allows combining snapshot updates with
   other calls; document recommended patterns for integrators.

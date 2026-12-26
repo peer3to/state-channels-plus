@@ -104,24 +104,6 @@ export function isLocalEvmExecutionFailure(error: unknown): boolean {
 }
 
 /**
- * Whether a failed local `stateTransition` call means the transaction is an
- * invalid state transition: the transition itself failed inside the EVM,
- * within its full budget. Not invalid: the machine refused to run because the
- * call could not grant the full budget (ErrorInsufficientGasForStateTransition),
- * the call's own frame ran out of gas before or after the transition, or the
- * failure is not in the EVM at all (executor or transport). Only an invalid
- * state transition may become a fraud proof; anything else is a local failure.
- */
-export function isInvalidStateTransitionError(error: unknown): boolean {
-    const reason = localEvmFailureReason(error);
-    if (reason === undefined) return false;
-    return (
-        reason !== "ErrorInsufficientGasForStateTransition" &&
-        reason !== "out of gas"
-    );
-}
-
-/**
  * Whether a failed submission is proven not to have landed: the chain named
  * a reason (`custom`, the decoded custom error of `error`, or null), or the
  * transaction was mined and its receipt failed. Any other failure (no

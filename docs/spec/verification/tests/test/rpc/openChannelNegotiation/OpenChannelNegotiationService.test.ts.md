@@ -9,6 +9,10 @@ Use authenticated host transports and real encoded terms; inspect exact admissio
 
 The worker-hosted component probes cover deferred replay, local channel-ID derivation, unsigned abandonment, invalid numeric terms, initiator silence, wrong peers and attempts, duplicate and conflicting terms, malformed proposals, already-open IDs, signed-attempt retention, typed internal chain-open observation, expiry completion, and a terms request whose attempt is cleared during its balance check or its channel selection. Each independent failure scenario has its own test declaration.
 
+The deposit cases stub only the manager's `open`: its simulation and receipt fail with the encoded
+`ErrorJoinChannelAtomicFailure` of the peer or of this node, and the oracle is the session bar, the recorded
+verdict, the strikes and the number of openings sent.
+
 The deadline cases stub the time of the latest chain block before, at and after the opening deadline and count the reads. The fatal cases make one chain read of the observed opening fail and expect the error at the runtime's error funnel.
 
 ## Tests
@@ -41,8 +45,25 @@ The deadline cases stub the time of the latest chain block before, at and after 
 - `targeted authoritative open returns the selected-channel handoff outcome`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P24
 - `negotiation probe settles at the observed-open handoff boundary`: none
 - `tx wait rejection becomes observed-open handoff when the targeted channel opened`: REQ-TJOIN-2-MFWADG.T1.P5
-- `tx wait rejection remains an error while the target is unopened`: none
-- `ordinary derived-ID receipt rejection does not become an observed-open handoff`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P38
+- `ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `a receipt wait that fails without proof is left to the fatal handling and ends or penalizes nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P44
+- `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37
+- `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39
+- `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P40
+- `a simulation reporting the channel already open takes the already-open race branch unsent`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
+- `a simulation that fails without an answer of the chain is reported as fatal, sends nothing and blames no peer`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P43
+- `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P42
+- `the simulation names the peer's deposit → nothing is sent and the peer is rejected for the session, with no verdict`: REQ-NEG-4-ZQ0985.T1.P23, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P45
+- `the attempt ends during the simulation, which names the peer's deposit → nothing is sent and the peer is still rejected for the session`: REQ-NEG-4-ZQ0985.T1.P34, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P54
+- `a targeted opening whose simulation names the peer's deposit → the peer is rejected for the session`: REQ-NEG-4-ZQ0985.T1.P26, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P46
+- `the mined opening fails and the chain names the peer's deposit → the peer is blacklisted`: REQ-NEG-4-ZQ0985.T1.P24, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P47
+- `a targeted mined opening fails and the chain names the peer's deposit → the peer is blacklisted`: REQ-NEG-4-ZQ0985.T1.P27, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P48
+- `the receipt fails on the peer's deposit after the attempt ended → the peer is still blacklisted`: REQ-NEG-4-ZQ0985.T1.P28, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P49
+- `the attempt ends while its opening is being sent, and the opening then fails on the peer's deposit → the peer is still blacklisted`: REQ-NEG-4-ZQ0985.T1.P31, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P53
+- `the simulation names this node's own deposit → the peer is not blamed`: REQ-NEG-4-ZQ0985.T1.P25, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P50
+- `the mined opening fails on this node's own deposit → the peer is not blamed`: REQ-NEG-4-ZQ0985.T1.P29, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P51
+- `the mined opening fails but would pass at the latest block → no reason is known and the peer is not blamed`: REQ-NEG-4-ZQ0985.T1.P30, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P52
 - `clears the selected ID after an unsigned ordinary failure and resumes matching`: none
 - `matched negotiation ignores expired matchmaking timeout`: none
 - `submitted opening transaction ignores expired matchmaking timeout`: none

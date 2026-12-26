@@ -325,17 +325,18 @@ export class P2pRuntimeHostRoot<
                         );
                     },
                     async () => {
-                        // Destroy first so ethers sends no eth_unsubscribe the destroy
-                        // would cancel; node sockets settle any that are sent (NodeSocket).
+                        // closed once the reads queued or sent are answered:
+                        // ethers' transaction waits leave theirs unhandled;
+                        // node sockets settle the eth_unsubscribe (NodeSocket)
                         if (provider && !Clock.ownsProvider(provider))
-                            await provider.destroy();
+                            await provider.close();
                         // The Clock keeps reading through it, but this
                         // runtime's node reconnects and their logs end here;
                         // the Clock destroys it once a new provider replaces it.
                         else if (provider) {
                             provider.stopReconnecting();
-                            // the Clock registers no listener: every one
-                            // left is this runtime's
+                            // every listener left is this runtime's, and the
+                            // Clock's own ends with them
                             await provider.removeAllListeners();
                             Clock.releaseProvider(provider);
                         }

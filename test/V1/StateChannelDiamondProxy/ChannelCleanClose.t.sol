@@ -64,7 +64,7 @@ contract ChannelCleanCloseTest is DiamondHarness {
             messageType: MESSAGE_TYPE_EXIT, participant: exit.participant, balance: exit.balance, data: abi.encode(exit)
         });
         (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
-            _makeSameForkSnapshotWithOutbound(CHANNEL, new address[](0), _twoPartyPrivateKeys(), outbound);
+            _makeSameForkSnapshot(CHANNEL, new address[](0), _twoPartyPrivateKeys(), outbound);
         bytes32 closedHead = diamond.getChannelBalance(CHANNEL).latestInboundMessageBlockHash;
         vm.recordLogs();
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, outbound);

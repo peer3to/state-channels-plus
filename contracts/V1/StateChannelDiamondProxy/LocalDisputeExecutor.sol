@@ -10,12 +10,16 @@ import "./utils/GeneralUtils.sol";
 
 /**
  * @title LocalDisputeExecutor
- * @dev Local-only executor of the checks that run the state machine: the dispute computations and the outbound
- * and block-structure verifications. It runs the facets' code over supplied data against its own state machine
- * instance; it holds no copy of the chain's channel state and is never deployed on chain.
+ * @dev Local-only executor of the checks that run the state machine: the canonical local transition, the dispute
+ * computations and the outbound and block-structure verifications. It runs the facets' code over supplied data
+ * against its own state machine instance (the canonical transition, against the replicated machine it is given);
+ * it holds no copy of the chain's channel state and is never deployed on chain.
  * It has no routes, no fallback and no chain getters; the SDK binds it with its own ABI.
  */
 contract LocalDisputeExecutor is StateChannelCommon {
+    /// Marks where the transition of `replayStateTransition` starts, after its state was set.
+    event StateTransitionStarted();
+
     constructor(
         address _stateMachineImplementation,
         address _disputeVerificationFacet,
@@ -28,6 +32,27 @@ contract LocalDisputeExecutor is StateChannelCommon {
         stateProofFacetAddress = _stateProofFacet;
         utilityFacetAddress = _utilityFacet;
         gasLimit = _disputeExecutionGasLimitOrDefault(_disputeExecutionGasLimit);
+    }
+
+    /// The local transition of every block, on `stateMachine`'s current state.
+    function runStateTransition(AStateMachine stateMachine, Transaction memory _tx)
+        external
+        returns (bool, Message[] memory)
+    {
+        return _runStateTransition(stateMachine, _tx);
+    }
+
+    /// Double-checks a transition that failed in `runStateTransition`: runs it as the chain's fraud
+    /// proof does, after `setState` in the same call. The slots `setState` touches are then cheaper
+    /// to access, so a transition close to its gas limit can pass here and on chain, and fail in a
+    /// plain run. The logs after `StateTransitionStarted` are the transition's own.
+    function replayStateTransition(AStateMachine stateMachine, Transaction memory _tx)
+        external
+        returns (bool, Message[] memory)
+    {
+        stateMachine.setState(stateMachine.getState());
+        emit StateTransitionStarted();
+        return _runStateTransition(stateMachine, _tx);
     }
 
     function computeDisputeOutputSnapshotData(

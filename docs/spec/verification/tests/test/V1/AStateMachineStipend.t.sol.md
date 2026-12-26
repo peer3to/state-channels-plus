@@ -103,8 +103,6 @@ Loosening the upfront gas check in `AStateMachine` by 2M makes both guarded swee
 run, while the 32-run guarded fuzzes still pass. The sweeps assign no test IDs of their own:
 `T1.P6`, `T1.P7`, `T1.P21` and `T1.P22` stay with the fuzzes that cover the full attached-gas range.
 
-`REQ-ENFSM-1-DKJCY2.T1.P2` (exactly at the gas bound) has no test.
-
 ## Tests
 
 - `test_stateTransition_refusesCheapTransitionBelowStipend`: UNIT-TEST-ASTATE-MACHINE-2-Z2XXMF.P2

@@ -15,6 +15,10 @@ import OpenChannelNegotiationRpcMethods, {
 import Clock from "@/Clock";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 
+import {
+    isExecutionFailure,
+    isRevert
+} from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import {
     DeferredAdmissionGuard,
@@ -36,6 +40,7 @@ import {
     SignatureUtils,
     Type,
     getChecksumAddress,
+    isProvenSubmissionFailure,
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
@@ -75,9 +80,22 @@ type MatchedAttempt = LobbyMatch & {
 export type NegotiationOutcome =
     | { status: "opened"; result: LobbyJoinResult }
     | { status: "observed-target-open"; channelId: string }
-    | { status: "retry" | "targeted-failed" };
+    /**
+     * `error` is set only when a targeted attempt's own opening failed while
+     * the target stayed unopened; the connect call rethrows it.
+     */
+    | { status: "retry" | "targeted-failed"; error?: unknown };
 
 export type NegotiationMode = "ordinary" | "targeted";
+
+const OPEN_GAS_LIMIT = 3_000_000;
+
+/** What `open` takes: the encoded terms with both peers' signatures. */
+type SignedOpening = readonly [
+    encodedOpenChannel: string,
+    lowerSignature: string,
+    higherSignature: string
+];
 
 export type MatchedNegotiationOptions = {
     mode?: NegotiationMode;
@@ -485,19 +503,36 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             Number(decoded.deadlineTimestamp)
         );
         attempt.openingSubmissionStarted = true;
+        const opening: SignedOpening = [
+            encodedOpenChannel,
+            lowerSignature,
+            attempt.acceptedProposal.higherSignature
+        ];
         try {
-            const tx = await this.submitOpening(
-                encodedOpenChannel,
-                lowerSignature,
-                attempt.acceptedProposal.higherSignature
-            );
-            if (this.state.attempt !== attempt) {
+            // An opening that reverts in simulation would revert when mined,
+            // at this node's cost: it is not sent.
+            const revert = await this.simulateOpening(...opening);
+            if (revert !== undefined) {
+                if (this.isAlreadyOpen(revert)) throw revert;
+                this.closeUnfundedPeer(
+                    attempt,
+                    revert,
+                    DisconnectPolicy.SUSPEND
+                );
+                await this.ownOpeningFailed(attempt, revert);
                 return { status: "submitted" };
             }
-            DetachedPromises.collect(this.observeOpeningReceipt(attempt, tx));
+            if (this.state.attempt !== attempt || attempt.observedOpenHandoff) {
+                return { status: "submitted" };
+            }
+            const tx = await this.submitOpening(...opening);
+            // also for an attempt that ended meanwhile: the failure may be
+            // the peer's fault
+            DetachedPromises.collect(
+                this.observeOpeningReceipt(attempt, tx, opening)
+            );
         } catch (error) {
-            const custom = tryDecodeCustomError(error);
-            if (custom?.name === "RaceConditionChannelAlreadyOpen") {
+            if (this.isAlreadyOpen(error)) {
                 if (attempt.mode === "targeted") {
                     await this.completeObservedTargetOpen(attempt);
                 } else {
@@ -750,6 +785,39 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         this.p2pManager.stateManager.setStatus(Status.NOT_OPENED);
     }
 
+    /**
+     * Simulates the opening and returns the chain's reason to fail it (a
+     * revert or out of gas), if any. Any other failure is no answer about
+     * the opening but an internal failure: fatal.
+     */
+    private async simulateOpening(
+        encodedOpenChannel: string,
+        lowerSignature: string,
+        higherSignature: string
+    ): Promise<unknown> {
+        try {
+            await this.p2pManager.stateManager.stateChannelManagerContract.open.staticCall(
+                {
+                    encodedOpenChannel,
+                    signatures: [lowerSignature, higherSignature]
+                },
+                { gasLimit: OPEN_GAS_LIMIT }
+            );
+            return undefined;
+        } catch (error) {
+            if (!isRevert(error) && !isExecutionFailure(error))
+                throw this.p2pManager.stateManager.toFatal(error);
+            return error;
+        }
+    }
+
+    private isAlreadyOpen(error: unknown): boolean {
+        return (
+            tryDecodeCustomError(error)?.name ===
+            "RaceConditionChannelAlreadyOpen"
+        );
+    }
+
     private async submitOpening(
         encodedOpenChannel: string,
         lowerSignature: string,
@@ -760,7 +828,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 encodedOpenChannel,
                 signatures: [lowerSignature, higherSignature]
             },
-            { gasLimit: 3_000_000 }
+            { gasLimit: OPEN_GAS_LIMIT }
         );
     }
 
@@ -963,7 +1031,8 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
     private async clearAttempt(
         attempt: MatchedAttempt,
         reason: string,
-        outcome: "retry" | "targeted-failed"
+        outcome: "retry" | "targeted-failed",
+        error?: unknown
     ): Promise<void> {
         if (this.state.attempt !== attempt) return;
         this.logger.info("Negotiation attempt cleared", { reason });
@@ -978,7 +1047,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                     : Status.NOT_OPENED
             );
         }
-        attempt.resolveOutcome({ status: outcome });
+        attempt.resolveOutcome({ status: outcome, error });
     }
 
     private completeOpenedAttempt(attempt: MatchedAttempt): void {
@@ -1051,7 +1120,8 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
 
     private async observeOpeningReceipt(
         attempt: MatchedAttempt,
-        tx: { wait(): Promise<unknown> }
+        tx: { wait(): Promise<unknown> },
+        opening: SignedOpening
     ): Promise<void> {
         try {
             await tx.wait();
@@ -1059,30 +1129,81 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             // handling; marking the founder OPENED here would make it an
             // observer.
         } catch (error) {
-            if (this.state.attempt !== attempt) return;
-            if (attempt.mode === "targeted") {
-                await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
-                if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
-                    await this.completeObservedTargetOpen(attempt);
-                    return;
-                }
-                await this.clearAttempt(
-                    attempt,
-                    "targeted opening receipt failed",
-                    "targeted-failed"
-                );
+            // no proof that the opening failed: an internal failure, fatal
+            if (!isProvenSubmissionFailure(error, tryDecodeCustomError(error)))
                 throw error;
+            // a mined failure carries no revert data: a simulation at the
+            // latest block names the reason, if it still holds
+            this.closeUnfundedPeer(
+                attempt,
+                await this.simulateOpening(...opening),
+                DisconnectPolicy.BLACKLIST
+            );
+            await this.ownOpeningFailed(attempt, error);
+        }
+    }
+
+    /**
+     * This node's own opening reverted, in simulation or when mined. The
+     * failure is logged, also when its attempt already ended, and ends a
+     * current attempt: an ordinary one retries, and a targeted one whose
+     * target stayed unopened carries the error to the connect call.
+     */
+    private async ownOpeningFailed(
+        attempt: MatchedAttempt,
+        error: unknown
+    ): Promise<void> {
+        const isAttemptCurrent = this.state.attempt === attempt;
+        this.logger.warn("Our opening reverted", {
+            peerAddress: attempt.peerAddress,
+            mode: attempt.mode,
+            isAttemptCurrent,
+            error: errorMessage(error)
+        });
+        if (!isAttemptCurrent) return;
+        if (attempt.mode === "targeted") {
+            await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
+            if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
+                await this.completeObservedTargetOpen(attempt);
+                return;
             }
-            // The receipt may have failed on our own chain provider, so the
-            // peer is closed without a strike.
-            this.closeAttemptPeer(attempt, DisconnectPolicy.ALLOW);
             await this.clearAttempt(
                 attempt,
-                "ordinary opening receipt failed",
-                "retry"
+                "targeted opening failed",
+                "targeted-failed",
+                error
             );
-            throw error;
+            return;
         }
+        // The revert may come from this node's own view or funds, so the
+        // peer is closed without a strike.
+        this.closeAttemptPeer(attempt, DisconnectPolicy.ALLOW);
+        await this.clearAttempt(attempt, "ordinary opening failed", "retry");
+    }
+
+    /**
+     * Closes the peer with `policy` when `revert` names its deposit as the one
+     * that failed: it signed an opening it does not fund (a double spend).
+     * The attempt may have ended already.
+     */
+    private closeUnfundedPeer(
+        attempt: MatchedAttempt,
+        revert: unknown,
+        policy: DisconnectPolicy
+    ): void {
+        const custom = revert ? tryDecodeCustomError(revert) : null;
+        if (
+            custom?.name !== "ErrorJoinChannelAtomicFailure" ||
+            getChecksumAddress(
+                String(custom.errorDescription.args.participant)
+            ) !== attempt.peerAddress
+        )
+            return;
+        this.closeAttemptPeer(
+            attempt,
+            policy,
+            "the peer's deposit failed the opening it signed"
+        );
     }
 
     private findCommittedAttempt(

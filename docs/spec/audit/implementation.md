@@ -6,6 +6,19 @@
 Each dated section describes the code at its date. The [file reports](../implementation/README.md) and the
 [specification](../specification/README.md) describe the current code.
 
+## Close-out of a channel's residual — 2026-12-06
+
+[StateSnapshotFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)
+conforms to [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p): `_updateStateSnapshot` applies the closing outbound range first, deletes the channel's records, then withdraws deposits at the
+snapshot's inbound head minus `totalWithdrawals` once to the zero address,
+emits a second `WithdrawalsUpdated` with the full total, and reverts `ErrorResidualWithdrawalFailed` if the consumer refuses.
+Both the same-fork and the successor-fork path reach it. The destination is integrator-owned:
+[AConsumerFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol.md)
+cannot enforce it, and its report says so. Unit cases cover a close with and without a last exit, after an
+earlier exit, with every deposit exited, a consumer that refuses or reverts, a replayed close and a
+zero-participant fork adoption. No system scenario leaves a residual (the example state machines exit every
+balance); the plan records that gap. Decision: [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638` (Resolved residual funds when a channel closes)](../implementation/open-questions.md#oq-impl-close-residual-1-w05638).
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
@@ -205,7 +218,7 @@ The chain access's proven-state question (deleted 2026-11-29) was false by defau
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
 override was true only when the endpoint lists the light client methods. The same provider has the
 compare mode: each local answer is asked of the endpoint by Ethereum block hash and a difference is
-counted and logged. `LocalReadParser.paramsAtBlock` reads the block a request names, and
+counted and logged. `LocalReadParser.atBlock` reads the block a request names, and
 [LightClient.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md)
 returns each answer with its block. `preferLocal` takes a fourth argument that says whether reads are
 proven, and the local-first sites pass it, so the chain answers alone while proven.
@@ -1631,8 +1644,8 @@ recorded decision text (`max(16.7M, getGasLimit)`): the replay term is required,
 every local replay would be refused by the upfront rule above. A local `stateTransition` that the
 machine refuses, whose call frame runs out of gas outside the transition, or whose executor fails is
 a local failure: [EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md)
-rethrows it (`isInvalidStateTransitionError` in
-[evmErrorHandler.ts](../implementation/source/src/utils/evmErrorHandler.ts.md)) and
+runs the transition through `LocalDisputeExecutor.runStateTransition`, and a failed one again through `replayStateTransition`; their shared code returns only a
+failure inside the machine as `success: false` and reverts on the others, so they are thrown, and
 [BlockIngestService.ts](../implementation/source/src/stateManager/ingest/BlockIngestService.ts.md)
 restores the state with no fraud proof and no dispute. The accepted residual (the 16.7M
 floor) is recorded under [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
@@ -1652,6 +1665,22 @@ Specified in dispute-processing stage 5
 **Negotiation cleanup.** [OpenChannelNegotiationService.ts](../implementation/source/src/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationService.ts.md)
 `clearAttempt` takes the attempt it ends and does nothing when that attempt is no longer current, so a
 late opening-hook failure cannot clear its replacement.
+
+The higher peer simulates each `open` immediately before sending it; a simulated revert other than an
+already-open channel takes the failed-receipt outcome unsent, so a counterparty that cannot fund costs no
+reverted transaction, and `closeUnfundedPeer` suspends it when the revert names its deposit; after a mined
+failure the same check on a new simulation blacklists it
+([`OQ-SPEC-OPEN-3-1197S5` (Repeated reverted openings against one counterparty)](../specification/open-questions.md#oq-spec-open-3-1197s5),
+[`REQ-NEG-4-ZQ0985.T1.P22`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p22)).
+A failed opening receipt is never rethrown from the detached receipt observer, so a mined revert no
+longer ends the runtime. It is always logged; an ordinary attempt closes the peer with no strike and
+rematches, a targeted attempt whose target stays unopened carries the original error to its
+`connectToChannel` call, which rejects with it, and a receipt that fails after its attempt ended is logged
+only ([`REQ-NEG-4-ZQ0985.T1.P18`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p18), [`REQ-NEG-4-ZQ0985.T1.P21`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21)).
+Only a proven receipt failure (`isProvenSubmissionFailure`: a mined failed receipt or a decoded revert)
+takes that path. A receipt wait that fails without proof, such as a `ChainReadFailedError`, and
+a simulation that fails without an answer of the chain are internal failures and fatal
+([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../specification/runtime/chain-observation.md#req-chainobs-8-rd871g)).
 
 ## Host-only guard, local owners, parentless workers, and executor drain — 2026-09-29
 

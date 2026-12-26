@@ -528,7 +528,7 @@ end-to-end gas bound, cannot be settled from the source.
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
 prove on-chain impossibility: the chain transaction can receive a different gas grant. Conversely, increasing
 the local grant or rethrowing the exception is not proof of successful on-chain replay. Existing
-[local EVM gas tests](../verification/tests/test/evm/InvalidStateTransitionError.test.ts.md) concern transition/call-frame
+[local EVM gas tests](../verification/tests/test/evm/EvmDiamondStateMachineVerdicts.test.ts.md) concern transition/call-frame
 failures, not a complete reduction admission-to-settlement guarantee.
 
 **Engineer disposition (Luka, 2026-10-07).** Address this later, not in PR #520. A valid reduction must be
@@ -982,18 +982,38 @@ has and the on-chain snapshot, instead of failing. Deferred until then.
 
 **Proposed direction:** When inbound consumption runs out of gas, retry the transition with a shorter prefix of the pending run, and leave the rest pending for a later transition. Validators already accept any prefix that chains from the previous snapshot tip ([`REQ-MSG-3-YY569F` (Packaged inbound blocks MUST chain from the previous snapshot tip and exist…)](../specification/settlement/cross-layer-messages.md#req-msg-3-yy569f)). Define the gas budget for inbound consumption and how an out-of-gas failure is told apart from a refusal; a refusal stays a non-conforming state machine. Cover it with [`REQ-SM-12-J6QD9B.T1.P5`](../specification/protocol-model/state-machines.md#req-sm-12-j6qd9b.t1.p5) and [`REQ-SM-12-J6QD9B.T1.P6`](../specification/protocol-model/state-machines.md#req-sm-12-j6qd9b.t1.p6). Deferred by Luka on 2026-10-16.
 
+<a id="find-zero-participant-1-ym9rj6"></a>
+
+### FIND-ZERO-PARTICIPANT-1-YM9RJ6
+
+**Defect:** _Open (2026-12-07, engineer: integrator-owned for now)._ The contracts refuse the zero
+address as a participant at open, join and top-up
+([`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), but not in a participant set the
+state machine produces. A consumer's off-chain insertion
+([`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../specification/protocol-model/state-machines.md#req-sm-11-vvp01c)) that admits the zero address can seat it
+through a dispute reduction, which stores the state machine's participants as they are; every later
+join, top-up and threshold-proven snapshot post then fails. Refusing it there is the integrator's
+obligation by Luke's decision (2026-12-07); it is one of the unchecked integrator obligations of
+[`FIND-INTEGRATOR-1-5MF8N9`](open-findings.md#find-integrator-1-5mf8n9).
+
+**Proposed direction:** Planned follow-up: treat a transition whose resulting participants contain
+the zero address as an invalid state transition, checked at the transition output, so honest peers
+refuse to sign it and the invalid-transition fraud proof slashes its author.
+
 <a id="def-1-92ntag"></a>
 
 ### DEF-1-92NTAG
 
 **Defect:** _Withdrawn (2026-10-26)._ Not a defect: `open()` still takes parallel `participants` and
-`balances` arrays without a length or zero-address check
+`balances` arrays without a length check
 ([`StateChannelManagerProxy.sol`](../../../contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol)),
 but no input harms anyone beyond the submitter's gas. Fewer balances than participants reads out of
 bounds and reverts the whole open. Extra balances are never read, and every listed participant signs
 the same `encodedOpenChannel` (unanimous `verifyThresholdSigned`), so each join uses the balance its
 participant signed. An `address(0)` participant can never sign: OpenZeppelin `ECDSA.recover` reverts
-rather than return `address(0)`, so the unanimous check fails. Was: the missing checks were read as
+rather than return `address(0)`, so the unanimous check fails; since 2026-12-06 `open()` refuses an
+`address(0)` participant by name before that check
+([`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)). Was: the missing checks were read as
 out-of-bounds or silently ignored extras and an accepted `address(0)` participant.
 
 **Proposed direction:** No change.
@@ -2445,10 +2465,60 @@ item on it instead of closing or deleting them.
   head);
 - the event key carries the block hash, the only reorg-aware piece: a log mined again in another
   block is handled as a new log;
-- the runtime clock is synced once per session and never corrects for a reorganization
+- the runtime clock moves forward onto new blocks and never corrects for a reorganization
   ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../specification/open-questions.md#oq-spec-clock-1-z8tbfe));
 - the join candidate rule "promote on the canonical event, roll back on reorg" in
   [`OQ-10-04YNC4` (Spectate/join failure-point details)](../specification/open-questions.md#oq-10-04ync4) has no rollback to call.
+
+<a id="find-enfsm-gas-1-1pbrmh"></a>
+
+### FIND-ENFSM-GAS-1-1PBRMH
+
+**Defect:** Known limit, accepted by Luke on 2026-12-06, and again on 2026-12-26 without a caller
+guard on the machine (PR #637). A local transition that fails runs again in the replay's shape (set
+the state, then run the transition, in one call), but on the local machine's storage, which already
+holds the pre-state, so setting it leaves every slot unchanged. On chain the shared machine holds
+whatever was stored last: by a replay in any channel, or by any account that calls `setState` or a
+transition function directly. Under EIP-2200 the price of a
+write depends on what the slot held at the start of the transaction, so the two sides can differ in
+both directions:
+
+- a write to a slot that setting the state changed (or cleared) costs 100 on chain, against 2,900,
+  or 20,000 from zero, locally: up to about 19,900 gas per slot cheaper on chain;
+- a transition that first writes a slot back to the value the shared machine held, and then writes
+  it again, pays the second write in full on chain only. Measured with a leftover zero and a slot
+  that is cleared and rewritten: 20,119 gas on chain against 3,019 locally.
+
+Consequences:
+
+- a Byzantine author who steers that storage can make every honest peer judge a block invalid
+  while the chain's replay passes it; the honest disputer's fraud proof then fails and the disputer
+  is slashed;
+- a block close enough to its limit that writes a slot twice can pass at every honest peer and run
+  out of gas on chain, so a fraud proof replayed over steered storage can slash its honest author;
+- a transition that catches an inner out-of-gas can reach a different post-state on chain than locally
+  at any distance from its limit, with the same result for an honest author. The plain local run also
+  pays more than the replay for the first access to each slot, so this needs no steered storage. The
+  double check does not see it, because the plain run passes.
+
+([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2),
+[`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd),
+[EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md),
+[execution-and-consumer view](../implementation/views/enforcement/execution-and-consumer.md)).
+
+**Proposed direction:** Accepted residual (Luke, 2026-12-26). The replay-shaped
+double check removes the gap that applies to every failing transition (the state's slots being unaccessed);
+[`REQ-ENFSM-1-DKJCY2.T1.P3`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p3)
+and [`REQ-ENFSM-1-DKJCY2.T1.P30`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p30)
+check agreement when both machines hold the same storage. Two ways to close the rest were rejected.
+Binding the machine to its manager (Luke, 2026-12-26) needs a guard on every application transition
+function and one machine per manager, and still leaves replays in other channels. Running each
+replay on a fresh EIP-1167 clone of the machine (Luke, 2026-12-07) costs too much:
+
+- a clone starts with empty storage, so a machine configured in storage, such as poker's
+  `PokerDiamond` (its routing, facet addresses and gas limit), cannot run as a clone without a refactor;
+- a replay on a clone cost about 7 times as much: 354k gas against 51.6k for MathStateMachine, and an
+  estimated few million for poker, as every state slot is written from zero.
 
 <a id="find-mirror-1-yecyeq"></a>
 
@@ -2585,6 +2655,30 @@ one when the last transport closes`
 ([`UNIT-TEST-ATRANSPORT-1-7DGX9R.P13`](../implementation/source/src/transport/NetworkTransport.ts.md#unit-test-atransport-1-7dgx9r),
 [`REQ-UPG-2-WH7BC7.T1.P6`](../specification/peer-communication/transport-upgrade.md#req-upg-2-wh7bc7.t1.p6)).
 
+<a id="find-rpc-9-mc24ym"></a>
+
+### FIND-RPC-9-MC24YM
+
+**Defect:** Accepted (2026-12-06). A disposing runtime closes its own chain provider with `close`, which
+stops node reconnects and waits at most `CLOSE_ANSWER_TIMEOUT_MS` (5 s) for the requests queued or
+sent, then destroys the provider
+([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md),
+[`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59)).
+Two requests still fail under it: one waiting for a node, or on a socket that drops during the wait
+while no other node is connected, is rejected with `NETWORK_ERROR` since no node reconnects; one on a socket that stays silent past
+the bound is rejected by the destroy. When that request is the head read of an ethers transaction
+wait's listener (the gas-usage recorder's `wait(1)`), ethers leaves the rejection unhandled.
+Regressions for the bounded behaviour:
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P77`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P78`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5).
+
+**Disposition:** Closed, accepted (Luke, 2026-12-06): the rejection is a residual of node failure
+during the bounded close, stated as an exception in
+[`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59),
+consistent with his standing decision that the RPC nodes are trusted. Rejected alternative: leave the
+requests the close cancels unsettled, which hangs every caller of such a read and breaks "every
+request settles" in the same requirement.
+
 <a id="find-rpc-8-59fks6"></a>
 
 ### FIND-RPC-8-59FKS6
@@ -2632,6 +2726,10 @@ classification does not name stays final for its request, a node's rate-limit an
 observed, and which further answers are node faults stays an open design point of the provider rule, not addressed
 here. Out of gas, taken as the chain's answer, reaches a caller that rejects served evidence as a revert; see
 [`FIND-SYNC-REDUCTION-GAS-1-AJE985`](open-findings.md#find-sync-reduction-gas-1-aje985).
+
+**Narrowed (2026-12-06, Luke, PR #632):** a node whose socket pushed no head yet, answering a block read by number
+with no block at or below the highest head another node pushed, lags that node: the read fails over as for a node
+behind its own head ([`REQ-CHAINOBS-2-2NCSQ3.T1.P38`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p38)).
 
 <a id="find-rpc-9-07zg44"></a>
 
@@ -2736,8 +2834,10 @@ join.
 **Defect:** Open (2026-10-08). The state-machine obligations an integrator implements through the
 [`AStateMachine`](../implementation/source/contracts/V1/AStateMachine.sol.md) hooks (no ambient
 context, canonical serialization and round-trip, complete mapping enumeration, deterministic
-transitions, balance algebra, admission and top-up, and routing `getNextToWriteOf(bytes)` through a
-state-machine diamond, without which every timeout audit throws) have no generic conformance check.
+transitions, balance algebra, admission and top-up, refusing the zero address in its own participant
+insertion ([`FIND-ZERO-PARTICIPANT-1-YM9RJ6`](open-findings.md#find-zero-participant-1-ym9rj6)), and routing `getNextToWriteOf(bytes)` through a
+state-machine diamond, without which every timeout audit throws, and letting an inner out-of-gas fail the
+transition ([`FIND-ENFSM-GAS-1-1PBRMH`](open-findings.md#find-enfsm-gas-1-1pbrmh))) have no generic conformance check.
 The protocol trusts every application contract to meet them.
 
 **Proposed direction:** Ship a reusable conformance suite an integrator runs against its own state

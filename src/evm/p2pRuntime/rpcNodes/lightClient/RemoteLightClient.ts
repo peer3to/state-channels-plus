@@ -8,6 +8,7 @@ import type {
 import { LightClientReadFailure, type ReadReply } from "./LightClientBoundary";
 import { NotLocalError } from "./LightClientUnavailableError";
 import type { LightClientReads } from "./LocalReadParser";
+import type { BlockHeader } from "./proof/AProvenStateReader";
 import { deserializeError } from "@/rpc/internal/errorWire";
 import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
@@ -103,6 +104,13 @@ export class RemoteLightClient implements LightClientReads {
                 .getCode(address, blockNumber)
                 .request(),
             (value) => value
+        );
+    }
+
+    async getLatestHeader(): Promise<ProvenAnswer<BlockHeader>> {
+        return answered(
+            await this.root.rpc.lightClient.getLatestHeader().request(),
+            (header) => header
         );
     }
 }

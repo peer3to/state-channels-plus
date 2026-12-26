@@ -525,16 +525,21 @@ budget, and twice the manager's replay requirement, all read once at host start 
 2026-09-27). The replay requirement funds the transition's stipend and the machine's fixed setup
 only; deleting the previous transition's outbound messages and copying the input come on top and
 cost at most about one more budget, so twice the requirement keeps a local transition from being
-refused where a funded chain replay runs it, within the chain's block gas limit. The rest of a
+refused where a funded chain replay runs it, within the chain's block gas limit. Since 2026-12-06
+the local transition also sets its pre-state in the same call, as the replay does; that cost grows
+with the state and must fit in what the grant leaves, so a state too large for it is refused
+locally (a raised error, never a verdict) where a chain replay funded by its own estimate could
+still run. The rest of a
 dispute call (proof checks, restoring the machine's state) is funded on chain through the sender's
 estimate, and the local call gets no such addition. A local predicate whose work does not fit the
 granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
 2026-09-27 every failed local `stateTransition` was read as an invalid transition, so a node whose
 local call was under-funded, whose call frame ran out of gas outside the transition, or whose
 executor failed would build a fraud proof against an honest author, and could start a dispute on
-it. Now only a failure inside the EVM within the full budget is an invalid transition
-(`isInvalidStateTransitionError`); every other failure is thrown, the block ingest restores its
-state, and no fraud proof or dispute follows
+it. Now the local transition runs through the local dispute executor, a failed one again in the replay's shape, and only a
+failure inside the machine within the full budget, as that call returns it, is an invalid
+transition; every error of the call is thrown, the block ingest restores its state, and no fraud
+proof or dispute follows
 ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)). Residual: a node whose local environment
 keeps failing cannot judge that block and falls behind until it is fixed; the other peers judge it,
 so this is a liveness cost for that node, never a wrong slash. The floor can exceed a dispute transaction's budget, so a local call can do
@@ -802,6 +807,34 @@ A frame that arrives on a transport the participant already closed is now droppe
 ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)), so a late frame cannot reach a disposed
 runtime's services or logs.
 
+## Close-out of a channel's residual — 2026-12-06
+
+An advance that leaves zero participants now pays what custody still holds for the channel to the
+consumer as one exit to the zero address ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p); decided by Luke, [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638` (Resolved residual funds when a channel closes)](../implementation/open-questions.md#oq-impl-close-residual-1-w05638)).
+
+- Trust boundary: the consumer adapter, which chooses the destination. The close pays through the
+  self-only `withdrawAssetsComposable`, and the zero address is only the exit's label, never a caller,
+  so a chain bug that lets a caller act as `msg.sender == address(0)` gains no authority here. The
+  consumer's `withdraw` is also reachable directly through the proxy fallback ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)), for a
+  zero-address exit as for any other, so a custody consumer must refuse a `withdraw` the manager did
+  not make (`msg.sender == address(this)` under the delegatecall).
+- Amount: deposits at the closing snapshot's inbound head minus every withdrawal, computed after the
+  closing outbound range, so it never exceeds custody and never repays an exit in that range. Joins
+  landed above that head are not part of it.
+- At most once: the close deletes the snapshot and the dispute data in the same transaction, so a
+  replayed same-fork post fails the fork check and a later fork adoption finds no genesis.
+- Atomicity: a consumer that refuses or reverts on the residual reverts the whole close
+  (`ErrorResidualWithdrawalFailed`), the last leaver's exit in that advance included.
+
+Residual risk: a consumer that pays the exit's participant as an address burns the residual, and one
+that rejects the zero receiver (for example an ERC-20 `safeTransfer`) blocks the channel's final close
+and the last leaver's exit until it is fixed. The consumer cannot tell which channel a residual came
+from. A consumer without the caller check lets anyone move pooled custody to its residual destination
+through the fallback; that exposure predates the close-out, since participant exits are reachable the
+same way. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker consumer,
+`PokerConsumerFacet.withdraw` in peer3to/poker-contracts, commit `06ce39b9603584f168e2d007455adb649266efc2` (`contracts/sdk/PokerConsumerFacet.sol`),
+routes `participant == address(0)` to its treasury with a non-reverting `trySafeTransfer`.
+
 ## Milestone-only proof update — current assessment
 
 The proof format now contains milestones only. Same-fork anchor clipping and explicit genesis
@@ -852,3 +885,30 @@ event rests on the deployer-trust assumption, as for `ChannelOpened` and `StateS
 under delegatecall and could emit the same log. The runtime reads these logs inside block execution, in order, so it
 holds a stale deadline only if an emit point is missing; the event is only as complete as those emit points. This
 assessment grants no human approval.
+
+## Custody hooks off the external surface — 2026-12-06
+
+The proxy's fallback sent every unregistered selector to the consumer facet, so the
+`AConsumerFacet` hooks the manager delegatecalls for custody were also reachable by any caller:
+`withdraw` could pay the caller out of pooled deposits and `deposit` could pull an approving
+wallet's tokens into custody with no credit. Whether this was safe depended on each integrator's
+facet checking its own caller, which the reference consumers did not. Luke decided on a framework-level
+guard ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)):
+the fallback now refuses an external call naming `deposit` or `withdraw`
+with the `onlySelf` reason, which also covers a hook named as a `multicall` leg (the batch reverts)
+or as a call of `multicallIndependent` (the call fails and is reported, nothing is paid).
+`openChannelGenesis` is pure and moves nothing, so it stays callable. The manager's own delegatecalls to the hooks do not pass through the fallback and are unchanged
+([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)).
+Unit evidence uses a token-custody consumer and checks real balances for the refused calls
+([`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1), [`REQ-ENFSM-2-G4HBKG.T1.P5`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p5), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P45`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8),
+[`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P46`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P47`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)), for the self-call
+that still passes ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P48`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) and for open, join, exit and close; a walk
+of the compiled hook ABI that skips pure functions ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new custody hook is left out of
+the refusal, and the custom-RPC E2E sends raw `deposit` calldata to the manager address and sees the refusal, while a
+consumer-defined operation still routes through the SDK's manager binding ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)). Luke also decided
+that the SDK's manager binding keeps the hooks: the manager's refusal is the one guard.
+
+Residual risk: a self-call by the manager still reaches a hook, which is the manager's own code inside
+the same trust boundary. An integrator's own custom operation that moves funds under a different
+selector is outside the hook set and must authorize its caller itself. Deployed managers keep
+the old routing until they are redeployed. This assessment grants no human approval.

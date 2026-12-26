@@ -9,6 +9,7 @@
 - [`REQ-ENFSNAP-2-MGRCY8` (Batch-split invariance)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-2-mgrcy8)
 - [`REQ-ENFSNAP-3-VD9T8A` (Inbound-consumption gate)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-3-vd9t8a)
 - [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f)
+- [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
 - [`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../../../../../specification/settlement/lifecycle.md#req-lif-13-0mh9jw)
 - [`INV-MSG-4-6E5G7V` (totalWithdrawals ≤ totalDeposits at every outbound processing step)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-4-6e5g7v)
@@ -80,6 +81,17 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — the successor's first same-fork post deletes the slash record of a departed participant and keeps the records of the seated ones in time order
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P57` — the post that seats a slashed joiner keeps its record and deletes the record of a leaver
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P58` — closing the channel deletes every slash record
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P59` — a same-fork close of a channel holding deposits withdraws the residual once to the zero address and emits a second `WithdrawalsUpdated` carrying it
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P60` — a same-fork close whose outbound range exits every deposit withdraws only that exit, pays no residual and emits only the outbound update
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P61` — a same-fork advance that leaves participants withdraws no residual
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P62` — adopting a reduced fork whose genesis has no participants closes the channel and withdraws the residual once to the zero address
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P63` — a same-fork close whose outbound range exits part of the deposits pays that exit, then the rest once to the zero address; the two `WithdrawalsUpdated` carry the exit total and the full deposits
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P64` — a same-fork close after an earlier advance paid an exit withdraws only what that exit left to the zero address
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P65` — a consumer that returns false for the residual reverts the close with `ErrorResidualWithdrawalFailed` naming the channel and the residual; the snapshot, open state, inbound head and `totalWithdrawals` are unchanged, the closing exit included
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P66` — a consumer that reverts on the residual reverts the close with its own reason and the same unchanged state
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P67` — replaying a funded close's proofs is refused and calls no withdrawal
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P68` — a last exit and the residual are withdrawn after the snapshot, balance record and open-channel entry are deleted
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P69` — an exit whose recipient submits the same update again during its payment meets the stored snapshot (`RaceConditionBlockHeightTooOld`); the exit is paid and counted once
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 

@@ -2,11 +2,13 @@ import { TransportType } from "@/transport/TransportType";
 import { Status } from "@/types";
 import { Codec, Type, sleep } from "@/utils";
 import { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { withSpentLowerDeposit } from "@test/fixtures/SpentDepositStaging";
 import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
 } from "@test/harness";
 import { OPENING_DATA_MATH_HARNESS_DEPLOYMENT } from "@test/harness/core/defaultMathHarnessDeployment";
+import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -263,9 +265,11 @@ describe("E2E: lobby matching", function () {
         const openingTimeoutMs = h.event.protocolEventTimeoutMs({
             withFirstBlockGrace: true
         });
-
-        // the shared test node can hold channels of earlier tests
-        const openBefore = await lower.getOpenChannelIds().request();
+        // earlier tests of this slot leave channels of the same accounts open
+        const openBefore = {
+            lower: await lower.getOpenChannelIdsOf(lowerAddress).request(),
+            higher: await lower.getOpenChannelIdsOf(higherAddress).request()
+        };
 
         // the Math genesis hook reverts on the overflowing sum of the deposits
         await Promise.all([
@@ -287,9 +291,9 @@ describe("E2E: lobby matching", function () {
         expect(await higher.isBlacklisted(lowerAddress).request()).to.equal(
             false
         );
-        expect(await lower.getOpenChannelIds().request()).to.deep.equal(
-            openBefore
-        );
+        expect(
+            await lower.getOpenChannelIdsOf(lowerAddress).request()
+        ).to.have.members(openBefore.lower);
 
         // both stay in the lobby, so only the suspension keeps them apart
         await h.network.joinLobby([2], topic);
@@ -309,10 +313,12 @@ describe("E2E: lobby matching", function () {
         );
         const channelId = await lower.getChannelId().request();
         expect(await third.getChannelId().request()).to.equal(channelId);
-        expect(await lower.getOpenChannelIds().request()).to.deep.equal([
-            ...openBefore,
-            channelId
-        ]);
+        expect(
+            await lower.getOpenChannelIdsOf(lowerAddress).request()
+        ).to.have.members([...openBefore.lower, channelId]);
+        expect(
+            await lower.getOpenChannelIdsOf(higherAddress).request()
+        ).to.have.members(openBefore.higher);
 
         // the strike is the lost first match; a second match would be
         // rejected too and add another
@@ -504,6 +510,60 @@ describe("E2E: lobby matching", function () {
             await h.network.leaveLobby([0, 1, 2], topic);
             await Promise.all(restoreDurations.map((restore) => restore()));
         }
+    });
+
+    it("matches a peer whose runtime started while its RPC node served a stale head once the node recovers", async function () {
+        const h = TestSession.getHarness();
+        const stalled = 2;
+        await h.setup(2, {
+            autoConnect: false,
+            rpcNodeProxiesByPeer: { [stalled]: 1 },
+            // each peer keeps its own Clock: inline peers share one process Clock
+            configOverrides: { RUN_SDK_IN_THREAD: true }
+        });
+        const { agreementTime } = resolveTestTimeConfig();
+        const [proxy] = await h.startRpcNodeProxies(stalled);
+        // the stalled peer's node stops at the current head, which then ages
+        // well past the agreement window before the peer's runtime starts
+        const resume = proxy.stallHead(await h.provider.getBlockNumber());
+        await sleep(agreementTime * 3 * 1000);
+        await h.createPeer(stalled, h.signerFor(slotAccountIndex(stalled)));
+        const clockGap = async () =>
+            (await h
+                .control(h.peers[0])
+                .query.getClockTimeInSeconds()
+                .request()) -
+            (await h
+                .control(h.peers[stalled])
+                .query.getClockTimeInSeconds()
+                .request());
+        expect(await clockGap()).to.be.greaterThan(agreementTime);
+
+        resume();
+        await waitFor(
+            async () => Math.abs(await clockGap()) <= 1,
+            h.event.protocolEventTimeoutMs(),
+            200
+        );
+        const topic = ethers.id("e2e-lobby-stalled-start");
+        await h.network.joinLobby([0, stalled], topic);
+        const channelId = await h.rpc.recoveredPairingChannelIdWait(0, stalled);
+        expect(channelId).not.to.equal(ethers.ZeroHash);
+        await waitFor(
+            () =>
+                h
+                    .control(h.peers[stalled])
+                    .query.isChannelOpen(channelId)
+                    .request(),
+            h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true }),
+            50
+        );
+        expect(
+            await h
+                .control(h.peers[0])
+                .query.isSuspended(h.peers[stalled].address)
+                .request()
+        ).to.equal(false);
     });
 
     it("treats final profile loss during selection as neutral and retries immediately", async function () {
@@ -2211,7 +2271,7 @@ describe("E2E: lobby matching", function () {
                 100
             );
         } finally {
-            await h.control(higher).stub.releaseOpeningSubmission().request();
+            await h.control(higher).stub.restoreOpeningSubmission().request();
             await h.network.leaveLobby([lowerIndex, higherIndex], topic);
         }
     });
@@ -2282,7 +2342,7 @@ describe("E2E: lobby matching", function () {
                 await higher.query.isChannelOpen(signed.channelId).request()
             ).to.equal(false);
         } finally {
-            await higher.stub.releaseOpeningSubmission().request();
+            await higher.stub.restoreOpeningSubmission().request();
             await h.network.leaveLobby([lowerIndex, higherIndex], topic);
         }
     });
@@ -2401,13 +2461,12 @@ describe("E2E: lobby matching", function () {
                     ).every(Boolean),
                 h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
             );
-            // The reverted receipt surfaces as the higher peer's detached
-            // submission error.
-            await TestSession.settleDetached({
-                expectedErrorIncludes: "transaction execution reverted"
-            });
+            // The reverted receipt is logged and retried, not rethrown: no
+            // detached error (settleDetached throws on one), so the runtime
+            // stays alive.
+            await TestSession.settleDetached();
         } finally {
-            await higher.stub.releaseOpeningSubmission().request();
+            await higher.stub.restoreOpeningSubmission().request();
             await higher.stub
                 .restoreHeldScheduledTasks(expiryTask, false)
                 .request();
@@ -2416,6 +2475,166 @@ describe("E2E: lobby matching", function () {
                 .request();
             await h.network.leaveLobby([lowerIndex, higherIndex], topic);
         }
+    });
+
+    it("sends no opening whose simulation reverts, closes the peer without a strike, and rematches", async function () {
+        const h = TestSession.getHarness();
+        await h.setup(2, { autoConnect: false });
+        const topic = ethers.id("e2e-lobby-simulated-opening-revert");
+        const [lowerIndex, higherIndex] = h.network.lobbyRoleIndices();
+        const lowerAddress = h.peers[lowerIndex].address;
+        const lower = h.control(h.peers[lowerIndex]);
+        const higher = h.control(h.peers[higherIndex]);
+        const peers = [lower, higher];
+        const expiryTask = "opening payload expiry observation";
+        const higherAttempt = () =>
+            higher.query.getNegotiationAttempt().request();
+
+        // Expired terms make `open` revert without a peer at fault. The higher
+        // peer parks the simulation of its own opening until the deadline has
+        // passed on a live attempt.
+        await lower.stub.stubShortOpeningDeadline(6).request();
+        await higher.stub.stubLowerOpeningMinimumWindow(1).request();
+        await higher.stub.stubHoldOpeningSubmission("simulate").request();
+        await lower.stub.stubHoldScheduledTasks(expiryTask).request();
+        await higher.stub.stubHoldScheduledTasks(expiryTask).request();
+        try {
+            await h.network.joinLobby([lowerIndex, higherIndex], topic);
+            await waitFor(
+                async () =>
+                    (await higher.stub
+                        .getHeldOpeningSubmissionCount()
+                        .request()) === 1,
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+            );
+            const signed = await higherAttempt();
+            if (!signed) expect.fail("negotiation attempt is gone");
+            const deadline = await lower.stub
+                .getShortOpeningDeadline()
+                .request();
+            if (deadline === null) expect.fail("terms were not shortened");
+            await h.event.waitForChainTimeAfter(deadline);
+
+            await higher.stub.releaseOpeningSubmission().request();
+            // The simulation reverts and ends the attempt; nothing was sent.
+            await waitFor(
+                async () =>
+                    (await higherAttempt())?.attemptNonce !==
+                    signed.attemptNonce,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(
+                await higher.stub.getOpeningSubmissionRejections().request()
+            ).to.deep.equal(["RaceConditionOpenChannelExpired"]);
+            expect(
+                await higher.stub.getOpeningTransactionsSent().request()
+            ).to.equal(0);
+            expect(
+                await higher.query.getStrikes(lowerAddress).request()
+            ).to.equal(0);
+            expect(
+                await higher.query.isBlacklisted(lowerAddress).request()
+            ).to.equal(false);
+
+            // The lower peer's held check ends its own signed attempt, so both
+            // peers match again and open a fresh channel with one sent
+            // opening.
+            await higher.stub
+                .restoreHeldScheduledTasks(expiryTask, false)
+                .request();
+            await lower.stub
+                .restoreHeldScheduledTasks(expiryTask, true)
+                .request();
+            let channelIds: string[] = [];
+            await waitFor(
+                async () => {
+                    channelIds = await Promise.all(
+                        peers.map((peer) => peer.query.getChannelId().request())
+                    );
+                    return (
+                        channelIds[0] !== ethers.ZeroHash &&
+                        channelIds[0] !== signed.channelId &&
+                        channelIds[0] === channelIds[1]
+                    );
+                },
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true }) *
+                    2
+            );
+            await waitFor(
+                async () =>
+                    (
+                        await Promise.all(
+                            peers.map((peer) =>
+                                peer.query
+                                    .isChannelOpen(channelIds[0])
+                                    .request()
+                            )
+                        )
+                    ).every(Boolean),
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+            );
+            expect(
+                await higher.stub.getOpeningTransactionsSent().request()
+            ).to.equal(1);
+            await TestSession.settleDetached();
+        } finally {
+            await higher.stub.restoreOpeningSubmission().request();
+            await higher.stub
+                .restoreHeldScheduledTasks(expiryTask, false)
+                .request();
+            await lower.stub
+                .restoreHeldScheduledTasks(expiryTask, true)
+                .request();
+            await h.network.leaveLobby([lowerIndex, higherIndex], topic);
+        }
+    });
+
+    it("sends no opening after the peer spent its deposit, and rejects that peer for the session", async function () {
+        await withSpentLowerDeposit(
+            "simulate",
+            async ({ higher, lowerAddress, timeoutMs }) => {
+                await waitFor(
+                    () => higher.query.isSuspended(lowerAddress).request(),
+                    timeoutMs
+                );
+                expect(
+                    await higher.stub.getOpeningSubmissionRejections().request()
+                ).to.deep.equal(["ErrorJoinChannelAtomicFailure"]);
+                expect(
+                    await higher.stub.getOpeningTransactionsSent().request()
+                ).to.equal(0);
+                expect(
+                    await higher.query.isBlacklisted(lowerAddress).request()
+                ).to.equal(false);
+            }
+        );
+    });
+
+    it("blacklists a peer that spent its deposit after the simulation, once the opening fails on chain", async function () {
+        await withSpentLowerDeposit(
+            "send",
+            async ({ higher, lowerAddress, timeoutMs }) => {
+                await waitFor(
+                    () => higher.query.isBlacklisted(lowerAddress).request(),
+                    timeoutMs
+                );
+                expect(
+                    await higher.stub.getOpeningTransactionsSent().request()
+                ).to.equal(1);
+                await waitFor(
+                    async () =>
+                        (
+                            await higher.stub
+                                .getOpeningSubmissionRejections()
+                                .request()
+                        ).length > 0,
+                    timeoutMs
+                );
+                expect(
+                    await higher.stub.getOpeningSubmissionRejections().request()
+                ).to.deep.equal(["ErrorJoinChannelAtomicFailure"]);
+            }
+        );
     });
 
     it("excludes a proposer whose opening deadline leaves less than the minimum window, without submitting", async function () {
@@ -2461,7 +2680,7 @@ describe("E2E: lobby matching", function () {
                 h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
             );
         } finally {
-            await higher.stub.releaseOpeningSubmission().request();
+            await higher.stub.restoreOpeningSubmission().request();
             await h.network.leaveLobby([lowerIndex, higherIndex], topic);
         }
     });

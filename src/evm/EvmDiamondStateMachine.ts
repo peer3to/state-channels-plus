@@ -15,11 +15,10 @@ import ADiamondStateMachine, {
     type LocalUtilityChecks
 } from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
-import { BalanceEthersType, MessageEthersType } from "@/types/ethers";
+import { BalanceEthersType } from "@/types/ethers";
 import { Address, Bytes } from "@/types/types";
 import { Codec, convertEthersValue, createEthersResultProxy } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
-import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import {
     LocalDisputeExecutor,
@@ -71,6 +70,45 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         return ethers.getBytes(
             this.contractInterface.encodeFunctionData(functionName, args)
         );
+    }
+
+    private async executeTransition(
+        method: "runStateTransition" | "replayStateTransition",
+        tx: TransactionStruct
+    ) {
+        const abi: ethers.Interface = this.localDisputeExecutor.interface;
+        const executorAddress = ethers.getAddress(
+            await this.localDisputeExecutor.getAddress()
+        );
+        const { returnValue, logs = [] } =
+            await this.contractExecutor.executeCall(
+                ethers.getBytes(
+                    abi.encodeFunctionData(method, [
+                        this.stateMachineAddress,
+                        tx
+                    ])
+                ),
+                executorAddress
+            );
+        const [success, outboundMessages] = abi.decodeFunctionResult(
+            method,
+            returnValue
+        );
+        // a replay sets the state first: the transition's own events are those
+        // after its marker, and a plain run has no marker
+        const startedTopic = abi.getEvent("StateTransitionStarted")?.topicHash;
+        const started = logs.findIndex(
+            (log) =>
+                log.topics[0] === startedTopic &&
+                ethers.getAddress(String(log.address)) === executorAddress
+        );
+        return {
+            success: Boolean(success),
+            successCallback: () => this.processLogs(logs.slice(started + 1)),
+            outboundMessages: Codec.ethersResultToObjectRecursive(
+                outboundMessages
+            ) as unknown as MessageStruct[]
+        };
     }
 
     private createContextError(methodName: string, error: unknown): Error {
@@ -149,40 +187,18 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         }
     }
 
+    /**
+     * Runs `tx` on the current state. A plain run accesses the state's slots
+     * for the first time, which costs more than on chain, where the replay
+     * sets the state first: only a transition that also fails in the replay's
+     * shape is invalid. A failure inside the machine within its full budget
+     * is `success: false`; every other failure is local and is thrown.
+     */
     async stateTransition(tx: TransactionStruct) {
-        const encodedData = this.getEncodedCalldata("stateTransition", [tx]);
-
-        try {
-            const result = await this.contractExecutor.executeCall(
-                encodedData,
-                this.stateMachineAddress
-            );
-            // Decode the return values: (bool success, Message[] outboundMessages)
-            const [success, outboundMessages] =
-                ethers.AbiCoder.defaultAbiCoder().decode(
-                    ["bool", `${MessageEthersType}[]`],
-                    result.returnValue
-                );
-            return {
-                success: Boolean(success),
-                successCallback: () => this.processLogs(result.logs),
-                outboundMessages: Codec.ethersResultToObjectRecursive(
-                    outboundMessages as ethers.Result
-                ) as unknown as MessageStruct[]
-            };
-        } catch (error) {
-            // Only a failure inside the EVM is an invalid transition (and may
-            // become a fraud proof). A refusal to run under-funded, an
-            // out-of-gas of the call's own frame, or an executor/transport
-            // failure is a local failure: it is thrown, so the caller restores
-            // its state instead of judging the block.
-            if (!isInvalidStateTransitionError(error)) throw error;
-            return {
-                success: false,
-                successCallback: () => {},
-                outboundMessages: []
-            };
-        }
+        const result = await this.executeTransition("runStateTransition", tx);
+        return result.success
+            ? result
+            : await this.executeTransition("replayStateTransition", tx);
     }
 
     async runView(tx: ethers.TransactionRequest): Promise<string> {

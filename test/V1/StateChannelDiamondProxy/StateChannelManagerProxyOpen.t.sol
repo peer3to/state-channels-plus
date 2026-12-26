@@ -10,6 +10,7 @@ import {
     ErrorDuplicateParticipant,
     ErrorJoinChannelAtomicFailure,
     ErrorTooManyParticipants,
+    ErrorZeroAddressParticipant,
     RaceConditionChannelAlreadyOpen,
     RaceConditionOpenChannelExpired
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
@@ -22,6 +23,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
 
     uint256 internal constant SIGNER_PK = 0xA11CE;
     uint256 internal constant SECOND_SIGNER_PK = 0xB0B;
+    uint256 internal constant THIRD_SIGNER_PK = 0xCAFE;
     bytes32 internal constant CHANNEL_ID = keccak256("duplicate-participants");
     bytes32 internal constant REJECTED_OPEN_CHANNEL_ID = keccak256("rejected-open");
     bytes32 internal constant DEADLINE_CHANNEL_ID = keccak256("open-deadline");
@@ -44,6 +46,45 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         confirmation.signatures[1] = sig;
 
         vm.expectRevert(abi.encodeWithSelector(ErrorDuplicateParticipant.selector, signer));
+        diamond.open(confirmation);
+    }
+
+    // The zero address can never sign, so its slot carries a signature from a key
+    // outside the list; open() names the zero address instead of failing on that slot.
+    function test_open_zeroAddressParticipant_reverts() public {
+        address signer = vm.addr(SIGNER_PK);
+        bytes memory encoded = _encodeOpenChannel(signer, address(0));
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](2);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        diamond.open(confirmation);
+    }
+
+    // Two zero entries are refused as the zero address, not as a duplicate.
+    function test_open_twoZeroAddressParticipants_revertsAsZeroAddress() public {
+        address signer = vm.addr(SIGNER_PK);
+        OpenChannel memory oc = abi.decode(_encodeOpenChannel(signer, address(0)), (OpenChannel));
+        oc.participants = new address[](3);
+        oc.participants[0] = signer;
+        oc.balances = new Balance[](3);
+        for (uint256 i = 0; i < 3; i++) {
+            oc.balances[i] = Balance({amount: 500, data: ""});
+        }
+        bytes memory encoded = abi.encode(oc);
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](3);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+        confirmation.signatures[2] = _sign(THIRD_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
         diamond.open(confirmation);
     }
 
@@ -103,7 +144,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
             _openChannelConfirmation(REJECTED_OPEN_CHANNEL_ID, participantPrivateKeys, amounts);
 
         vm.expectRevert(
-            abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(SECOND_SIGNER_PK))
+            abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(SECOND_SIGNER_PK), "")
         );
         diamond.open(confirmation);
     }

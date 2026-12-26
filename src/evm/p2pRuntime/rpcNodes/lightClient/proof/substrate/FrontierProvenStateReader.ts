@@ -138,7 +138,7 @@ export default class FrontierProvenStateReader extends AProvenStateReader {
             );
         const header = new FrontierEthereumHeader(encodedBlock);
         header.assertHash(block.ethereumBlockHash);
-        return header.environment(this.constants.baseFeePerGas);
+        return header.environment(this.constants);
     }
 
     async blockHash(block: ProvenBlock, number: number): Promise<string> {

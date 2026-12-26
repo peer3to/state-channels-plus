@@ -393,6 +393,9 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
                         openedGenesis = true;
                         await matching.completeLobby(topic);
                     } else if (outcome.status !== "observed-target-open") {
+                        // Our own opening reverted while the target stayed
+                        // unopened: the caller gets the original error.
+                        if (outcome.error !== undefined) throw outcome.error;
                         return false;
                     }
                 } else {

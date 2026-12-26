@@ -27,6 +27,7 @@ import type {
     SubscriptionKey
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
 import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
+import type { BlockHeader } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { AInternalRpcService } from "@/rpc/internal/AInternalRpcService";
 import { serializeError } from "@/rpc/internal/errorWire";
 import type { InternalRpcRouter } from "@/rpc/router/InternalRpcRouter";
@@ -192,6 +193,13 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         return this.read(
             (lightClient) => lightClient.getCode(address, blockNumber),
             (value) => value
+        );
+    }
+
+    public getLatestHeader(): Promise<ReadReply<BlockHeader>> {
+        return this.read(
+            (lightClient) => lightClient.getLatestHeader(),
+            (header) => header
         );
     }
 

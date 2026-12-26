@@ -84,8 +84,22 @@ one recorded rejection, `RaceConditionOpenChannelExpired`; the higher peer's att
 negotiated channel stays closed, and the higher peer records no strike and no blacklist against the
 lower peer. The case then drops the higher peer's held expiry task, runs the lower peer's held task to
 end its signed attempt, and requires both peers to open one fresh channel with a different ID on the
-same topic. It settles the reverted receipt as the expected detached error. When the receipt-failure
-close spends a strike instead, the case fails on the strike count.
+same topic. It then requires no detached error: the reverted receipt is logged and the higher peer's
+runtime keeps running. When the receipt-failure close spends a strike instead, the case fails on the
+strike count.
+
+The simulated-revert case uses the same staging but parks the higher peer's simulation of its own
+opening instead of the send, so the simulation runs after the deadline on a live attempt. The oracle is one
+recorded `RaceConditionOpenChannelExpired` from the simulation, zero sent opening transactions, the
+attempt ended with no strike or blacklist against the lower peer, and, after the lower peer's held expiry
+runs, a fresh channel opened on the same topic with exactly one sent opening and no detached error.
+
+The two spent-deposit cases use a consumer (`SpendableDepositMathConsumerFacet`) whose deposit reverts
+while its participant has marked the funds as spent on chain. The higher peer parks its opening, the lower
+peer spends its deposit in a mined transaction after it signed, and the parked step goes on. Parked before
+the simulation: one recorded `ErrorJoinChannelAtomicFailure`, no sent opening, and the lower peer suspended
+without a blacklist. Parked after the simulation: one sent opening fails on chain with the same error, and
+the lower peer is blacklisted.
 
 The too-close-deadline case shortens the lower proposer's opening window to ten seconds, below the
 higher peer's 30-second minimum, without lowering that minimum, and installs the submission hold on the
@@ -95,6 +109,12 @@ higher peer parked no submission, and that no opening rejection was recorded: th
 before the higher peer signs or submits anything. It then waits until the lower peer's own signed attempt ends at its
 deadline before leaving the lobby.
 
+The stalled-start case runs every peer's SDK in its own worker, so each keeps its own Clock, and stages a third peer behind an RPC node proxy whose head stopped: block number and
+latest block read as the block current at the stall, and no subscription notification passes. The peer's
+runtime starts after the head has aged three agreement windows, and its protocol clock trails peer 0's by
+more than `agreementTime`. Once the proxy resumes, the two clocks come within one second, the two peers
+match through the lobby and open one channel, and peer 0 has not suspended the late peer.
+
 ## Tests
 
 - `matches two authenticated peers, derives one ID, and opens one channel`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P1, REQ-LOBBY-1-PZTPKD.T1.P1, REQ-LOBBY-9-N894C0.T1.P8, REQ-NEG-1-RTKPT1.T1.P7
@@ -103,6 +123,7 @@ deadline before leaving the lobby.
 - `keeps two caller-supplied lobby topics isolated`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P2, REQ-LOBBY-1-PZTPKD.T1.P2
 - `converges four peers on one topic into two exclusive pairs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P3, INV-LOBBY-1-TW7RZT.T1.P1, INV-LOBBY-1-TW7RZT.T1.P3, REQ-LOBBY-4-E0TARV.T1.P3
 - `suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P4, REQ-LOBBY-7-BXQ1QA.T1.P1, REQ-LOBBY-7-BXQ1QA.T1.P3, REQ-LOBBY-7-BXQ1QA.T1.P8
+- `matches a peer whose runtime started while its RPC node served a stale head once the node recovers`: REQ-TIME-7-P2RMVT.T1.P5
 - `treats final profile loss during selection as neutral and retries immediately`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P5, REQ-LOBBY-8-31BE0F.T1.P5
 - `strikes both sides after commitment silence and lets the same pair rematch`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P6, REQ-LOBBY-7-BXQ1QA.T1.P2, REQ-LOBBY-7-BXQ1QA.T1.P4
 - `excludes both sides when the advertiser bound fires before the selector bound`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P13, REQ-LOBBY-7-BXQ1QA.T1.P5
@@ -124,5 +145,8 @@ deadline before leaving the lobby.
 - `keeps a signed attempt observing the chain after a remote abort and opens on the observed submission`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P16
 - `rejects retained opening signatures submitted on chain after the SDK expired the opening terms`: REQ-ENFADM-4-2NN96F.T1.P4
 - `closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline`: REQ-NEG-4-ZQ0985.T1.P19
+- `sends no opening whose simulation reverts, closes the peer without a strike, and rematches`: REQ-NEG-4-ZQ0985.T1.P22
+- `sends no opening after the peer spent its deposit, and rejects that peer for the session`: REQ-NEG-4-ZQ0985.T1.P32
+- `blacklists a peer that spent its deposit after the simulation, once the opening fails on chain`: REQ-NEG-4-ZQ0985.T1.P33
 - `excludes a proposer whose opening deadline leaves less than the minimum window, without submitting`: INV-NEG-1-6FW90P.T1.P11
 - `retries a targeted connect on the same runtime after a remote abort`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P17

@@ -294,7 +294,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 11/11.
 
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-Specification cases tested: 33/33.
+Specification cases tested: 35/35.
 
 [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
 Specification cases tested: 35/35.
@@ -486,10 +486,13 @@ Specification cases tested: 11/12. Untested: T1.P2.
 Specification cases tested: 6/7. Untested: T1.P5.
 
 [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
-Specification cases tested: 3/3.
+Specification cases tested: 5/5.
 
 [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)
 Specification cases tested: 4/4.
+
+[`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
+Specification cases tested: 6/6.
 
 [`REQ-ENFDIS-1-8CSA6B` (Window bookkeeping integrity)](../specification/enforcement/dispute-window.md#req-enfdis-1-8csa6b)
 Specification cases tested: 8/11. Untested: T1.P1, T1.P2, T1.P7.
@@ -516,16 +519,16 @@ Specification cases tested: 3/6. Untested: T1.P2, T1.P3, T1.P4.
 Specification cases tested: 0/5.
 
 [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
-Specification cases tested: 23/26. Untested: T1.P1, T1.P2, T1.P3.
+Specification cases tested: 29/30. Untested: T1.P1.
 
 [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
-Specification cases tested: 0/4.
+Specification cases tested: 4/7. Untested: T1.P2, T1.P3, T1.P4.
 
 [`REQ-ENFSM-3-JZK0FB` (Genesis derivation)](../specification/enforcement/execution-and-consumer.md#req-enfsm-3-jzk0fb)
 Specification cases tested: 0/2.
 
 [`REQ-ENFSNAP-1-FYN3BW` (Coupled adoption and outbound processing)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-1-fyn3bw)
-Specification cases tested: 1/6. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
+Specification cases tested: 2/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
 
 [`REQ-ENFSNAP-2-MGRCY8` (Batch-split invariance)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-2-mgrcy8)
 Specification cases tested: 0/3.
@@ -535,6 +538,9 @@ Specification cases tested: 5/5.
 
 [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f)
 Specification cases tested: 9/9.
+
+[`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)
+Specification cases tested: 10/11. Untested: T1.P10.
 
 [`REQ-ENFSNAP-6-6DZKKE` (Dispute-data cleanup on a same-fork advance)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-6-6dzkke)
 Specification cases tested: 4/4.
@@ -663,7 +669,7 @@ Specification cases tested: 6/6.
 Specification cases tested: 7/7.
 
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-Specification cases tested: 31/33. Untested: T1.P4, T1.P16.
+Specification cases tested: 32/34. Untested: T1.P4, T1.P16.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 4/4.
@@ -687,7 +693,7 @@ Specification cases tested: 14/14.
 Specification cases tested: 2/2.
 
 [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../specification/runtime/light-client.md#req-lc-11-mtcbf9)
-Specification cases tested: 11/11.
+Specification cases tested: 13/13.
 
 [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0)
 Specification cases tested: 26/26.
@@ -723,7 +729,7 @@ Specification cases tested: 24/24.
 Specification cases tested: 11/11.
 
 [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q)
-Specification cases tested: 8/8.
+Specification cases tested: 9/9.
 
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
@@ -891,7 +897,7 @@ Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 Specification cases tested: 7/12. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
 
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
-Specification cases tested: 18/19. Untested: T1.P6.
+Specification cases tested: 32/33. Untested: T1.P6.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.
@@ -951,7 +957,7 @@ Specification cases tested: 5/12. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 1/5. Untested: T1.P2, T1.P3, T1.P4, T1.P5.
 
 [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59)
-Specification cases tested: 101/105. Untested: T1.P2, T1.P3, T1.P4, T1.P6.
+Specification cases tested: 103/107. Untested: T1.P2, T1.P3, T1.P4, T1.P6.
 
 [`REQ-RUNTIME-4-B0N70Y` (Platform equivalence)](../specification/runtime/execution.md#req-runtime-4-b0n70y)
 Specification cases tested: 2/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
@@ -960,7 +966,7 @@ Specification cases tested: 2/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 Specification cases tested: 0/17.
 
 [`REQ-RUNTIME-6-6F4SSM` (Cross-context clock equivalence)](../specification/runtime/execution.md#req-runtime-6-6f4ssm)
-Specification cases tested: 2/2.
+Specification cases tested: 4/4.
 
 [`REQ-RUNTIME-7-A2VAR0` (Bounded isolated-context teardown)](../specification/runtime/execution.md#req-runtime-7-a2var0)
 Specification cases tested: 13/13.
@@ -1188,10 +1194,13 @@ Specification cases tested: 4/14. Untested: T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T
 Specification cases tested: 2/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
 [`REQ-TIME-5-S9NQXK` (Every local contract execution observes the runtime's current estimated chain…)](../specification/protocol-model/time.md#req-time-5-s9nqxk)
-Specification cases tested: 3/3.
+Specification cases tested: 4/4.
 
 [`REQ-TIME-6-61C1EV` (The turn hook passes the runtime's current estimated chain time next to the…)](../specification/protocol-model/time.md#req-time-6-61c1ev)
 Specification cases tested: 2/2.
+
+[`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt)
+Specification cases tested: 6/6.
 
 [`REQ-TJOIN-1-5VGR1F` (Independent public options)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-1-5vgr1f)
 Specification cases tested: 8/8.
