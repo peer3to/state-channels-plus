@@ -1161,13 +1161,23 @@ describe("Unit: bot-connection fixes", function () {
                 // participant and the chain still lists the leaver, so it
                 // queues one post
                 expect(await runLeaveCheck(h, leaver)).to.equal(true);
+                const tasks = await h.rpcStub.recordScheduledTasks(
+                    leaver.index
+                );
                 await posts.releaseResults();
-                // the second is the queued check's post: a later one is the
-                // resend one block after it
                 expect((await posts.resultsWait(2)).slice(0, 2)).to.deep.equal([
                     "failed",
                     "failed"
                 ]);
+                // the second is the queued check's post, scheduled at once;
+                // a resend comes only after it, one block later
+                const exitPostTasks = (await tasks.tasks()).filter((task) =>
+                    task.taskName.startsWith("exit snapshot post")
+                );
+                await tasks.restore();
+                expect(exitPostTasks[0]?.taskName).to.equal(
+                    "exit snapshot post"
+                );
                 await waitFor(
                     async () =>
                         (await logs.count(
@@ -1231,6 +1241,7 @@ describe("Unit: bot-connection fixes", function () {
             );
             const posts = await recordSnapshotPostWaitResults(h, leaver);
             const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
+            const tasks = await h.rpcStub.recordScheduledTasks(leaver.index);
             const exit = exitOnLeaveTurn(leaver);
             const refusedLogs = async () =>
                 (await logs.entries()).filter(
@@ -1261,6 +1272,10 @@ describe("Unit: bot-connection fixes", function () {
                 // no detached error: settleDetached throws on one
                 await TestSession.settleDetached();
                 expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
+                // members still finalize blocks: no resend is scheduled
+                expect(
+                    (await tasks.tasks()).map((task) => task.taskName)
+                ).to.not.include("exit snapshot post resend");
 
                 await drained.refund();
                 await h.transition.advanceState({ waitForPeers: [0, 2] });
@@ -1276,6 +1291,7 @@ describe("Unit: bot-connection fixes", function () {
                 await TestSession.settleDetached();
             } finally {
                 await drained?.refund();
+                await tasks.restore();
                 await logs.restore();
                 await posts.restore();
             }

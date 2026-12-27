@@ -372,8 +372,9 @@ export default class LeaveChannelService {
      * has not consumed), or the node's refusal of the transaction at
      * submission (e.g. the sender cannot pay its fee), lands nothing and is
      * logged: the next finalized block, or the one queued during this post,
-     * posts again; after a node refusal with nothing queued, the check runs
-     * again one block later. Any other failure rejects.
+     * posts again; the post of a reduction that left no participant, refused
+     * by the node with nothing queued, runs the check again one block later.
+     * Any other failure rejects.
      */
     private async postExitSnapshot(): Promise<void> {
         const sm = this.stateManager;
@@ -408,7 +409,10 @@ export default class LeaveChannelService {
         if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) {
             // a reduction that left no participant finalizes no block to
             // post again: the check posts it on the next block
-            if (isRefusedAtSubmission)
+            if (
+                isRefusedAtSubmission &&
+                (await sm.getParticipantsCurrent()).length === 0
+            )
                 sm.timeoutManager.scheduleTask(
                     () => this.requestCheck(),
                     Clock.getBlockSpanMs(1),

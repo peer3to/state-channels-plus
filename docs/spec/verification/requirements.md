@@ -747,7 +747,7 @@ Specification cases tested: 5/6. Untested: T1.P2.
 Specification cases tested: 14/14.
 
 [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
-Specification cases tested: 46/48. Untested: T1.P49, T1.P52.
+Specification cases tested: 47/49. Untested: T1.P49, T1.P52.
 
 [`REQ-LIF-11-KEEN0N` (Open records the agreed commitment)](../specification/settlement/lifecycle.md#req-lif-11-keen0n)
 Specification cases tested: 7/7.

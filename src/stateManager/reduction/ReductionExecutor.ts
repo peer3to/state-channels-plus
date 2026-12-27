@@ -525,7 +525,7 @@ export default class ReductionExecutor {
         candidate: LocalReductionCandidate,
         submission: { calldata: string[] }
     ): void {
-        this.stateManager.timeoutManager.scheduleTaskOnce(
+        this.stateManager.timeoutManager.scheduleTask(
             () => {
                 const resend = this.readReducedForkOnChain(forkId).then(
                     (reducedForkId) => {

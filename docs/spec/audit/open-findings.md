@@ -532,6 +532,7 @@ submission with no post queued behind it, is posted again one block later until 
 the leave's membership check is scheduled one block span later through the `TimeoutManager`. No
 member is left to finalize a block, so without it nothing posts again and the channel stays open.
 Rejected alternative: leaving it to the leave watchdog's single check. Mapped:
+[`REQ-LIF-10-QR8NQ9.T1.P54`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p54),
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P74`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9)
 and `.P75`; passed in focused runs only, the full gate is pending.
 
