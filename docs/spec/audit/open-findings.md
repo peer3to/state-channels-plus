@@ -527,7 +527,7 @@ killed the bot. Mapped:
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P73`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9);
 passed in focused runs only, the full gate is pending.
 
-**Decision (Luke, 2026-12-27):** the post of a reduction that left no participant, refused at
+**Decision (Luke, 2026-12-27):** the post of a state that leaves no participant (the last member's exit block, or an installed reduction that left none), refused at
 submission with no post queued behind it, is posted again one block later until the node admits it:
 the leave's membership check is scheduled one block span later through the `TimeoutManager`. No
 member is left to finalize a block, so without it nothing posts again and the channel stays open.

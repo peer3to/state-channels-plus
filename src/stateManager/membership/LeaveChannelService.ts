@@ -372,21 +372,27 @@ export default class LeaveChannelService {
      * has not consumed), or the node's refusal of the transaction at
      * submission (e.g. the sender cannot pay its fee), lands nothing and is
      * logged: the next finalized block, or the one queued during this post,
-     * posts again; the post of a reduction that left no participant, refused
+     * posts again; the post of a state that leaves no participant (the last
+     * member's exit block, or an installed reduction that left none), refused
      * by the node with nothing queued, runs the check again one block later.
      * Any other failure rejects.
      */
     private async postExitSnapshot(): Promise<void> {
         const sm = this.stateManager;
         let posted: StateSnapshot | undefined;
-        let isRefusedAtSubmission = false;
+        // refused at submission from a state with no participant: no member
+        // finalizes a block to post again
+        let isLeftWithoutPoster = false;
         try {
             posted = await sm.snapshotUpdateService.postStateSnapshotWait(
                 sm.forkId
             );
         } catch (error) {
             if (isRefusedSubmission(error)) {
-                isRefusedAtSubmission = true;
+                // read while this post still counts as running: a trigger
+                // meanwhile queues its follow-up
+                isLeftWithoutPoster =
+                    (await sm.getParticipantsCurrent()).length === 0;
                 this.logger.info(
                     "The node refused the exit snapshot post at submission",
                     { error: errorMessage(error) }
@@ -407,12 +413,8 @@ export default class LeaveChannelService {
         // that was prepared before the latest final point (a growth post in
         // flight)
         if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) {
-            // a reduction that left no participant finalizes no block to
-            // post again: the check posts it on the next block
-            if (
-                isRefusedAtSubmission &&
-                (await sm.getParticipantsCurrent()).length === 0
-            )
+            // the check posts it again on the next block
+            if (isLeftWithoutPoster)
                 sm.timeoutManager.scheduleTask(
                     () => this.requestCheck(),
                     Clock.getBlockSpanMs(1),

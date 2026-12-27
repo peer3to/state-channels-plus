@@ -1272,10 +1272,6 @@ describe("Unit: bot-connection fixes", function () {
                 // no detached error: settleDetached throws on one
                 await TestSession.settleDetached();
                 expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
-                // members still finalize blocks: no resend is scheduled
-                expect(
-                    (await tasks.tasks()).map((task) => task.taskName)
-                ).to.not.include("exit snapshot post resend");
 
                 await drained.refund();
                 await h.transition.advanceState({ waitForPeers: [0, 2] });
@@ -1288,6 +1284,11 @@ describe("Unit: bot-connection fixes", function () {
                     await h.channelManager.getParticipants(h.channelId)
                 ).to.not.include(leaver.address);
                 expect(await disputes.submissions()).to.deep.equal([]);
+                // members still finalize blocks: no refused post scheduled a
+                // resend
+                expect(
+                    (await tasks.tasks()).map((task) => task.taskName)
+                ).to.not.include("exit snapshot post resend");
                 await TestSession.settleDetached();
             } finally {
                 await drained?.refund();
