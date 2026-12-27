@@ -1,6 +1,6 @@
 # Design: Co-signed final dispute
 
-Status: proposal, not implemented.
+Status: proposal, not implemented. The design has no open questions.
 
 The change surface and the test plan are in [cosigned-final-dispute-implementation.md](cosigned-final-dispute-implementation.md). "Today" means the code as it is now, without this design.
 
@@ -8,11 +8,11 @@ The change surface and the test plan are in [cosigned-final-dispute-implementati
 
 Today a dispute settles through a window on chain: members upload their disputes, kill invalid ones, wait for the kill period to end and reduce the rest.
 
-With this design the members first negotiate over RPC. They exchange their dispute views, audit them, merge them and sign one view. If every required member signs the same view, one transaction finalizes the dispute at once. If any part of the negotiation fails, the on-chain dispute process of today runs unchanged.
+With this design the members first negotiate over RPC. They exchange their dispute views and audit them. Each member builds the same merged view with a fixed rule, signs it and sends its signature to the others. If every required member signs, one transaction finalizes the dispute at once. If any part of the negotiation fails, the on-chain dispute process of today runs unchanged.
 
 ```mermaid
 sequenceDiagram
-    participant A as A (starts the dispute)
+    participant A as A (disputer of the merged view)
     participant B
     participant C
     participant Chain
@@ -20,21 +20,19 @@ sequenceDiagram
     A->>C: view + data
     B->>A: view + data
     C->>A: view + data
-    Note over A,C: each member audits and merges the views on its own
-    A->>B: merged view
-    A->>C: merged view
+    Note over A,C: each member audits the views and builds the merged view on its own
+    A->>B: signature
+    A->>C: signature
     B->>A: signature
     C->>A: signature
-    alt every required member signed the same view
+    alt every required member signed
         A->>Chain: one transaction, final
     else anything failed
         Note over A,Chain: today's on-chain dispute process
     end
 ```
 
-The diagram shows only the messages to and from A. Every member shares its view with every other member.
-
-The [open items](#open-items) have a proposal each and must be confirmed before implementation.
+The diagram shows only the messages to and from A. Every member sends its view and its signature to every other member.
 
 ## Terms
 
@@ -45,6 +43,10 @@ The [open items](#open-items) have a proposal each and must be confirmed before 
 | final dispute    | a dispute that carries the signature of every required member                                                                                                                                                           |
 | round            | the dispute of one fork, from the first shared view until the chain settles the fork                                                                                                                                    |
 | frozen proof     | a state proof that takes no more blocks or signatures ([`isFrozen`](../../src/stateProof/ProofStore.ts#L186-L192)). See [Freeze](#freeze).                                                                              |
+| tip              | the latest block of a view or of a state proof                                                                                                                                                                          |
+| next writer      | the member that must produce the block after a tip                                                                                                                                                                      |
+| deadline         | the last second in which the next writer can still refute a timeout ([`_getTimeoutDeadline`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L146-L163))                                         |
+| chain point      | the deadline minus `chainFallbackTime`. It is the moment an in-time writer sends its block to the chain today.                                                                                                          |
 
 ## What the contract does today
 
@@ -59,12 +61,12 @@ So the contract does not audit a final dispute. The audit of each signer is the 
 
 ## Flow
 
-1. **Start.** A member has a reason to dispute, as today. If its own leave is the only reason, it uploads as today and the negotiation is skipped ([Leaves](#leaves)). Otherwise it shares its view with all required members before it uploads.
+1. **Start.** A member has a reason to dispute, as today. If its own leave is the only reason, it uploads as today and the negotiation is skipped ([Leaves](#leaves)). If the fork already has a window, it uploads its own view at once and negotiates alongside ([Timers](#timers)). Otherwise it shares its view with all required members before it uploads.
 2. **Share.** Each member that receives a view answers with its own view.
-3. **Audit and merge.** Each member audits every view it receives and merges it with its own toward the most advanced valid view.
-4. **Sign.** The members converge on one merged view. Each member checks that view, freezes its own proof and signs the view.
-5. **Finalize.** With all required signatures, the disputer sends the fraud proofs and the final dispute in one transaction. The proofs run first, so a member they slash is no longer a required member.
-6. **Fall back.** If a view, an audit, a signature or the upload fails, or the time runs out, today's process runs unchanged.
+3. **Audit and merge.** Each member audits every view it receives and builds the merged view from the valid views with the [merge rule](#audit-and-merge).
+4. **Sign.** Each member checks the merged view, freezes its own proof, signs the merged view and sends its signature to all required members.
+5. **Finalize.** A member that holds all required signatures holds the final dispute, and [uploads](#upload) it together with the fraud proofs in one transaction. The proofs run first, so a member they slash is no longer a required member.
+6. **Fall back.** If a view, an audit, a signature or the upload fails, or `agreementTime` runs out, today's process runs. The member that started the round uploads first, as today. A frozen next writer does not wait past its chain point ([Timers](#timers)).
 
 A member continues on the new fork only after the chain accepts the outcome. Signatures alone never let a member continue.
 
@@ -72,17 +74,31 @@ A member continues on the new fork only after the chain accepts the outcome. Sig
 
 **Every member audits on its own.** This includes every pending joiner. No member relies on another member's audit, or on an honest snapshot participant.
 
-The audit is today's [`audit`](../../src/stateManager/dispute/DisputeValidationService.ts#L62-L83). It replays on a detached copy and does not change the member's proof or live state ([`DisputeReplay`](../../src/stateManager/dispute/DisputeReplay.ts#L40-L45)). Three things are specific to a view from a peer:
+The audit is today's [`audit`](../../src/stateManager/dispute/DisputeValidationService.ts#L62-L83). It replays on a detached copy and does not change the member's proof or live state ([`DisputeReplay`](../../src/stateManager/dispute/DisputeReplay.ts#L40-L45)). Four things are specific to a view from a peer:
 
 - The audit does not check listed slashes, because the upload refuses a slash that is not on chain. The member therefore checks the fraud proofs that come with the view, with a read-only call at the latest block.
 - The audit compares the view only with blocks that the disputer signed ([`tryCreateDisputeNotLatestStateProof`](../../src/stateManager/dispute/DisputeLatestStateAudit.ts#L250-L273)). Each signer also checks that the view contains the latest block the signer itself signed.
+- The audit checks a timeout against the creation time of the window ([`getDisputeWindowCreationTimestamp`](../../src/stateManager/dispute/DisputeTimeoutAudit.ts#L86-L96)). Without a window it checks the timeout against the timestamp of the latest block: `minTimeStamp` must not be after it. The contract makes the same check for an upload into no window ([`RaceConditionDisputeTimeoutNotMinTimestamp`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L203-L205)).
 - The audit throws when required local data is missing. For a peer's view this is not fatal: the member asks for the data or abstains. An exhausted chain read stays fatal.
 
-**The merge.** The most advanced valid view wins by the ranking that reduction uses ([`_reduceLatestBlock`](../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L169-L222)). The merge adds the proven slashes and the timeout of the other valid views. A dispute can hold only one leave, the disputer's own ([`_selfRemovals`](../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L607-L611)). So two members that leave at the same time cannot share one final dispute, and today's process runs.
+**The merge rule.** Members that hold the same valid views must build the same bytes, so the merge follows one fixed rule:
+
+- The base is the most advanced valid view by the ranking that reduction uses ([`_reduceLatestBlock`](../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L169-L222)). Among several views at the winning block, the base is the view of the author with the lowest address. Its bytes are copied unchanged.
+- The slashes are the sorted union of the proven slashes of all valid views.
+- The timeout is the base view's, otherwise the timeout of the lowest-address view that has one. A timeout is kept only if its height is the base tip + 1, because only the next writer at the tip can be timed out. Any other timeout is dropped. Its owner still uploads it in its own dispute if the negotiation fails.
+- The disputer is the author of the base view. Fields derived from these, such as the output hash, are computed again.
+
+A dispute can hold only one leave, the disputer's own ([`_selfRemovals`](../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L607-L611)). So two members that leave at the same time cannot share one final dispute, and today's process runs.
+
+A member signs only bytes it built itself, and the final dispute needs every required signature. So a member that does not follow the merge rule only forces today's process. The process on chain then applies the slashes and the timeout as today.
+
+**What is signed.** Each member signs the full bytes of the merged view, as it signs its own dispute today. A signature over a digest of the result is not used: nodes build the new genesis from the uploaded dispute without checking it against the output hash ([`prepareFinalDisputeGenesis`](../../src/eventHandlers/EventHandler.ts#L791-L862)), so bytes with the right hash and junk evidence would leave honest nodes on a wrong state.
 
 **Newer blocks.** A member can verify and replay a newer block from another member's view and use it in its own state proof while that proof is open. Replaying a view does not freeze the proof. The proof freezes as described in [Freeze](#freeze). After that no block can be added to it.
 
 Example: Alice has block 11 and Bob has only block 10. Bob replays block 11 from Alice's view and adds it to his proof. Both now have the same latest block.
+
+A member whose proof is already frozen can still sign a merged view that ends above its frozen tip, after it audits that view. Its own proof stays frozen. Example: Bob froze at block 10 when he started his dispute, and Alice's view ends at block 11. Bob audits the merged view at 11 and signs it. If the negotiation fails, Bob uploads his own dispute at block 10, and reduction on chain still picks block 11. A dispute often starts while a block is in flight, so without this most disputes would take today's process. Dropping block 11 instead would let a member undo its last loss by disputing quickly.
 
 **Cache.** A member keeps the intermediate results of audits and merges. When another view or more data arrives, it reuses each result that is still valid. A result stays valid while the bytes it was made from and the chain facts it read are unchanged.
 
@@ -97,6 +113,8 @@ Members share as much as is needed, up to the full auditing calldata. RPC costs 
 
 A member that cannot complete the audit abstains. Without its signature there is no final dispute. This protects a joiner that lacks data: it keeps all protections of today's process, where in the worst case the data is posted on chain.
 
+**Messages.** One network RPC service carries three messages: a view with its data, a request for missing data, and a signature. Only required members can send them. The work per sender and round is bounded. A view that fails the audit is dropped without a penalty, because a member with old data can send it honestly. Views carry no signature of their own, and no member is blacklisted for a bad view. A fraud proof that the audit finds against a block, for example two signed blocks at one height, is kept and used as today.
+
 ## Freeze
 
 A member freezes its state proof of the fork as soon as it initiates its own dispute, submits its view to an open window or signs a dispute, also the dispute of another member. From then on it signs no more blocks on that fork and does not advance its state there. Sharing or replaying a view does not freeze the proof, because the member has not agreed to an outcome yet.
@@ -107,7 +125,38 @@ This makes a signature safe. Without the freeze, the members could sign a disput
 
 The last check of the view, the freeze and the signature run under the validation mutex, after the admitted block work ended. Otherwise a block that is already in work could be signed between the audit of the view and its signature. The own upload has the same barrier today ([`upload`](../../src/disputeManager/DisputeManager.ts#L593-L618)).
 
+A frozen member starts no new timeout on that fork ([`tryTimeoutParticipant`](../../src/stateManager/chainFallback/ParticipantTimeoutService.ts#L81-L302)). A writer that really disappears during the round is timed out by a member that is not frozen, or on the next fork.
+
 If the members that signed do not observe finality in time, each submits its own ordinary dispute from its frozen proof and waits for the challenge period.
+
+## Timers
+
+**The negotiation** is bounded by `agreementTime` alone. When it ends without a final dispute, today's process runs.
+
+**In an open window** the negotiation never delays an upload that the chain already waits for. Each member uploads its own view, as today, and negotiates alongside. A final dispute, if the members reach one, ends the window early. It must be on chain within the evidence period, and a negotiation of `agreementTime` fits. Its disputer has usually posted in the window already, so this relies on the [upload](#upload) rule for a final dispute.
+
+**The paused writer.** On chain a writer is safe at its deadline if it posted its block, or if the fork has a window by then: a window created at or before the deadline refuses a timeout ([`RaceConditionDisputeTimeoutWindowCreatedTooEarly`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L206-L214)) or lets it be killed ([`TimeoutTooEarly`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L534-L553)). The freeze takes away the first defence, so a frozen writer must use the second in time:
+
+- A frozen member that is the next writer at a tip it committed to, and holds no block at the next height, checks the chain at its chain point, or at once if it freezes after that point. A tip it committed to is its frozen tip or the tip of a view it signed.
+- If the fork has no window and is not settled, it uploads: the final dispute if it holds every signature, otherwise its own ordinary dispute from its frozen proof.
+
+The dispute takes the place of the block on the writer's own clock, and `chainFallbackTime` is the budget to get it included. This needs no contract change.
+
+Some chain contact before the deadline cannot be avoided here. Nothing made off chain can date the pause on chain, because a late writer can make the same evidence after its deadline. The rule keeps this to one transaction, by the one member whose clock runs, and only if nothing settled.
+
+An ordinary upload sets the sender's throttle for `evidenceTime`. If a final dispute settles the fork right after the paused writer's upload, and a new round starts at once with the same writer next, the throttle can delay its next upload. At least 20 seconds of its budget remain with the default times, and at block one the first-block grace covers it. This is accepted: it needs a new valid reason right after the settlement, such as a fraud the fraudster pays for, or a deposit that arrives during the round.
+
+## Upload
+
+The disputer named in the final dispute uploads it at once. Any other member that holds all signatures uploads the same bytes only if the chain shows no `DisputeCommitted` event for the fork two blocks after the member got the full set.
+
+The wait costs nothing when the disputer uploads, and about two to four seconds when it does not. That is small next to `evidenceTime` and the writer's turn. Without the wait every member would upload: a duplicate is included in a block and reverts, and costs about half of a real upload, so a dispute would cost 1.5 times the gas at 2 seats and 5.3 times at 9.
+
+**Contract change.** A threshold-final upload may come from any member that can participate in disputes. The check that the sender is the disputer and the check that the disputer has not posted in the window stay for ordinary disputes only ([`_uploadDispute`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L56-L126)). So a disputer that withholds the final dispute after all members froze cannot block it, and a final dispute can follow its members' own uploads in an open window.
+
+**Client change.** When the chain refuses an upload with `RaceConditionDisputeEvidencePeriodExpired` after the member saw the final dispute on chain, the fork is settled. Today this refusal can end fatally ([`interpretUploadRefusal`](../../src/disputeManager/UploadRefusal.ts#L127-L130)).
+
+**Auditing data.** A final dispute omits its auditing data. An ordinary dispute must post it unless the chain allows the omission ([`isAuditingDataOmissionAllowed`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L717-L719)), and the contract does not check this for a final dispute. Every signer audited the data off chain, and nobody can challenge a final dispute, so posting the data buys nothing. Spectators are out of scope of this design: they abort on any dispute today, whether its data is on chain or not, and that is tracked separately.
 
 ## Posting window
 
@@ -134,7 +183,9 @@ A member makes the same check before it freezes for its own ordinary timeout. So
 
 After the deadline the contract refuses a block of the writer with a valid timestamp. The writer can still fill its slot with another block, for example one with an invalid timestamp. The chain then refuses the ordinary timeout ([`_disputeRaceConditionCheck`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L168-L226)). The members then submit the timeout again as a forced timeout, in a revised view that all sign or in their own ordinary disputes. The writer cannot refute it with this post, because the proof accepts only a post up to the deadline ([`_validateTimeoutCalldataPostedProof`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L566-L640)). So a member that froze for a timeout keeps its reason, and no exception from the [freeze](#freeze) is needed.
 
-A block of the writer that all block participants signed also refutes a timeout ([`_handleTimeoutThreshold`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L451-L493)). A signer that is a block participant excludes this itself: it did not sign such a block, and after the freeze it signs none. A pending joiner cannot exclude it ([open item 8](#open-items)).
+A block of the writer that all block participants signed also refutes a timeout ([`_handleTimeoutThreshold`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L451-L493)). A signer that is a block participant excludes this itself: it did not sign such a block, and after the freeze it signs none.
+
+A pending joiner cannot exclude it. Its signature is not needed on that block, so the block participants can hide the block from it. A pending joiner may therefore sign a final dispute with the timeout, because nobody can kill a final dispute. In its own ordinary dispute it names its pending join (a forced inbound inclusion) as the reason and never the timeout, so a hidden block cannot get it slashed. The trust model needs one honest member, and here that member is the joiner. No contract change is needed.
 
 ## Leaves
 
@@ -142,13 +193,13 @@ If a leave is the only reason for the dispute, there is no negotiation and the o
 
 With normal cooperation no dispute is needed: the members finalize the leaver's exit block and continue. The leaver updates the snapshot and processes its exit later.
 
-A dispute can contain a leave and also a reason that lets the other members open a window on their own: a slash, a timeout or a forced join. Such a dispute is negotiated. If the leaver does not upload it, the other members use their own reason in today's process.
+A dispute can contain a leave and also a reason that lets the other members open a window on their own: a slash, a timeout or a forced join. Such a dispute is negotiated. If the final dispute is not uploaded, the other members use their own reason in today's process.
 
 ## Signing again
 
 A member can sign a revised view later in the same round, for example with a forced timeout after the chain refused the ordinary one. Only the parameters of the dispute change. The member's state proof stays frozen. This is no offense and needs no transaction.
 
-The chain accepts one view per member and round, and the accepted view is canonical. Today's window already enforces this per disputer ([`_hadParticipantPostedEvidence`](../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol#L161-L167)).
+The chain accepts one ordinary view per member and round, and the accepted view is canonical. Today's window already enforces this per disputer ([`_hadParticipantPostedEvidence`](../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol#L161-L167)).
 
 **Two final disputes can exist.** Example: all members sign a view with a timeout, and later a revised view with a forced timeout. The first one that the chain accepts settles the fork. The other is refused, because the window has expired and holds a surviving commitment. Every signature is an agreement to that outcome. No signed block is lost, because each view contains the latest block that each signer signed, and a signer signs no block after its first signature on a view.
 
@@ -159,31 +210,16 @@ A signed view does not expire. It can no longer change the current state after t
 | Case                                                   | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A member is offline, abstains or signs another view    | Today's process.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| A member does not follow the merge rule                | Its signature does not match, so there is no final dispute and today's process runs.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Timeout                                                | The late writer is a required member until it is removed. If it does not sign, today's process runs.                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| A frozen next writer holds no block                    | It uploads at its chain point unless the fork has a window or is settled ([Timers](#timers)).                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | A slashed member does not sign                         | Not needed. Its fraud proof runs first in the same transaction.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| The disputer does not upload the final dispute         | Another member that holds all signatures uploads it two blocks later ([Upload](#upload)).                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Two members upload the same final dispute              | The second upload is refused, and its sender treats the fork as settled.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | The upload is refused                                  | Handled as a refused upload today ([`interpretUploadRefusal`](../../src/disputeManager/UploadRefusal.ts#L36-L141)).                                                                                                                                                                                                                                                                                                                                                                                                              |
-| A slash lands between signing and upload               | If the slash names the disputer, the upload is refused and today's process runs. Otherwise the final dispute is accepted, and the slash applies on the next fork, as today ([disputes.md](../spec/specification/disputes/disputes.md#43-reduction-and-finalization)).                                                                                                                                                                                                                                                            |
-| A newer snapshot lands between audit and upload        | The disputer reads the snapshot before it sends. If it is newer than the audited one, it does not send the final dispute and today's process runs. If the snapshot lands after this read, the chain still accepts the final dispute without an audit. This is harmless because of the [freeze](#freeze): a snapshot above the signed view needs the signatures of members that signed no block above it ([`_deriveMilestoneUnionParticipants`](../../contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol#L1075-L1091)). |
+| A slash reaches the chain between signing and upload   | If the slash names the sender, its upload is refused, and another member can upload. Otherwise the final dispute is accepted, and the slash applies on the next fork, as today ([disputes.md](../spec/specification/disputes/disputes.md#43-reduction-and-finalization)).                                                                                                                                                                                                                                                        |
+| A newer snapshot reaches the chain before the upload   | The sender reads the snapshot before it sends. If it is newer than the audited one, it does not send the final dispute and today's process runs. If the snapshot arrives after this read, the chain still accepts the final dispute without an audit. This is harmless because of the [freeze](#freeze): a snapshot above the signed view needs the signatures of members that signed no block above it ([`_deriveMilestoneUnionParticipants`](../../contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol#L1075-L1091)). |
 | The signatures are used on another deployment or chain | Possible today for every protocol signature ([`OQ-29-EFY4NF`](../spec/specification/open-questions.md#oq-29-efy4nf)).                                                                                                                                                                                                                                                                                                                                                                                                            |
-
-## Open items
-
-1. **A frozen member and a newer block.** A initiates its dispute at block 10 and is frozen. B has block 11. The merged view ends at block 11, which A cannot add to its own proof.
-    - Proposal: A can still sign the merged view after it audits it. The signature does not change A's own proof. If the negotiation fails, A uploads its own dispute at block 10. Without this, a dispute that starts while a block is in flight always falls back.
-2. **Who builds the final bytes.** Two members that merge the same views can still get different bytes, for example other signatures on the same block or other proof fields of the same timeout. The disputer is part of the bytes too.
-    - Proposal: one member builds the merged view and is its disputer. It is the leaver if there is a leave, otherwise the required member with the lowest address that shared a valid view and has not posted in the window. The others audit its bytes and sign them. If it fails, today's process runs.
-3. **Timers.** While the members negotiate, there is no window. A paused next writer can be timed out if the window opens after its deadline ([`RaceConditionDisputeTimeoutWindowCreatedTooEarly`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L208-L214)). In an open window, a late fallback upload misses the evidence period, which can be fatal today ([`isMissingInWindow`](../../src/disputeManager/DisputeManager.ts#L551-L577)).
-    - Proposal: one limit of `agreementTime` for the whole negotiation. It ends earlier when the fallback upload would otherwise miss one of these two deadlines. Measure before the value is fixed.
-4. **Messages and bounds.** Proposal: one network RPC service with three messages: a view with its data, a request for missing data, and a signature over the hash of a view. Only required members can use it. The work per sender and round is bounded, and a view that fails the audit is dropped without a penalty, because a member with old data can send it honestly.
-    - Results of the audit: a fraud proof against the view itself is not kept, because the view is not on chain. A fraud proof against a block, for example two signed blocks at one height, is kept and used as today.
-5. **Auditing data in the final upload.** An ordinary dispute must post its auditing data unless the chain allows the omission ([`isAuditingDataOmissionAllowed`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L717-L719)). The contract does not check this for a final dispute.
-    - Proposal: a final dispute omits the data, because every signer completed the audit. A spectator that lacks the state aborts, as today.
-6. **Timeout audit without a window.** The audit compares the timeout with the creation time of the window, and throws when there is no window ([`getDisputeWindowCreationTimestamp`](../../src/stateManager/dispute/DisputeTimeoutAudit.ts#L86-L96)).
-    - Proposal: without a window, use the timestamp of the latest block. A window cannot be created earlier than that.
-7. **A dispute that is already on chain.** The members can also negotiate after a window opened, if the evidence period leaves enough time.
-    - Proposal: do this only for the disputes that a member would upload itself. The process on chain does not wait for the negotiation.
-8. **A timeout and a pending joiner.** The block participants can hide a block of the writer that they all signed. The joiner's signature is not needed on that block, so the joiner cannot know about it. If the joiner then sends its own ordinary dispute with the timeout, they can kill it and the joiner is slashed.
-    - Proposal: the joiner can sign the final dispute, because nobody can kill that. In its own ordinary dispute it uses its pending join as the reason and does not name the timeout.
 
 ## Spec references
 
