@@ -90,7 +90,7 @@ accurate to a band of about one block interval. This lag is a feature for safety
   forward: when a new block's timestamp is more than one average block time ahead of the clock, the
   clock MUST move onto it; it MUST NOT move back, and it MUST NOT read the chain for a new block.
 
-**Clock model ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../open-questions.md#oq-spec-clock-1-z8tbfe), resolved 2026-12-26 by Luke):** the
+**Clock model ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../open-questions.md#oq-spec-clock-1-z8tbfe), resolved 2026-12-26 by Luka):** the
 clock re-syncs on a new block only when it is behind, and only forward
 ([`REQ-TIME-7-P2RMVT`](time.md#req-time-7-p2rmvt)). Consequences:
 

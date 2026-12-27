@@ -131,7 +131,7 @@ rejected alternative are recorded under [`REQ-ENFSM-2-G4HBKG` (Adapter confineme
 Residual: every other unregistered selector still reaches the consumer facet, so an integrator's
 own consumer operations, and keeping them off channel state, remain integrator-owned under
 [`REQ-CONTRACT-ARCH-5-QT17P1` (Complete operation ownership)](../specification/enforcement/contracts.md#req-contract-arch-5-qt17p1).
-Follow-up (2026-12-26, engineer decision by Luke): the SDK's manager binding keeps the hooks of the
+Follow-up (2026-12-26, engineer decision by Luka): the SDK's manager binding keeps the hooks of the
 consumer ABI it merges. The filter chosen on 2026-12-06 is removed: the contract's refusal is the one guard.
 
 <a id="oq-19-y8fdqx"></a>
@@ -350,7 +350,7 @@ event-driven re-sync, a process-wide offset, or an enforced skew bound) wait on 
 
 Owner: [Clock implementation report](source/src/Clock.ts.md).
 
-**Resolved (2026-12-26, engineer decision by Luke):** event-driven re-sync in `Clock`, forward only, as
+**Resolved (2026-12-26, engineer decision by Luka):** event-driven re-sync in `Clock`, forward only, as
 the [specification question](../specification/open-questions.md#oq-spec-clock-1-z8tbfe) records ([`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt)). The Clock listens
 to the provider's `block` events, which carry the block's timestamp from the node's new-head
 notification, until a replacement takes over or its runtime removes the provider's listeners. It makes

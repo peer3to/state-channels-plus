@@ -2474,7 +2474,7 @@ item on it instead of closing or deleting them.
 
 ### FIND-ENFSM-GAS-1-1PBRMH
 
-**Defect:** Known limit, accepted by Luke on 2026-12-06, and again on 2026-12-26 without a caller
+**Defect:** Known limit, accepted by Luke on 2026-12-06, and again by Luka on 2026-12-26 without a caller
 guard on the machine (PR #637). A local transition that fails runs again in the replay's shape (set
 the state, then run the transition, in one call), but on the local machine's storage, which already
 holds the pre-state, so setting it leaves every slot unchanged. On chain the shared machine holds
@@ -2506,12 +2506,12 @@ Consequences:
 [EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md),
 [execution-and-consumer view](../implementation/views/enforcement/execution-and-consumer.md)).
 
-**Proposed direction:** Accepted residual (Luke, 2026-12-26). The replay-shaped
+**Proposed direction:** Accepted residual (Luka, 2026-12-26). The replay-shaped
 double check removes the gap that applies to every failing transition (the state's slots being unaccessed);
 [`REQ-ENFSM-1-DKJCY2.T1.P3`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p3)
 and [`REQ-ENFSM-1-DKJCY2.T1.P30`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p30)
 check agreement when both machines hold the same storage. Two ways to close the rest were rejected.
-Binding the machine to its manager (Luke, 2026-12-26) needs a guard on every application transition
+Binding the machine to its manager (Luka, 2026-12-26) needs a guard on every application transition
 function and one machine per manager, and still leaves replays in other channels. Running each
 replay on a fresh EIP-1167 clone of the machine (Luke, 2026-12-07) costs too much:
 

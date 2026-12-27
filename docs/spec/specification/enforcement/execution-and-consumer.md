@@ -80,7 +80,7 @@ moving pooled deposits out, or pulling a wallet's approved funds in with no cred
 integrator's own custom operations still reach the adapter through the pass-through surface and stay
 integrator-owned; only the named hooks are confined.
 
-**Decision ([`REQ-ENFSM-2-G4HBKG`](execution-and-consumer.md#req-enfsm-2-g4hbkg), engineer decision by Luke, 2026-12-26): client bindings.** A
+**Decision ([`REQ-ENFSM-2-G4HBKG`](execution-and-consumer.md#req-enfsm-2-g4hbkg), engineer decision by Luka, 2026-12-26): client bindings.** A
 client's binding of the manager keeps every operation of the integrator's adapter interface, the
 custody hooks included. The manager's own refusal is the one guard, so a client's call to a hook
 fails there. The rejected alternative, chosen on 2026-12-06 and reversed, left the hooks out of the
@@ -128,7 +128,7 @@ that fails again in the replay's shape: set the current state, then run the tran
 transaction. Only a transition that fails both runs is an invalid transition. The result (verdict,
 post-state and messages) of the run that passes is the local result.
 
-_Decision (Luke, 2026-12-26)._ Evaluate in the replay's shape only to double-check a failure. It
+_Decision (Luka, 2026-12-26)._ Evaluate in the replay's shape only to double-check a failure. It
 replaces the decision of 2026-12-06 to evaluate every transition in that shape, which reads and
 writes the whole state once more for each block and is too heavy for a large state such as poker's.
 Accepted gap: a transition that catches an inner out-of-gas can pass the plain run with a post-state
@@ -143,7 +143,7 @@ depends on what the shared on-chain machine stored before the replay is still no
 locally: a write inside the limit to a slot that setting the state changed costs less on chain, and
 rewriting a slot after returning it to the value the shared machine held costs more.
 
-_Decision (Luke, 2026-12-26)._ The remaining gap is accepted, and the machine carries no caller
+_Decision (Luka, 2026-12-26)._ The remaining gap is accepted, and the machine carries no caller
 guard: any account can write the shared machine's storage between replays, which changes what a
 replay's writes cost but never the state a replay starts from. Rejected alternative: binding the
 machine to its manager, so that only the manager writes it. It adds a guard to every application

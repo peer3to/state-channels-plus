@@ -905,7 +905,7 @@ Unit evidence uses a token-custody consumer and checks real balances for the ref
 that still passes ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P48`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) and for open, join, exit and close; a walk
 of the compiled hook ABI that skips pure functions ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new custody hook is left out of
 the refusal, and the custom-RPC E2E sends raw `deposit` calldata to the manager address and sees the refusal, while a
-consumer-defined operation still routes through the SDK's manager binding ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)). Luke also decided
+consumer-defined operation still routes through the SDK's manager binding ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)). Luka also decided
 that the SDK's manager binding keeps the hooks: the manager's refusal is the one guard.
 
 Residual risk: a self-call by the manager still reaches a hook, which is the manager's own code inside

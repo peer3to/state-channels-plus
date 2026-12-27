@@ -573,7 +573,7 @@ alternatives: keep the behaviour and document the unbounded cost, which leaves t
 a close against the peer when a mined receipt reverts, which bounds rematches but can strike an honest
 lower peer for the higher peer's own funding failure.
 
-**Extended (2026-12-26, engineer decision, Luke):** a double spend is an attack, so a peer whose own deposit
+**Extended (2026-12-26, engineer decision, Luka):** a double spend is an attack, so a peer whose own deposit
 fails the opening is excluded: suspended for the session when the simulation names it, with a recorded
 verdict when the mined opening failed on it. The manager names the participant of every failed deposit, so
 the higher peer's own funding failure blames nobody. Covered by
@@ -627,7 +627,7 @@ explicit maximum skew that honest runtimes must hold, with the windows sized fro
 engineer decision: which clock model the protocol requires. Until then, the guarantee holds only
 while chain time tracks wall time within `agreementTime` for the whole session.
 
-**Resolved (2026-12-26, engineer decision by Luke):** event-driven re-sync, forward only. When a new
+**Resolved (2026-12-26, engineer decision by Luka):** event-driven re-sync, forward only. When a new
 block's timestamp is more than one average block time ahead of the clock, the clock moves onto it; it
 never moves back, and a block within that margin leaves it. The block's timestamp comes with its
 announcement, so following the chain costs no read. The rule is normative in
