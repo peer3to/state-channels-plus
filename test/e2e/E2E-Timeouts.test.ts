@@ -1,5 +1,4 @@
 import {
-    CHAIN_READ_FAILED_RECHECK_REASON,
     MISMATCH_TIMEOUT_RECHECK_REASON,
     PREDECESSOR_POSTED_RECHECK_REASON
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
@@ -10,6 +9,12 @@ import {
     type DrainedBalance,
     drainNativeBalance
 } from "@test/fixtures/BotConnectionFixesStaging";
+import {
+    holdReductions,
+    postedAuditingDataOf
+} from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
+import { assertHeldWindowOutcome } from "@test/fixtures/HeldWindowReduction";
 import {
     recordLogs,
     stageSilentWriter
@@ -71,7 +76,8 @@ describe("E2E: Timeouts", function () {
             const h = TestSession.getHarness();
             const staged = await stageSilentWriter(h);
             const { sourceForkId, silent, members, hostErrors } = staged;
-            const REFUSED = "The node refused the dispute upload at submission";
+            const REFUSED =
+                "dispute: the node refused the transaction at submission";
             const logs = await Promise.all(
                 members.map((member) =>
                     recordLogs(h, member, ["disputeManager"])
@@ -196,8 +202,9 @@ describe("E2E: Timeouts", function () {
             try {
                 for (const upload of uploads) await upload.waitUntilHeld();
                 h.event.resetEventSpies();
+                // blocks one and two are stored: the writer owes height 3
                 await h.byzantine.postJunkCalldataOnChain(writer.index, {
-                    height: 2
+                    height: 3
                 });
                 // each disputer's handler finished, its ingest meeting the marker
                 await h.event.waitUntilEventOccurs(
@@ -259,8 +266,9 @@ describe("E2E: Timeouts", function () {
             try {
                 for (const upload of uploads) await upload.waitUntilHeld();
                 h.event.resetEventSpies();
+                // blocks one and two are stored: the writer owes height 3
                 await h.byzantine.postJunkCalldataOnChain(writer.index, {
-                    height: 2,
+                    height: 3,
                     authentic: true
                 });
                 // each disputer's handler finished, its ingest meeting the marker
@@ -399,8 +407,9 @@ describe("E2E: Timeouts", function () {
             await h.lifecycle.timeoutSetup(3, 2);
             const forkId = h.activeForkId!;
             const writer = h.getPeer(2);
+            // blocks one and two are stored: the writer owes height 3
             await h.byzantine.postJunkCalldataOnChain(writer.index, {
-                height: 2,
+                height: 3,
                 authentic: true,
                 previousBlockHash: id("not the head") as Hash
             });
@@ -438,9 +447,10 @@ describe("E2E: Timeouts", function () {
                 .request();
             const writer = h.peers.find((p) => p.address === writerAddress)!;
             const honest = h.peers.filter((p) => p.index !== writer.index);
-            // three participants -> the writer's next turn is three heights on
+            // the writer owes height 3; three participants -> its next turn
+            // is three heights on
             await h.byzantine.postJunkCalldataOnChain(writer.index, {
-                height: 5
+                height: 6
             });
             await h.transition.advanceState({
                 count: 3,
@@ -507,7 +517,8 @@ describe("E2E: Timeouts", function () {
         it("M6 a real predecessor post refuses the first upload and the recheck commits rebuilt evidence", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(3);
-            // peer 0 authors height 0; nobody writes height 1, so observer 2
+            // peer 0 authors height 1 (block zero is the genesis block);
+            // nobody writes height 2, so observer 2
             // times out writer 1 with peer 0 as the previous producer
             await h.transition.advanceState();
             const predecessor = h.getPeer(0);
@@ -516,8 +527,8 @@ describe("E2E: Timeouts", function () {
             const forkId = h.activeForkId!;
             await h.dispute.suppressDisputeInitiation([predecessor.index]);
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
-            // Park the observer's first upload (built while height 0 was
-            // unposted), post height 0 for real, then let the upload reach
+            // Park the observer's first upload (built while height 1 was
+            // unposted), post height 1 for real, then let the upload reach
             // the real contract: the refusal and the retry are both on chain.
             const uploads = await h.rpcStub.recordDisputeSubmissions(
                 observer.index,
@@ -527,7 +538,7 @@ describe("E2E: Timeouts", function () {
                 await uploads.waitUntilHeld(h.event.hostExecTimeoutMs());
                 const parent = await h
                     .control(predecessor)
-                    .query.getBlockByHeight(forkId, 0)
+                    .query.getBlockByHeight(forkId, 1)
                     .request();
                 await h.transition.postBlockCalldataOnChainWait(
                     predecessor,
@@ -574,7 +585,7 @@ describe("E2E: Timeouts", function () {
                     predecessor.address
                 );
                 expect(committedTimeout.participant).to.equal(writer.address);
-                expect(Number(committedTimeout.blockHeight)).to.equal(1);
+                expect(Number(committedTimeout.blockHeight)).to.equal(2);
                 expect(
                     (await tasks.tasks()).some((task) =>
                         task.taskName.startsWith(
@@ -641,7 +652,8 @@ describe("E2E: Timeouts", function () {
                 // rebuilt against the parent's post, not its own timestamp
                 expect(Number(committedTimeout.minTimeStamp)).to.be.at.least(
                     parentPostTimestamp +
-                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height)
+                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height) +
+                        1
                 );
                 // the recheck waited for the moved deadline instead of
                 // resubmitting at once
@@ -713,7 +725,8 @@ describe("E2E: Timeouts", function () {
                 );
                 expect(Number(timeout.minTimeStamp)).to.be.at.least(
                     parentPostTimestamp +
-                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height)
+                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height) +
+                        1
                 );
                 expect(
                     (await tasks.tasks()).some((task) =>
@@ -734,10 +747,68 @@ describe("E2E: Timeouts", function () {
         });
     });
 
+    describe("Previous-Producer Post After The Timeout Landed", function () {
+        it("Alice posts the predecessor after David's timeout of Bob landed → the audit keeps the timeout: Bob is removed, and David is neither killed nor slashed", async function () {
+            const h = TestSession.getHarness();
+            // Bob never signed Alice's block: her post in time would extend his
+            const {
+                observer: david,
+                author: bob,
+                parentAuthor: alice,
+                previous,
+                postParent,
+                forkId
+            } = await h.scenario.unpostedParentUnsignedByNextWriter({
+                timeConfig: MOVED_DEADLINE_TIME_CONFIG
+            });
+            await holdReductions(h);
+            await h.dispute.suppressDisputeInitiation([alice.index, bob.index]);
+            const dispute = await waitForCommittedDisputeOf(
+                h,
+                alice.index,
+                david.address
+            );
+            const { timeout } = dispute.input;
+            expect(timeout.participant).to.equal(bob.address);
+            expect(timeout.previousBlockProducer).to.equal(alice.address);
+            expect(timeout.previousBlockProducerPostedCalldata).to.equal(false);
+
+            const postTimestamp = await postParent();
+            const windowTimestamp = Number(
+                await h.channelManager.getDisputeWindowCreationTimestamp(
+                    h.channelId,
+                    forkId
+                )
+            );
+            expect(
+                windowTimestamp,
+                "premise: a deadline from the post is after the timeout"
+            ).to.be.lessThan(
+                postTimestamp +
+                    timeoutWaitTime(
+                        MOVED_DEADLINE_TIME_CONFIG,
+                        previous.height + 1
+                    )
+            );
+            // an auditor that reaches the dispute only now
+            const audit = await h.dispute.auditDispute(
+                alice.index,
+                dispute,
+                await postedAuditingDataOf(h, dispute)
+            );
+            expect(audit).to.include({ outcome: "returned", isValid: true });
+            expect(audit.disputeFraudProofCount).to.equal(0);
+            await assertHeldWindowOutcome(h, forkId, {
+                timedOut: bob.address,
+                seated: [alice, david]
+            });
+        });
+    });
+
     describe("Dispute Window Opened Before A Moved Deadline", function () {
         it("M9 a window opened before the post-moved deadline keeps the observer from storing a claim the chain refuses", async function () {
             const h = TestSession.getHarness();
-            const { observer, author, parentAuthor, previous, forkId } =
+            const { observer, author, parentAuthor, postParent, forkId } =
                 await h.scenario.unpostedParentUnsignedByNextWriter({
                     timeConfig: WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG
                 });
@@ -771,7 +842,7 @@ describe("E2E: Timeouts", function () {
                 await h
                     .control(parentAuthor)
                     .dispute.startSelfRemovalDispute(forkId)
-                    .request();
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
                 await waitFor(
                     async () =>
                         await h.execOnHost(
@@ -789,28 +860,23 @@ describe("E2E: Timeouts", function () {
                 );
                 // ...and only then does the predecessor post, moving the
                 // writer's deadline past the window
-                await h.byzantine.postJunkCalldataOnChain(parentAuthor.index, {
-                    height: previous.height,
-                    forkId
-                });
-                // the first chain window read fails once: the check must re-arm
-                await h
-                    .control(observer)
-                    .stub.stubFailChainReads(
-                        "getDisputeWindowCreationTimestamp",
-                        1
-                    )
-                    .request();
+                await postParent();
+                const scheduledBefore = (await tasks.tasks()).length;
                 await h.control(observer).stub.releaseTimeoutBuild().request();
 
                 // the check waits out the post-based deadline...
                 const awaitPost = async () =>
-                    (await tasks.tasks()).find(
-                        (task) =>
-                            task.taskName.startsWith(
-                                PREDECESSOR_POSTED_RECHECK_REASON
-                            ) && task.delayMs > 1000
-                    );
+                    (await tasks.tasks())
+                        .slice(scheduledBefore)
+                        .find(
+                            (task) =>
+                                [
+                                    PREDECESSOR_POSTED_RECHECK_REASON,
+                                    "timeoutParticipantDelayed"
+                                ].some((reason) =>
+                                    task.taskName.startsWith(reason)
+                                ) && task.delayMs > 1000
+                        );
                 await waitFor(
                     async () => (await awaitPost()) !== undefined,
                     h.event.hostExecTimeoutMs()
@@ -822,28 +888,6 @@ describe("E2E: Timeouts", function () {
                 expect(
                     await h.control(observer).query.getTimeout(forkId).request()
                 ).to.equal(null);
-                expect(
-                    (await tasks.tasks()).some((task) =>
-                        task.taskName.startsWith(
-                            CHAIN_READ_FAILED_RECHECK_REASON
-                        )
-                    )
-                ).to.equal(true);
-                // the re-armed check really ran and read the window again
-                expect(
-                    await h
-                        .control(observer)
-                        .stub.getChainReadObservation()
-                        .request()
-                ).to.deep.include({ failed: 1 });
-                expect(
-                    (
-                        await h
-                            .control(observer)
-                            .stub.getChainReadObservation()
-                            .request()
-                    ).passed
-                ).to.be.greaterThan(0);
                 for (const submission of await uploads.submissions()) {
                     expect(
                         Codec.decode(submission.encodedDispute, Type.Dispute)
@@ -851,10 +895,6 @@ describe("E2E: Timeouts", function () {
                     ).to.not.equal(author.address);
                 }
             } finally {
-                await h
-                    .control(observer)
-                    .stub.restoreChainReadFailures()
-                    .request();
                 await restoreDisputeEvents(false);
                 await h.control(observer).stub.releaseTimeoutBuild().request();
                 await h

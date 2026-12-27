@@ -85,7 +85,8 @@ describe("E2E: dispute validation / inbound run gap", function () {
         await dropped.release();
     });
 
-    it("final dispute over an unrecoverable gap → reduction deferred, then settles on the final dispute's fork", async function () {
+    // missing reduce data is fatal (plan B1/B8): no deferral
+    it("final dispute over an unrecoverable gap → the lagging participant's reduction lacks the inbound run and fails fatally; the others settle on the final dispute's fork", async function () {
         const h = TestSession.getHarness();
         await h.setup(3, { timeConfig: TIME_CONFIG });
         await h.lifecycle.openChannel();
@@ -109,7 +110,9 @@ describe("E2E: dispute validation / inbound run gap", function () {
             .map((peer) => peer.index)
             .filter((index) => index !== maliciousPeerIndex);
 
-        const held = await h.rpcStub.holdInboundMessageEvents(laggingIndex);
+        // never released: the lagging peer's fatal reduction aborts it, and
+        // its runtime closes
+        await h.rpcStub.holdInboundMessageEvents(laggingIndex);
         await h.scenario.stageInboundGap({
             laggingIndex: laggingIndex,
             observePeerIndices: [finalAuthorIndex, maliciousPeerIndex]
@@ -130,35 +133,16 @@ describe("E2E: dispute validation / inbound run gap", function () {
             honestPeerIndices: [finalAuthorIndex]
         });
 
-        expect(
-            await TestSession.consumeFirstDetachedError(
-                h.event.protocolEventTimeoutMs()
-            )
-        ).to.equal(undefined);
-        expect(
-            await h
-                .control(h.getPeer(laggingIndex))
-                .query.getStatus()
-                .request(),
-            "lagging peer must still be participating"
-        ).to.equal(Status.PARTICIPATING);
-
-        await held.release();
-
-        await h.assert.sync.forkChangedWait({
-            originalForkId: forkId,
-            honestPeerIndices: [laggingIndex]
+        // the final dispute's event and the window's reduction race to it:
+        // both name the state or inbound run this node lacks
+        await TestSession.settleDetached({
+            expectedErrorIncludes: "state or inbound run is"
         });
-
-        // the deferred reduce must derive the final dispute's own output, not
-        // some other fork - otherwise the attempt stands down as superseded and
-        // never installs anything
         expect(
             await h
-                .control(h.getPeer(laggingIndex))
+                .control(h.getPeer(finalAuthorIndex))
                 .query.getForkId()
-                .request(),
-            "the deferred reduction must settle on the final dispute's fork"
+                .request()
         ).to.equal(submitted.finalResolution.forkId);
     });
 

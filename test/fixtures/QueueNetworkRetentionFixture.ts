@@ -6,7 +6,6 @@ import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
-import { reduceWindowOnChain } from "@test/fixtures/PinnedSyncStaging";
 import { stageUnreducedWindowPayload } from "@test/fixtures/QueueDrainStaging";
 import { MathTestSession } from "@test/harness";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
@@ -62,73 +61,87 @@ export async function assertIndependentNetworkAllowances(
             Type.BlockConfirmation
         )
     );
+    const send = (peer: typeof leader, encoded: string) =>
+        h
+            .control(peer)
+            .byzantine.sendBlockConfirmation(encoded, observer.address)
+            .request();
+    const readRetention = () =>
+        h.control(observer).query.getQueuedRetention(authored.hash).request();
+    await h
+        .control(observer)
+        .stub.observeAdmission({ source: badSource.address })
+        .request();
     try {
-        await h
-            .control(badSource)
-            .byzantine.sendBlockConfirmation(encodedBad, observer.address)
-            .request();
-        await hold.waitUntilEntered();
-        await h
-            .control(badSource)
-            .byzantine.sendBlockConfirmation(encodedGood, observer.address)
-            .request();
-        await h
-            .control(leader)
-            .byzantine.sendBlockConfirmation(encodedGood, observer.address)
-            .request();
-        await waitFor(
-            async () =>
-                (
-                    await h
-                        .control(observer)
-                        .query.getQueuedRetention(authored.hash)
-                        .request()
-                )?.sourceCount === 2
-        );
-        const retained = await h
-            .control(observer)
-            .query.getQueuedRetention(authored.hash)
-            .request();
+        if (validVariants) {
+            // the bad source's own signature is held before its variants
+            // arrive: they are another signature of a held signer
+            await send(badSource, encodedGood);
+            await hold.waitUntilEntered();
+            await send(leader, encodedGood);
+            await waitFor(
+                async () => (await readRetention())?.sourceCount === 2
+            );
+            await send(badSource, encodedBad);
+            await waitFor(
+                async () =>
+                    (
+                        await h
+                            .control(observer)
+                            .stub.getAdmissionObservation()
+                            .request()
+                    ).completedIntakes >= 2
+            );
+        } else {
+            await send(badSource, encodedBad);
+            await hold.waitUntilEntered();
+            await send(badSource, encodedGood);
+            await send(leader, encodedGood);
+            await waitFor(
+                async () => (await readRetention())?.sourceCount === 2
+            );
+        }
+        const retained = await readRetention();
         expect(retained?.perSource).to.have.deep.members([
             { source: badSource.address, count: 3 },
             { source: leader.address, count: 3 }
         ]);
-        expect(retained?.retainedSignatures).to.equal(5);
-        if (validVariants)
-            expect(
-                retained?.perSource.every((entry) => entry.count <= 3)
-            ).to.equal(true);
+        // the variants add no value: the author's, the observer's and the
+        // bad source's own signature
+        expect(retained?.retainedSignatures).to.equal(validVariants ? 3 : 5);
         expect(
             Number(await h.channelManager.getMaxChannelParticipants())
         ).to.equal(3);
         expect(retained?.maxChannelParticipants).to.equal(3);
         await hold.release();
+        const expected = validSignatures.filter(
+            (signature) =>
+                ethers.verifyMessage(
+                    ethers.getBytes(authored.hash),
+                    signature
+                ) !== leader.address
+        );
+        // on timeout fall through -> the members assertion names what is missing
         await waitFor(async () => {
             const block = await h
                 .control(observer)
                 .query.getBlockByHash(authored.hash)
                 .request();
-            return (
-                block !== null &&
-                new Set([block.author, ...block.confirmationSignerAddresses])
-                    .size === 3
+            return expected.every((signature) =>
+                block?.confirmationSignatures.includes(signature)
             );
-        });
+        }).catch(() => undefined);
         const stored = await h
             .control(observer)
             .query.getBlockByHash(authored.hash)
             .request();
-        expect([
-            ...new Set([stored!.author, ...stored!.confirmationSignerAddresses])
-        ]).to.have.members(h.peers.map((peer) => peer.address));
-        if (!validVariants)
-            expect(stored?.confirmationSignatures).not.to.include.members(
-                badValues
-            );
-        else
-            expect(stored?.confirmationSignatures).to.include.members(
-                badValues.slice(0, 2)
-            );
+        expect(stored?.author).to.equal(leader.address);
+        expect(
+            stored?.confirmationSignatures,
+            "exactly each signer's own signature"
+        ).to.have.members(expected);
+        for (const value of badValues)
+            expect(stored?.confirmationSignatures).not.to.include(value);
         // Malformed values blacklist their supplier and nonce variants are
         // double signatures by its key: no honest supplier overflows.
         expect(
@@ -153,6 +166,7 @@ export async function assertIndependentNetworkAllowances(
         h.assert.dispute.noDisputes();
     } finally {
         await hold.release();
+        await h.control(observer).stub.restoreAdmissionObservation().request();
     }
 }
 
@@ -216,11 +230,12 @@ export async function assertStoredMalformedNetworkCopy() {
 /**
  * A spectator whose own initial sync is held at its application step stays
  * OPENED and sends participant 0 a block. Participant 0's intake gate finds
- * the sender absent and syncs from it; the spectator answers at once that it
- * is still syncing, so intake ends with one counted close: no blacklist and
- * no queued block.
+ * the sender absent and syncs from it for the block's height; the spectator
+ * answers at once that it is still syncing, which fails that height: it is
+ * blacklisted with no strike and no block is queued. Participant 0 does not
+ * abort.
  */
-export async function assertSyncingAbsentSenderTakesOneStrike() {
+export async function assertSyncingAbsentSenderBlacklisted() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1);
     const observer = h.getPeer(0);
@@ -267,12 +282,12 @@ export async function assertSyncingAbsentSenderTakesOneStrike() {
         expect({
             syncRequests: observation.syncRequests,
             completedSyncs: observation.completedSyncs,
-            successfulSyncs: observation.successfulSyncs,
+            provenSources: observation.provenSources,
             networkEntries: observation.networkEntries
         }).to.deep.equal({
             syncRequests: 1,
             completedSyncs: 1,
-            successfulSyncs: 0,
+            provenSources: 0,
             networkEntries: 0
         });
         expect(
@@ -283,13 +298,17 @@ export async function assertSyncingAbsentSenderTakesOneStrike() {
                 .control(observer)
                 .query.isBlacklisted(spectator.address)
                 .request()
-        ).to.equal(false);
+        ).to.equal(true);
         expect(
             await h
                 .control(observer)
                 .query.getStrikes(spectator.address)
                 .request()
-        ).to.equal(1);
+        ).to.equal(0);
+        expect(await h.control(observer).query.getStatus().request()).to.equal(
+            Status.PARTICIPATING
+        );
+        expect(observer.eventSpies.onAbort?.called ?? false).to.equal(false);
     } finally {
         await h.control(observer).stub.restoreAdmissionObservation().request();
         await sync.release();
@@ -323,7 +342,14 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                       participant: h.getPeer(1).address
                   }
               })
-            : stored.encodedBlockConfirmation;
+            : // a block the observer does not hold (only those need a proof): the outsider's own block at the stored height
+              (
+                  await h.byzantine.craftUnbackedFutureBlockConfirmation(
+                      outsider.index,
+                      h.activeForkId!,
+                      stored.height
+                  )
+              ).encodedBlockConfirmation;
     const block = Block.fromBlockConfirmation(
         Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
     );
@@ -345,7 +371,7 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                       h.activeForkId!,
                       stored.height
                   )
-                  .request()
+                  .request({ timeoutMs: h.event.hostExecTimeoutMs() })
             : undefined;
     try {
         if (ordinarySync)
@@ -363,13 +389,15 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                 observer.address
             )
             .request();
+        // concurrent syncs run independently: the intake asks for its own
+        const askedSyncs = ordinarySync ? 2 : 1;
         if (mode !== "failure") {
             await waitFor(
                 async () =>
                     (await h
                         .control(outsider)
                         .stub.getHeldSpectateResponseCount()
-                        .request()) === 1
+                        .request()) === askedSyncs
             );
         }
 
@@ -401,7 +429,7 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
         expect(
             (await h.control(observer).stub.getAdmissionObservation().request())
                 .syncRequests
-        ).to.equal(1);
+        ).to.equal(askedSyncs);
         await h.control(outsider).stub.releaseSpectateResponses().request();
         await waitFor(
             async () =>
@@ -413,6 +441,8 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                 ).completedIntakes === 1
         );
         if (ordinarySync) await ordinarySync;
+        // a verified sync proves the block's fork, not that the outsider is
+        // a participant: its block is still refused
         if (mode === "success" || mode === "invalid")
             expect(
                 (
@@ -420,7 +450,7 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
                         .control(observer)
                         .stub.getAdmissionObservation()
                         .request()
-                ).successfulSyncs
+                ).provenSources
             ).to.equal(mode === "success" ? 1 : 0);
         expect(
             await h
@@ -484,12 +514,11 @@ export async function assertOutsiderProofDoesNotAdmitCopy(
 }
 
 /**
- * A synced spectator, absent from the channel's membership, gossips peer 0 a
- * block on the successor fork of a dispute window no participant reduces,
+ * A synced spectator, absent from the channel's membership and unaware of the
+ * dispute (it would abort on it), gossips peer 0 a block on the successor fork of a dispute window no participant reduces,
  * and answers peer 0's sync with peer 1's real payload, which proves that
- * fork only through the unreduced window. Returns peer 0's intake state once
- * the kill period has ended with the window still unreduced, and after
- * peer 1 reduces it.
+ * fork only through the unreduced window. Returns peer 0's state once that
+ * intake ended, inside the window's kill period.
  */
 export async function stageAbsentGossipAcrossUnreducedWindow() {
     const h = MathTestSession.getHarness();
@@ -502,6 +531,9 @@ export async function stageAbsentGossipAcrossUnreducedWindow() {
     await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
     const observer = h.getPeer(0);
     const forkId = h.activeForkId!;
+    await h.rpcStub.holdDisputeCommittedEvents(outsider.index, {
+        passFirst: false
+    });
     const encodedBlock = await stageUnreducedWindowPayload(h, outsider.index);
     const intake = async () => {
         const observation = await h
@@ -511,6 +543,7 @@ export async function stageAbsentGossipAcrossUnreducedWindow() {
         return {
             completedIntakes: observation.completedIntakes,
             completedSyncs: observation.completedSyncs,
+            networkEntries: observation.networkEntries,
             outsiderRequests: await h
                 .control(outsider)
                 .stub.getSpectateRequestCount()
@@ -541,23 +574,13 @@ export async function stageAbsentGossipAcrossUnreducedWindow() {
             .byzantine.sendBlockConfirmation(encodedBlock, observer.address)
             .request();
         await waitFor(
-            async () => (await intake()).outsiderRequests === 1,
-            h.event.protocolEventTimeoutMs()
-        );
-        await waitFor(
-            async () => (await h.query.killPeriod(forkId)).isExpired,
-            h.event.protocolEventTimeoutMs() * 2
-        );
-        const whileUnreduced = {
-            reducedForkId: await h.query.reducedForkOnChain(forkId),
-            ...(await intake())
-        };
-        await reduceWindowOnChain(h, 1, forkId);
-        await waitFor(
             async () => (await intake()).completedIntakes === 1,
             h.event.protocolEventTimeoutMs()
         );
-        return { whileUnreduced, afterReduction: await intake() };
+        return {
+            isKillPeriodOpen: !(await h.query.killPeriod(forkId)).isExpired,
+            ...(await intake())
+        };
     } finally {
         await h.control(observer).stub.restoreAdmissionObservation().request();
     }
@@ -667,31 +690,84 @@ export async function assertPendingJoinAdmission(dropEvent: boolean) {
     }
 }
 
+/**
+ * Repeated copies of a stored block above the final point reach the
+ * observer from one eligible source (over the network or by direct ingest)
+ * while the first copy's merge is held. The block already holds the
+ * source's own signature. The first copy fills the source's quota with
+ * distinct eligible signers: the author's signature and a confirmation of
+ * every other participant (one value per participant, the channel's
+ * maximum), among them the signature the block lacks: exactly that
+ * signature is added and every held one keeps its bytes. The other copy
+ * carries valid signature variants of the source: none is added, the
+ * source's held signature bytes stay, and the source is blacklisted for the
+ * double signature.
+ */
 export async function assertStoredCopyQuota(network: boolean) {
     const h = MathTestSession.getHarness();
-    await h.lifecycle.start(3, 1, { maxChannelParticipants: 3 });
+    await h.lifecycle.start(3, 0, { maxChannelParticipants: 3 });
+    // peer 2 signs nothing: block one stays above the final point, where late
+    // confirmations still merge (at or below it they add nothing)
+    await h.network.blacklistAndDisconnectPeer(2);
+    await h.transition.advanceState({ count: 1, waitForPeers: [0, 1] });
     const observer = h.getPeer(0),
-        source = h.getPeer(1);
-    const block = await h
-        .control(observer)
-        .query.getLatestBlockBundle(h.activeForkId!)
+        source = h.getPeer(1),
+        silent = h.getPeer(2);
+    const control = h.control(observer);
+    const block = await control.query
+        .getLatestBlockBundle(h.activeForkId!)
         .request();
     if (!block) throw new Error("Expected stored block");
+    const hashBytes = ethers.getBytes(block.hash);
+    const wallet = h.signerFor(slotAccountIndex(source.index));
+    const sourceSignature = wallet.signMessageSync(hashBytes);
+    const silentSignature = h
+        .signerFor(slotAccountIndex(silent.index))
+        .signMessageSync(hashBytes);
+    // every participant but the author confirms: with the author's
+    // signature, one distinct eligible value per participant
+    const quota = [observer, source, silent]
+        .filter((peer) => peer.address !== block.author)
+        .map((peer) =>
+            h.signerFor(slotAccountIndex(peer.index)).signMessageSync(hashBytes)
+        );
+    expect(
+        quota.length + 1,
+        "premise - the copy fills the source's quota"
+    ).to.equal(
+        await h.execOnHost(
+            observer,
+            (sm) => sm.storage.queues.maxChannelParticipants
+        )
+    );
+    // the observer holds the source's own signature (as the author or a
+    // confirmation) and no queued copy of the block
+    const readHeld = async () =>
+        (await control.query.getBlockByHash(block.hash).request())!;
+    const isSourceHeld = async () => {
+        const held = await readHeld();
+        return (
+            held.author === source.address ||
+            held.confirmationSignatures.includes(sourceSignature)
+        );
+    };
+    await waitFor(isSourceHeld);
     await waitFor(
         async () =>
-            (await h
-                .control(observer)
-                .query.getQueuedRetention(block.hash)
-                .request()) === null
+            (await control.query.getQueuedRetention(block.hash).request()) ===
+            null
     );
-    const wallet = h.signerFor(slotAccountIndex(source.index));
+    const before = (await readHeld()).confirmationSignatures;
+    expect(before, "premise - the silent signer is missing").not.to.include(
+        silentSignature
+    );
     const variants = Array.from({ length: 13 }, (_, index) =>
         signBlockVariant(wallet, block.hash, index)
     );
     for (const signature of variants)
-        expect(
-            ethers.verifyMessage(ethers.getBytes(block.hash), signature)
-        ).to.equal(source.address);
+        expect(ethers.verifyMessage(hashBytes, signature)).to.equal(
+            source.address
+        );
     const confirmation = Codec.decode(
         block.encodedBlockConfirmation,
         Type.BlockConfirmation
@@ -700,10 +776,8 @@ export async function assertStoredCopyQuota(network: boolean) {
         observer.index,
         "confirmationValidation"
     );
-    await h
-        .control(observer)
-        .stub.observeAdmission({ source: source.address })
-        .request();
+    await control.stub.observeAdmission({ source: source.address }).request();
+    await control.stub.recordStoredMerges().request();
     let delivered = 0;
     const deliver = async (signatures: string[]) => {
         const encodedBlockConfirmation = String(
@@ -721,9 +795,8 @@ export async function assertStoredCopyQuota(network: boolean) {
                 )
                 .request();
         else
-            await h
-                .control(observer)
-                .transition.ingestBlockConfirmation(encodedBlockConfirmation, {
+            await control.transition
+                .ingestBlockConfirmation(encodedBlockConfirmation, {
                     origin: BlockOrigin.NETWORK,
                     senderAddress: source.address
                 })
@@ -731,60 +804,116 @@ export async function assertStoredCopyQuota(network: boolean) {
         delivered++;
         await waitFor(
             async () =>
-                (
-                    await h
-                        .control(observer)
-                        .stub.getAdmissionObservation()
-                        .request()
-                ).completedIntakes >= delivered
+                (await control.stub.getAdmissionObservation().request())
+                    .completedIntakes >= delivered
         );
     };
     try {
-        await deliver(variants.slice(0, 8));
+        // the source sends its full quota first: the variants blacklist
+        // it, which ends its connection
+        await deliver(quota);
         await hold.waitUntilEntered();
-        expect(
-            await h
-                .control(observer)
-                .query.getQueuedRetention(block.hash)
-                .request()
-        ).to.equal(null);
-        await deliver(variants.slice(8));
+        await deliver(variants);
         await hold.release();
-        // the hold pauses only the first merge; the second copy merges in its
-        // own task in either order -> wait for both before asserting quotas
-        const expected = [
-            ...new Set([
-                ...block.confirmationSignatures,
-                ...variants.slice(0, 2),
-                ...variants.slice(8, 10)
-            ])
-        ];
-        // on timeout fall through -> the members assertion names what is missing
-        await waitFor(async () => {
-            const stored = (
-                await h
-                    .control(observer)
-                    .query.getBlockByHash(block.hash)
-                    .request()
-            )?.confirmationSignatures;
-            return expected.every((signature) => stored?.includes(signature));
-        }).catch(() => undefined);
-        const after = await h
-            .control(observer)
-            .query.getBlockByHash(block.hash)
-            .request();
-        expect(after?.confirmationSignatures).to.have.members(expected);
-        expect(after?.height).to.equal(block.height);
-        // The quota bounds each copy; the nonce variants are also double
-        // signatures by the source's key, so the source is blacklisted.
+        // each copy merges in its own task
+        await waitFor(
+            async () =>
+                (await control.stub.getStoredMergeRecords().request()).filter(
+                    (record) => record.blockHash === block.hash
+                ).length >= 2
+        );
+        const merges = await control.stub.getStoredMergeRecords().request();
+        expect(merges).to.deep.include({
+            blockHash: block.hash,
+            result: "BROADCAST"
+        });
+        expect(merges).to.deep.include({
+            blockHash: block.hash,
+            result: "DUPLICATE"
+        });
+        const after = await readHeld();
+        expect(after.height).to.equal(block.height);
         expect(
-            await h
-                .control(observer)
-                .query.isBlacklisted(source.address)
-                .request()
+            after.confirmationSignatures,
+            "the held signatures keep their bytes and only the missing one is added"
+        ).to.have.members([...before, silentSignature]);
+        expect(quota).to.include(silentSignature);
+        expect(
+            await control.query.isBlacklisted(source.address).request()
         ).to.equal(true);
     } finally {
         await hold.release();
-        await h.control(observer).stub.restoreAdmissionObservation().request();
+        await control.stub.restoreStoredMergeRecording().request();
+        await control.stub.restoreAdmissionObservation().request();
+    }
+}
+
+/**
+ * One network copy of a held block above the final point: valid signature
+ * variants of its source fill the copy's bound, and the one signature the
+ * block lacks comes after them. Returns the merge result and the block's
+ * confirmation signatures before and after.
+ */
+export async function mergeStoredCopyPastItsBound() {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(3, 0, { maxChannelParticipants: 3 });
+    // peer 2 signs nothing: block one stays above the final point, where late
+    // confirmations still merge
+    await h.network.blacklistAndDisconnectPeer(2);
+    await h.transition.advanceState({ count: 1, waitForPeers: [0, 1] });
+    const control = h.control(h.getPeer(0));
+    const readHeld = async () =>
+        (await control.query.getLatestBlockBundle(h.activeForkId!).request())!;
+    // the author's signature and the other connected peer's confirmation
+    await waitFor(
+        async () => (await readHeld()).confirmationSignatures.length === 1
+    );
+    const block = await readHeld();
+    const source = h.getPeer(1);
+    const signerOf = (index: number) => h.signerFor(slotAccountIndex(index));
+    const { signedBlock } = Codec.decode(
+        block.encodedBlockConfirmation,
+        Type.BlockConfirmation
+    );
+    const lacking = signerOf(2).signMessageSync(ethers.getBytes(block.hash));
+    const bound = 2;
+    await control.stub.recordStoredMerges().request();
+    try {
+        await control.transition
+            .ingestBlockConfirmation(
+                String(
+                    Codec.encode(
+                        {
+                            signedBlock,
+                            signatures: [
+                                ...Array.from({ length: bound }, (_, index) =>
+                                    signBlockVariant(
+                                        signerOf(source.index),
+                                        block.hash,
+                                        index
+                                    )
+                                ),
+                                lacking
+                            ]
+                        },
+                        Type.BlockConfirmation
+                    )
+                ),
+                { origin: BlockOrigin.NETWORK, senderAddress: source.address }
+            )
+            .request();
+        const results = async () =>
+            (await control.stub.getStoredMergeRecords().request())
+                .filter((record) => record.blockHash === block.hash)
+                .map((record) => record.result);
+        await waitFor(async () => (await results()).length > 0);
+        return {
+            results: await results(),
+            lacking,
+            before: block.confirmationSignatures,
+            after: (await readHeld()).confirmationSignatures
+        };
+    } finally {
+        await control.stub.restoreStoredMergeRecording().request();
     }
 }

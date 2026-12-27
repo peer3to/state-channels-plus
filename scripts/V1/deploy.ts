@@ -1,4 +1,10 @@
-import { ContractFactory, NonceManager, Signer, ethers } from "ethers";
+import {
+    BytesLike,
+    ContractFactory,
+    NonceManager,
+    Signer,
+    ethers
+} from "ethers";
 
 import StateChannelManagerProxyArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol/StateChannelManagerProxy.json";
 import LocalDisputeExecutorArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol/LocalDisputeExecutor.json";
@@ -339,6 +345,31 @@ async function deployLocalDisputeExecutorOverFacets(
     return { address: executorAddress, signer, utilityFacetAddress };
 }
 
+/**
+ * Puts `runtimeCode` (the deployed consumer facet's code) at a new local
+ * address: an initcode that returns the code verbatim. Code that calls
+ * linked libraries would need them too, so only self-contained code works.
+ */
+async function installRuntimeCodeLocal(
+    signer: Signer,
+    runtimeCode: BytesLike
+): Promise<string> {
+    const code = ethers.getBytes(runtimeCode);
+    // PUSH2 len, DUP1, PUSH1 12, PUSH1 0, CODECOPY, PUSH1 0, RETURN
+    const initcode = ethers.concat([
+        "0x61",
+        ethers.toBeHex(code.length, 2),
+        "0x80600c6000396000f3",
+        code
+    ]);
+    const receipt = await (
+        await signer.sendTransaction({ data: initcode })
+    ).wait();
+    if (!receipt?.contractAddress)
+        throw new Error("Local consumer facet code install failed");
+    return receipt.contractAddress;
+}
+
 export async function deployLocalDisputeExecutor(
     deployStateMachine: LocalStateMachineDeployer,
     signer: Signer,
@@ -356,19 +387,37 @@ export async function deployLocalDisputeExecutor(
     );
 }
 
+/**
+ * The local executor, plus a local copy of the deployed consumer facet's
+ * code (`consumerFacetCode`) at `consumerFacetAddress`, where the runtime
+ * runs its pure genesis hook.
+ */
 export async function deployLocalDisputeExecutorWithStateMachineAddress(
     stateMachineAddress: Address,
     signer: Signer,
+    consumerFacetCode: BytesLike,
     disputeExecutionGasLimit: number = DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT
-): Promise<DeploymentResult & { utilityFacetAddress: Address }> {
+): Promise<
+    DeploymentResult & {
+        utilityFacetAddress: Address;
+        consumerFacetAddress: string;
+    }
+> {
     const facetAddresses = await deployFacetsLocal(signer);
-
-    return deployLocalDisputeExecutorOverFacets(
-        stateMachineAddress.toString(),
-        facetAddresses,
+    const consumerFacetAddress = await installRuntimeCodeLocal(
         signer,
-        disputeExecutionGasLimit
+        consumerFacetCode
     );
+
+    return {
+        ...(await deployLocalDisputeExecutorOverFacets(
+            stateMachineAddress.toString(),
+            facetAddresses,
+            signer,
+            disputeExecutionGasLimit
+        )),
+        consumerFacetAddress
+    };
 }
 
 // kept on the package root; deployArtifactLocal stays off it

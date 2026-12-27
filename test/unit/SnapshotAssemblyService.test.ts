@@ -2,6 +2,7 @@ import * as factory from "../factory";
 import { hash as randomHash } from "../factory";
 import { StateSnapshot } from "@/models";
 import { addressesEqual, Codec, Type, hash } from "@/utils";
+import { publishBlockWithInboundEvents } from "@test/fixtures/InboundEventStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -13,7 +14,7 @@ describe("Unit: SnapshotAssemblyService", function () {
     describe("createStateSnapshot", function () {
         it("no inbound, no outbound → previous snapshot data carried forward", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1
+            await h.lifecycle.start(3, 1); // block one, after genesis block zero
             const forkId = h.activeForkId!;
 
             const read = async (height: number) => {
@@ -26,7 +27,14 @@ describe("Unit: SnapshotAssemblyService", function () {
                 );
             };
 
-            const previous = await read(0);
+            // block one's previous snapshot is the fork genesis, still the chain's snapshot
+            const { encodedSnapshot } = await h
+                .control(h.getPeer(0))
+                .query.getChainStateSnapshotStruct()
+                .request();
+            const previous = StateSnapshot.from(
+                Codec.decode(encodedSnapshot, Type.StateSnapshot)
+            );
             const resulting = await read(1);
 
             // everything the transition didn't touch is inherited verbatim
@@ -220,7 +228,8 @@ describe("Unit: SnapshotAssemblyService", function () {
                             args.tx,
                             previous,
                             inbound,
-                            args.timestamp
+                            args.timestamp,
+                            sm.diamondStateMachine
                         );
                     if (!assembled.success) return { success: false as const };
                     return {
@@ -358,7 +367,8 @@ describe("Unit: SnapshotAssemblyService", function () {
                             args.tx,
                             previous,
                             [],
-                            args.timestamp
+                            args.timestamp,
+                            sm.diamondStateMachine
                         );
                     return { success: assembled.success };
                 },
@@ -373,113 +383,28 @@ describe("Unit: SnapshotAssemblyService", function () {
         });
 
         it("pending inbound blocks supplied → the snapshot binds their head and carries their deposits", async function () {
-            const h = TestSession.getHarness();
-            // the timeConfig the promotion scenario needs to keep a 2-peer
-            // channel serving the spectator's sync
-            await h.lifecycle.start(2, 2, {
-                timeConfig: {
-                    p2pTime: 2,
-                    agreementTime: 4,
-                    chainFallbackTime: 4,
-                    evidenceTime: 6
-                }
-            });
-            const forkId = h.activeForkId!;
-            // The assembly under test starts after the join; the channel keeps
-            // authoring while the joiner syncs, so the writer slot never idles
-            // into a timeout dispute that would refuse the join.
-            const { peer: joiner } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1],
-                minimumBlocks: 1,
-                maximumBlocks: 20,
-                waitForFinalization: true
-            });
-            await h.assert.sync.peersInSyncWait();
-            await h.join.joinChannelWait({ joiner });
-
-            const writer = await h.query.getNextPeerToWrite();
-            const pendingHash = await h
-                .control(writer)
-                .query.getLatestInboundMessageHash()
-                .request();
-            expect(pendingHash, "join produced a pending inbound block").to.not
-                .be.null;
-            const height = await h
-                .control(writer)
-                .query.getNextBlockHeight(forkId)
-                .request();
-            const timestamp = await h
-                .control(writer)
-                .query.getClockTimeInSeconds()
-                .request();
-            const call = await h
-                .getPeer(writer.index)
-                .p2pInstance.p2pContractInstance.add.populateTransaction(1);
-            const tx = factory.transaction({
-                header: {
-                    channelId: h.channelId,
-                    forkId,
-                    transactionCnt: height,
-                    participant: writer.address,
-                    timestamp
-                },
-                body: { data: call.data }
-            });
-
-            const r = await h.execOnHost(
-                h.getPeer(writer.index),
-                async (sm, args) => {
-                    const coordinates = {
-                        forkId: args.forkId,
-                        height: args.height
-                    };
-                    const previous =
-                        sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
-                            coordinates
-                        );
-                    const inbound =
-                        sm.blockProductionService[
-                            "getPendingInboundMessageBlocks"
-                        ](previous);
-                    const assembled =
-                        await sm.snapshotAssemblyService.assembleFromTransaction(
-                            coordinates,
-                            args.tx,
-                            previous,
-                            inbound,
-                            args.timestamp
-                        );
-                    if (!assembled.success) return { success: false as const };
-                    return {
-                        success: true as const,
-                        inboundCount: inbound.length,
-                        snapshotInboundHash: String(
-                            assembled.stateSnapshot
-                                .latestInboundMessageBlockHash
-                        ),
-                        snapshotDeposits: Number(
-                            assembled.stateSnapshot.snapshotData.totalDeposits
-                                .amount
-                        ),
-                        previousDeposits: Number(
-                            previous.snapshotData.totalDeposits.amount
-                        )
-                    };
-                },
-                { forkId, height, timestamp, tx },
-                {
-                    timeoutMs: h.event.protocolEventTimeoutMs({
-                        withFirstBlockGrace: true
-                    })
-                }
+            const { assembled, pendingHash } = await assembleWithPendingJoin(
+                (contract) => contract.add.populateTransaction(1)
             );
 
-            expect(r.success).to.equal(true);
-            if (!r.success) return;
-            expect(r.inboundCount).to.be.greaterThan(0);
+            expect(assembled.success).to.equal(true);
+            if (!assembled.success) return;
+            expect(assembled.inboundCount).to.be.greaterThan(0);
             // the snapshot binds exactly the pending head the join produced
-            expect(r.snapshotInboundHash).to.equal(pendingHash);
-            expect(r.snapshotDeposits).to.be.greaterThan(r.previousDeposits);
+            expect(assembled.snapshotInboundHash).to.equal(pendingHash);
+            expect(assembled.snapshotDeposits).to.be.greaterThan(
+                assembled.previousDeposits
+            );
+        });
+
+        it("a transaction that changes nothing in a block that consumes a join → success, the join is the block's change", async function () {
+            const { assembled, pendingHash } = await assembleWithPendingJoin(
+                (contract) => contract.getSum.populateTransaction()
+            );
+
+            expect(assembled.success).to.equal(true);
+            if (!assembled.success) return;
+            expect(assembled.snapshotInboundHash).to.equal(pendingHash);
         });
 
         it("a leave → participantChanges.left names the leaver and an outbound block is built", async function () {
@@ -527,7 +452,8 @@ describe("Unit: SnapshotAssemblyService", function () {
                             args.tx,
                             previous,
                             [],
-                            args.timestamp
+                            args.timestamp,
+                            sm.diamondStateMachine
                         );
                     if (!assembled.success) return { success: false as const };
                     return {
@@ -618,7 +544,8 @@ describe("Unit: SnapshotAssemblyService", function () {
                             args.tx,
                             previous,
                             [args.junkInbound],
-                            args.timestamp
+                            args.timestamp,
+                            sm.diamondStateMachine
                         );
                         return "no throw";
                     } catch (e) {
@@ -635,5 +562,130 @@ describe("Unit: SnapshotAssemblyService", function () {
 
             expect(outcome).to.contain("Failed to process inbound message");
         });
+
+        it("a block with an inbound message and a transaction that both emit events → nothing before its commit, then the inbound message's event first and the transaction's events after it", async function () {
+            const { sum, beforeCommit, published } =
+                await publishBlockWithInboundEvents(TestSession.getHarness());
+
+            expect(beforeCommit).to.deep.equal([]);
+            expect(published).to.deep.equal([
+                { call: "processInboundMessage" },
+                { call: "stateTransition" },
+                { result: sum + 1 },
+                "Roster"
+            ]);
+        });
     });
 });
+
+type MathContract = ReturnType<
+    typeof TestSession.getHarness
+>["peers"][number]["p2pInstance"]["p2pContractInstance"];
+
+/**
+ * Assembles the writer's next block from the populated call while a join waits
+ * on chain, so the block consumes the join's inbound message.
+ */
+async function assembleWithPendingJoin(
+    populateCall: (contract: MathContract) => Promise<{ data: string }>
+) {
+    const h = TestSession.getHarness();
+    // the timeConfig the promotion scenario needs to keep a 2-peer
+    // channel serving the spectator's sync
+    await h.lifecycle.start(2, 2, {
+        timeConfig: {
+            p2pTime: 2,
+            agreementTime: 4,
+            chainFallbackTime: 4,
+            evidenceTime: 6
+        }
+    });
+    const forkId = h.activeForkId!;
+    // The assembly under test starts after the join; the channel keeps
+    // authoring while the joiner syncs, so the writer slot never idles
+    // into a timeout dispute that would refuse the join.
+    const { peer: joiner } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: [0, 1],
+        minimumBlocks: 1,
+        maximumBlocks: 20,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait();
+    await h.join.joinChannelWait({ joiner });
+
+    const writer = await h.query.getNextPeerToWrite();
+    const pendingHash = await h
+        .control(writer)
+        .query.getLatestInboundMessageHash()
+        .request();
+    expect(pendingHash, "join produced a pending inbound block").to.not.be.null;
+    const height = await h
+        .control(writer)
+        .query.getNextBlockHeight(forkId)
+        .request();
+    const timestamp = await h
+        .control(writer)
+        .query.getClockTimeInSeconds()
+        .request();
+    const { data } = await populateCall(
+        h.getPeer(writer.index).p2pInstance.p2pContractInstance
+    );
+    const tx = factory.transaction({
+        header: {
+            channelId: h.channelId,
+            forkId,
+            transactionCnt: height,
+            participant: writer.address,
+            timestamp
+        },
+        body: { data }
+    });
+
+    const assembled = await h.execOnHost(
+        h.getPeer(writer.index),
+        async (sm, args) => {
+            const coordinates = {
+                forkId: args.forkId,
+                height: args.height
+            };
+            const previous =
+                sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
+                    coordinates
+                );
+            const inbound =
+                sm.blockProductionService["getPendingInboundMessageBlocks"](
+                    previous
+                );
+            const assembled =
+                await sm.snapshotAssemblyService.assembleFromTransaction(
+                    coordinates,
+                    args.tx,
+                    previous,
+                    inbound,
+                    args.timestamp,
+                    sm.diamondStateMachine
+                );
+            if (!assembled.success) return { success: false as const };
+            return {
+                success: true as const,
+                inboundCount: inbound.length,
+                snapshotInboundHash: String(
+                    assembled.stateSnapshot.latestInboundMessageBlockHash
+                ),
+                snapshotDeposits: Number(
+                    assembled.stateSnapshot.snapshotData.totalDeposits.amount
+                ),
+                previousDeposits: Number(
+                    previous.snapshotData.totalDeposits.amount
+                )
+            };
+        },
+        { forkId, height, timestamp, tx },
+        {
+            timeoutMs: h.event.protocolEventTimeoutMs({
+                withFirstBlockGrace: true
+            })
+        }
+    );
+    return { assembled, pendingHash };
+}

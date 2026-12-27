@@ -10,27 +10,24 @@ import { Codec, hash, Type } from "@/utils";
 import { buildAndEncodeBlock } from "@test/factory";
 import {
     BELOW_ANCHOR_AUDITOR,
+    advanceRecording,
+    recordedBlockAt,
     stageAuditorBelowChainAnchor
 } from "@test/fixtures/ChallengeBoundaryStaging";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
-import type {
-    RecordedBestEffortEstimate,
-    RecordedDisputeSubmission,
-    RecordedFraudProofApply,
-    RefusedUploadKind
-} from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import type { RecordedFraudProofApply } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import {
+    captureEarlierView,
+    type EarlierView
+} from "@test/fixtures/EarlierViewStaging";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { stageOutboundAroundAnchor } from "@test/fixtures/HistoricSyncStaging";
-import { syncSpectatorOnServedPayload } from "@test/fixtures/MilestoneSyncStaging";
 import {
     addFreshSpectator,
     readLocalFinalizedHeight,
     joinAsPendingParticipant,
-    readWindowReduction,
     waitForChainInboundHead
 } from "@test/fixtures/OlderDisputeStaging";
-import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
-import { stageFinalityFromNextBlock } from "@test/fixtures/ProofOwnerStaging";
 import type { DisputeTamper } from "@test/harness/actions/DisputeTamperingActions";
 import type {
     DisputeSubmissionRecording,
@@ -41,14 +38,13 @@ import type { TestPeer } from "@test/harness/core/types";
 import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
-import type { DisputeConflictsWithFinalStateStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
-import { MaxUint256, ZeroAddress } from "ethers";
+import { MaxUint256, ZeroAddress, ZeroHash } from "ethers";
 
 /**
  * Height of `peerIndex`'s latest locally finalized state (the first audit
@@ -74,21 +70,80 @@ export async function postSnapshotWaitingForPeers(
     return posted;
 }
 
-/** The block confirmation `peerIndex` stores at `height` of the active fork. */
+/** The fork genesis snapshot `peerIndex` holds. */
+async function genesisSnapshotOf(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<StateSnapshot> {
+    const genesis = await h
+        .control(h.getPeer(peerIndex))
+        .dispute.getGenesisSnapshotStruct(h.activeForkId!)
+        .request();
+    if (!genesis) throw new Error(`peer ${peerIndex} has no genesis snapshot`);
+    return StateSnapshot.from(
+        Codec.decode(genesis.encodedSnapshot, Type.StateSnapshot)
+    );
+}
+
+/**
+ * The block confirmation at `height` of the active fork: the derived genesis
+ * block zero at height 0, else as `peerIndex` stores it, else as a staging
+ * recorded it before pruning dropped it.
+ */
 export async function blockConfirmationAt(
     h: MathPeerTestHarness,
     peerIndex: number,
     height: number
 ): Promise<BlockConfirmationStruct> {
+    if (height === 0)
+        return Block.genesis(h.channelId, await genesisSnapshotOf(h, peerIndex))
+            .blockConfirmationStruct;
     const bundle = await h
         .control(h.getPeer(peerIndex))
         .query.getBlockByHeight(h.activeForkId!, height)
         .request();
-    if (!bundle) throw new Error(`peer ${peerIndex} has no block ${height}`);
-    return Codec.decode(
-        bundle.encodedBlockConfirmation,
-        Type.BlockConfirmation
-    );
+    if (bundle)
+        return Codec.decode(
+            bundle.encodedBlockConfirmation,
+            Type.BlockConfirmation
+        );
+    const recorded = recordedBlockAt(h.activeForkId!, height);
+    if (!recorded) throw new Error(`peer ${peerIndex} has no block ${height}`);
+    return recorded.confirmation;
+}
+
+/**
+ * Block zero of the active fork dated one second before the genesis, without
+ * any signature: it commits the genesis and is not the derived block zero.
+ */
+export async function backdatedBlockZero(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<BlockConfirmationStruct> {
+    const zero = Block.genesis(
+        h.channelId,
+        await genesisSnapshotOf(h, peerIndex)
+    ).blockStruct;
+    const header = zero.transaction.header;
+    return {
+        signedBlock: {
+            encodedBlock: Codec.encode(
+                {
+                    ...zero,
+                    transaction: {
+                        ...zero.transaction,
+                        header: {
+                            ...header,
+                            timestamp: Number(header.timestamp) - 1
+                        }
+                    }
+                },
+                Type.Block
+            ),
+            signature: "0x"
+        },
+        signatures: []
+    };
 }
 
 /**
@@ -117,7 +172,7 @@ export async function relinkBlock(
  */
 export async function craftInvalidLinkedBlock(
     h: MathPeerTestHarness,
-    options: { height: number; previousBlockHash: Hash; notAuthor: Address }
+    options: { previous: Block; notAuthor: Address }
 ): Promise<BlockConfirmationStruct> {
     const author = h.peers.find((peer) => peer.address !== options.notAuthor);
     if (!author) throw new Error("No other harness peer can author");
@@ -125,12 +180,209 @@ export async function craftInvalidLinkedBlock(
         header: {
             channelId: h.channelId,
             forkId: h.activeForkId!,
-            transactionCnt: options.height,
+            transactionCnt: options.previous.height + 1,
             participant: author.address
         },
-        previousBlockHash: options.previousBlockHash
+        previousBlockHash: options.previous.hash,
+        inboundHeight: options.previous.inboundHeight
     });
     return Codec.decode(encoded, Type.BlockConfirmation);
+}
+
+/**
+ * `dispute` with its auditing data omitted and one milestone: the block at
+ * the chain anchor, then a fork from it up to `lastHeight` that peer 0 alone
+ * signs. The fork's blocks are authentic and linked, and no valid state
+ * transitions.
+ */
+async function forkAfterAnchor(
+    h: MathPeerTestHarness,
+    dispute: DisputeStruct,
+    anchorBlock: BlockConfirmationStruct,
+    lastHeight: number
+): Promise<void> {
+    const run = [anchorBlock];
+    for (
+        let previous = Block.fromBlockConfirmation(anchorBlock);
+        previous.height < lastHeight;
+        previous = Block.fromBlockConfirmation(run.at(-1)!)
+    )
+        run.push(
+            await craftInvalidLinkedBlock(h, {
+                previous,
+                notAuthor: h.getPeer(1).address as Address
+            })
+        );
+    replaceStateProof(dispute, [{ blockConfirmations: run }]);
+}
+
+/**
+ * Three participants finalize two blocks above the chain anchor, so none
+ * holds the full state at the anchor. Peer 0's dispute forks right after the
+ * anchor to one block above every peer's tip.
+ */
+export async function stageParticipantForkAfterAnchor(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 3);
+    for (const { index } of h.peers)
+        await h.rpcStub.suppressTimeoutCheck(index);
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const anchor = await postSnapshotWaitingForPeers(h);
+    const anchorBlock = await blockConfirmationAt(h, 0, anchor.blockHeight);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    const auditorIndex = 1;
+    expect(
+        await holdsState(h, auditorIndex, anchor),
+        "premise - the auditor pruned the state at the anchor"
+    ).to.equal(false);
+    const { dispute } = await h.dispute.fetchConstructedDispute(0);
+    const height = await h
+        .control(h.getPeer(auditorIndex))
+        .query.getLatestBlockHeight(h.activeForkId!)
+        .request();
+    await forkAfterAnchor(h, dispute, anchorBlock, height! + 1);
+    return { dispute, auditorIndex, forkSigner: h.getPeer(0).address };
+}
+
+/**
+ * The three participants sign no JOIN. A spectator syncs past the chain
+ * anchor over their final blocks and joins as pending, so it holds those
+ * blocks and not the state at the anchor. Peer 0's dispute forks right after
+ * the anchor to one block above the joiner's tip.
+ */
+export async function stageForkAfterAnchorAgainstPendingJoiner(
+    h: MathPeerTestHarness
+) {
+    await h.lifecycle.start(3, 3);
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const anchor = await postSnapshotWaitingForPeers(h);
+    const anchorBlock = await blockConfirmationAt(h, 0, anchor.blockHeight);
+    for (const index of [0, 1, 2]) {
+        await h.rpcStub.suppressTimeoutCheck(index);
+        await h.byzantine.stubPendingInboundInclusion(index);
+    }
+    const { peer: joiner } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: [0, 1, 2],
+        minimumBlocks: 2,
+        maximumBlocks: 20,
+        waitForFinalization: true
+    });
+    await h.rpcStub.suppressTimeoutCheck(joiner.index);
+    await h.join.joinChannelWait({ joiner });
+    expect(
+        await holdsState(h, joiner.index, anchor),
+        "premise - the joiner never held the state at the anchor"
+    ).to.equal(false);
+    const { dispute } = await h.dispute.fetchConstructedDispute(0);
+    const height = await h
+        .control(joiner)
+        .query.getLatestBlockHeight(h.activeForkId!)
+        .request();
+    await forkAfterAnchor(h, dispute, anchorBlock, height! + 1);
+    return {
+        dispute,
+        auditorIndex: joiner.index,
+        forkSigner: h.getPeer(0).address
+    };
+}
+
+/**
+ * A pending joiner that signed no block forges its dispute's last milestone
+ * below the participants' final point: a block `aboveAnchor` heights above the
+ * chain anchor with a higher inbound height than any real block, then a block with none.
+ * Both are authentic and linked, only the joiner signs them, and both commit
+ * to the latest state its auditing data posts.
+ */
+export async function stageForgedFinalBelowAuditor(
+    h: MathPeerTestHarness,
+    aboveAnchor: number
+) {
+    await h.lifecycle.start(3, 3);
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const anchor = await postSnapshotWaitingForPeers(h);
+    for (const index of [0, 1, 2]) {
+        await h.rpcStub.suppressTimeoutCheck(index);
+        await h.byzantine.stubPendingInboundInclusion(index);
+    }
+    const { peer: disputer } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: [0, 1, 2],
+        minimumBlocks: 2,
+        maximumBlocks: 20,
+        waitForFinalization: true
+    });
+    await h.rpcStub.suppressTimeoutCheck(disputer.index);
+    await h.dispute.suppressDisputeInitiation([disputer.index]);
+    await h.join.joinChannelWait({ joiner: disputer });
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    // a later final point would prune the state the dispute names
+    await waitFor(
+        async () =>
+            (await localFinalizedHeight(h, disputer.index)) ===
+            (await localFinalizedHeight(h, 0)),
+        h.event.protocolEventTimeoutMs()
+    );
+    const forgedHeight = anchor.blockHeight + aboveAnchor;
+    const { dispute, auditingData } = await h.dispute.fetchConstructedDispute(
+        disputer.index
+    );
+    const forge = async (
+        height: number,
+        inboundHeight: number,
+        previousBlockHash: Hash
+    ): Promise<BlockConfirmationStruct> =>
+        Codec.decode(
+            await buildAndEncodeBlock(disputer.signer, {
+                header: {
+                    channelId: h.channelId,
+                    forkId: h.activeForkId!,
+                    transactionCnt: height,
+                    participant: disputer.address
+                },
+                previousBlockHash,
+                stateSnapshotHash: dispute.input
+                    .latestStateSnapshotHash as Hash,
+                inboundHeight
+            }),
+            Type.BlockConfirmation
+        );
+    const forgedFinal = await forge(
+        forgedHeight,
+        anchor.channelHeight.inboundHeight + 99,
+        ZeroHash as Hash
+    );
+    const forgedTip = await forge(
+        forgedHeight + 1,
+        0,
+        Block.fromBlockConfirmation(forgedFinal).hash
+    );
+    const auditorIndex = 0;
+    expect(
+        await localFinalizedHeight(h, auditorIndex),
+        "premise - the forged run lies wholly below the auditor's final point"
+    ).to.be.greaterThan(forgedHeight + 1);
+    replaceStateProof(dispute, [
+        { blockConfirmations: [forgedFinal, forgedTip] }
+    ]);
+    dispute.postedAuditingData = true;
+    auditingData.milestoneSnapshots = [auditingData.latestStateSnapshot];
+    // the forged run is the only fault: the posted state is the one it commits
+    const latestState = await h
+        .control(disputer)
+        .query.getStateMachineState(
+            StateSnapshot.from(auditingData.latestStateSnapshot)
+                .stateMachineStateHash as Hash
+        )
+        .request();
+    if (latestState === null)
+        throw new Error("the disputer does not hold its latest state");
+    auditingData.latestFinalizedStateStateMachineState = latestState;
+    dispute.input.disputeAuditingDataHash = hash(
+        Codec.encode(auditingData, Type.DisputeAuditingData)
+    );
+    return { dispute, auditingData, auditorIndex, disputer };
 }
 
 /**
@@ -149,19 +401,27 @@ export function replaceStateProof(
     dispute.postedAuditingData = false;
 }
 
-/** Hash of the snapshot `peerIndex` stores at `height` of the active fork. */
+/**
+ * The snapshot at `height` of the active fork: the genesis at height 0, else
+ * as `peerIndex` stores it, else as a staging recorded it before pruning.
+ */
 export async function snapshotAt(
     h: MathPeerTestHarness,
     peerIndex: number,
     height: number
 ): Promise<StateSnapshot> {
+    if (height === 0) return genesisSnapshotOf(h, peerIndex);
     const result = await h
         .control(h.getPeer(peerIndex))
         .query.getStateSnapshotStructAt(h.activeForkId!, height)
         .request();
-    if (!result) throw new Error(`peer ${peerIndex} has no snapshot ${height}`);
+    const encodedSnapshot =
+        result?.encodedSnapshot ??
+        recordedBlockAt(h.activeForkId!, height)?.encodedSnapshot;
+    if (!encodedSnapshot)
+        throw new Error(`peer ${peerIndex} has no snapshot ${height}`);
     return StateSnapshot.from(
-        Codec.decode(result.encodedSnapshot, Type.StateSnapshot)
+        Codec.decode(encodedSnapshot, Type.StateSnapshot)
     );
 }
 
@@ -180,39 +440,14 @@ export async function holdsState(
 }
 
 /**
- * The highest height of the active fork whose application state
- * `peerIndex` does not hold (peer 0's snapshots name the states), or -1.
+ * The milestones of `view` (a peer's own proof captured earlier) with every
+ * confirmation signature removed: each milestone keeps only its authors'
+ * signatures, so no threshold hop of it is proven.
  */
-export async function highestMissingStateHeight(
-    h: MathPeerTestHarness,
-    peerIndex: number
-): Promise<number> {
-    const latest = await h
-        .control(h.getPeer(0))
-        .query.getLatestBlockHeight(h.activeForkId!)
-        .request();
-    let missing = -1;
-    for (let height = 0; height <= (latest ?? -1); height++)
-        if (!(await holdsState(h, peerIndex, await snapshotAt(h, 0, height))))
-            missing = height;
-    return missing;
-}
-
-/**
- * `peerIndex`'s own proof through `height` (built by AgreementManager) with
- * every confirmation signature removed: each milestone keeps only its
- * authors' signatures, so no threshold hop of it is proven.
- */
-export async function unsignedOwnMilestonesThrough(
-    h: MathPeerTestHarness,
-    peerIndex: number,
-    height: number
-): Promise<MilestoneProofStruct[]> {
-    const { encodedStateProof } = await h
-        .control(h.getPeer(peerIndex))
-        .dispute.buildOwnAuditingData(h.activeForkId!, height)
-        .request();
-    return Codec.decode(encodedStateProof, Type.StateProof).milestones.map(
+export function unsignedMilestonesOf(
+    view: EarlierView
+): MilestoneProofStruct[] {
+    return Codec.decode(view.encodedStateProof, Type.StateProof).milestones.map(
         (milestone) => ({
             blockConfirmations: milestone.blockConfirmations.map(
                 (confirmation) => ({ ...confirmation, signatures: [] })
@@ -222,12 +457,13 @@ export async function unsignedOwnMilestonesThrough(
 }
 
 /**
- * Three peers with four final blocks. Peer 0 posts the latest one as the
- * on-chain anchor.
+ * Three peers with four final blocks (1..4, recorded). Peer 0 posts the
+ * latest one as the on-chain anchor.
  */
 export async function stageAnchorAtLatestBlock(h: MathPeerTestHarness) {
-    await h.lifecycle.start(3, 3);
-    await h.transition.advanceState({ count: 1, waitForFinalization: true });
+    await h.lifecycle.start(3, 0);
+    // blocks 1..4, each recorded while it is the tip: pruning drops them
+    await advanceRecording(h, 4);
     await h.assert.sync.peersInSyncWait();
     const anchor = await postSnapshotWaitingForPeers(h);
     const latestHeight = await h
@@ -295,8 +531,8 @@ export const stripDisputeReasons: DisputeTamper = (dispute) => {
 };
 
 /**
- * Four peers; peer 1 uploads a dispute that states no reason, so every
- * honest auditor finds it invalid. Peers 1-3 stay out of the kill race:
+ * Four peers (`peerCount`); peer 1 uploads a dispute that states no reason, so every
+ * honest auditor finds it invalid. Every other peer stays out of the kill race:
  * peer 0 is the auditor under test, and its dispute uploads are recorded and
  * forwarded (`hold` parks each at its send). Timeout checks are suppressed.
  * `lagChainView`: peer 0's read node stays at the block before the dispute's
@@ -306,15 +542,17 @@ export async function stageReasonlessInitialDispute(
     h: MathPeerTestHarness,
     options: {
         hold: boolean;
+        peerCount?: number;
         countStateProofBuilds?: { failFirst: boolean };
         lagChainView?: boolean;
     }
 ) {
-    await h.scenario.preDisputeSetup({ peerCount: 4 });
+    await h.scenario.preDisputeSetup({ peerCount: options.peerCount ?? 4 });
     for (const peer of h.peers)
         await h.rpcStub.suppressTimeoutCheck(peer.index);
     const spammer = h.getPeer(1);
-    for (const index of [1, 2, 3]) await h.rpcStub.suppressDisputeKill(index);
+    for (const { index } of h.peers.slice(1))
+        await h.rpcStub.suppressDisputeKill(index);
     const submissions = await h.rpcStub.recordDisputeSubmissions(0, {
         hold: options.hold,
         forward: true
@@ -349,63 +587,12 @@ export async function stageReasonlessInitialDispute(
 
 /**
  * Four peers with a long evidence period; peer 1 uploads a reasonless
- * dispute. Peer 0's kill and replacement land in one multicall, so the window
- * is never empty again and no peer replaces the dispute. Peer 2 stored its
- * own counter, but its kill was skipped; its dispute uploads are now recorded
- * and forwarded with a best-effort multicall's upload rewritten as
- * `refuseUpload` says, and its lone kills are recorded. Peers 1 and 3 stay
- * out of the kill race; timeout checks and reductions are held.
- */
-export async function stageRefusedKillAndDispute(
-    h: MathPeerTestHarness,
-    refuseUpload: RefusedUploadKind
-) {
-    // long enough that peer 2's upload is still inside the evidence period
-    await h.scenario.preDisputeSetup({
-        peerCount: 4,
-        timeConfig: { evidenceTime: 30 }
-    });
-    const forkId = h.activeForkId!;
-    for (const peer of h.peers) {
-        await h.rpcStub.suppressTimeoutCheck(peer.index);
-        await h.rpcStub.holdReductionRace(peer.index);
-    }
-    const spammer = h.getPeer(1);
-    const slow = h.getPeer(2);
-    for (const index of [1, 3]) await h.rpcStub.suppressDisputeKill(index);
-    const skippedKill = await h.rpcStub.suppressDisputeKill(slow.index);
-    const first = await h.rpcStub.recordDisputeSubmissions(0, {
-        forward: true
-    });
-    await h.tamper.postTamperedDispute(spammer.index, stripDisputeReasons);
-    await skippedKill.waitUntilSkipped();
-    await waitFor(
-        async () =>
-            (await first.submissions()).some((submission) => submission.waited),
-        h.event.protocolEventTimeoutMs()
-    );
-    const [landed] = await first.submissions();
-    expect(landed.revert, "peer 0's replacement landed").to.equal(null);
-    await skippedKill.restore();
-    const submissions = await h.rpcStub.recordDisputeSubmissions(slow.index, {
-        forward: true,
-        refuseUpload
-    });
-    const applies = await h.rpcStub.recordDisputeFraudProofApplies(slow.index);
-    return { forkId, spammer, slow, submissions, applies };
-}
-
-/**
- * Four peers with a long evidence period; peer 1 uploads a reasonless
  * dispute. Peer 0's kill and replacement land late in the kill period, after
  * which the evidence period closes; peer 2, a slow auditor whose dispute
  * construction was held, then builds its kill and dispute. Peers 1 and 3
  * stay out of the kill race; timeout checks and reductions are held. Peer
- * 2's dispute uploads (forwarded, a best-effort upload rewritten as
- * `refuseUpload` says) and lone kills are recorded; with `minimumEstimate`
- * its best-effort multicall estimate is answered with the least gas
- * (`bestEffortEstimates` reads that probe). Returns once peer 2's
- * construction is released.
+ * 2's dispute uploads (forwarded) and lone kills are recorded. Returns once
+ * peer 2's construction is released.
  */
 export type SlowAuditorPastEvidencePeriod = {
     forkId: ForkId;
@@ -413,13 +600,10 @@ export type SlowAuditorPastEvidencePeriod = {
     /** Lone kills the slow auditor sent. */
     slowKills: { applies: () => Promise<RecordedFraudProofApply[]> };
     slowSubmissions: DisputeSubmissionRecording;
-    /** The minimum-estimate probe's records, when installed. */
-    bestEffortEstimates?: () => Promise<RecordedBestEffortEstimate[]>;
 };
 
 export async function stageSlowAuditorPastEvidencePeriod(
-    h: MathPeerTestHarness,
-    options: { minimumEstimate?: boolean; refuseUpload?: RefusedUploadKind }
+    h: MathPeerTestHarness
 ): Promise<SlowAuditorPastEvidencePeriod> {
     const evidenceTime = 14;
     await h.scenario.preDisputeSetup({
@@ -443,11 +627,8 @@ export async function stageSlowAuditorPastEvidencePeriod(
     );
     const slowSubmissions = await h.rpcStub.recordDisputeSubmissions(
         slow.index,
-        { forward: true, refuseUpload: options.refuseUpload }
+        { forward: true }
     );
-    const estimates = options.minimumEstimate
-        ? await h.rpcStub.answerMinimumBestEffortEstimate(slow.index)
-        : undefined;
     const slowConstruction = await h.rpcStub.holdConstructDisputeAtStateProof(
         slow.index,
         forkId
@@ -485,52 +666,8 @@ export async function stageSlowAuditorPastEvidencePeriod(
         forkId,
         slow,
         slowKills,
-        slowSubmissions,
-        bestEffortEstimates: estimates?.estimates
+        slowSubmissions
     };
-}
-
-/**
- * The slow auditor of `stageSlowAuditorPastEvidencePeriod` sent one
- * best-effort multicall, kill first, that was mined; its refused upload was
- * the lost-race no-op: its dispute did not land, its marker rolled back, no
- * kill was sent alone, and its event pipeline survived. Returns the record.
- */
-export async function expectSlowAuditorLostRaceNoOp(
-    h: MathPeerTestHarness,
-    staged: SlowAuditorPastEvidencePeriod
-): Promise<RecordedDisputeSubmission> {
-    const { forkId, slow, slowKills, slowSubmissions } = staged;
-    await waitFor(
-        async () =>
-            (await slowSubmissions.submissions()).some(
-                (submission) => submission.waited
-            ),
-        h.event.protocolEventTimeoutMs()
-    );
-    const recorded = await slowSubmissions.submissions();
-    expect(recorded).to.have.length(1);
-    const [multicall] = recorded;
-    expect(multicall.method).to.equal("multicallBestEffortLast");
-    expect(multicall.innerMethods[0]).to.equal("applyDisputeFraudProofs");
-    expect(
-        await h.channelManager.getWindowCommitments(h.channelId, forkId)
-    ).to.have.length(1);
-    expect(
-        await h.execOnHost(
-            slow,
-            (sm, args) => sm.storage.disputes.didIDispute(args.forkId),
-            { forkId }
-        )
-    ).to.equal(false);
-    await h.rpcStub.waitUntilDisputeMutexIdle(slow.index);
-    expect(await eventPipelineOutcome(h, slow.index)).to.deep.equal({
-        failedBlocks: 0,
-        isDisposed: false
-    });
-    expect(await slowKills.applies()).to.deep.equal([]);
-    expect(await slowSubmissions.submissions()).to.have.length(1);
-    return multicall;
 }
 
 /**
@@ -567,6 +704,8 @@ export async function stagePendingAuditorBehindJoin(
         peerIndices: [0, 1, 2]
     });
     await h.network.blacklistAndDisconnectPeer(spectator.index);
+    // nor does it learn the block from a chain post by a slow author
+    await h.byzantine.stubCalldataHandler(spectator.index);
     await h.transition.advanceState({ count: 1, waitForPeers: [0, 1, 2] });
     const constructed = await h.dispute.fetchConstructedDispute(0);
     expect(constructed.dispute.postedAuditingData).to.equal(true);
@@ -683,11 +822,11 @@ export async function stageOutboundDispute(
 
 /**
  * `stageOutboundAroundAnchor` with two final blocks; the first remaining peer
- * posts its self-removal dispute with auditing data whose outbound run
- * (premise: the one block above the anchor) `forge` edits, recommitted, so
+ * posts its self-removal dispute with auditing data (premise: an outbound
+ * run of the one block above the anchor) that `forge` edits, recommitted, so
  * its own audit is bypassed. Returns once that dispute was killed.
  */
-export async function postForgedOutboundRunDispute(
+export async function postForgedAuditingDataDispute(
     h: MathPeerTestHarness,
     forge: (
         auditingData: DisputeAuditingDataStruct,
@@ -734,7 +873,7 @@ export async function postForgedOutboundRunDispute(
 }
 
 /**
- * A `postForgedOutboundRunDispute` forge: the disputer signs a new last block
+ * A `postForgedAuditingDataDispute` forge: the disputer signs a new last block
  * on top of its head that commits a forged latest snapshot. That snapshot's
  * outbound head is the posted block above the anchor with its first message
  * balance set to MaxUint256, so the links and the height hold while the sum
@@ -783,7 +922,8 @@ export function overflowingLatestHead(h: MathPeerTestHarness) {
                 transactionCnt: head.height + 1
             },
             previousBlockHash: head.hash,
-            stateSnapshotHash: forged.hash
+            stateSnapshotHash: forged.hash,
+            inboundHeight: forged.latestInboundMessageBlockHeight
         });
         milestone.blockConfirmations.push(
             Codec.decode(encoded, Type.BlockConfirmation)
@@ -818,6 +958,48 @@ export async function expectInvalidOutboundRun(
             Codec.decode(
                 run.storedProof!.encodedProof,
                 DisputeFraudProofType.DisputeInvalidOutboundRun
+            )
+        )
+    ).to.equal(true);
+}
+
+/**
+ * The staged dispute commits other state bytes for its final block: the
+ * auditor's audit returns false and stores one DisputeInvalidFinalizedState,
+ * which the chain accepts.
+ */
+export async function expectInvalidFinalizedState(
+    h: MathPeerTestHarness,
+    {
+        dispute,
+        auditingData
+    }: { dispute: DisputeStruct; auditingData: DisputeAuditingDataStruct },
+    auditorIndex: number
+): Promise<void> {
+    const real = String(auditingData.latestFinalizedStateStateMachineState);
+    auditingData.latestFinalizedStateStateMachineState =
+        real.slice(0, -2) + (real.endsWith("00") ? "01" : "00");
+    dispute.input.disputeAuditingDataHash = hash(
+        Codec.encode(auditingData, Type.DisputeAuditingData)
+    );
+
+    const run = await h.dispute.auditDispute(
+        auditorIndex,
+        dispute,
+        auditingData
+    );
+
+    expect(run).to.include({ outcome: "returned", isValid: false });
+    expect(run.disputeFraudProofCount).to.equal(1);
+    expect(run.storedProof?.disputeFraudProofType).to.equal(
+        DisputeFraudProofType.DisputeInvalidFinalizedState
+    );
+    expect(
+        await h.channelManager.isDisputeFinalizedStateInvalid.staticCall(
+            dispute,
+            Codec.decode(
+                run.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeInvalidFinalizedState
             )
         )
     ).to.equal(true);
@@ -905,6 +1087,9 @@ export async function stagePendingDisputerBehindLateAuditor(
         .control(disputer)
         .query.getLatestBlockHeight(forkId)
         .request())!;
+    // read from the frozen disputer: the others prune it once finality
+    // moves past it
+    const olderSnapshot = await snapshotAt(h, disputer.index, olderHeight);
     await h.transition.advanceState({
         count: 2,
         waitForPeers: [0, 1, 2],
@@ -915,7 +1100,6 @@ export async function stagePendingDisputerBehindLateAuditor(
         [0, 1, 2],
         [disputer.index]
     );
-    const olderSnapshot = await snapshotAt(h, 0, olderHeight);
     expect(
         await holdsState(h, auditorIndex, olderSnapshot),
         "the late auditor must not hold the disputer's state"
@@ -978,6 +1162,12 @@ export async function stageDepartedDisputerBehindLateAuditor(
         .control(leaver)
         .query.getLatestBlockHeight(forkId)
         .request())!;
+    // the leave block's snapshot, read from the frozen leaver: the others
+    // prune it once finality moves past it
+    const leaveSnapshot = await snapshotAt(h, leaver.index, leaveHeight);
+    // the author of the block after the leave block, read before the others
+    // prune that block
+    const accusedHeightAuthor = await h.query.getNextPeerToWrite();
     const leaverIndices = [leaver.index];
     if (options?.nextAuthorLeaves) {
         const nextLeaver = await h.query.getNextPeerToWrite();
@@ -995,7 +1185,6 @@ export async function stageDepartedDisputerBehindLateAuditor(
         remaining,
         leaverIndices
     );
-    const leaveSnapshot = await snapshotAt(h, remaining[0]!, leaveHeight);
     expect(
         await holdsState(h, auditorIndex, leaveSnapshot),
         "the late auditor must not hold the departed signer's last state"
@@ -1013,10 +1202,52 @@ export async function stageDepartedDisputerBehindLateAuditor(
         remaining,
         auditorIndex,
         leaveHeight,
+        /** the author of the block after the leave block */
+        accusedHeightAuthorIndex: accusedHeightAuthor.index,
         leaveSnapshot,
         dispute,
         auditingData
     };
+}
+
+/**
+ * Three participants; the next writer leaves, its exit post is held (it stays
+ * chain-eligible), and its view freezes once its leave block is final. The
+ * others go on past it. The leaver's own constructed dispute ends at the
+ * leave block, final by every signature.
+ */
+export async function stageDepartedFinalView(h: MathPeerTestHarness) {
+    await h.scenario.preDisputeSetup({ peerCount: 3, transitionCount: 2 });
+    for (const peer of h.peers)
+        await h.rpcStub.suppressTimeoutCheck(peer.index);
+    const leaver = await h.query.getNextPeerToWrite();
+    await h.rpcStub.holdSnapshotPostSend(leaver.index);
+    await h.dispute.suppressDisputeInitiation([leaver.index]);
+    const remaining = h.peers
+        .map((peer) => peer.index)
+        .filter((index) => index !== leaver.index);
+    await h.transition.participantLeaveStateTransition({
+        leaverIndex: leaver.index,
+        waitForPeers: remaining
+    });
+    const leaveHeight = await h
+        .control(leaver)
+        .query.getLatestBlockHeight(h.activeForkId!)
+        .request();
+    await waitFor(
+        async () =>
+            (await localFinalizedHeight(h, leaver.index)) === leaveHeight,
+        h.event.protocolEventTimeoutMs()
+    );
+    await h.control(leaver).stub.stubRejectIngestedConfirmations().request();
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: remaining,
+        waitForFinalization: true
+    });
+    await h.control(leaver).dispute.setForceExit(true).request();
+    const { dispute } = await h.dispute.fetchConstructedDispute(leaver.index);
+    return { dispute, auditorIndex: remaining[0]! };
 }
 
 /**
@@ -1100,74 +1331,6 @@ export async function postDepartedTimeoutOf(
 }
 
 /**
- * Three colluding participants and a chain anchor A at their latest final
- * block. Their authors leave every JOIN unconsumed; a spectator (Charlie)
- * syncs past A over real final blocks and joins (PENDING_PARTICIPANT), so it
- * holds those blocks from its synced final point on but not the state at A.
- * The colluders' dispute keeps A as its last milestone's first block and
- * forks right after it: a tail from A + 1 to one block past Charlie's view,
- * each block authentic, linked and signed by a participant other than the
- * real block's author. The dispute omits its auditing data (the last
- * milestone holds the anchor).
- */
-export async function stageColludersForkAfterAnchor(h: MathPeerTestHarness) {
-    await h.lifecycle.start(3, 3);
-    await h.transition.advanceState({ count: 1, waitForFinalization: true });
-    await h.assert.sync.peersInSyncWait();
-    const anchor = await postSnapshotWaitingForPeers(h);
-    const forkId = h.activeForkId!;
-    for (const index of [0, 1, 2]) {
-        await h.rpcStub.suppressTimeoutCheck(index);
-        await h.byzantine.stubPendingInboundInclusion(index);
-    }
-    const { peer: charlie } = await h.join.addSpectatorAuthoring({
-        authoringPeerIndices: [0, 1, 2],
-        minimumBlocks: 2,
-        maximumBlocks: 20,
-        waitForFinalization: true
-    });
-    await h.rpcStub.suppressTimeoutCheck(charlie.index);
-    await h.join.joinChannelWait({ joiner: charlie });
-    expect(
-        await holdsState(h, charlie.index, anchor),
-        "Charlie must not hold the state at the anchor"
-    ).to.equal(false);
-    const charlieHeight = (await h
-        .control(charlie)
-        .query.getLatestBlockHeight(forkId)
-        .request())!;
-    expect(charlieHeight).to.be.greaterThan(anchor.blockHeight);
-    const { dispute } = await h.dispute.fetchConstructedDispute(0);
-    const run = [await blockConfirmationAt(h, 0, anchor.blockHeight)];
-    for (
-        let height = anchor.blockHeight + 1;
-        height <= charlieHeight + 1;
-        height++
-    ) {
-        const real = await h
-            .control(h.getPeer(0))
-            .query.getBlockByHeight(forkId, height)
-            .request();
-        const previous = Block.fromBlockConfirmation(run.at(-1)!);
-        run.push(
-            await craftInvalidLinkedBlock(h, {
-                height,
-                previousBlockHash: previous.hash,
-                notAuthor: (real?.author ?? previous.author) as Address
-            })
-        );
-    }
-    replaceStateProof(dispute, [{ blockConfirmations: run }]);
-    return {
-        forkId,
-        anchor,
-        charlieIndex: charlie.index,
-        charlieHeight,
-        dispute
-    };
-}
-
-/**
  * A pending auditor that holds no final block at the next head (plan E15:
  * the colluders' final block is one this auditor never signed). A spectator
  * syncs while `authors` author, is persistently isolated, then the
@@ -1233,8 +1396,12 @@ export async function postForgedDepositsHead(
     return prepared.head;
 }
 
-// Signing the colluded head must not consume an already-open evidence window.
-async function prepareForgedDepositsHead(
+/**
+ * The forged head of `postForgedDepositsHead` and its dispute tamper, built
+ * without uploading. Signing the colluded head must not consume an
+ * already-open evidence window.
+ */
+export async function prepareForgedDepositsHead(
     h: MathPeerTestHarness,
     disputerIndex: number,
     outsideColluders: number[]
@@ -1297,206 +1464,6 @@ async function prepareForgedDepositsHead(
 }
 
 /**
- * The killed submitter's colluders also signed the real head: after the
- * forged dispute's kill each answers with its own real-head dispute. The
- * pending auditor verified the forged head as threshold-final, so it kills
- * each of them with DisputeConflictsWithFinalState (two realities cannot
- * both be final under one honest peer). The channel then reduces from the
- * auditor's own dispute alone: every disputing colluder and the submitter
- * are slashed and no fatal reduction stops the auditor. `remainingIndices`
- * are the peers the new fork keeps (default: the auditor alone); a colluder
- * that never disputed is not slashed and stays.
- */
-export async function assertColludersKilledByConflict(
-    h: MathPeerTestHarness,
-    options: {
-        forkId: ForkId;
-        auditorIndex: number;
-        submitterIndex: number;
-        colluderIndices: number[];
-        remainingIndices?: number[];
-    }
-): Promise<void> {
-    const auditor = h.getPeer(options.auditorIndex);
-    const isKilled = async (disputer: Address) =>
-        (
-            await h.channelManager.queryFilter(
-                h.channelManager.filters.DisputeKilled(h.channelId)
-            )
-        ).some((log) => log.args.disputer === disputer);
-    for (const index of options.colluderIndices) {
-        const colluder = h.getPeer(index);
-        await waitFor(
-            () => isKilled(colluder.address),
-            h.event.protocolEventTimeoutMs()
-        );
-        const kill = await readDisputeKill(h, colluder.address);
-        expect(kill.killer, `colluder ${index}'s dispute`).to.equal(
-            auditor.address
-        );
-        expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        ]);
-        h.contextApi.markMaliciousPeer({ maliciousPeerIndex: index });
-    }
-    await h.dispute.resolveDisputeWait({
-        forkId: options.forkId,
-        honestPeerIndices: options.remainingIndices ?? [options.auditorIndex]
-    });
-    const slashedIndices = [options.submitterIndex, ...options.colluderIndices];
-    await h.assert.dispute.slashedOnChainExactly(
-        slashedIndices.map((index) => h.getPeer(index).address)
-    );
-    const reduction = await readWindowReduction(
-        h,
-        options.auditorIndex,
-        options.forkId
-    );
-    expect(reduction.disputers).to.deep.equal([auditor.address]);
-}
-
-/** Until `auditorIndex` stores `head` (the block a dispute it audits proved), at its height. */
-export async function waitUntilAuditorStoredBlockAt(
-    h: MathPeerTestHarness,
-    auditorIndex: number,
-    forkId: ForkId,
-    head: { hash: string; encodedBlock: string } | null
-): Promise<void> {
-    if (!head) throw new Error("waitUntilAuditorStoredBlockAt: no head block");
-    const height = Number(
-        Codec.decode(head.encodedBlock, Type.Block).transaction.header
-            .transactionCnt
-    );
-    await waitFor(
-        async () =>
-            (await h
-                .control(h.getPeer(auditorIndex))
-                .query.getBlockHashAt(forkId, height)
-                .request()) === head.hash,
-        h.event.protocolEventTimeoutMs()
-    );
-}
-
-/**
- * The conflict counter `proof` against `dispute` rests on a threshold-final
- * block `auditorIndex` holds: the counter's dispute block sits above the
- * chain anchor and at most at the auditor's final height, the counter's
- * final proof walks on chain to exactly that block's height, and the
- * auditor's stored block there is another block committing that final
- * snapshot. Any final block the auditor verified qualifies, not only its
- * view's latest final point.
- */
-export async function expectConflictWithAuditorsFinalBlock(
-    h: MathPeerTestHarness,
-    options: {
-        auditorIndex: number;
-        dispute: DisputeStruct;
-        proof: DisputeConflictsWithFinalStateStruct;
-        anchorHeight: number;
-        auditorFinalHeight: number;
-    }
-): Promise<void> {
-    const { dispute, proof } = options;
-    const conflicting = Block.fromBlockConfirmation(
-        dispute.input.stateProof.milestones[Number(proof.milestoneIndex)]!
-            .blockConfirmations[Number(proof.blockIndex)]!
-    );
-    expect(conflicting.height).to.be.greaterThan(options.anchorHeight);
-    expect(conflicting.height).to.be.at.most(options.auditorFinalHeight);
-    const walk = await h.channelManager.verifyMilestones.staticCall(
-        proof.finalProof
-    );
-    expect(walk.valid, "the final proof walks on chain").to.equal(true);
-    expect(Number(walk.finalizedSnapshot.blockHeight)).to.equal(
-        conflicting.height
-    );
-    expect(StateSnapshot.from(walk.finalizedSnapshot).hash).to.not.equal(
-        conflicting.stateSnapshotHash
-    );
-    const stored = await h
-        .control(h.getPeer(options.auditorIndex))
-        .query.getBlockHashAt(
-            dispute.input.forkId as ForkId,
-            conflicting.height
-        )
-        .request();
-    expect(stored, "the auditor holds its own block there").to.not.equal(null);
-    expect(stored).to.not.equal(conflicting.hash);
-}
-
-/**
- * Three participants and a blind pending auditor (`stageBlindPendingAuditor`)
- * whose audit proof walks are parked. Peer 0 opens the window with its
- * real-head self-removal dispute, peer 1 adds its real-head dispute to that
- * window, and peer 2 posts the forged-head dispute (`postForgedDepositsHead`):
- * all three audits pass their pre-walk conflict checks with nothing stored at
- * the head's height and park before the walk. The participants' kills and
- * their other disputes are suppressed: only the auditor's counters land.
- */
-export async function stageParallelHeadAudits(h: MathPeerTestHarness) {
-    // The window opens before the audits are parked, so the evidence period
-    // covers the two later uploads, the held walks and their release, the
-    // three audits, and the auditor's own kill-and-dispute upload. Use the
-    // approved balance-invariant evidence window, as the other audit orders.
-    await h.scenario.preDisputeSetup({ timeConfig: { evidenceTime: 15 } });
-    const forkId = h.activeForkId!;
-    const { auditorIndex, restoreGossip } = await stageBlindPendingAuditor(
-        h,
-        [0, 1, 2]
-    );
-    await Promise.all(
-        [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
-    );
-    await h.dispute.suppressDisputeInitiation([0, 1, 2]);
-    const walks = await h.rpcStub.holdProofWalks(auditorIndex);
-
-    const realHead = (await h
-        .control(h.getPeer(0))
-        .query.getLatestBlockInfo(forkId)
-        .request())!;
-    const forged = await prepareForgedDepositsHead(h, 2, [auditorIndex]);
-    await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
-    h.context.leftChannelPeerIndices = [...h.context.leftChannelPeerIndices, 0];
-    const [openWindow, postRealHead, postForgedHead] = await Promise.all([
-        h.tamper.prepareTamperedDispute(0, () => {}, { markMalicious: false }),
-        // the open window is peer 1's reason
-        h.tamper.prepareTamperedDispute(
-            1,
-            (dispute) => {
-                dispute.input.requireExistingDisputeWindow = true;
-            },
-            { markMalicious: false }
-        ),
-        h.tamper.prepareTamperedDispute(2, forged.tamper)
-    ]);
-    await openWindow();
-    // Both later submissions depend on that opening, not on each other.
-    await Promise.all([postRealHead(), postForgedHead()]);
-    const forgedHead = forged.head;
-    await walks.waitUntilHeld([realHead.hash, realHead.hash, forgedHead.hash]);
-    const headHeight = Number(
-        Codec.decode(realHead.encodedBlock, Type.Block).transaction.header
-            .transactionCnt
-    );
-    expect(
-        await h
-            .control(h.getPeer(auditorIndex))
-            .query.getBlockHashAt(forkId, headHeight)
-            .request(),
-        "no head is stored while the audits are parked"
-    ).to.equal(null);
-    return {
-        forkId,
-        auditorIndex,
-        restoreGossip,
-        walks,
-        realHead,
-        forgedHead,
-        headHeight
-    };
-}
-
-/**
  * Time is the test input: wait until a timeout of the block after one
  * stamped `previousTimestamp` is no longer early at `accusedHeight`. The
  * deadline is the protocol's own wait (`timeoutWaitTime` of the session's
@@ -1518,15 +1485,29 @@ export async function waitUntilTimeoutIsTimely(
 }
 
 /**
- * Peer 0 posts a valid timeout dispute against the real next writer once
- * the writer's full wait has passed. Reductions and the peers' own timeout
+ * Three peers author blocks 1 and 2 (the state of block 1, `predecessorState`,
+ * is read while it is the tip). Peer 0 posts a valid timeout dispute against
+ * the real next writer once the writer's full wait has passed. Reductions and the peers' own timeout
  * checks are held, so the committed dispute stays under audit and no
  * natural timeout dispute races it. Returns the window's creation
  * timestamp and the timeout's deadline (head timestamp + timeoutWaitTime).
  */
 export async function postTimelyNextWriterTimeout(h: MathPeerTestHarness) {
-    await h.scenario.preDisputeSetup();
+    await h.scenario.preDisputeSetup({ transitionCount: 1 });
     const forkId = h.activeForkId!;
+    // the state below the latest block, read while it is the tip: pruning
+    // drops it once the next block is final
+    const tipStateHash = await h
+        .control(h.getPeer(0))
+        .query.getLatestStateMachineStateHash(forkId)
+        .request();
+    const predecessorState = await h
+        .control(h.getPeer(0))
+        .query.getStateMachineState(tipStateHash as Hash)
+        .request();
+    if (predecessorState === null)
+        throw new Error("peer 0 holds no state at its tip");
+    await h.transition.advanceState({ count: 1 });
     for (const peer of h.peers) {
         await h.rpcStub.holdReductionRace(peer.index);
         await h.rpcStub.suppressTimeoutCheck(peer.index);
@@ -1554,7 +1535,7 @@ export async function postTimelyNextWriterTimeout(h: MathPeerTestHarness) {
             forkId
         )
     );
-    return { dispute, windowTs, deadline: headTs + wait };
+    return { dispute, windowTs, deadline: headTs + wait, predecessorState };
 }
 
 /**
@@ -1567,7 +1548,9 @@ export async function postTimelyNextWriterTimeout(h: MathPeerTestHarness) {
 export async function holdReplayOnPredecessorState(
     h: MathPeerTestHarness,
     auditorIndex: number,
-    dispute: DisputeStruct
+    dispute: DisputeStruct,
+    /** the predecessor's full state, read before pruning dropped it */
+    predecessorState: string
 ) {
     await h.event.waitForEventCounts(
         "onDisputeCommitted",
@@ -1578,7 +1561,10 @@ export async function holdReplayOnPredecessorState(
     await h.rpcStub.waitUntilDisputeMutexIdle(auditorIndex);
     const stub = () => h.control(h.getPeer(auditorIndex)).stub;
     await stub()
-        .holdStateMutexOnState(Number(dispute.input.timeout.blockHeight) - 2)
+        .holdStateMutexOnState(
+            Number(dispute.input.timeout.blockHeight) - 2,
+            predecessorState
+        )
         .request();
     await waitFor(
         async () => (await stub().getStateMutexHeldCount().request()) === 1,
@@ -1633,8 +1619,25 @@ export async function stagePendingJoinerMissingHopBase(h: MathPeerTestHarness) {
         peerIndices: [0, 1, 2, charlie.index]
     });
     await h.network.blacklistAndDisconnectPeer(charlie.index);
+    // nor does it learn the blocks from a chain post by a slow author
+    await h.byzantine.stubCalldataHandler(charlie.index);
     await h.transition.advanceState({
-        count: 2,
+        count: 1,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    // peer 0's view one block below the base, captured before finality
+    // moves past it
+    const belowBaseView = await captureEarlierView(
+        h,
+        0,
+        (await h
+            .control(h.getPeer(0))
+            .query.getLatestBlockHeight(forkId)
+            .request())!
+    );
+    await h.transition.advanceState({
+        count: 1,
         waitForPeers: [0, 1, 2],
         waitForFinalization: true
     });
@@ -1667,232 +1670,12 @@ export async function stagePendingJoinerMissingHopBase(h: MathPeerTestHarness) {
         charlieIndex: charlie.index,
         baseHeight,
         baseSnapshot,
+        /** peer 0's own view at `baseHeight - 1` */
+        belowBaseView,
         hopHeight,
         dispute,
         auditingData
     };
-}
-
-/**
- * Three participants. A spectator (Charlie) syncs and stops receiving block
- * gossip. The participants then finalize two blocks, post the chain anchor A
- * at the latest and author block A + 1, none of which Charlie holds; Charlie
- * then joins (PENDING_PARTICIPANT). The join comes after the anchor post: an
- * unconsumed JOIN on chain blocks a snapshot update. Peer 0's
- * dispute is the participants' real history from the anchor: the run holding
- * A with A + 1 as its tail, auditing data omitted under the anchor rule. No
- * block of it conflicts with a final block Charlie holds, and Charlie lacks
- * the state at A its tail replay needs.
- */
-export async function stageBlindPendingBelowRealAnchor(h: MathPeerTestHarness) {
-    await h.lifecycle.start(3, 0);
-    const forkId = h.activeForkId!;
-    for (const index of [0, 1, 2]) await h.rpcStub.suppressTimeoutCheck(index);
-    const { peer: charlie } = await h.join.addSpectatorAuthoring({
-        authoringPeerIndices: [0, 1, 2],
-        minimumBlocks: 2,
-        maximumBlocks: 20,
-        waitForFinalization: true
-    });
-    await h.rpcStub.suppressTimeoutCheck(charlie.index);
-    await h.rpcStub.dropNetworkConfirmations(charlie.index);
-    await h.transition.advanceState({
-        count: 2,
-        waitForPeers: [0, 1, 2],
-        waitForFinalization: true
-    });
-    const anchor = await h.transition.postSnapshotWait();
-    if (!anchor) throw new Error("No finalized snapshot to anchor on chain");
-    await h.transition.advanceState({
-        count: 1,
-        waitForPeers: [0, 1, 2],
-        waitForFinalization: true
-    });
-    await h.join.joinChannelWait({ joiner: charlie });
-    expect(
-        await holdsState(h, charlie.index, anchor),
-        "Charlie must not hold the state at the anchor"
-    ).to.equal(false);
-    for (const height of [anchor.blockHeight, anchor.blockHeight + 1])
-        expect(
-            await h
-                .control(charlie)
-                .query.getBlockHashAt(forkId, height)
-                .request(),
-            `Charlie holds no block at ${height}`
-        ).to.equal(null);
-    await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
-    const { dispute } = await h.dispute.fetchConstructedDispute(0);
-    replaceStateProof(dispute, [
-        {
-            blockConfirmations: [
-                await blockConfirmationAt(h, 0, anchor.blockHeight),
-                await blockConfirmationAt(h, 0, anchor.blockHeight + 1)
-            ]
-        }
-    ]);
-    return { forkId, anchor, charlieIndex: charlie.index, dispute };
-}
-
-/** A frozen spectator audits two valid virtual-final walks with conflicting commitments at height 2. */
-export async function runConcurrentVirtualFinalAudits(
-    h: MathPeerTestHarness,
-    forgedFirst: boolean
-) {
-    let served = "";
-    const { forkId, observerIndex } = await stageFinalityFromNextBlock(
-        h,
-        async () => {
-            const payload = await h
-                .control(h.getPeer(1))
-                .spectate.generateSyncPayload(h.channelId, h.activeForkId!, 1)
-                .request();
-            if (!payload) throw new Error("The initial state was not served");
-            served = payload.encodedSyncPayload;
-        }
-    );
-    const auditor = await syncSpectatorOnServedPayload(
-        h,
-        served,
-        [0, 1, 2],
-        [],
-        async (peer) => {
-            await h.rpcStub.dropNetworkConfirmations(peer.index);
-        }
-    );
-    const real = await h.dispute.fetchConstructedDispute(observerIndex);
-    expect(
-        real.dispute.input.stateProof.milestones.map((milestone) =>
-            milestone.blockConfirmations.map(
-                (confirmation) =>
-                    Block.fromBlockConfirmation(confirmation).height
-            )
-        ),
-        "the fixture still needs block 3 to prove block 2"
-    ).to.deep.equal([[2, 3]]);
-    const forged = {
-        dispute: Codec.decode(
-            Codec.encode(real.dispute, Type.Dispute),
-            Type.Dispute
-        ),
-        auditingData: Codec.decode(
-            Codec.encode(real.auditingData, Type.DisputeAuditingData),
-            Type.DisputeAuditingData
-        )
-    };
-    const run = forged.dispute.input.stateProof.milestones.at(-1)!;
-    const firstSnapshot = StateSnapshot.from(
-        forged.auditingData.milestoneSnapshots.at(-1)!
-    );
-    const lastSnapshot = StateSnapshot.from(
-        forged.auditingData.latestStateSnapshot
-    );
-    const forgeSnapshot = (snapshot: StateSnapshot) =>
-        StateSnapshot.from({
-            ...snapshot.toStruct(),
-            snapshotData: {
-                ...snapshot.snapshotData,
-                totalDeposits: {
-                    ...snapshot.snapshotData.totalDeposits,
-                    amount:
-                        BigInt(snapshot.snapshotData.totalDeposits.amount) + 1n
-                }
-            }
-        });
-    const forgedFirstSnapshot = forgeSnapshot(firstSnapshot);
-    const forgedLastSnapshot = forgeSnapshot(lastSnapshot);
-    let previous: Block | undefined;
-    for (let index = 0; index < run.blockConfirmations.length; index++) {
-        const original = Block.fromBlockConfirmation(
-            run.blockConfirmations[index]
-        );
-        const author = h.peers.find(
-            (peer) => peer.address === original.author
-        )!;
-        const block = await Block.fromBlockStruct(
-            {
-                ...original.blockStruct,
-                previousBlockHash: previous?.hash ?? original.previousBlockHash,
-                stateSnapshotHash:
-                    index === 0
-                        ? forgedFirstSnapshot.hash
-                        : forgedLastSnapshot.hash
-            },
-            author.signer
-        );
-        for (const signer of original.confirmationSignerAddresses) {
-            const peer = h.peers.find(
-                (candidate) => candidate.address === signer
-            )!;
-            block.expandSignatures([await block.sign(peer.signer)]);
-        }
-        run.blockConfirmations[index] = block.blockConfirmationStruct;
-        previous = block;
-    }
-    forged.auditingData.milestoneSnapshots[
-        forged.auditingData.milestoneSnapshots.length - 1
-    ] = forgedFirstSnapshot.toStruct();
-    forged.auditingData.latestStateSnapshot = forgedLastSnapshot.toStruct();
-    forged.dispute.input.latestStateSnapshotHash = forgedLastSnapshot.hash;
-    forged.dispute.input.disputeAuditingDataHash = hash(
-        Codec.encode(forged.auditingData, Type.DisputeAuditingData)
-    );
-    forged.dispute.postedAuditingData = true;
-    const realLast = Block.fromBlockConfirmation(
-        real.dispute.input.stateProof.milestones
-            .at(-1)!
-            .blockConfirmations.at(-1)!
-    ).hash;
-    const forgedLast = previous!.hash;
-    const held = await h.rpcStub.holdProofWalks(auditor.index);
-    const realAudit = h.dispute.auditDispute(
-        auditor.index,
-        real.dispute,
-        real.auditingData
-    );
-    const forgedAudit = h.dispute.auditDispute(
-        auditor.index,
-        forged.dispute,
-        forged.auditingData
-    );
-    realAudit.catch(() => undefined);
-    forgedAudit.catch(() => undefined);
-    try {
-        await held.waitUntilHeld([String(realLast), String(forgedLast)]);
-        await held.release(String(forgedFirst ? forgedLast : realLast));
-        await (forgedFirst ? forgedAudit : realAudit);
-        await held.release(String(forgedFirst ? realLast : forgedLast));
-        const loser = await (forgedFirst ? realAudit : forgedAudit);
-        expect(loser.storedProof?.disputeFraudProofType).to.equal(
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        );
-        const proof = Codec.decode(
-            loser.storedProof!.encodedProof,
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        );
-        expect(
-            await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
-                forgedFirst ? real.dispute : forged.dispute,
-                proof
-            )
-        ).to.equal(true);
-        expect(
-            await h.control(auditor).query.getNextBlockHeight(forkId).request()
-        ).to.equal(2);
-        expect(
-            await h.control(auditor).query.getBlockHashAt(forkId, 2).request()
-        ).to.equal(
-            Block.fromBlockConfirmation(
-                (forgedFirst
-                    ? forged.dispute
-                    : real.dispute
-                ).input.stateProof.milestones.at(-1)!.blockConfirmations[0]
-            ).hash
-        );
-    } finally {
-        await held.restore();
-        await Promise.allSettled([realAudit, forgedAudit]);
-    }
 }
 
 /**
@@ -1935,23 +1718,17 @@ export async function stageTimeoutOfCalldataPostedBlock(
     });
     const forkId = h.activeForkId!;
 
-    // the timeout clock runs from the block below the posted one, or genesis
-    const previousTimestamp =
-        options.blocksBefore > 0
-            ? (await h
-                  .control(h.getPeer(auditorIndex))
-                  .query.getBlockByHeight(forkId, options.blocksBefore - 1)
-                  .request())!.timestamp
-            : Number(
-                  (await h.channelManager.getStateSnapshot(h.channelId))
-                      .timestamp
-              );
+    // the posted block follows the `blocksBefore` produced blocks (block
+    // zero is the genesis block); the timeout clock runs from the block
+    // below it, block zero carrying the genesis timestamp
+    const postedHeight = options.blocksBefore + 1;
+    const previousTimestamp = (await h
+        .control(h.getPeer(auditorIndex))
+        .query.getBlockByHeight(forkId, options.blocksBefore)
+        .request())!.timestamp;
     await h.event.waitUntilTimestamp(
         previousTimestamp +
-            timeoutWaitTime(
-                resolveTestTimeConfig(timeConfig),
-                options.blocksBefore
-            ) +
+            timeoutWaitTime(resolveTestTimeConfig(timeConfig), postedHeight) +
             1
     );
     await h.tamper.plantFreshTimeoutForParticipant(
@@ -1961,7 +1738,7 @@ export async function stageTimeoutOfCalldataPostedBlock(
 
     const posted = await h
         .control(h.getPeer(auditorIndex))
-        .query.getBlockByHeight(forkId, options.blocksBefore)
+        .query.getBlockByHeight(forkId, postedHeight)
         .request();
     const postedBlock = Codec.decode(
         Codec.decode(posted!.encodedSignedBlock, Type.SignedBlock).encodedBlock,
@@ -1982,7 +1759,8 @@ export async function stageTimeoutOfCalldataPostedBlock(
  * {@link stageTimeoutOfCalldataPostedBlock}, then reductions held, a dispute
  * window opened by another peer, and the disputer's constructed timeout
  * dispute of the posted block's author (not uploaded, not forced).
- * `previousBlock` is the block below the posted one, or null at genesis.
+ * `previousBlock` is the produced block below the posted one, or null when
+ * the posted block is block one (its predecessor is block zero).
  */
 export async function constructTimeoutOfCalldataPostedBlock(
     h: MathPeerTestHarness,
@@ -2010,7 +1788,7 @@ export async function constructTimeoutOfCalldataPostedBlock(
         .stub.restoreRejectIngestedConfirmations()
         .request();
     expect(Number(dispute.input.timeout.blockHeight)).to.equal(
-        options.blocksBefore
+        options.blocksBefore + 1
     );
     expect(dispute.input.timeout.participant).to.equal(
         staged.calldataAuthor.address
@@ -2020,10 +1798,7 @@ export async function constructTimeoutOfCalldataPostedBlock(
         options.blocksBefore > 0
             ? await h
                   .control(h.getPeer(staged.auditorIndex))
-                  .query.getBlockByHeight(
-                      staged.forkId,
-                      options.blocksBefore - 1
-                  )
+                  .query.getBlockByHeight(staged.forkId, options.blocksBefore)
                   .request()
             : null;
     return { ...staged, dispute, previousBlock };
@@ -2068,7 +1843,7 @@ export async function postTimeoutOfCalldataPostedBlock(
         }
     );
     expect(Number(dispute.input.timeout.blockHeight)).to.equal(
-        options.blocksBefore
+        options.blocksBefore + 1
     );
     return staged;
 }
@@ -2100,8 +1875,7 @@ export async function craftInvalidBlockAfter(
 ): Promise<BlockConfirmationStruct> {
     const last = Block.fromBlockConfirmation(run.at(-1)!);
     return await craftInvalidLinkedBlock(h, {
-        height: last.height + 1,
-        previousBlockHash: last.hash,
+        previous: last,
         notAuthor: last.author
     });
 }
@@ -2130,8 +1904,7 @@ export async function runWithInvalidBlock(
         await blockConfirmationAt(h, 0, options.invalidHeight)
     );
     let last = await craftInvalidLinkedBlock(h, {
-        height: options.invalidHeight,
-        previousBlockHash: previous.hash,
+        previous,
         notAuthor: replaced.author
     });
     run.push(last);
@@ -2152,29 +1925,74 @@ export async function runWithInvalidBlock(
 
 /**
  * {@link stageAuditorBelowChainAnchor} (four peers; peer 2 is cut off at block
- * 1 while the chain anchor is block 2). Peer 2's own finalized state is below
- * the chain anchor, so it audits on the chain tier; peer 1 walks from its own
- * finalized state at the anchor.
+ * 2 while the chain anchor is block 3, and has not handled the anchor's event
+ * yet). Peer 2's own finalized state is below the chain anchor, so it audits
+ * on the chain tier; peer 1 walks from its own finalized state at the anchor.
+ * Runs crafted with participants' keys contradict the history both auditors
+ * retain, so an audit raises a conflicting-histories dispute at once: a
+ * test that audits one records both auditors' dispute requests
+ * ({@link recordAuditorDisputeRequests}).
  */
 export async function stageAuditorBelowAnchor(h: MathPeerTestHarness) {
-    const { anchor } = await stageAuditorBelowChainAnchor(h, { tailBlocks: 0 });
+    const { anchor } = await stageAuditorBelowChainAnchor(h, {
+        tailBlocks: 0,
+        isAnchorEventHeldBelow: true
+    });
+    const currentIndex = 1;
     const belowAnchorIndex = BELOW_ANCHOR_AUDITOR.belowAnchorIndex;
     expect(
         (await localFinalizedHeight(h, belowAnchorIndex)) ?? -1,
         "the cut-off auditor's own final point is below the chain anchor"
     ).to.be.lessThan(anchor.blockHeight);
-    return { anchor, currentIndex: 1, belowAnchorIndex };
+    return { anchor, currentIndex, belowAnchorIndex };
+}
+
+/** The auditors' recorded dispute requests: `requestedForks` per auditor; `restore` ends the recording on each. */
+export type RecordedAuditorDisputeRequests = {
+    requestedForks: (peerIndex: number) => Promise<string[]>;
+    restore: () => Promise<void>;
+};
+
+/**
+ * Record-only probe of the auditors' dispute requests
+ * (`DisputeManager.requestDispute`), recorded instead of forwarded: a
+ * conflicting-histories dispute an audit raises reaches its boundary but is
+ * not submitted, so no on-chain dispute's audit adds chain reads to the
+ * test's observed audit. The real submission of a conflicting-histories
+ * proof runs in the e2e dispute-validation tests.
+ */
+export async function recordAuditorDisputeRequests(
+    h: MathPeerTestHarness,
+    peerIndices: number[]
+): Promise<RecordedAuditorDisputeRequests> {
+    const stub = (peerIndex: number) => h.control(h.getPeer(peerIndex)).stub;
+    const recording: number[] = [];
+    const restore = async () => {
+        for (const peerIndex of recording.splice(0))
+            await stub(peerIndex).restoreDisputeRequestRecording().request();
+    };
+    try {
+        for (const peerIndex of peerIndices) {
+            await stub(peerIndex).stubRecordDisputeRequests(false).request();
+            recording.push(peerIndex);
+        }
+    } catch (error) {
+        await restore();
+        throw error;
+    }
+    return {
+        requestedForks: async (peerIndex) =>
+            await stub(peerIndex).getRecordedDisputeRequests().request(),
+        restore
+    };
 }
 
 /**
  * The dispute update hook's staging: an honest auditor of an invalid block,
  * whose local-diamond and chain reads of the window's commitments are
- * recorded. With `faultTheFirstChainRead` the first chain read reverts.
+ * recorded.
  */
-export async function stageWindowCommitmentsDispute(
-    h: MathPeerTestHarness,
-    faultTheFirstChainRead: boolean
-) {
+export async function stageWindowCommitmentsDispute(h: MathPeerTestHarness) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
     const forkId = h.activeForkId!;
     const offender = await h.query.getNextPeerToWrite();
@@ -2184,12 +2002,6 @@ export async function stageWindowCommitmentsDispute(
         "getWindowCommitments"
     );
     try {
-        if (faultTheFirstChainRead)
-            await h.chainReads.failNextChainRead(
-                observed.index,
-                "getWindowCommitments",
-                "revert"
-            );
         await h.byzantine.submitInvalidStateTransitionBlock(offender.index);
         await h.assert.dispute.initiatedAndCommitedWait({
             initiatedWithAuditingData: false

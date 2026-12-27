@@ -1,13 +1,18 @@
 const { EventEmitter } = require("events");
-const { TASK_RUNNERS, runnersNeededByTask } = require("../shared/taskRunners");
+const {
+    TASK_REQUIREMENTS,
+    TASK_RUNNERS,
+    runnersNeededByTask
+} = require("../shared/taskRunners");
 const { closeStream } = require("./connectionLifecycle");
 
 const PROTOCOL_VERSION = 2;
-// The runner protocol this checkout speaks. 16 adds nothing to the runner set
-// yet: it does not advertise `lightClient`, because the pinned runner image has
-// no node with `--light-client`; 15 added task resource measurements and
-// cost-aware admission; 14 added the browser tier. Older hosts remain leased.
-const DISTRIBUTED_PROTOCOL_VERSION = 16;
+// The runner protocol this checkout speaks. 17 adds the light client tests,
+// whose host runner image carries a peer3 node with `--light-client`; 16 added
+// nothing to the runner set, because its image had no such node; 15 added task
+// resource measurements and cost-aware admission; 14 added the browser tier.
+// Older hosts remain leased.
+const DISTRIBUTED_PROTOCOL_VERSION = 17;
 // The oldest worker host protocol the orchestrator still leases. A host
 // between it and the current version runs only the runners it knows, so a pool
 // can upgrade one host at a time.
@@ -19,7 +24,8 @@ const RUNNERS_BY_DISTRIBUTED_PROTOCOL = new Map([
     [13, new Set([TASK_RUNNERS.HARDHAT, TASK_RUNNERS.FORGE])],
     [14, ALL_RUNNERS],
     [15, ALL_RUNNERS],
-    [16, ALL_RUNNERS]
+    [16, ALL_RUNNERS],
+    [17, new Set([...ALL_RUNNERS, TASK_REQUIREMENTS.LIGHT_CLIENT])]
 ]);
 // A frame carries a whole source manifest; 2 MB fits about 10k files.
 const DEFAULT_MAX_FRAME = 2 * 1024 * 1024;

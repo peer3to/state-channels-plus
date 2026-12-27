@@ -1,10 +1,8 @@
-import { addressesEqual } from "./address";
 import { errorAbis } from "./GeneratedArtifacts";
 import { LoggerUtils } from "./LoggerUtils";
 import { Logger } from "./logging";
 import { ForkId } from "@/types";
-import type { StateChannelManagerInterface } from "@typechain-types";
-import { ErrorDescription, Log, Signer, ethers } from "ethers";
+import { ErrorDescription, Signer, ethers } from "ethers";
 import { TransactionResponse } from "ethers";
 
 // every custom error the contracts declare, plus ethers' built-in Error(string) and Panic(uint256)
@@ -100,6 +98,11 @@ function localEvmFailureReason(error: unknown): string | undefined {
     return message.slice(at + marker.length).trim();
 }
 
+/** Whether `error` is a call failing inside the local EVM, not a failure of the executor. */
+export function isLocalEvmExecutionFailure(error: unknown): boolean {
+    return localEvmFailureReason(error) !== undefined;
+}
+
 /**
  * Whether a failed local `stateTransition` call means the transaction is an
  * invalid state transition: the transition itself failed inside the EVM,
@@ -116,51 +119,6 @@ export function isInvalidStateTransitionError(error: unknown): boolean {
         reason !== "ErrorInsufficientGasForStateTransition" &&
         reason !== "out of gas"
     );
-}
-
-/**
- * What the manager proxy reverts with when a facet reverted without data
- * (`GeneralUtils._delegatecall`): the proxy's form of a reasonless revert.
- */
-const PROXY_REASONLESS_FACET_REVERT = ethers.concat([
-    ethers.id("Error(string)").slice(0, 10),
-    ethers.AbiCoder.defaultAbiCoder().encode(
-        ["string"],
-        ["StateChannelManagerProxy - Delegatecall failed"]
-    )
-]);
-
-/**
- * Whether `revertData` names no reason: it is empty, or the manager proxy's
- * revert for a facet that reverted without data.
- */
-export function isReasonlessRevert(revertData: string): boolean {
-    return (
-        revertData === "0x" ||
-        revertData.toLowerCase() === PROXY_REASONLESS_FACET_REVERT
-    );
-}
-
-/**
- * The raw revert data a mined `multicallBestEffortLast` of `manager` reported
- * for its last call (`MulticallLastCallFailed`), or undefined when its last
- * call landed. Only that event of the manager itself is decoded: any other
- * log of the receipt is skipped before decoding.
- */
-export async function multicallLastCallRevertData(
-    manager: StateChannelManagerInterface,
-    logs: readonly Log[]
-): Promise<string | undefined> {
-    const address = await manager.getAddress();
-    const topic = manager.interface.getEvent(
-        "MulticallLastCallFailed"
-    ).topicHash;
-    for (const log of logs) {
-        if (!addressesEqual(log.address, address) || log.topics[0] !== topic)
-            continue;
-        return String(manager.interface.parseLog(log)!.args.revertData);
-    }
-    return undefined;
 }
 
 /**
@@ -183,26 +141,19 @@ export function isProvenSubmissionFailure(
 }
 
 /**
- * Runs the call of `tx` again, at the block its failed receipt in `error`
- * names: the state after that block, which holds whatever made it fail. With
- * no such block, at the latest block. A light client may read the latest
- * block before the receipt's. `gasLimit`, when given, caps the call as it
- * capped the transaction.
+ * Runs the call of `tx` again at the latest block: the reason it would fail
+ * now, which is the one that matters (it may differ from the mined one).
+ * `gasLimit`, when given, caps the call as it capped the transaction.
  */
 export async function replayMinedCall(
     tx: TransactionResponse,
-    error: unknown,
     gasLimit?: bigint
 ): Promise<string> {
-    const blockTag = ethers.isError(error, "CALL_EXCEPTION")
-        ? (error.receipt?.blockNumber ?? undefined)
-        : undefined;
     return tx.provider.call({
         to: tx.to,
         from: tx.from,
         data: tx.data,
         value: tx.value,
-        blockTag,
         gasLimit
     });
 }
@@ -229,6 +180,16 @@ export function isRefusedSubmission(error: unknown): boolean {
     );
 }
 
+/**
+ * Whether `error` is an answer about a transaction or its call: ethers gives
+ * every chain and node answer (a revert, a failed receipt, a replacement, a
+ * refused send) an error code. A request no node answered carries none: the
+ * provider has reported it already.
+ */
+function isChainAnswer(error: unknown): boolean {
+    return typeof (error as { code?: unknown } | null)?.code === "string";
+}
+
 export type HandleEvmErrorOptions = {
     tx?: TransactionResponse;
     logger?: Logger;
@@ -244,10 +205,17 @@ export type HandleEvmErrorOptions = {
     onRefusedSubmission?: (refusal: unknown) => void;
 };
 
+/**
+ * How `tryHandleEvmError` ended: false when nothing handled the error, true
+ * when a handler took it, or the receipt of the resent transaction once it
+ * was mined (its logs are the outcome the caller reads).
+ */
+export type EvmErrorHandling = boolean | ethers.TransactionReceipt;
+
 export async function tryHandleEvmError(
     error: any,
     options: HandleEvmErrorOptions = {}
-): Promise<boolean> {
+): Promise<EvmErrorHandling> {
     return _tryHandleEvmError(error, options, 0);
 }
 
@@ -255,7 +223,7 @@ async function _tryHandleEvmError(
     error: any,
     options: HandleEvmErrorOptions,
     recursionDepth: number = 0
-): Promise<boolean> {
+): Promise<EvmErrorHandling> {
     const { tx, logger, handlers, signer, forkId, gasLimit } = options;
     if (!error) return false;
     logger?.info(
@@ -289,13 +257,17 @@ async function _tryHandleEvmError(
         return false;
     }
 
+    // a failed chain read is no answer to handle: it propagates, with no
+    // replay and no resend
+    if (!isChainAnswer(error)) throw error;
+
     // tx.wait() path | tx exists but revert data missing
     if (tx && !recursionDepth && signer) {
         try {
             logger?.info(
                 `tryHandleEvmError - preflight and retrying transaction for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
-            await replayMinedCall(tx, error, gasLimit);
+            await replayMinedCall(tx, gasLimit);
             logger?.info(
                 `tryHandleEvmError - call succeeded for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
@@ -310,11 +282,11 @@ async function _tryHandleEvmError(
             logger?.info(
                 `tryHandleEvmError - sendTransaction succeeded for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
-            await txResponse.wait();
+            const receipt = await txResponse.wait();
             logger?.info(
                 `tryHandleEvmError - wait succeeded for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
-            return true;
+            return receipt ?? true;
         } catch (callError) {
             if (options.onRefusedSubmission && isRefusedSubmission(callError)) {
                 options.onRefusedSubmission(callError);

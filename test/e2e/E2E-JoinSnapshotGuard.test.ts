@@ -6,6 +6,7 @@ import {
     chainBlockPastWait,
     prepareJoinWithAuthorization
 } from "@test/fixtures/BotConnectionFixesStaging";
+import { assertJoinPresignedBeforeEvictionAdmitsNoOne } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import {
     type HeldForceJoinMembershipRead,
     holdForceJoinMembershipRead,
@@ -22,14 +23,17 @@ import {
     refuseHeldJoinsOnSnapshotMoves,
     refuseOneThresholdCountersignature,
     remoteThresholdPeerIndices,
+    waitUntilSnapshotPruned,
     waitForHeldJoins
 } from "@test/fixtures/JoinSnapshotRetryStaging";
+import { assertJoinPresignedBeforeOwnExitAdmitsNoOne } from "@test/fixtures/PresignedJoinStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { id } from "ethers";
 
 /**
  * Plan 35, E42: the join transaction's snapshot pin, through the joiner's SDK
@@ -622,28 +626,322 @@ describe("E2E: join snapshot guard", function () {
         ).to.not.include(joiner.address);
     });
 
-    it("a join pinned to a snapshot this joiner never stored is not prepared again: no fresh confirmation is collected and the join fails on its race", async function () {
+    it("a join pinned to the chain's current snapshot this joiner does not hold is not submitted: no join transaction and no fresh confirmation, the join returns false and the runtime aborts to OPENED", async function () {
         const h = TestSession.getHarness();
         const { joiner, confirmation, expectedForkId } =
             await h.scenario.syncSpectatorAndPrepareJoin();
+        // the joiner stays behind the chain: it neither stores the new
+        // snapshot's block nor handles its snapshot event
+        await h.rpcStub.dropNetworkConfirmations(joiner.index);
+        await h.control(joiner).stub.stubHoldSnapshotUpdatedEvents().request();
+        const pinnedHash = await moveChainSnapshot(h, { isChainOnly: true });
         const signatureRequests = await countJoinSignatureRequests(
             h,
             [0, 1, 2]
+        );
+        const sentBefore = await h.provider.getTransactionCount(joiner.address);
+        const statusChangesBefore =
+            joiner.eventSpies.onStatusChanged?.callCount ?? 0;
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.joinChannel(
+                confirmation,
+                pinnedHash,
+                expectedForkId
+            )
+        ).to.equal(false);
+
+        // the abort disposes the runtime: its status is read from the
+        // forwarded hooks
+        await waitFor(
+            async () => joiner.eventSpies.onAbort?.called === true,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(joiner.eventSpies.onAbort?.callCount).to.equal(1);
+        expect(
+            (joiner.eventSpies.onStatusChanged?.getCalls() ?? [])
+                .slice(statusChangesBefore)
+                .map((call) => call.args[1] as Status)
+        ).to.deep.equal([Status.OPENED]);
+        expect(await signatureRequests()).to.equal(0);
+        // the joiner sent no transaction at all
+        expect(await h.provider.getTransactionCount(joiner.address)).to.equal(
+            sentBefore
+        );
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.not.include(joiner.address);
+    });
+
+    it("a join confirmation of another channel with a pin the joiner does not hold is not submitted and no confirmation is collected for this one: the join returns false and the runtime aborts", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const foreignChannelId = id("another channel");
+        const { confirmation } = await h.join.buildJoinChannelConfirmation({
+            joiner,
+            channelId: h.channelId,
+            jcOverrides: { channelId: foreignChannelId }
+        });
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            [0, 1, 2]
+        );
+        // every submission is counted and held at its send
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.joinChannel(
+                confirmation,
+                id("a snapshot of another channel"),
+                h.activeForkId!
+            )
+        ).to.equal(false);
+
+        await waitFor(
+            async () => joiner.eventSpies.onAbort?.called === true,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(await signatureRequests()).to.equal(0);
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.not.include(joiner.address);
+    });
+
+    it("a join confirmation of another participant with a pin the joiner does not hold is not submitted and none is collected for the joiner: the join returns false and the runtime aborts", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const { confirmation } = await h.join.buildJoinChannelConfirmation({
+            joiner,
+            channelId: h.channelId,
+            jcOverrides: { participant: h.getPeer(0).address }
+        });
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            [0, 1, 2]
+        );
+        // a wrong submission stays held at its send
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.joinChannel(
+                confirmation,
+                id("a snapshot nobody stores"),
+                h.activeForkId!
+            )
+        ).to.equal(false);
+
+        await waitFor(
+            async () => joiner.eventSpies.onAbort?.called === true,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(await signatureRequests()).to.equal(0);
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.not.include(joiner.address);
+    });
+
+    it("a prepared join of the joiner whose pin names no snapshot is collected again against the chain's current one and the joiner is admitted, with no abort", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const { confirmation, expectedForkId } =
+            await h.join.buildJoinChannelConfirmation({
+                joiner,
+                channelId: h.channelId
+            });
+        const thresholdPeers = await remoteThresholdPeerIndices(
+            h,
+            joiner.index
+        );
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            thresholdPeers
         );
 
         expect(
             await joiner.p2pInstance.p2pSigner.joinChannel(
                 confirmation,
-                `0x${"77".repeat(32)}`,
+                id("a snapshot nobody stores"),
                 expectedForkId
+            )
+        ).to.equal(true);
+
+        expect(await signatureRequests()).to.equal(thresholdPeers.length);
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.include(joiner.address);
+        expect(joiner.eventSpies.onAbort?.called ?? false).to.equal(false);
+    });
+
+    it("a prepared join whose pinned snapshot was replaced and whose fresh confirmation cannot be collected submits nothing and returns false, and the joiner stays SYNCED", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const pinnedHash = await moveChainSnapshot(h);
+        const prepared = await h.join.buildJoinChannelConfirmation({
+            joiner,
+            channelId: h.channelId
+        });
+        await moveChainSnapshot(h);
+        await waitUntilSnapshotPruned(h, joiner.index, pinnedHash);
+        const [, ...answering] = await remoteThresholdPeerIndices(
+            h,
+            joiner.index
+        );
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            answering
+        );
+        await refuseOneThresholdCountersignature(h, joiner.index);
+        // a submission would stay held at its send
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.joinChannel(
+                prepared.confirmation,
+                prepared.expectedSnapshotHash,
+                prepared.expectedForkId
             )
         ).to.equal(false);
 
-        expect(await signatureRequests()).to.equal(0);
+        expect(await h.control(joiner).query.getStatus().request()).to.equal(
+            Status.SYNCED
+        );
+        // the one fresh collection was tried
+        expect(await signatureRequests()).to.equal(answering.length);
+        expect(joiner.eventSpies.onAbort?.called ?? false).to.equal(false);
+    });
+
+    it("a prepared join whose pinned snapshot the joiner pruned after the chain moved to one it holds is prepared again once and the joiner is admitted, with no abort", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        // a genesis stays held after a move; a later snapshot is pruned
+        const pinnedHash = await moveChainSnapshot(h);
+        const prepared = await h.join.buildJoinChannelConfirmation({
+            joiner,
+            channelId: h.channelId
+        });
+        expect(prepared.expectedSnapshotHash).to.equal(pinnedHash);
+        await moveChainSnapshot(h);
+        await waitUntilSnapshotPruned(h, joiner.index, pinnedHash);
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            await remoteThresholdPeerIndices(h, joiner.index)
+        );
+
+        // every submission is counted and held at its send
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+
+        const join = joiner.p2pInstance.p2pSigner.joinChannel(
+            prepared.confirmation,
+            prepared.expectedSnapshotHash,
+            prepared.expectedForkId
+        );
+        // observed below; keeps a failure from being an unhandled rejection meanwhile
+        join.catch(() => undefined);
+        // a second submission would stay held: only the fresh one is sent
+        await waitForHeldJoins(h, joiner.index, 1);
+        await h.rpcStub.releaseOneMembershipSubmission(joiner.index);
+        expect(await join).to.equal(true);
+        // one fresh collection: one request to each remote threshold member
+        expect(await signatureRequests()).to.equal(
+            (await remoteThresholdPeerIndices(h, joiner.index)).length
+        );
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.include(joiner.address);
+        expect(joiner.eventSpies.onAbort?.called ?? false).to.equal(false);
+    });
+
+    it("a connect's join whose pinned snapshot is replaced and pruned while its confirmation is collected is prepared again once and the joiner is admitted, with no abort", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        const pinnedHash = await moveChainSnapshot(h);
+        const thresholdPeers = await remoteThresholdPeerIndices(
+            h,
+            joiner.index
+        );
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            thresholdPeers
+        );
+        // every submission is counted and held at its send
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+        const stub = h.control(joiner).stub;
+        await stub.holdJoinThresholdRead().request();
+        const join = joiner.p2pInstance.p2pSigner.connectToChannel(
+            h.channelId!,
+            { shouldJoin: true }
+        );
+        // observed below; keeps a failure from being an unhandled rejection meanwhile
+        join.catch(() => undefined);
+        try {
+            // the collection pinned the snapshot before this read
+            await waitFor(
+                async () =>
+                    (await stub.getJoinThresholdReadEntered().request()) === 1,
+                h.event.protocolEventTimeoutMs()
+            );
+            await moveChainSnapshot(h);
+            await waitUntilSnapshotPruned(h, joiner.index, pinnedHash);
+        } finally {
+            await stub.releaseJoinThresholdRead().request();
+        }
+
+        // a second submission would stay held: only the fresh one is sent
+        await waitForHeldJoins(h, joiner.index, 1);
+        await h.rpcStub.releaseOneMembershipSubmission(joiner.index);
+        expect(await join).to.equal(true);
+        // the held collection and one fresh one
+        expect(await signatureRequests()).to.equal(2 * thresholdPeers.length);
+        expect(
+            await h.channelManager.getPendingParticipants(h.channelId)
+        ).to.include(joiner.address);
+        expect(joiner.eventSpies.onAbort?.called ?? false).to.equal(false);
+    });
+
+    it("a connect's join whose pinned snapshot is replaced during every collection stops at the channel's maximum participant count of fresh collections: it submits nothing, returns false and the runtime aborts", async function () {
+        const h = TestSession.getHarness();
+        // four seats: the first collection and at most four fresh ones
+        const joiner = await h.scenario.syncSpectator(4, {
+            maxChannelParticipants: 4
+        });
+        let pinnedHash = await moveChainSnapshot(h);
+        const thresholdPeers = await remoteThresholdPeerIndices(
+            h,
+            joiner.index
+        );
+        const signatureRequests = await countJoinSignatureRequests(
+            h,
+            thresholdPeers
+        );
+        // a submission would stay held at its send and end the collections
+        await h.rpcStub.holdMembershipSubmission(joiner.index, "joinChannel");
+        const stub = h.control(joiner).stub;
+        await stub.holdJoinThresholdRead().request();
+        const join = joiner.p2pInstance.p2pSigner.connectToChannel(
+            h.channelId!,
+            { shouldJoin: true }
+        );
+        // observed below; keeps a failure from being an unhandled rejection meanwhile
+        join.catch(() => undefined);
+        for (let collection = 1; collection <= 5; collection++) {
+            await waitFor(
+                async () =>
+                    (await stub.getJoinThresholdReadEntered().request()) === 1,
+                h.event.protocolEventTimeoutMs()
+            );
+            const replacedHash = pinnedHash;
+            pinnedHash = await moveChainSnapshot(h);
+            await waitUntilSnapshotPruned(h, joiner.index, replacedHash);
+            // releases this collection and holds the next one's read
+            await stub.holdJoinThresholdRead().request();
+        }
+
+        expect(await join).to.equal(false);
         await waitFor(
             async () => joiner.eventSpies.onAbort?.called === true,
             h.event.protocolEventTimeoutMs()
         );
+        expect(await signatureRequests()).to.equal(5 * thresholdPeers.length);
         expect(
             await h.channelManager.getPendingParticipants(h.channelId)
         ).to.not.include(joiner.address);
@@ -1261,7 +1559,7 @@ describe("E2E: join snapshot guard", function () {
         expect(joiner.eventSpies.onLeftChannel?.callCount ?? 0).to.equal(0);
     });
 
-    it("a connect's join whose mined submission reverts with no revert data in a block its receipt names is replayed at that block, and submitted again when the replay passes: true after two submissions, one replay tagged with the receipt's block", async function () {
+    it("a connect's join whose mined submission reverts with no revert data in a block its receipt names is replayed at the latest block, not at that one, and submitted again when the replay passes: true after two submissions, one untagged replay", async function () {
         const h = TestSession.getHarness();
         const joiner = await h.scenario.syncSpectator();
         await h.rpcStub.failMembershipReceipt(joiner.index, "joinChannel", {
@@ -1283,7 +1581,7 @@ describe("E2E: join snapshot guard", function () {
             .request();
         expect(replays).to.have.length(1);
         expect(replays[0].receiptBlock).to.be.a("number");
-        expect(replays[0].blockTag).to.equal(replays[0].receiptBlock);
+        expect(replays[0].blockTag).to.equal(null);
         expect(
             await h
                 .control(joiner)
@@ -1845,6 +2143,124 @@ describe("E2E: join snapshot guard", function () {
         }
     });
 
+    it("a participant's top-up pinned to a successor fork's snapshot it does not hold yet is refused for the threshold set that a spectator's join widened, collected again once with the new pending participant's countersignature, and lands: two submissions, the amount credited once, and the participation kept", async function () {
+        const h = TestSession.getHarness();
+        await h.scenario.preDisputeSetup({ peerCount: 4 });
+        const disputedForkId = h.activeForkId!;
+        const participant = h.getPeer(2);
+        // the participant installs no successor and handles no snapshot post
+        await h.rpcStub.holdReductionRace(participant.index);
+        await h.dispute.selfRemoveViaDisputeWait({ leaverIndex: 3 });
+        await h.dispute.resolveDisputeWait({
+            forkId: disputedForkId,
+            honestPeerIndices: [0, 1],
+            assertMaliciousRemoved: false
+        });
+        await waitFor(
+            async () =>
+                (await h.channelManager.getStateSnapshot(h.channelId))
+                    .forkId !== disputedForkId,
+            h.event.protocolEventTimeoutMs()
+        );
+        // no block is authored on the successor: its idle writer's timeout
+        // must not dispute it
+        for (const index of [0, 1, 2])
+            await h.rpcStub.suppressTimeoutCheck(index);
+        // the spectator syncs without the participant, which still serves the
+        // left fork: an initial sync that asks it first aborts
+        const spectator = await h.join.createSpectatorPeer();
+        for (const [from, to] of [
+            [spectator, participant],
+            [participant, spectator]
+        ])
+            await h
+                .control(from)
+                .network.blacklistAndDisconnectPeerByAddress(to.address)
+                .request();
+        await h.join.connectSpectator(spectator);
+        await h.event.waitUntilPeerStatus(spectator.index, Status.SYNCED);
+        // each needs the other's countersignature
+        await h.network.restorePairDiscovery(
+            participant.index,
+            spectator.index
+        );
+
+        const fromBlock =
+            await participant.p2pInstance.chainSigner.provider!.getBlockNumber();
+        const prepared = await h.join.buildJoinChannelConfirmation({
+            joiner: participant,
+            channelId: h.channelId!,
+            jcOverrides: { balance: { amount: 5n, data: "0x00" } }
+        });
+        expect(prepared.expectedForkId).to.not.equal(disputedForkId);
+        expect(
+            await h.execOnHost(
+                participant,
+                (sm, a) =>
+                    sm.stateProof.getSnapshot(a.pinnedHash) !== undefined,
+                { pinnedHash: prepared.expectedSnapshotHash }
+            ),
+            "premise - the participant does not hold the pinned snapshot"
+        ).to.equal(false);
+
+        const releaseAll = await h.rpcStub.holdMembershipSubmission(
+            participant.index,
+            "topUpBalance"
+        );
+        try {
+            const topUp = participant.p2pInstance.p2pSigner.topUpBalance(
+                prepared.confirmation,
+                prepared.expectedSnapshotHash,
+                prepared.expectedForkId
+            );
+            // observed below; keeps a failure from being an unhandled rejection meanwhile
+            topUp.catch(() => undefined);
+            await waitForHeldJoins(h, participant.index, 1);
+
+            // the spectator's join lands and widens the threshold set; the snapshot stays put
+            expect(
+                await spectator.p2pInstance.p2pSigner.connectToChannel(
+                    h.channelId!,
+                    { shouldJoin: true }
+                )
+            ).to.equal(true);
+            expect(
+                StateSnapshot.from(
+                    await h.channelManager.getStateSnapshot(h.channelId)
+                ).hash
+            ).to.equal(prepared.expectedSnapshotHash);
+            const countersignedBySpectator = await countJoinSignatureRequests(
+                h,
+                [spectator.index]
+            );
+
+            await h.rpcStub.releaseOneMembershipSubmission(participant.index);
+            // the retry is the second and last submission
+            await waitForHeldJoins(h, participant.index, 2);
+            await h.rpcStub.releaseOneMembershipSubmission(participant.index);
+
+            expect(await topUp).to.equal(true);
+            expect(
+                await h
+                    .control(participant)
+                    .stub.getHeldMembershipReceiptCount()
+                    .request()
+            ).to.equal(2);
+            expect(await countersignedBySpectator()).to.equal(1);
+            expect(
+                await chainJoinAmounts(h, participant.address, fromBlock)
+            ).to.deep.equal([5n]);
+            expect(
+                await h.control(participant).query.getStatus().request()
+            ).to.equal(Status.PARTICIPATING);
+            expect(participant.eventSpies.onAbort?.called ?? false).to.equal(
+                false
+            );
+        } finally {
+            await releaseAll();
+        }
+    });
+
     it("a top-up whose mined submission reverts with no revert data while its replay at the latest block passes is submitted again with the same confirmation and lands: true after two submissions, one collection, the amount credited once, and the participation kept", async function () {
         const h = TestSession.getHarness();
         await h.scenario.syncSpectator();
@@ -2097,6 +2513,18 @@ describe("E2E: join snapshot guard", function () {
         ).to.deep.equal([5n]);
         expect(await h.control(joiner).query.getStatus().request()).to.equal(
             Status.PENDING_PARTICIPANT
+        );
+    });
+
+    it("a join that a member had countersigned for itself before it was slashed and evicted admits no one afterwards: the chain refuses the old countersignatures on the new snapshot and the old pins as stale", async function () {
+        await assertJoinPresignedBeforeEvictionAdmitsNoOne(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a join that a member had countersigned for itself before its own exit admits no one after the exit snapshot lands on the same fork: the chain refuses the old countersignatures on the new snapshot and the old pins as stale", async function () {
+        await assertJoinPresignedBeforeOwnExitAdmitsNoOne(
+            TestSession.getHarness()
         );
     });
 });

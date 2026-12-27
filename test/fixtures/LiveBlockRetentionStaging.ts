@@ -13,9 +13,9 @@ type Peer = TestPeer;
 /**
  * Where the observer's initial sync waits: `install` builds the payload at
  * the idle participant head and holds the observer's state install after
- * the payload arrived (the sync then succeeds); `failingResponse` holds the
- * responders' answer and then fails it (the sync fails and the runtime
- * aborts).
+ * the payload arrived (the sync then succeeds);
+ * `failingResponse` holds the responders' answer and then fails it (the
+ * sync fails and the runtime aborts).
  */
 export type InitialSyncHold = "install" | "failingResponse";
 
@@ -23,8 +23,9 @@ export type HeldObserverSync = {
     observer: Peer;
     forkId: ForkId;
     /**
-     * Idle participant head when the hold was entered. With `install` the
-     * payload ends at this height; with `failingResponse` it serves no higher.
+     * Idle participant head when the hold was entered. With `install`
+     * the payload ends at this height; with `failingResponse`
+     * it serves no higher.
      */
     heldHeight: number;
     /** Ends the hold; idempotent. */
@@ -69,14 +70,14 @@ export async function addObserverWithHeldInitialSync(
             // counting answer
             for (const index of participants)
                 await h.rpcStub.stubCountSpectateRequests(index);
-            if (hold === "install")
+            if (hold !== "failingResponse")
                 await control.stub.holdSyncInstall().request();
             for (const index of participants)
                 requestReleases.push(
                     await h.rpcStub.holdSpectateResponses(
                         index,
                         hold === "failingResponse",
-                        hold === "install"
+                        hold !== "failingResponse"
                     )
                 );
         }
@@ -109,7 +110,7 @@ export async function addObserverWithHeldInitialSync(
             .query.getLatestBlockHeight(forkId)
             .request()
     );
-    if (hold === "install") {
+    if (hold !== "failingResponse") {
         // the payload is built now, at the idle head
         for (const release of requestReleases.splice(0)) await release();
         const stub = h.control(observer).stub;

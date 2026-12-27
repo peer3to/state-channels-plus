@@ -1,0 +1,14 @@
+# AtomicDisputeSubmission.test.ts
+
+Test file: [test/unit/AtomicDisputeSubmission.test.ts](../../../../../../test/unit/AtomicDisputeSubmission.test.ts)
+
+## Overview
+
+Four cases check when `dispute()` sends a dispute. Without a reason of its own, a dispute is sent only when this node knows a dispute window of the fork: with no known window nothing is uploaded and the peer cooperates again, with a known window the dispute goes out as a counter-view. A timeout that the chain refuses as too early is dropped from the next dispute and its check is armed again. The rebuilt dispute is sent when it has another reason and is not sent when it has none. The oracles read the recorded uploads, the decoded dispute input and the peer's own disputed state.
+
+## Tests
+
+- `a dispute without a reason of its own and no known window is not sent, and cooperation resumes`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P27
+- `a dispute without a reason of its own joins a window this node knows of: it is sent as a counter-view`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P28
+- `a too-early timeout refusal drops the timeout and re-arms its check; the rebuilt dispute has no reason left and is not sent`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P66
+- `a too-early timeout refusal of a dispute with another reason → the dispute is rebuilt at once without the timeout and sent`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P14, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P67

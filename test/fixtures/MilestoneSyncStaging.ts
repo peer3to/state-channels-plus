@@ -3,13 +3,20 @@ import { readMathPeer } from "./OffChainPromotionFixture";
 import { runtimeIsClosed } from "./RuntimeRootObservation";
 import { Block, StateSnapshot } from "@/models";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
+import {
+    type SyncResult,
+    SyncVerdict
+} from "@/rpc/network/services/spectate/syncVerdict";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status, type SyncPayload } from "@/types";
-import type { ForkId, Hash } from "@/types/types";
+import type { ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { latestSyncFromResponderBehindDerivedFork } from "@test/fixtures/BotConnectionFixesStaging";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
-import type { HarnessControlRpcShape } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
+import type {
+    HarnessControlRpc,
+    HarnessControlRpcShape
+} from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type { StateProofVerification } from "@test/fixtures/customRpc/harnessControl/services/query/QueryRpcMethods";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import type { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
@@ -57,6 +64,23 @@ export async function latestHeight(
         .request();
     if (height === null) throw new Error(`Peer ${peer.index} holds no block`);
     return height;
+}
+
+/** The height of the peer's final point on `forkId`, its proof's finalized block. */
+export async function finalPointHeight(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    forkId: ForkId
+): Promise<number> {
+    const height = await h.execOnHost(
+        peer,
+        (sm, { forkId }) =>
+            sm.stateProof.getFinalPoint(forkId)?.block.height ?? null,
+        { forkId }
+    );
+    if (height === null)
+        throw new Error(`Peer ${peer.index} holds no final point`);
+    return Number(height);
 }
 
 /** The snapshot hash the peer's stored block at `height` commits to. */
@@ -116,8 +140,47 @@ export async function constructedDisputeOnChain(
             (milestone) =>
                 Block.fromBlockConfirmation(milestone.blockConfirmations[0])
                     .height
-        )
+        ),
+        postedAuditingData: dispute.postedAuditingData
     };
+}
+
+/**
+ * E03 staging: a promoted channel (`stagePromotedChannel`, two final blocks
+ * after the promotion), then a later spectator syncs past the finalized join
+ * at `changeHeight`, joins and is promoted, and two final blocks follow.
+ * Returns the participants (the later joiner included) and the later joiner.
+ */
+export async function stageLaterJoinerSyncedPastJoin(h: MathPeerTestHarness) {
+    const { forkId, participants, changeHeight } = await stagePromotedChannel(
+        h,
+        { postPromotionBlocks: 2 }
+    );
+    const { peer } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: participants,
+        minimumBlocks: 2,
+        maximumBlocks: 20,
+        waitForFinalization: true
+    });
+    const laterJoiner = h.getPeer(peer.index);
+    await h.assert.sync.peersInSyncWait({
+        peerIndices: [...participants, laterJoiner.index]
+    });
+    await h.join.joinChannelWait({ joiner: laterJoiner });
+    await h.transition.keepAuthoringUntilPeersStatus({
+        peerIndices: [laterJoiner.index],
+        status: Status.PARTICIPATING,
+        waitForPeers: participants,
+        maximumBlocks: 20
+    });
+    const members = [...participants, laterJoiner.index];
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: members,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({ peerIndices: members });
+    return { forkId, changeHeight, members, laterJoiner };
 }
 
 /** The responder's payload for its head, built by its real generator. */
@@ -138,6 +201,14 @@ export async function servedPayload(
     return Codec.decode(served!.encodedSyncPayload, Type.SyncPayload);
 }
 
+/** What one sync from a named responder left on the requester. */
+export type SyncFromResponderOutcome = {
+    synced: boolean;
+    rejections: string[];
+    blacklisted: boolean;
+    latestHeight: number | null;
+};
+
 /**
  * One real sync of `requester` toward `responder`, pinned to `forkId` at
  * `blockHeight`. Returns the verdict, the requester's rejection reasons,
@@ -149,7 +220,7 @@ export async function syncFromResponder(
     responder: Peer,
     forkId: ForkId,
     blockHeight: number
-) {
+): Promise<SyncFromResponderOutcome> {
     const control = h.control(requester);
     await control.stub.recordSyncRejections().request();
     try {
@@ -252,20 +323,40 @@ export async function addSyncOnlyObserverAtGenesis(
 /**
  * Two founders, optionally a sync-only observer, then a spectator joins
  * through `joinChannel`; its promotion block is the participant change.
- * `postPromotionBlocks` final blocks follow. Returns the participants, the
- * change height and the head.
+ * `postPromotionBlocks` final blocks follow. With `authorSigned`, peer 0
+ * keeps only author signatures (`stubKeepOnlyAuthorSignatures`) from the
+ * block after the join request on (`fromJoin`), or on the last `headBlocks`
+ * post-promotion blocks: their finality at peer 0 then comes only from the
+ * authors of the blocks linked after them, so the staging waits for their
+ * signatures nowhere. Returns the participants, the change height and the
+ * head.
  */
 export async function stagePromotedChannel(
     h: MathPeerTestHarness,
     options: {
         postPromotionBlocks: number;
         syncOnlyObserver?: boolean;
+        authorSigned?: { fromJoin: true } | { headBlocks: number };
     }
 ) {
     await h.lifecycle.start(2, 0);
-    // `keepOnlyAuthorSignatures` settles the confirmations the founders admit.
-    for (const peer of h.peers)
-        await h.control(peer).stub.recordConfirmationOperations().request();
+    const keepOnlyAuthorSignaturesOnPeer0 = async () => {
+        const peer = h.getPeer(0);
+        const forkId = h.activeForkId!;
+        await h
+            .control(peer)
+            .stub.stubKeepOnlyAuthorSignatures(
+                forkId,
+                await h.control(peer).query.getNextBlockHeight(forkId).request()
+            )
+            .request();
+    };
+    const authorSigned = options.authorSigned;
+    const isAuthorSignedFromJoin = !!authorSigned && "fromJoin" in authorSigned;
+    const headBlocks =
+        authorSigned && "headBlocks" in authorSigned
+            ? authorSigned.headBlocks
+            : 0;
     const observer = options.syncOnlyObserver
         ? await addSyncOnlyObserverAtGenesis(h)
         : undefined;
@@ -279,6 +370,7 @@ export async function stagePromotedChannel(
         peerIndices: [0, 1, joiner.index]
     });
     await h.join.joinChannelWait({ joiner });
+    if (isAuthorSignedFromJoin) await keepOnlyAuthorSignaturesOnPeer0();
     await h.transition.keepAuthoringUntilPeersStatus({
         peerIndices: [joiner.index],
         status: Status.PARTICIPATING,
@@ -286,12 +378,21 @@ export async function stagePromotedChannel(
         maximumBlocks: 20
     });
     const participants = [0, 1, joiner.index];
-    if (options.postPromotionBlocks > 0)
+    const finalBlocks = options.postPromotionBlocks - headBlocks;
+    if (finalBlocks > 0)
         await h.transition.advanceState({
-            count: options.postPromotionBlocks,
+            count: finalBlocks,
             waitForPeers: participants,
-            waitForFinalization: true
+            waitForFinalization: !isAuthorSignedFromJoin
         });
+    if (headBlocks > 0) {
+        await keepOnlyAuthorSignaturesOnPeer0();
+        await h.transition.advanceState({
+            count: headBlocks,
+            waitForPeers: participants,
+            waitForFinalization: false
+        });
+    }
     await h.assert.sync.peersInSyncWait({ peerIndices: participants });
     const forkId = h.activeForkId!;
     const changeHeight = (
@@ -313,61 +414,12 @@ export async function stagePromotedChannel(
 }
 
 /**
- * Replace the peer's stored blocks at `heights` with author-signed copies:
- * the threshold evidence of those blocks then comes only from the authors of
- * the blocks linked after them (virtual voting). The peer first stops
- * ingesting gossiped confirmations: a confirmation still in flight would
- * merge the removed signatures back. The confirmation operations the peer
- * admitted before that settle next, and the strip runs once after them. The
- * peer records its confirmation operations since before these blocks'
- * confirmations arrived (`stagePromotedChannel` records on the founders).
- */
-export async function keepOnlyAuthorSignatures(
-    h: MathPeerTestHarness,
-    peerIndex: number,
-    forkId: ForkId,
-    heights: number[]
-): Promise<void> {
-    const peer = h.getPeer(peerIndex);
-    await h.rpcStub.dropNetworkConfirmations(peerIndex);
-    const blockHashes: Hash[] = [];
-    for (const height of heights) {
-        const blockHash = await h
-            .control(peer)
-            .query.getBlockHashAt(forkId, height)
-            .request();
-        if (blockHash === null) throw new Error(`No stored block at ${height}`);
-        blockHashes.push(blockHash);
-    }
-    await h
-        .control(peer)
-        .stub.settleConfirmationOperations(blockHashes)
-        .request();
-    await h.execOnHost(
-        peer,
-        async (sm, args) => {
-            const blocks = sm.storage.blocks;
-            for (const height of args.heights) {
-                const block = blocks.getBlock(args.forkId, height);
-                if (!block) throw new Error(`No stored block at ${height}`);
-                // a queued copy would merge its signatures back later
-                if (sm.storage.queues.getQueuedEntry(block.hash))
-                    throw new Error(`A copy of block ${height} is queued`);
-                blocks.deleteBlock(args.forkId, height);
-                blocks.storeBlock(block.authorSignedCopy());
-            }
-        },
-        { forkId, heights }
-    );
-}
-
-/**
- * `stagePromotedChannel` with three final blocks after the promotion, then
- * peer 0 keeps only author signatures from the change block to its head. The
- * change hop is then proven by the authors of the blocks after it, and the
- * backward search proves a later final point whose support run overlaps the
- * change run. The participants stop running writer-timeout checks, so the
- * idle channel can be inspected. Returns peer 0's reconstructed proof.
+ * `stagePromotedChannel` with three blocks after the promotion, peer 0
+ * keeping only author signatures from the join on. The change hop is then
+ * proven by the authors of the blocks after it, and the later final point's
+ * support run overlaps the change run. The participants stop running
+ * writer-timeout checks, so the idle channel can be inspected. Returns peer
+ * 0's reconstructed proof.
  */
 export async function stageOverlappingSupport(
     h: MathPeerTestHarness,
@@ -375,20 +427,12 @@ export async function stageOverlappingSupport(
 ) {
     const staged = await stagePromotedChannel(h, {
         postPromotionBlocks: 3,
-        syncOnlyObserver: options.syncOnlyObserver
+        syncOnlyObserver: options.syncOnlyObserver,
+        authorSigned: { fromJoin: true }
     });
-    const { forkId, changeHeight, tip } = staged;
+    const { forkId, changeHeight } = staged;
     for (const index of staged.participants)
         await h.rpcStub.suppressTimeoutCheck(index);
-    await keepOnlyAuthorSignatures(
-        h,
-        0,
-        forkId,
-        Array.from(
-            { length: tip - changeHeight + 1 },
-            (_, offset) => changeHeight + offset
-        )
-    );
     const proof = await reconstructedProof(h, 0, forkId);
     const runs = proof.milestoneConfirmationHeights;
     const changeRun = runs.at(-2);
@@ -463,38 +507,68 @@ export async function forgeRepeatedTailTransition(
 }
 
 /**
- * Every peer in `servers` answers spectate requests with
- * `encodedSyncPayload` while a fresh spectator runs its real initial sync.
- * Waits for the spectator's abort; returns whether its runtime closed and
- * the statuses it moved to. The peers serve honestly again after.
+ * Every peer in `servers` answers spectate requests with the sync payload
+ * while a fresh spectator connects. The proof walk and the chain checks
+ * pass; the tail then runs on the sync's detached proof, where a failing
+ * block rejects the whole payload: the spectator aborts and the initial
+ * connect fails (its detached error is required). Each dry-run block is
+ * recorded (`stub.recordStagedSyncReplay`), and the abort's disposal is
+ * held after its cut so the canonical view is read before the runtime
+ * closes. Returns the dry-run records, the canonical tip hash and blocks
+ * held at `tailHeights` after the abort, whether the runtime closed and
+ * each status the spectator moved to, in order.
  */
 export async function freshSpectatorStopsOnPayload(
     h: MathPeerTestHarness,
     encodedSyncPayload: string,
-    servers: number[]
+    servers: number[],
+    tailHeights: number[]
 ) {
     const stubs = servers.map((index) => h.control(h.getPeer(index)).stub);
+    let spectator: TestPeer<P2pRuntimeHostRoot<HarnessControlRpc>> | undefined;
+    let releaseDisposal: (() => Promise<void>) | undefined;
     try {
         for (const stub of stubs)
             await stub.stubSpectatePayload(encodedSyncPayload).request();
-        const spectator = await h.join.addSpectator();
-        // The tail replay meets the forged transition after the sync already
-        // set SYNCED: the spectating strategy aborts the participation, so
-        // the connect itself does not fail.
+        spectator = await h.join.createSpectatorPeer();
+        const control = h.control(spectator);
+        const forkId = h.activeForkId! as ForkId;
+        releaseDisposal = await h.rpcStub.holdRuntimeDisposal(spectator.index);
+        await control.stub.recordStagedSyncReplay().request();
+        await h.join.connectSpectator(spectator);
         await h.event.waitForPeers("onAbort", [spectator.index], 1);
+        const replay = await control.stub
+            .getStagedSyncReplayRecords()
+            .request();
+        const tipHash =
+            (await control.query.getLatestBlockInfo(forkId).request())?.hash ??
+            null;
+        const heldAfterAbort: (string | null)[] = [];
+        for (const height of tailHeights)
+            heldAfterAbort.push(
+                await control.query.getBlockHashAt(forkId, height).request()
+            );
+        await releaseDisposal();
+        releaseDisposal = undefined;
         await waitFor(
-            () => runtimeIsClosed(spectator.p2pInstance),
+            () => runtimeIsClosed(spectator!.p2pInstance),
             h.event.protocolEventTimeoutMs()
         );
-        await MathTestSession.settleDetached();
+        // the failed initial sync fails the detached connect
+        await MathTestSession.settleDetached({
+            expectedErrorIncludes: "connectToChannel failed"
+        });
         return {
+            replay,
+            tipHash,
+            heldAfterAbort,
             closed: runtimeIsClosed(spectator.p2pInstance),
-            // each status the spectator moved to, in order
             statuses: (
                 spectator.eventSpies.onStatusChanged?.getCalls() ?? []
             ).map((call) => call.args[1] as Status)
         };
     } finally {
+        await releaseDisposal?.();
         for (const stub of stubs)
             await stub.restoreSpectateStaleProof().request();
     }
@@ -530,12 +604,16 @@ export async function syncSpectatorOnServedPayload(
             maximumBlocks: 20
         });
     const spectator = h.getPeer((await creating).index);
-    if (writers.length > 0)
+    if (writers.length > 0) {
+        // the keep-alive loop can end before its last block reached the
+        // next writer
+        await h.assert.sync.peersInSyncWait({ peerIndices: writers });
         await h.transition.advanceState({
             count: 1,
             waitForPeers: writers,
             waitForFinalization: true
         });
+    }
     const encodedSyncPayload =
         typeof syncPayload === "string" ? syncPayload : await syncPayload();
     const stubs = servers.map((index) => h.control(h.getPeer(index)).stub);
@@ -609,28 +687,6 @@ export async function stageUnpostedLeave(h: MathPeerTestHarness) {
     if (changeHeight === undefined)
         throw new Error("The leave recorded no participant change");
     return { forkId, leaverIndex, remaining, changeHeight };
-}
-
-/**
- * Prune the peer's history below `anchorHeight` with the test-harness
- * prunes: first the snapshots and application states of the blocks below
- * it, then those blocks. The anchor block, its snapshot and state, and the
- * fork genesis stay. Returns the pruned block heights and snapshot hashes.
- */
-export async function pruneBelowAnchor(
-    h: MathPeerTestHarness,
-    peer: Peer,
-    forkId: ForkId,
-    anchorHeight: number
-) {
-    const stub = h.control(peer).stub;
-    const { prunedSnapshotHashes } = await stub
-        .pruneStoredSnapshotsBelowAnchor(forkId, anchorHeight)
-        .request();
-    const { prunedHeights } = await stub
-        .pruneStoredBlocksBelowAnchor(forkId, anchorHeight)
-        .request();
-    return { prunedHeights, prunedSnapshotHashes };
 }
 
 /**
@@ -897,7 +953,8 @@ export async function spawnSpectatorAfterFirstHandshake(
  * Restart the peer at `index`: its runtime and logger are disposed and a new
  * runtime for the same signer is created at the same index, with empty
  * in-memory storage, and dispatched to the channel. The caller drives its
- * initial sync to SYNCED.
+ * initial sync to its end. `authoringPeerIndices` keep authoring meanwhile;
+ * with none the channel is idle, its timeout checks suppressed by the caller.
  */
 export async function restartPeerRuntime(
     h: MathPeerTestHarness,
@@ -923,11 +980,13 @@ export async function restartPeerRuntime(
         // The unavailable old runtime is excluded from harness state queries.
         const [restarted] = await Promise.all([
             restarting,
-            h.transition.keepAuthoringUntil({
-                until: () => ready,
-                waitForPeers: authoringPeerIndices,
-                maximumBlocks: 20
-            })
+            authoringPeerIndices.length > 0 &&
+                h.transition.keepAuthoringUntil({
+                    until: () => ready,
+                    waitForPeers: authoringPeerIndices,
+                    excludePeerIndices: [index],
+                    maximumBlocks: 20
+                })
         ]);
         return restarted;
     } finally {
@@ -1028,26 +1087,32 @@ export async function expectInitialSyncSkipped(
 }
 
 /**
- * Participants 0 and 1 open the channel and participant 0 joins its key;
- * participant 1 then restarts with a fresh runtime that has not connected.
+ * Participants 0 and 1 open the channel and participant 0 joins its key.
+ * Participant 1 has not connected, and its runtime handles no chain event
+ * until `observeOpening` runs: it reads the channel as OPENED, but is no
+ * participant yet, so its initial sync takes nothing.
  */
-async function restartSecondParticipant(h: MathPeerTestHarness) {
+async function openUnobservedBySecondParticipant(h: MathPeerTestHarness) {
     await h.setup(2, { autoConnect: false });
-    return await openAndRestartSecondParticipant(h);
+    return await openUnobservedByPeerOne(h);
 }
 
-/** {@link restartSecondParticipant} on a harness whose two peers are set up. */
-async function openAndRestartSecondParticipant<
+/** {@link openUnobservedBySecondParticipant} on a harness whose two peers are set up. */
+async function openUnobservedByPeerOne<
     THost extends P2pRuntimeHostRoot<HarnessControlRpcShape>
 >(h: PeerTestHarness<THost, MathStateMachine>) {
-    await h.lifecycle.openChannelForParticipants([0, 1]);
+    const releaseLogs = await h.rpcStub.holdContractLogs(1);
+    await h.lifecycle.openChannelForParticipants([0, 1], {
+        observePeerIndices: [0]
+    });
     await h.network.joinSelectedKey([0], String(h.channelId));
-    const participant = h.getPeer(0);
-    const founder = h.getPeer(1);
-    await founder.p2pInstance.dispose();
-    founder.logger.dispose();
-    await h.createPeer(1, founder.signer);
-    return { participant, responder: h.getPeer(1) };
+    return {
+        participant: h.getPeer(0),
+        responder: h.getPeer(1),
+        observeOpening: async () => {
+            expect(await releaseLogs()).to.deep.equal([]);
+        }
+    };
 }
 
 /** A fresh observer whose pairs with `participant` are blacklisted both ways. */
@@ -1074,8 +1139,17 @@ async function createObserverIsolatedFrom<
     return observer;
 }
 
-/** The observer's recorded sync results, targets and timings. */
-async function observerSyncs(h: MathPeerTestHarness, observer: Peer) {
+/** The observer's settled sync results, its sync targets and the delay of its next request. */
+type ObserverSyncs = {
+    syncResults: SyncResult[];
+    syncTargets: string[];
+    nextRequestDelayMs: number | undefined;
+};
+
+async function observerSyncs(
+    h: MathPeerTestHarness,
+    observer: Peer
+): Promise<ObserverSyncs> {
     const settles = await h.rpcStub.spectateSyncSettles(observer.index);
     return {
         syncResults: settles.map((settle) => settle.result),
@@ -1089,14 +1163,14 @@ async function observerSyncs(h: MathPeerTestHarness, observer: Peer) {
 }
 
 /**
- * Participants 0 and 1 open the channel; participant 1 then restarts with a
- * fresh runtime and connects, so its own initial sync runs from participant
- * 0. That sync is held at its application step, and participant 1 stays
- * OPENED. A fresh observer whose pairs with participant 0 are blacklisted
+ * Participants 0 and 1 open the channel, but participant 1 has not observed
+ * the opening ({@link openUnobservedBySecondParticipant}): it connects and its
+ * own initial sync runs from participant 0. That sync is held at its
+ * application step, and participant 1 stays OPENED. A fresh observer whose pairs with participant 0 are blacklisted
  * both ways reaches only participant 1, its first chain-eligible handshake,
  * and its initial sync request reaches participant 1 while it is OPENED.
- * Then the held sync is released: applied (`success`), failed (`failure`),
- * or applied only after the observer's connect settled
+ * Then the held sync ends: participant 1 observes the opening (`success`),
+ * the sync fails (`failure`), or it observes the opening only after the observer's connect settled
  * (`afterObserverConnect`). Returns the observer, both connect results, the
  * observer's sync results, targets and the delay of its next request, the
  * window, and participant 1's status when the first request arrived.
@@ -1105,7 +1179,8 @@ export async function syncFromSyncingParticipant(
     h: MathPeerTestHarness,
     outcome: "success" | "failure" | "afterObserverConnect"
 ) {
-    const { participant, responder } = await restartSecondParticipant(h);
+    const { participant, responder, observeOpening } =
+        await openUnobservedBySecondParticipant(h);
     const observer = await createObserverIsolatedFrom(h, participant);
     await h.rpcStub.recordSpectateSync(observer.index, { forward: true });
     await h.rpcStub.stubCountSpectateRequests(responder.index);
@@ -1142,9 +1217,7 @@ export async function syncFromSyncingParticipant(
         // The observer aborts at its deadline, and its abort disposes its
         // runtime: read its records, once its first answer settled, while it
         // still runs.
-        let syncsBeforeAbort:
-            | Awaited<ReturnType<typeof observerSyncs>>
-            | undefined;
+        let syncsBeforeAbort: ObserverSyncs | undefined;
         if (outcome === "afterObserverConnect") {
             await waitFor(
                 async () =>
@@ -1159,10 +1232,21 @@ export async function syncFromSyncingParticipant(
                 ? await observerConnect
                 : undefined;
         released = true;
+        if (outcome !== "failure") await observeOpening();
         await held.release();
         const responderConnected = await responderConnect;
         const observerConnected =
             connectBeforeRelease ?? (await observerConnect);
+        // the observer's connect settles on the still-syncing answer; its
+        // next request runs one full agreement time later
+        if (outcome === "success")
+            await waitFor(
+                async () =>
+                    (await h.rpcStub.spectateSyncSettles(observer.index)).some(
+                        ({ result }) => result.verdict === SyncVerdict.Verified
+                    ),
+                h.event.protocolEventTimeoutMs()
+            );
         return {
             participant,
             responder,
@@ -1179,12 +1263,12 @@ export async function syncFromSyncingParticipant(
 }
 
 /**
- * {@link openAndRestartSecondParticipant} with participant 0's timeout check
- * suppressed, so the idle channel opens no dispute. The restarted
- * participant 1 connects and its own initial sync from participant 0 is
+ * {@link openUnobservedByPeerOne} with participant 0's timeout check
+ * suppressed, so the idle channel opens no dispute.
+ * Participant 1 connects and its own initial sync from participant 0 is
  * held at its application step, so it stays OPENED and answers every sync
- * request at once that it is still syncing. Participant 1's sync is
- * released after `run`. Returns `run`'s result and participant 1's connect
+ * request at once that it is still syncing. Participant 1
+ * observes the opening after `run`. Returns `run`'s result and participant 1's connect
  * result.
  */
 async function withSyncingSecondParticipant<
@@ -1197,7 +1281,8 @@ async function withSyncingSecondParticipant<
         responder: TestPeer<THost, MathStateMachine>;
     }) => Promise<T>
 ): Promise<{ result: T; responderConnected: boolean }> {
-    const { participant, responder } = await openAndRestartSecondParticipant(h);
+    const { participant, responder, observeOpening } =
+        await openUnobservedByPeerOne(h);
     const restoreTimeoutCheck = await h.rpcStub.suppressTimeoutCheck(
         participant.index
     );
@@ -1215,6 +1300,7 @@ async function withSyncingSecondParticipant<
         );
         const result = await run({ participant, responder });
         released = true;
+        await observeOpening();
         await held.release();
         return { result, responderConnected: await responderConnect };
     } finally {
@@ -1249,30 +1335,38 @@ export async function withObserverOfSyncingParticipant<
 
 /**
  * Participant 0 asks the still-syncing participant 1 of
- * {@link withSyncingSecondParticipant} for one target from four callers at
- * once: one `requestSync` and three `syncBlockSource` calls, which share one
- * request. Participant 1 holds its still-syncing answer until all four wait.
- * Returns the four results, participant 1's answered request count, and
- * participant 0's strikes on and blacklist state of participant 1.
+ * {@link withSyncingSecondParticipant} twice at once: open-ended (no fork or
+ * height), then pinned to participant 0's tip block. Participant 1 holds
+ * both still-syncing answers until both requests wait. Returns both
+ * results, the height each request named (null: open-ended), participant
+ * 0's tip height, its strikes on, connection to, blacklist actions on and
+ * blacklist state of participant 1, and its status and whether it aborted.
  */
-export async function shareSyncingAnswerAcrossCallers(h: MathPeerTestHarness) {
+export async function askSyncingParticipantOpenEndedAndPinned(
+    h: MathPeerTestHarness
+) {
     await h.setup(2, { autoConnect: false });
     const { result } = await withSyncingSecondParticipant(
         h,
         async ({ participant, responder }) => {
             const responderStub = h.control(responder).stub;
+            const requesterStub = h.control(participant).stub;
+            await responderStub.stubCountSpectateRequests().request();
+            await requesterStub.stubRecordBlacklists().request();
             await responderStub.holdSpectateResponses().request();
             try {
                 const pending = h.execOnHost(
                     participant,
                     (sm, a) => {
                         const spectate = sm.p2pManager.localRpc.spectateService;
-                        const target = [sm.channelId, sm.forkId, 0] as const;
                         return Promise.all([
-                            spectate.requestSync(a.responder, ...target),
-                            spectate.syncBlockSource(a.responder, ...target),
-                            spectate.syncBlockSource(a.responder, ...target),
-                            spectate.syncBlockSource(a.responder, ...target)
+                            spectate.requestSync(a.responder, sm.channelId),
+                            spectate.requestSync(
+                                a.responder,
+                                sm.channelId,
+                                sm.forkId,
+                                sm.stateProof.getNextBlockHeight(sm.forkId) - 1
+                            )
                         ]);
                     },
                     { responder: responder.address },
@@ -1282,26 +1376,39 @@ export async function shareSyncingAnswerAcrossCallers(h: MathPeerTestHarness) {
                     async () =>
                         (await responderStub
                             .getHeldSpectateResponseCount()
-                            .request()) === 1,
+                            .request()) === 2,
                     h.event.protocolEventTimeoutMs()
                 );
-                const answeredRequests = await responderStub
-                    .releaseSpectateResponses()
-                    .request();
+                await responderStub.releaseSpectateResponses().request();
                 const results = await pending;
                 const query = h.control(participant).query;
                 return {
                     results,
-                    answeredRequests,
+                    requestedHeights: await responderStub
+                        .getSpectateRequestedHeights()
+                        .request(),
+                    tipHeight: await query
+                        .getLatestBlockHeight(await query.getForkId().request())
+                        .request(),
+                    blacklistCount: (
+                        await requesterStub.getRecordedBlacklists().request()
+                    ).filter((address) => address === responder.address).length,
                     strikes: await query
                         .getStrikes(responder.address)
                         .request(),
+                    isConnected: await query
+                        .isConnectedTo(responder.address)
+                        .request(),
                     isBlacklisted: await query
                         .isBlacklisted(responder.address)
-                        .request()
+                        .request(),
+                    requesterStatus: await query.getStatus().request(),
+                    isRequesterAborted:
+                        participant.eventSpies.onAbort?.called ?? false
                 };
             } finally {
                 await responderStub.releaseSpectateResponses().request();
+                await requesterStub.restoreRecordBlacklists().request();
             }
         }
     );
@@ -1311,10 +1418,11 @@ export async function shareSyncingAnswerAcrossCallers(h: MathPeerTestHarness) {
 /**
  * Participant 0 queues a future block whose only source is the
  * still-syncing participant 1 of {@link withSyncingSecondParticipant}, then
- * runs that block's held queue timeout: the expiry probe asks participant 1,
- * which answers it is still syncing. Returns whether the block was queued
- * before the timeout, participant 0's strikes on participant 1 before and
- * after the probe, and its blacklist state.
+ * runs that block's held queue timeout: the expiry probe asks participant 1
+ * for the block's height, which it answers it is still syncing. Returns
+ * whether the block was queued before the timeout, participant 0's strikes
+ * on participant 1 before and after the probe, whether participant 0
+ * blacklisted it, and participant 0's status.
  */
 export async function probeSyncingQueuedSource(h: MathPeerTestHarness) {
     await h.setup(2, { autoConnect: false });
@@ -1333,7 +1441,9 @@ export async function probeSyncingQueuedSource(h: MathPeerTestHarness) {
                     await h.byzantine.craftUnbackedFutureBlockConfirmation(
                         responder.index,
                         h.activeForkId!,
-                        1
+                        // above the next height 1 (block one is judged
+                        // against block zero, not queued)
+                        2
                     );
                 await h
                     .control(participant)
@@ -1349,18 +1459,20 @@ export async function probeSyncingQueuedSource(h: MathPeerTestHarness) {
                     .isBlockQueued(future.hash)
                     .request();
                 const strikesBefore = await strikes();
+                const isBlacklisted = async () =>
+                    await query.isBlacklisted(responder.address).request();
+                expect(
+                    await isBlacklisted(),
+                    "premise - the source is not blacklisted before the probe"
+                ).to.equal(false);
                 await queueTimeouts.runHeld();
-                await waitFor(
-                    async () => (await strikes()) > strikesBefore,
-                    h.event.protocolEventTimeoutMs()
-                );
+                await waitFor(isBlacklisted, h.event.protocolEventTimeoutMs());
                 return {
                     wasQueued,
                     strikesBefore,
                     strikesAfter: await strikes(),
-                    isBlacklisted: await query
-                        .isBlacklisted(responder.address)
-                        .request()
+                    isBlacklisted: await isBlacklisted(),
+                    requesterStatus: await query.getStatus().request()
                 };
             } finally {
                 await queueTimeouts.release(false);
@@ -1371,19 +1483,20 @@ export async function probeSyncingQueuedSource(h: MathPeerTestHarness) {
 }
 
 /**
- * The restarted participant 1's own initial sync from participant 0 is held
- * at its application step, so participant 1 stays OPENED. A fresh observer
+ * The own initial sync of participant 1, which has not observed the opening,
+ * from participant 0 is held at its application step, so participant 1 stays OPENED. A fresh observer
  * whose pairs with participant 0 are blacklisted reaches only participant 1,
  * which builds its answer to the observer's initial sync request and holds
- * it. The observer's pair with participant 0 is then restored; the
- * observer's check of participant 0 ends while that request is in flight,
- * so it starts no sync. Then the held answer is sent. Returns the observer,
+ * it. The observer's pair with participant 0 is then restored: participant
+ * 0 connects while that request is in flight and waits for its turn, so no
+ * second sync starts. Then the held answer is sent. Returns the observer,
  * its connect result, its sync results, targets and the delay of its next
  * request, its sync calls before the answer was sent, the window, and its
  * connection and strikes to participant 1 after the sync.
  */
 export async function syncPastSyncingParticipant(h: MathPeerTestHarness) {
-    const { participant, responder } = await restartSecondParticipant(h);
+    const { participant, responder, observeOpening } =
+        await openUnobservedBySecondParticipant(h);
     const observer = await createObserverIsolatedFrom(h, participant);
     await h.rpcStub.recordSpectateSync(observer.index, { forward: true });
     const releaseAnswer = await h.rpcStub.holdSpectateResponses(
@@ -1417,7 +1530,7 @@ export async function syncPastSyncingParticipant(h: MathPeerTestHarness) {
             h.event.protocolEventTimeoutMs()
         );
         await h.network.restorePairDiscovery(observer.index, participant.index);
-        // the hook runs once the participant check (and the sync it would start) ended
+        // the hook runs at once: a participant waiting for its turn is not checked yet
         await waitFor(
             async () =>
                 (observer.eventSpies.onConnection?.getCalls() ?? []).some(
@@ -1438,7 +1551,16 @@ export async function syncPastSyncingParticipant(h: MathPeerTestHarness) {
             strikes: await query.getStrikes(responder.address).request()
         };
         released = true;
+        await observeOpening();
         await held.release();
+        // the connect settles with the SYNCED status, before the sync that
+        // set it records its own settle
+        await waitFor(
+            async () =>
+                (await h.rpcStub.spectateSyncSettles(observer.index)).length >=
+                2,
+            h.event.protocolEventTimeoutMs()
+        );
         return {
             participant,
             responder,
@@ -1459,8 +1581,8 @@ export async function syncPastSyncingParticipant(h: MathPeerTestHarness) {
 }
 
 /**
- * The restarted participant 1's own initial sync from participant 0 is held
- * at its application step, so participant 1 stays OPENED. Participant 0
+ * The own initial sync of participant 1, which has not observed the opening,
+ * from participant 0 is held at its application step, so participant 1 stays OPENED. Participant 0
  * sends it a raw spectate request, then a plain sync. Returns the raw
  * answer, its duration, the window, the sync result, participant 1's status
  * after the probe, participant 0's connection and strikes to participant 1
@@ -1468,7 +1590,8 @@ export async function syncPastSyncingParticipant(h: MathPeerTestHarness) {
  * participant 1's connect result once its held sync is released.
  */
 export async function probeSyncingParticipant(h: MathPeerTestHarness) {
-    const { participant, responder } = await restartSecondParticipant(h);
+    const { participant, responder, observeOpening } =
+        await openUnobservedBySecondParticipant(h);
     const held = await h.rpcStub.holdSpectateSyncApplication(
         responder.index,
         participant.index
@@ -1517,6 +1640,7 @@ export async function probeSyncingParticipant(h: MathPeerTestHarness) {
             strikes: await query.getStrikes(responder.address).request()
         };
         released = true;
+        await observeOpening();
         await held.release();
         return {
             participant,

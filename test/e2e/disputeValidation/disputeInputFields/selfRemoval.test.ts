@@ -61,10 +61,9 @@ describe("E2E: dispute validation / disputeInputFields / selfRemoval", function 
         const exits = await h.execOnHost(
             h.getPeer(remainingPeerIndices[0]),
             async (sm, { leaver }) => {
-                const messages =
-                    sm.storage.outboundMessages.getLatestMessageBlock()
-                        ?.messages ?? [];
-                return messages
+                return sm.storage.outboundMessages
+                    .getMessageBlocks()
+                    .flatMap(({ messages }) => messages)
                     .filter((message) => message.participant === leaver)
                     .map((message) => String(message.balance.amount));
             },

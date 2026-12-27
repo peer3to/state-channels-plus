@@ -1,8 +1,5 @@
-import * as factory from "../factory";
-import { StateSnapshot } from "@/models";
-import Storage from "@/storage";
 import { StateMachineStateStorage } from "@/storage/StateMachineStateStorage";
-import { Hash, Bytes, ForkId } from "@/types/types";
+import { Hash, Bytes } from "@/types/types";
 import { expect } from "chai";
 import { ethers } from "hardhat";
 import { describe, it, beforeEach } from "mocha";
@@ -19,27 +16,28 @@ describe("StateMachineStateStorage", () => {
     });
 
     describe("Basic operations", () => {
-        it("should store state with auto-computed hash", () => {
-            const hash = storage.storeStateMachineState(mockEncodedState);
+        it("should store state under its hash for its owner", () => {
+            const hash = storage.retain(
+                "fork-a",
+                mockStateHash,
+                mockEncodedState
+            );
             expect(hash).to.equal(mockStateHash);
 
             const stored = storage.getStateMachineState(hash);
             expect(stored).to.equal(mockEncodedState);
         });
 
-        it("should store state with provided hash", () => {
+        it("should refuse a state that does not hash to the given hash", () => {
             const customHash = ethers.hexlify(ethers.randomBytes(32));
-            const hash = storage.storeStateMachineState(mockEncodedState, {
-                hash: customHash
-            });
-            expect(hash).to.equal(customHash);
-
-            const stored = storage.getStateMachineState(customHash);
-            expect(stored).to.equal(mockEncodedState);
+            expect(() =>
+                storage.retain("fork-a", customHash, mockEncodedState)
+            ).to.throw(`state does not hash to ${customHash}`);
+            expect(storage.getStateMachineState(customHash)).to.be.undefined;
         });
 
         it("should get state by hash", () => {
-            storage.storeStateMachineState(mockEncodedState);
+            storage.retain("fork-a", mockStateHash, mockEncodedState);
             const result = storage.getStateMachineState(mockStateHash);
             expect(result).to.equal(mockEncodedState);
         });
@@ -51,75 +49,33 @@ describe("StateMachineStateStorage", () => {
         });
     });
 
-    describe("getGenesisStateMachineState", () => {
-        let mainStorage: Storage;
-        let genesisSnapshot: StateSnapshot;
-        let forkId: ForkId;
-        let stateMachineStateHash: Hash;
-        let encodedStateMachineState: Bytes;
+    describe("owners", () => {
+        it("a state two owners retain stays when one releases it", () => {
+            storage.retain("fork-a", mockStateHash, mockEncodedState);
+            storage.retain("fork-b", mockStateHash, mockEncodedState);
 
-        beforeEach(() => {
-            mainStorage = new Storage();
-
-            // Create encoded state machine state
-            encodedStateMachineState = ethers.hexlify(ethers.randomBytes(128));
-            stateMachineStateHash = ethers.keccak256(encodedStateMachineState);
-
-            // Create genesis state snapshot with the stateMachineStateHash
-            const baseSnapshot = factory.stateSnapshot();
-            const genesisSnapshotStruct = baseSnapshot.toStruct();
-            // link it to the state machine state
-            genesisSnapshotStruct.snapshotData.stateMachineStateHash =
-                stateMachineStateHash;
-            // make it genesis
-            genesisSnapshotStruct.forkId = baseSnapshot.snapshotDataHash;
-
-            genesisSnapshot = StateSnapshot.from(genesisSnapshotStruct);
-
-            forkId = genesisSnapshot.forkID;
-
-            // Store the genesis snapshot
-            mainStorage.stateSnapshots.storeStateSnapshot(genesisSnapshot);
-
-            // Store the encoded state machine state
-            mainStorage.stateMachineStates.storeStateMachineState(
-                encodedStateMachineState
+            storage.release("fork-a", mockStateHash);
+            expect(storage.getStateMachineState(mockStateHash)).to.equal(
+                mockEncodedState
             );
         });
 
-        it("should return correct bytes for correct fork ID", () => {
-            const result = mainStorage.getGenesisStateMachineState(forkId);
-            expect(result).to.equal(encodedStateMachineState);
+        it("the state goes with its last owner", () => {
+            storage.retain("fork-a", mockStateHash, mockEncodedState);
+            storage.retain("fork-b", mockStateHash, mockEncodedState);
+
+            storage.release("fork-a", mockStateHash);
+            storage.release("fork-b", mockStateHash);
+            expect(storage.getStateMachineState(mockStateHash)).to.be.undefined;
         });
 
-        it("should return undefined for incorrect fork ID", () => {
-            const incorrectForkId = ethers.hexlify(ethers.randomBytes(32));
-            const result =
-                mainStorage.getGenesisStateMachineState(incorrectForkId);
+        it("releasing an owner that does not hold the state keeps it", () => {
+            storage.retain("fork-a", mockStateHash, mockEncodedState);
 
-            expect(result).to.be.undefined;
-        });
-
-        it("should return undefined when genesis snapshot exists but stateMachineStateHash is not in storage", () => {
-            // Create a new genesis snapshot with a different stateMachineStateHash
-            const baseSnapshot = factory.stateSnapshot();
-            const orphanedSnapshotStruct = baseSnapshot.toStruct();
-            // link it to the state machine state that is not in storage
-            orphanedSnapshotStruct.snapshotData.stateMachineStateHash =
-                ethers.hexlify(ethers.randomBytes(32));
-            const orphanedSnapshot = StateSnapshot.from(orphanedSnapshotStruct);
-
-            // make it genesis
-            orphanedSnapshotStruct.forkId = baseSnapshot.snapshotDataHash;
-
-            // Store the snapshot but NOT the corresponding state machine state
-            mainStorage.stateSnapshots.storeStateSnapshot(orphanedSnapshot);
-
-            const result = mainStorage.getGenesisStateMachineState(
-                orphanedSnapshot.forkID
+            storage.release("fork-b", mockStateHash);
+            expect(storage.getStateMachineState(mockStateHash)).to.equal(
+                mockEncodedState
             );
-
-            expect(result).to.be.undefined;
         });
     });
 });

@@ -5,6 +5,7 @@ import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import type { Address } from "@/types/types";
 import { addressesEqual } from "@/utils";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
+import { waitForJoinChecks } from "@test/fixtures/ForceJoinCountingStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import type { DroppedEventLogs } from "@test/harness/actions/rpcStubActions";
 import type { TestPeer } from "@test/harness/core/types";
@@ -150,15 +151,12 @@ export async function refreshAppliedAfterLiveSnapshot(h: MathPeerTestHarness) {
 }
 
 /**
- * Whether the joiner's pending lookup (pinned at the block of the last
- * InboundMessagesProcessed it handled) lists the joiner's own pending JOIN.
+ * Whether the joiner observes its own pending JOIN: the chain lists it and
+ * the joiner handled every inbound batch the chain holds.
  */
-async function isOwnJoinObserved(h: MathPeerTestHarness, joiner: MathPeer) {
-    return h.execOnHost(
-        joiner,
-        async (sm) =>
-            (await sm.membershipService.isSignerPendingAtLastPendingSetChange()) ===
-            true
+function isOwnJoinObserved(h: MathPeerTestHarness, joiner: MathPeer) {
+    return h.execOnHost(joiner, (sm) =>
+        sm.membershipService.isSignerPendingInHandledInbound()
     );
 }
 
@@ -169,6 +167,8 @@ async function isOwnJoinObserved(h: MathPeerTestHarness, joiner: MathPeer) {
 export async function stagePendingJoinHandledByJoiner(h: MathPeerTestHarness) {
     const joiner = h.getPeer((await stageObservedPendingJoin(h)).index);
     await waitFor(() => isOwnJoinObserved(h, joiner));
+    // the JOIN event's own join check reads the chain too
+    await waitForJoinChecks(h, joiner);
     return joiner;
 }
 
@@ -176,7 +176,7 @@ export async function stagePendingJoinHandledByJoiner(h: MathPeerTestHarness) {
  * A pending JOIN (see {@link stageObservedPendingJoin}) whose
  * InboundMessagesProcessed log never reaches the joiner's event pipeline
  * (the chain lists the JOIN, the joiner has not seen its block). Returns the
- * joiner and whether its pending lookup lists the JOIN.
+ * joiner and whether it observes the JOIN.
  */
 export async function stagePendingJoinMissedByJoinerHandler(
     h: MathPeerTestHarness
@@ -228,8 +228,8 @@ export async function readSignerMembershipLookups(
         const membership = sm.membershipService;
         return {
             isInLocalState: await membership.isSignerInLocalState(),
-            isPendingAtLastInbound:
-                await membership.isSignerPendingAtLastPendingSetChange(),
+            isPendingInHandledInbound:
+                await membership.isSignerPendingInHandledInbound(),
             isPendingOnChain: await membership.isSignerPendingOnChain(),
             isOnChain: await membership.isSignerOnChain()
         };
@@ -244,8 +244,8 @@ export async function readSignerMembershipLookups(
 /**
  * The pending `joiner` runs `read` against the chain while its chain calls
  * are recorded: "refresh" refreshes its eligibility from the chain,
- * "onChainSnapshot" applies the chain's current snapshot through the
- * spectate service (no pinned read). Returns the joiner's status, the
+ * "onChainSnapshot" handles the chain's current snapshot as its event does.
+ * Returns the joiner's status, the
  * result and the recorded calls.
  */
 export async function recordPendingJoinerChainCalls(
@@ -264,8 +264,10 @@ export async function recordPendingJoinerChainCalls(
                         status,
                         result: await sm.membershipService.refreshOnChainEligibility()
                     };
-                await sm.p2pManager.localRpc.spectateService.fetchAndPersistOnChainSnapshot(
-                    sm.channelId
+                const snapshot = await sm.agreementManager.readChainSnapshot();
+                await sm.eventHandler.onStateSnapshotUpdated(
+                    sm.channelId,
+                    snapshot.toStruct()
                 );
                 return { status, result: true };
             },

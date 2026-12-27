@@ -4,21 +4,15 @@ import "./DataTypes.sol";
 
 contract FraudProofTypes {
     constructor(
-        BlockEmptyProof memory a,
-        BlockInvalidStateTransitionProof memory b,
-        BlockDoubleSignProof memory c,
-        InvalidTimestampProof memory d,
-        WrongGenesisProof memory e,
-        ForgedInboundMessageBlockProof memory f
+        BlockInvalidStateTransitionProof memory a,
+        BlockDoubleSignProof memory b,
+        InvalidTimestampProof memory c,
+        WrongGenesisProof memory d,
+        ForgedInboundMessageBlockProof memory e,
+        ConflictingHistoriesProof memory f
     ) {}
 }
 // ========================== Block related fraud proofs ==========================
-
-struct BlockEmptyProof {
-    // TODO - remove this and make sure that a valid stateTranistion actually tansitions the state
-    SignedBlock emptyBlock;
-    SignedBlock previousBlock;
-}
 
 struct BlockInvalidStateTransitionProof {
     SignedBlock invalidBlock;
@@ -34,12 +28,13 @@ struct BlockDoubleSignProof {
 
 struct InvalidTimestampProof {
     SignedBlock invalidBlock;
+    /// @dev for block one, block zero (no signature)
     SignedBlock previousBlock;
-    StateSnapshot previousStateSnapshot;
     bytes participantSignatureOnPreviousBlock;
     uint256 previousBlockOnChainTimestamp;
 }
 
+/// @dev Block one (`invalidBlock`) does not link to block zero of the fork genesis `genesisSnapshot`.
 struct WrongGenesisProof {
     SignedBlock invalidBlock;
     StateSnapshot genesisSnapshot;
@@ -48,4 +43,11 @@ struct WrongGenesisProof {
 struct ForgedInboundMessageBlockProof {
     SignedBlock invalidBlock;
     MessageBlock forgedInboundMessageBlock;
+}
+
+/// @dev Two linked runs of the same channel and fork whose first blocks have the same height and differ. Whoever
+/// supports both runs (authors and confirmation signers of any of their blocks) signed conflicting histories.
+struct ConflictingHistoriesProof {
+    BlockConfirmation[] historyA;
+    BlockConfirmation[] historyB;
 }

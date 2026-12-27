@@ -16,7 +16,7 @@ answer the caller got; and the inline topology (no sdk, vm or light-client worke
 ## Tests
 
 - `uploads the host thread's own logs, which today never leave it`: none
-- `uploads one stream per thread for every peer`: REQ-LOG-4-W5XR7Q.T1.P7, REQ-LOG-6-Q8KY4N.T1.P2, REQ-LOG-8-B7VN3J.T1.P3
+- `uploads one stream per thread for every peer`: REQ-LOG-6-Q8KY4N.T1.P2, REQ-LOG-8-B7VN3J.T1.P3
 - `a crash inside the SDK thread uploads its connected client and executor roots`: INV-LOG-1-P4WT6R.T1.P4
 - `a second flush uploads only what happened since the first`: none
 - `returns a local report result without claiming remote completion`: none

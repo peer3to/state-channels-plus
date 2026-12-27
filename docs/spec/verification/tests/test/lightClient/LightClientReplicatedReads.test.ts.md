@@ -15,4 +15,4 @@ comparison counters: reads were compared and none differed from the node's. The 
 
 ## Tests
 
-- `reduces an invalid state transition dispute as the chain does, with no compared read differing from the node's`: REQ-MIRROR-6-0WSB4V.T3.P11, REQ-LC-1-JT5PKT.T1.P29
+- `reduces an invalid state transition dispute as the chain does, with no compared read differing from the node's`: REQ-MIRROR-6-0WSB4V.T3.P11

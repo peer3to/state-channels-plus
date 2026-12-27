@@ -4,16 +4,8 @@ Test file: [test/e2e/E2E-StaleMembershipDispute.test.ts](../../../../../../test/
 
 ## Overview
 
-One adversarial scenario on a four-peer channel with a real participant leave: peer 3's dispute
-construction is stubbed to append a state-proof head block authored by the departed peer and bound
-to the stale pre-leave snapshot at the head's coordinates, then peer 3 directly submits a self-removal dispute. Participant-timeout checks are suppressed
-during staging, so an unrelated dispute does not open or consume the shared window. The oracles assert the honest peers classify exactly the coordinate-binding failure —
-`DisputeBlockAuthorNotParticipant` stored on peers 0/1/3, with the structural, state-proof, and
-apply fraud-proof types explicitly absent — and that the malicious disputer is slashed on-chain by
-the kill transaction, independent of any later fork reduction. This pins the audit's author
-check to the resulting snapshot's coordinates instead of a naive membership lookup in a stale era.
-The removed-participant kill scenario is assigned below. Other predicate permutations belong to their owning test declarations.
+One adversarial scenario on a four-peer channel with a real participant leave. Peer 3's dispute construction is stubbed to append a state-proof head block that the departed peer authors and that names the stale snapshot from before the leave. Peer 3 then submits a self-removal dispute. Participant-timeout checks are suppressed, so no unrelated dispute uses the window. The honest peers have pruned the stale snapshot and cannot prove the author offense from it. They find the fault in the replay, store `DisputeInvalidBlockInStateProofApplyFraudProof`, and the kill slashes the disputer on chain, independent of any later reduction.
 
 ## Tests
 
-- `departed author + stale resulting snapshot in a stateProof → DisputeBlockAuthorNotParticipant only, then killed on-chain`: REQ-DIS-3-C4KYSF.T1.P16
+- `departed author + stale resulting snapshot in a stateProof → the pruned stale snapshot cannot prove the author offense, so the replay counter (DisputeInvalidBlockInStateProofApplyFraudProof) kills it on-chain`: REQ-DIS-3-C4KYSF.T1.P16

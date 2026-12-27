@@ -1,6 +1,10 @@
-import { block as blockFactory } from "../factory";
+import {
+    block as blockFactory,
+    joinChannel as joinChannelFactory
+} from "../factory";
 import Block from "@/models/Block";
 import { Signature } from "@/types/types";
+import { Codec, Type } from "@/utils/Codec";
 import { SignatureUtils } from "@/utils/SignatureUtils";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import { expect } from "chai";
@@ -33,6 +37,52 @@ describe("SignatureUtils.getSignerAddress", () => {
             block.signatureToAddress(sig)
         );
         expect(block.signatureToAddress(sig)).to.equal(signer.address);
+    });
+});
+
+describe("SignatureUtils join countersignatures", () => {
+    it("a join countersignature recovers to its signer only for the snapshot it was given for, and is not a signature of the join alone", async () => {
+        const [signer] = await ethers.getSigners();
+        const encodedJoinChannel = Codec.encode(
+            joinChannelFactory(),
+            Type.JoinChannel
+        );
+        const snapshotHash = ethers.hexlify(ethers.randomBytes(32));
+        const otherSnapshotHash = ethers.hexlify(ethers.randomBytes(32));
+
+        const signature = await SignatureUtils.countersignJoin(
+            encodedJoinChannel,
+            snapshotHash,
+            signer
+        );
+
+        expect(
+            SignatureUtils.getJoinCountersigner(
+                encodedJoinChannel,
+                snapshotHash,
+                signature
+            )
+        ).to.equal(signer.address);
+        expect(
+            SignatureUtils.getJoinCountersigner(
+                encodedJoinChannel,
+                otherSnapshotHash,
+                signature
+            )
+        ).to.not.equal(signer.address);
+        expect(
+            SignatureUtils.getSignerAddress(encodedJoinChannel, signature)
+        ).to.not.equal(signer.address);
+        // the signed bytes are the ABI encoding of the struct, as the join facet builds them
+        expect(
+            SignatureUtils.getSignerAddress(
+                ethers.AbiCoder.defaultAbiCoder().encode(
+                    ["tuple(bytes, bytes32)"],
+                    [[encodedJoinChannel, snapshotHash]]
+                ),
+                signature
+            )
+        ).to.equal(signer.address);
     });
 });
 

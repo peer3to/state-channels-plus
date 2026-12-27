@@ -4,6 +4,8 @@ import {
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
 import { Codec, Type, hash } from "@/utils";
+import { postForgedAuditingDataDispute } from "@test/fixtures/DisputeAuditStaging";
+import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { DisputeAuditingDataStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -44,7 +46,7 @@ describe("E2E: dispute validation / invalidStateProofAuditing", function () {
             proofType: toSolidityDisputeFraudProofType(
                 DisputeFraudProofType.DisputeInvalidStateProof
             ),
-            participant: dispute.input.disputer,
+            slashes: [dispute.input.disputer],
             dispute,
             encodedProof: Codec.encode(
                 {
@@ -87,5 +89,30 @@ describe("E2E: dispute validation / invalidStateProofAuditing", function () {
             // preDisputeSetupCalldataPath force-joins one non-harness wallet.
             syntheticOnChainParticipants: 1
         });
+    });
+
+    it("[calldata posted] a committed dispute posts finalized state bytes that are not its final block's state → an auditing participant kills it with DisputeInvalidFinalizedState and its submitter is slashed", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, auditors, auditorIndex, disputer, heldPost } =
+            await postForgedAuditingDataDispute(h, (auditingData) => {
+                auditingData.latestFinalizedStateStateMachineState =
+                    hexString(128);
+            });
+
+        const kill = await readDisputeKill(h, disputer);
+        expect(auditors.map((index) => h.getPeer(index).address)).to.include(
+            kill.killer
+        );
+        expect(kill.appliedProofTypes).to.deep.equal([
+            DisputeFraudProofType.DisputeInvalidFinalizedState
+        ]);
+        await h.assert.dispute.slashedOnChain(disputer);
+
+        await h.dispute.resolveDisputeWait({
+            forkId,
+            honestPeerIndices: [auditorIndex]
+        });
+        // the second leaver's parked exit post would keep its node busy
+        await heldPost.release();
     });
 });

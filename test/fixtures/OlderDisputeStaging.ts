@@ -123,10 +123,11 @@ export async function readLocalFinalizedHeight(
     return await h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const snapshot =
-                await sm.agreementManager.getLocalFinalizedSnapshot(
-                    args.forkId
-                );
+            const chainSnapshot = await sm.agreementManager.readChainSnapshot();
+            const snapshot = sm.agreementManager.getLocalFinalizedSnapshot(
+                args.forkId,
+                chainSnapshot
+            );
             return snapshot ? snapshot.blockHeight : null;
         },
         { forkId }
@@ -136,19 +137,15 @@ export async function readLocalFinalizedHeight(
 /**
  * The reduction of `forkId`'s window as the chain computes it from the
  * surviving committed disputes (killed ones are gone from the window), read
- * on `observerIndex` through its own reduction path, with the reduced fork
- * the chain recorded for that window. A reducer installs its fork before its
- * reduce transaction is sent, so the chain's record is awaited first.
+ * on `observerIndex` through its own reduction path. It needs the window's
+ * audited states, which the chain-final cleanup deletes: read it before the
+ * reduction is final on chain.
  */
-export async function readWindowReduction(
+export async function computeWindowReduction(
     h: MathPeerTestHarness,
     observerIndex: number,
     forkId: ForkId
 ) {
-    await waitFor(
-        async () => (await h.query.reducedForkOnChain(forkId)) !== ZeroHash,
-        h.event.protocolEventTimeoutMs()
-    );
     return await h.execOnHost(
         h.getPeer(observerIndex),
         async (sm, args) => {
@@ -168,12 +165,6 @@ export async function readWindowReduction(
                     "readWindowReduction: the reduce data is not available"
                 );
             const output = computation.reduceData.reducedOutput;
-            // the host reads the result by name: it is not an array there
-            const { reducedForkId: executedReducedForkId } =
-                await sm.stateChannelManagerContract.getReducedResult(
-                    sm.channelId,
-                    args.forkId
-                );
             return {
                 disputers: disputes.map((dispute) =>
                     String(dispute.input.disputer)
@@ -191,13 +182,45 @@ export async function readWindowReduction(
                 participants: computation.reducedSnapshotData.participants.map(
                     (participant) => String(participant)
                 ),
-                reducedForkId: String(computation.reducedForkId),
-                /** the reduced fork the chain recorded for the window */
-                executedReducedForkId: String(executedReducedForkId)
+                reducedForkId: String(computation.reducedForkId)
             };
         },
         { forkId }
     );
+}
+
+/** The reduced fork the chain recorded for `forkId`'s window, once recorded. */
+export async function readExecutedReducedForkId(
+    h: MathPeerTestHarness,
+    forkId: ForkId
+): Promise<string> {
+    await waitFor(
+        async () => (await h.query.reducedForkOnChain(forkId)) !== ZeroHash,
+        h.event.protocolEventTimeoutMs()
+    );
+    const { reducedForkId } = await h.channelManager.getReducedResult(
+        h.channelId,
+        forkId
+    );
+    return String(reducedForkId);
+}
+
+/**
+ * {@link computeWindowReduction} with the reduced fork the chain recorded for
+ * the window. A reducer installs its fork before its reduce transaction is
+ * sent, so the chain's record is awaited first.
+ */
+export async function readWindowReduction(
+    h: MathPeerTestHarness,
+    observerIndex: number,
+    forkId: ForkId
+) {
+    const executedReducedForkId = await readExecutedReducedForkId(h, forkId);
+    return {
+        ...(await computeWindowReduction(h, observerIndex, forkId)),
+        /** the reduced fork the chain recorded for the window */
+        executedReducedForkId
+    };
 }
 
 /** Hash of the chain's snapshot in the block that killed `disputer`'s dispute. */
@@ -222,35 +245,33 @@ export async function readSnapshotHashAtKill(
 }
 
 /**
- * `observerIndex`'s own threshold-final proof up to `height` (its latest
- * final point when omitted), encoded as a TimeoutSupersededByFinalState
- * counter, with the height of the final point it proves.
+ * `observerIndex`'s own threshold-final proof of its latest final point,
+ * encoded as a TimeoutSupersededByFinalState counter, with the height of
+ * the final point it proves.
  */
 export async function buildFinalStateCounter(
     h: MathPeerTestHarness,
     observerIndex: number,
-    forkId: ForkId,
-    height?: number
+    forkId: ForkId
 ): Promise<{ encodedProof: string; finalHeight: number }> {
     return await h.execOnHost(
         h.getPeer(observerIndex),
         async (sm, args, { ethers }) => {
-            const { finalProof, finalizedSnapshot } =
-                await sm.agreementManager.buildFinalProof(
-                    args.forkId,
-                    args.height ?? undefined
+            const final = sm.agreementManager.getFinalProof(args.forkId);
+            if (!final)
+                throw new Error(
+                    `buildFinalStateCounter: no final point above the start of ${args.forkId}`
                 );
             return {
                 encodedProof: ethers.AbiCoder.defaultAbiCoder().encode(
                     [args.abiType],
-                    [{ finalProof }]
+                    [{ finalProof: final.finalProof }]
                 ),
-                finalHeight: finalizedSnapshot.blockHeight
+                finalHeight: final.finalizedSnapshot.blockHeight
             };
         },
         {
             forkId,
-            height: height ?? null,
             abiType: TimeoutSupersededByFinalStateProofEthersType
         }
     );
@@ -270,9 +291,10 @@ export async function readAccusedBlock(
     const accused = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, args.height);
+            const proof = sm.stateProof;
+            const block = proof.getBlock(args.forkId, args.height);
             if (!block) return null;
-            const requiredSigners = sm.storage.getParticipantsUnion(
+            const requiredSigners = proof.getParticipantsUnion(
                 { forkId: args.forkId, height: args.height },
                 block.stateSnapshotHash
             );
@@ -487,10 +509,15 @@ export async function assertNewerStateAnswersOlderDispute(
         ).to.equal(true);
     }
 
+    // the window's audited states are deleted at the chain-final cleanup:
+    // the reduction is read while the reductions are held
+    for (const peer of h.peers)
+        await h.control(peer).stub.stubHoldReductionTasks().request();
+
     let submittedHeight: number | undefined;
     const balanceReads = await h.chainReads.observe(
         auditorIndex,
-        "verifyBalanceInvariantCheckSnapshot"
+        "isBalanceInvariantBroken"
     );
     const uploads = await h.rpcStub.recordDisputeSubmissions(auditorIndex, {
         hold: true,
@@ -579,13 +606,22 @@ export async function assertNewerStateAnswersOlderDispute(
     );
     expect((await uploads.submissions())[0]?.revert).to.equal(null);
 
+    // every submission restarts the kill period: wait until it is over
+    for (;;) {
+        const killPeriod = await h.query.killPeriod(forkId, observerIndex);
+        if (killPeriod.isExpired) break;
+        await h.event.waitUntilTimestamp(killPeriod.killPeriodEnd + 2);
+    }
+    const reduction = await computeWindowReduction(h, observerIndex, forkId);
+    for (const peer of h.peers)
+        await h.control(peer).stub.restoreReductionTasks(true).request();
+
     await h.dispute.resolveDisputeWait({
         forkId,
         honestPeerIndices: options.honestPeerIndices,
         assertMaliciousRemoved: false
     });
-
-    const reduction = await readWindowReduction(h, observerIndex, forkId);
+    const executedReducedForkId = await readExecutedReducedForkId(h, forkId);
     expect(
         reduction.disputers.some((address) =>
             addressesEqual(address, auditor.address)
@@ -603,7 +639,7 @@ export async function assertNewerStateAnswersOlderDispute(
     expect(reduction.reducedForkId).to.equal(
         await h.control(observer).query.getForkId().request()
     );
-    expect(reduction.executedReducedForkId).to.equal(reduction.reducedForkId);
+    expect(executedReducedForkId).to.equal(reduction.reducedForkId);
     await h.assert.dispute.slashedOnChainExactly([]);
 
     expect(

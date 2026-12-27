@@ -20,19 +20,21 @@ const FIRST_BLOCK_AUTHORING_TIME = {
 };
 
 describe("E2E: First block timestamp grace", function () {
-    it("adds evidenceTime only to the height 0 participant timeout", async function () {
-        // the arithmetic half
+    it("adds evidenceTime only to the participant timeout of block one, the first produced block", async function () {
+        // the arithmetic half: block zero is the fork's genesis block, so the
+        // first block a peer produces is block one
         const normalWindow =
             TIME.p2pTime + TIME.agreementTime + TIME.chainFallbackTime;
-        expect(timeoutWaitTime(TIME, 0)).to.equal(
+        expect(timeoutWaitTime(TIME, 1)).to.equal(
             normalWindow + TIME.evidenceTime
         );
-        expect(timeoutWaitTime(TIME, 1)).to.equal(normalWindow);
+        expect(timeoutWaitTime(TIME, 2)).to.equal(normalWindow);
 
         // the integration half: the scheduled participant-timeout check for
-        // height 0 really carries the evidenceTime the function computes.
-        // Re-apply the latest state at height 0 and at height 1 with a fixed
-        // snapshot timestamp, so the recorded delays differ only by the grace.
+        // block one really carries the evidenceTime the function computes.
+        // Re-apply the latest final point at block zero (next height 1) with a
+        // fixed snapshot timestamp, then at block one (next height 2) with its
+        // own snapshot timestamp.
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { timeConfig: TIME });
         const forkId = h.activeForkId!;
@@ -40,11 +42,12 @@ describe("E2E: First block timestamp grace", function () {
         const recorder = await h.rpcStub.recordScheduledTasks(0, {
             suppressPrefix: "participantTimeout("
         });
-        // next height 0 -> grace applies. Re-apply on BOTH peers with one
+        // next height 1 -> grace applies. Re-apply on BOTH peers with one
         // shared timestamp: the override is part of the snapshot hash, so a
-        // peer left on the original genesis would reject peer 0's height-0
-        // block as WrongGenesis and dispute the fork.
+        // peer left on the original genesis would reject peer 0's block one
+        // as WrongGenesis and dispute the fork.
         const heightZeroTimestamp = Clock.getTimeInSeconds();
+        const firstAppliedAt = Clock.getTimeInSeconds();
         await h.transition.runSetLatestState({
             peerIndex: 0,
             forkId,
@@ -55,27 +58,50 @@ describe("E2E: First block timestamp grace", function () {
             forkId,
             timestampOverride: heightZeroTimestamp
         });
-        await h.transition.advanceState({ count: 1 });
-        // next height 1 -> no grace
-        await h.transition.runSetLatestState({
-            peerIndex: 0,
-            forkId,
-            timestampOverride: Clock.getTimeInSeconds()
+        await h.transition.advanceState({
+            count: 1,
+            waitForFinalization: true
         });
+        const blockOne = await h
+            .control(h.peers[0])
+            .query.getLatestBlockBundle(forkId)
+            .request();
+        expect(blockOne).to.not.be.null;
+        const blockOneTimestamp = Block.fromBlockConfirmation({
+            signedBlock: Codec.decode(
+                blockOne!.encodedSignedBlock,
+                Type.SignedBlock
+            ),
+            signatures: blockOne!.confirmationSignatures
+        }).timestamp;
+        // next height 2 -> no grace. Only the genesis takes a shifted
+        // timestamp: block one is re-applied with its own
+        const secondAppliedAt = Clock.getTimeInSeconds();
+        await h.transition.runSetLatestState({ peerIndex: 0, forkId });
 
         const scheduled = (await recorder.tasks()).filter((t) =>
             t.taskName.startsWith("participantTimeout(setState)")
         );
         await recorder.restore();
         expect(scheduled.length).to.equal(2);
-        // height 0 window minus height 1 window == evidenceTime (± the clock
-        // seconds the two applies straddled)
-        const graceMs = scheduled[0].delayMs - scheduled[1].delayMs;
+        // each window measured from its base timestamp (the apply time plus
+        // the recorded delay, minus that base): block one's window minus
+        // block two's == evidenceTime (± the clock seconds each apply
+        // straddled)
+        const windowMs = (appliedAt: number, delayMs: number, base: number) =>
+            (appliedAt - base) * 1000 + delayMs;
+        const graceMs =
+            windowMs(
+                firstAppliedAt,
+                scheduled[0].delayMs,
+                heightZeroTimestamp
+            ) -
+            windowMs(secondAppliedAt, scheduled[1].delayMs, blockOneTimestamp);
         expect(graceMs).to.be.greaterThan((TIME.evidenceTime - 3) * 1000);
         expect(graceMs).to.be.lessThan((TIME.evidenceTime + 3) * 1000);
     });
 
-    it("authors height 0 after the old participant deadline and every peer finalizes it", async function () {
+    it("authors block one after the old participant deadline and every peer finalizes it", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0, {
             timeConfig: FIRST_BLOCK_AUTHORING_TIME
@@ -135,7 +161,7 @@ describe("E2E: First block timestamp grace", function () {
         expect(blocks.every((block) => block.hash === blocks[0].hash)).to.equal(
             true
         );
-        expect(blocks[0].height).to.equal(0);
+        expect(blocks[0].height).to.equal(1);
         expect(blocks[0].timestamp).to.be.greaterThan(normalTimestampCap);
         expect(blocks[0].timestamp).to.be.at.most(
             genesis.timestamp +
@@ -148,7 +174,7 @@ describe("E2E: First block timestamp grace", function () {
         await h.assert.dispute.didNotInitiate({ peers: [0, 1, 2] });
     });
 
-    it("caps height 1 without evidenceTime grace and every peer finalizes it", async function () {
+    it("caps block two without evidenceTime grace and every peer finalizes it", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
 
@@ -157,21 +183,22 @@ describe("E2E: First block timestamp grace", function () {
             waitForFinalization: true
         });
         const forkId = h.activeForkId!;
-        const heightZeroBundle = await h
+        const blockOneBundle = await h
             .control(h.peers[0])
             .query.getLatestBlockBundle(forkId)
             .request();
-        expect(heightZeroBundle).to.not.be.null;
-        const heightZeroBlock = Block.fromBlockConfirmation({
+        expect(blockOneBundle).to.not.be.null;
+        const blockOne = Block.fromBlockConfirmation({
             signedBlock: Codec.decode(
-                heightZeroBundle!.encodedSignedBlock,
+                blockOneBundle!.encodedSignedBlock,
                 Type.SignedBlock
             ),
-            signatures: heightZeroBundle!.confirmationSignatures
+            signatures: blockOneBundle!.confirmationSignatures
         });
+        expect(blockOne.height).to.equal(1);
 
-        const heightOneCap = heightZeroBlock.timestamp + TIME.p2pTime;
-        await h.event.waitUntilTimestamp(heightOneCap + 1);
+        const blockTwoCap = blockOne.timestamp + TIME.p2pTime;
+        await h.event.waitUntilTimestamp(blockTwoCap + 1);
         await h.transition.advanceState({
             count: 1,
             waitForFinalization: true
@@ -180,12 +207,12 @@ describe("E2E: First block timestamp grace", function () {
             peerIndices: [0, 1, 2],
             waitForFinalization: true
         });
-        const heightOneBundles = await Promise.all(
+        const blockTwoBundles = await Promise.all(
             h.peers.map((peer) =>
                 h.control(peer).query.getLatestBlockBundle(forkId).request()
             )
         );
-        const heightOneBlocks = heightOneBundles.map((bundle) =>
+        const blockTwoBlocks = blockTwoBundles.map((bundle) =>
             Block.fromBlockConfirmation({
                 signedBlock: Codec.decode(
                     bundle!.encodedSignedBlock,
@@ -194,20 +221,18 @@ describe("E2E: First block timestamp grace", function () {
                 signatures: bundle!.confirmationSignatures
             })
         );
-        expect(heightOneBlocks.every((block) => block.height === 1)).to.equal(
+        expect(blockTwoBlocks.every((block) => block.height === 2)).to.equal(
             true
         );
         expect(
-            heightOneBlocks.every((block) => block.timestamp === heightOneCap)
+            blockTwoBlocks.every((block) => block.timestamp === blockTwoCap)
         ).to.equal(true);
         expect(
-            heightOneBlocks.every(
-                (block) => block.allSignerAddresses.size === 3
-            )
+            blockTwoBlocks.every((block) => block.allSignerAddresses.size === 3)
         ).to.equal(true);
     });
 
-    it("does not time out height 0 inside the grace window and times out after it", async function () {
+    it("does not time out block one inside the grace window and times out after it", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.timeoutSetup(3, 0);
 
@@ -227,7 +252,7 @@ describe("E2E: First block timestamp grace", function () {
 
         expect(
             Clock.getTimeInSeconds(),
-            "setup consumed the height-0 grace window"
+            "setup consumed the block-one grace window"
         ).to.be.lessThan(graceParticipantDeadline - 2);
         // Past the normal deadline, two seconds before the grace deadline: no
         // dispute yet. The peers' clocks follow chain time and can sit a

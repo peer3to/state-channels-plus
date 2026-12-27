@@ -8,7 +8,7 @@ Happy-path smoke suite for the core state-transition loop. It starts real 3–4 
 through the harness lifecycle, advances state through the real state-transition gossip path
 (`h.transition.advanceState` by count and by full leader-rotation rounds), and asserts
 convergence: all peers in sync and at the exact expected block height (n transitions after
-genesis land at height n−1). The fourth test stages an invalid-state-transition dispute against a
+genesis land at height n). The fourth test stages an invalid-state-transition dispute against a
 malicious peer, resolves it on-chain, advances three more blocks on the reduced fork, and asserts
 only the honest peers remain in sync — i.e. ordinary block production keeps working after fork
 resolution. Oracles are the sync/height assertion helpers and dispute lifecycle waits only; the

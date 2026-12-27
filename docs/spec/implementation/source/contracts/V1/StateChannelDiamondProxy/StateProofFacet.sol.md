@@ -8,8 +8,8 @@
 - [`REQ-ENFPROOF-1-RH4WEM` (Single verification authority)](../../../../../specification/enforcement/proof-verification.md#req-enfproof-1-rh4wem)
 - [`REQ-ENFPROOF-3-EEDR2Y` (Falsifying detail on failure)](../../../../../specification/enforcement/proof-verification.md#req-enfproof-3-eedr2y)
 - [`REQ-SP-3-SP1JG4` (A membership hop requires signatures from the union of the previous…)](../../../../../specification/disputes/state-proofs.md#req-sp-3-sp1jg4)
-- [`REQ-SP-4-NCSEX4` (An empty milestone list represents fork genesis only)](../../../../../specification/disputes/state-proofs.md#req-sp-4-ncsex4)
-- [`REQ-SP-5-MTE4RV` (The final block of the last milestone commits the latest claimed state)](../../../../../specification/disputes/state-proofs.md#req-sp-5-mte4rv)
+- [`REQ-SP-4-NCSEX4` (Every fork has one deterministic genesis block at height zero)](../../../../../specification/disputes/state-proofs.md#req-sp-4-ncsex4)
+- [`REQ-SP-5-MTE4RV` (The last block of the last milestone commits the latest claimed state)](../../../../../specification/disputes/state-proofs.md#req-sp-5-mte4rv)
 - [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
 - [`REQ-FIN-3-9P9J4Q` (A signature on block B is also an indirect vote for every ancestor of B on the…)](../../../../../specification/protocol-model/finality.md#req-fin-3-9p9j4q)
 - [`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../../../../../specification/protocol-model/finality.md#req-fin-7-rtzwqz)
@@ -38,9 +38,7 @@ Proof predicates
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P14` — The first position after the matching anchor in the last milestone is eligible for a block-specific challenge
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P15` — A later position in the retained last-milestone tail is eligible for a block-specific challenge
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P16` — A position at the last milestone length is ineligible for a block-specific challenge
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P17` — Unfinalized genesis-linked block zero is eligible for a block-specific challenge
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P18` — Threshold-final genesis-linked block zero is still eligible for a block-specific challenge
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P19` — A block-zero resulting anchor protects position zero while position one remains eligible
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P17` — With a genesis anchor, block zero is ineligible and block one is eligible for a block-specific challenge
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P20` — An anchor-only last milestone has no eligible position at its first block or immediately beyond it
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P21` — A one-block nonzero threshold-final last milestone has no eligible position at its first block or immediately beyond it
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P22` — A step challenge whose supplied auditing data differs from the committed hash returns false
@@ -48,10 +46,10 @@ Proof predicates
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P24` — Latest-state verification returns false for an undecodable latest block without reverting
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P25` — A milestone walk over undecodable retained bytes returns invalid with snapshotMismatch false
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P26` — Standalone milestone finality returns false and a zero final hash for undecodable block bytes
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P27` — A step challenge against a decodable authentic genesis-linked block-zero control finds no fault
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P27` — A step challenge against a decodable control of block zero and a linked block one finds no fault
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P28` — Latest-state verification accepts a decodable authentic block committing the claimed latest snapshot
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P29` — A milestone walk accepts the decodable genesis-linked block-zero control with snapshotMismatch false
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P30` — Standalone milestone finality accepts the authentic block-zero control when its author is the entire supplied threshold set, returning the latest snapshot hash
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P29` — A milestone walk accepts the decodable control of block zero and a linked block one with snapshotMismatch false
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P30` — Standalone milestone finality accepts the authentic block-one control when its author is the entire supplied threshold set, returning the latest snapshot hash
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P84` — `isDisputeOutboundRunInvalid` judges a committed run whose block keeps its predecessor and height but carries a `MaxUint256` message balance invalid without reverting, so the counter kills the dispute.
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P85` — `isDisputeOutboundRunInvalid` judges a committed run invalid without reverting when the latest state (signed only by its author) has its outbound head at an overflowing block right above the anchor, so the counter kills the dispute.
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P86` — `verifyMilestonesFromTrustedStart` called with the stored chain anchor as the trusted snapshot returns the same walk result as `verifyMilestones`

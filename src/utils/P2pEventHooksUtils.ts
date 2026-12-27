@@ -1,4 +1,3 @@
-import { Block } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type LeaveChannelService from "@/stateManager/membership/LeaveChannelService";
 import Storage from "@/storage";
@@ -14,21 +13,19 @@ import {
 import { addressesEqual, getChecksumAddress } from "@/utils/address";
 import { errorMessage } from "@/utils/errorMessage";
 import type { Logger } from "@/utils/logging";
-import { StateChannelManagerInterface } from "@typechain-types";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 
 type NotifyDisputeUpdateOptions = {
     channelId: ChannelId;
     forkId: ForkId;
+    /** the window's surviving (not killed) dispute commitments */
+    disputeCommitments: readonly Hash[];
     storage: Storage;
     p2pEventHooks: P2pEventHooks;
-    stateChannelManagerContract: StateChannelManagerInterface;
     logger: Logger;
 };
 
-type MaybeNotifyBlockFinalizedOptions = {
-    block: Block;
-    storage: Storage;
+type NotifyBlockFinalizedOptions = {
     p2pEventHooks: P2pEventHooks;
     logger: Logger;
 };
@@ -51,30 +48,14 @@ type NotifyTurnOptions = {
 };
 
 export default class P2pEventHooksUtils {
-    static async notifyDisputeUpdate({
+    static notifyDisputeUpdate({
         channelId,
         forkId,
+        disputeCommitments,
         storage,
         p2pEventHooks,
-        stateChannelManagerContract,
         logger
-    }: NotifyDisputeUpdateOptions): Promise<void> {
-        let disputeCommitments: Hash[];
-        try {
-            disputeCommitments =
-                await stateChannelManagerContract.getWindowCommitments(
-                    channelId,
-                    forkId
-                );
-        } catch (error) {
-            logger.debug("Skipping dispute update hook", {
-                channelId,
-                forkId,
-                error: errorMessage(error)
-            });
-            return;
-        }
-
+    }: NotifyDisputeUpdateOptions): void {
         const disputes: DisputeStruct[] = [];
         for (const commitment of disputeCommitments) {
             const dispute = storage.disputes.getDispute(commitment);
@@ -132,22 +113,19 @@ export default class P2pEventHooksUtils {
         }
     }
 
-    static maybeNotifyBlockFinalized({
-        block,
-        storage,
+    /**
+     * The canonical proof's final point moved up (its finality trigger,
+     * `ProofGrowthTriggers.finalityAdvanced`). The hook's failure is the
+     * application's and is only logged.
+     */
+    static notifyBlockFinalized({
         p2pEventHooks,
         logger
-    }: MaybeNotifyBlockFinalizedOptions): void {
+    }: NotifyBlockFinalizedOptions): void {
         try {
-            const participantsUnion = storage.getParticipantsUnion(
-                block.coordinates,
-                block.stateSnapshotHash
-            );
-            if (block.didEveryoneSign(participantsUnion)) {
-                p2pEventHooks.onBlockFinalized?.();
-            }
+            p2pEventHooks.onBlockFinalized?.();
         } catch (error) {
-            logger.debug("maybeNotifyBlockFinalized skipped", {
+            logger.debug("onBlockFinalized hook failed", {
                 error: errorMessage(error)
             });
         }

@@ -3,6 +3,8 @@ import type { EvidenceComparisonFault } from "./customRpc/harnessControl/service
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { Address, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
+import { redeliverForkDisputes } from "@test/fixtures/EarlyDisputeAtInstallStaging";
+import { killStoredDispute } from "@test/fixtures/StoredDisputeKillStaging";
 import type { EvidenceComparisonRecording } from "@test/harness/actions/rpcStubActions";
 import { waitFor } from "@test/utils/waitFor";
 import type {
@@ -13,14 +15,10 @@ import type {
 /**
  * Four peers, one invalid state transition. Every honest peer except
  * `auditorIndex` disputes it; the auditor's dispute initiation is suppressed,
- * so it only audits. Each honest peer records its evidence comparisons;
- * `auditorFault` applies to the auditor's first one. Returns once the
- * disputers initiated their disputes.
+ * so it only audits. Each honest peer records its evidence comparisons.
+ * Returns once the auditor has audited every dispute.
  */
-async function startDisputeRace(
-    h: MathPeerTestHarness,
-    auditorFault?: EvidenceComparisonFault
-) {
+export async function stageEvidenceAuditsOfDisputeRace(h: MathPeerTestHarness) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
     const offender = await h.query.getNextPeerToWrite();
     const honest = h.peers
@@ -34,12 +32,7 @@ async function startDisputeRace(
                 async (index) =>
                     [
                         index,
-                        await h.rpcStub.recordEvidenceComparisons(index, {
-                            fault:
-                                index === auditorIndex
-                                    ? auditorFault
-                                    : undefined
-                        })
+                        await h.rpcStub.recordEvidenceComparisons(index)
                     ] as const
             )
         )
@@ -48,37 +41,11 @@ async function startDisputeRace(
 
     await h.byzantine.submitInvalidStateTransitionBlock(offender.index);
     await h.assert.dispute.initiatedWait({ peersIndices: disputerIndices });
-    return { honest, auditorIndex, disputerIndices, recorders };
-}
-
-/**
- * {@link startDisputeRace}, returning once the auditor has audited every
- * dispute.
- */
-export async function stageEvidenceAuditsOfDisputeRace(h: MathPeerTestHarness) {
-    const { honest, auditorIndex, disputerIndices, recorders } =
-        await startDisputeRace(h);
     await h.assert.dispute.committedWait({
         peersIndices: honest,
         expectedCount: disputerIndices.length
     });
     return { auditorIndex, disputerIndices, recorders };
-}
-
-/**
- * {@link startDisputeRace} with the auditor's first comparison held: returns
- * once that comparison waits at the hold and both disputes' audits have asked
- * for a comparison, so the second audit overlaps the first for certain.
- */
-export async function stageHeldEvidenceComparisonRace(h: MathPeerTestHarness) {
-    const { auditorIndex, disputerIndices, recorders } = await startDisputeRace(
-        h,
-        "hold"
-    );
-    const recorder = recorders.get(auditorIndex)!;
-    await recorder.waitUntilHeld();
-    await recorder.waitUntilAudited(disputerIndices.length);
-    return { auditorIndex, recorder };
 }
 
 export const EVIDENCE_UPLOAD_FAILURE_MESSAGE =
@@ -425,33 +392,27 @@ export async function postReasonlessDispute(
     });
 }
 
-/** Peer `killerIndex` kills the spam dispute `spammer` uploaded on `forkId`. */
+/**
+ * Peer `killerIndex` kills the spam dispute `spammer` uploaded on `forkId`,
+ * alone: its own dispute adds nothing to the window.
+ */
 export async function killSpamDispute(
     h: MathPeerTestHarness,
     killerIndex: number,
     spammer: Address,
     forkId: ForkId
 ) {
-    await h.execOnHost(
-        h.getPeer(killerIndex),
-        async (sm, args) => {
-            const dispute = sm.storage.disputeFraudProofs
-                .getDisputeFraudProofs()
-                .find(
-                    (proof) =>
-                        proof.dispute.input.disputer === args.spammer &&
-                        proof.dispute.input.forkId === args.forkId
-                )?.dispute;
-            if (!dispute) throw new Error("The spam dispute is missing");
-            await sm.disputeManager.killDispute(dispute);
-        },
-        { spammer, forkId }
-    );
+    const { rejected } = await killStoredDispute(h, killerIndex, {
+        isOwnDisputeAccepted: true,
+        disputer: spammer,
+        forkId
+    });
+    if (rejected) throw new Error(rejected);
 }
 
 /**
  * Peer `peerIndex` kills `disputer`'s dispute it stored a counter for and
- * disputes `forkId` in one multicall, as its audit would. Returns the
+ * disputes `forkId` in one transaction, as its audit would. Returns the
  * message `dispute()` rejected with ("" when it did not) and the peer's
  * dispute marker read right after.
  */
@@ -461,32 +422,32 @@ export async function killAndDisputeStoredDispute(
     disputer: Address,
     forkId: ForkId
 ): Promise<{ rejected: string; disputed: boolean }> {
-    return h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm, args) => {
-            const kill = sm.storage.disputeFraudProofs
-                .getDisputeFraudProofs()
-                .find(
-                    (proof) =>
-                        proof.dispute.input.disputer === args.disputer &&
-                        proof.dispute.input.forkId === args.forkId
-                )?.dispute;
-            if (!kill) throw new Error("The dispute to kill is missing");
-            let rejected = "";
-            try {
-                await sm.disputeManager.dispute(args.forkId, { kill });
-            } catch (error) {
-                rejected =
-                    error instanceof Error ? error.message : String(error);
-            }
-            return {
-                rejected,
-                disputed: sm.storage.disputes.didIDispute(args.forkId)
-            };
-        },
-        { disputer, forkId },
-        { timeoutMs: h.event.hostExecTimeoutMs() }
-    );
+    return killStoredDispute(h, peerIndex, {
+        isOwnDisputeAccepted: false,
+        disputer,
+        forkId
+    });
+}
+
+/** The disputes whose DisputeCommitted event peer `observerIndex` handled. */
+export function committedDisputes(
+    h: MathPeerTestHarness,
+    observerIndex: number,
+    forkId?: ForkId
+): DisputeStruct[] {
+    return h
+        .getPeer(observerIndex)
+        .eventSpies.onDisputeCommitted!.getCalls()
+        .map((call) =>
+            Codec.decode(
+                (call.args[1] as DisputeConfirmationStruct).signedDispute
+                    .encodedDispute,
+                Type.Dispute
+            )
+        )
+        .filter(
+            (dispute) => forkId === undefined || dispute.input.forkId === forkId
+        );
 }
 
 /**
@@ -496,23 +457,137 @@ export async function killAndDisputeStoredDispute(
 export async function waitForCommittedDisputeOf(
     h: MathPeerTestHarness,
     observerIndex: number,
-    disputer: Address
+    disputer: Address,
+    forkId?: ForkId
 ): Promise<DisputeStruct> {
     const find = () =>
-        h
-            .getPeer(observerIndex)
-            .eventSpies.onDisputeCommitted!.getCalls()
-            .map((call) =>
-                Codec.decode(
-                    (call.args[1] as DisputeConfirmationStruct).signedDispute
-                        .encodedDispute,
-                    Type.Dispute
-                )
-            )
-            .find((dispute) => dispute.input.disputer === disputer);
+        committedDisputes(h, observerIndex, forkId).find(
+            (dispute) => dispute.input.disputer === disputer
+        );
     await waitFor(
         async () => find() !== undefined,
         h.event.protocolEventTimeoutMs()
     );
     return find()!;
+}
+
+/**
+ * Three peers. One is cut off before the latest block; the other two hold the
+ * same higher view. No timeout check or reduction runs.
+ */
+async function stageLowerPeer(h: MathPeerTestHarness) {
+    await h.scenario.preDisputeSetup();
+    const forkId = h.activeForkId!;
+    for (const peer of h.peers) {
+        await h.rpcStub.suppressTimeoutCheck(peer.index);
+        await h.rpcStub.holdReductionRace(peer.index);
+    }
+    const latest = await h
+        .control(h.getPeer(0))
+        .query.getLatestBlockInfo(forkId)
+        .request();
+    // the latest author writes again only after every other peer
+    const lower = h.peers.find((peer) => peer.address === latest!.author)!;
+    await h.network.blacklistAndDisconnectPeer(lower.index);
+    const holders = h.peers.filter((peer) => peer.index !== lower.index);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: holders.map((peer) => peer.index)
+    });
+    return { forkId, lower, holders };
+}
+
+/** `lower` disputes with its own valid view; returns the end of the evidence period. */
+async function disputeLowerView(
+    h: MathPeerTestHarness,
+    lower: ReturnType<MathPeerTestHarness["getPeer"]>,
+    forkId: ForkId
+): Promise<number> {
+    await h.control(lower).dispute.setForceExit(true).request();
+    await h.tamper.postTamperedDispute(lower.index, () => {}, {
+        markMalicious: false
+    });
+    const { evidenceTime } = await h.execOnHost(lower, (sm) => sm.timeConfig);
+    const created = Number(
+        await h.channelManager.getDisputeWindowCreationTimestamp(
+            h.channelId,
+            forkId
+        )
+    );
+    return created + evidenceTime;
+}
+
+/**
+ * `stageLowerPeer`, and the cut-off peer disputes with its lower view. The
+ * first holder of the higher view handles that dispute only at `startAudit`, so its audit ends as late as the test decides. The other
+ * holder's upload of the same view is held before the chain sees it.
+ */
+export async function stageHeldAudit(h: MathPeerTestHarness) {
+    const { forkId, lower, holders } = await stageLowerPeer(h);
+    const [auditor, other] = holders;
+    const releaseEvents = await h.rpcStub.holdDisputeCommittedEvents(
+        auditor.index,
+        { passFirst: false }
+    );
+    const auditorUploads = await h.rpcStub.recordDisputeSubmissions(
+        auditor.index,
+        { forward: true }
+    );
+    const otherUploads = await h.rpcStub.recordDisputeSubmissions(other.index, {
+        hold: true,
+        forward: true
+    });
+    const evidenceEnd = await disputeLowerView(h, lower, forkId);
+    await otherUploads.waitUntilHeld();
+    return {
+        forkId,
+        evidenceEnd,
+        auditor,
+        auditorUploads,
+        other,
+        otherUploads,
+        /** Settles when the auditor handled every dispute the chain holds. */
+        startAudit: async () => {
+            await releaseEvents(false);
+            await redeliverForkDisputes(h, auditor, forkId);
+        }
+    };
+}
+
+/**
+ * `stageLowerPeer`, and the cut-off peer disputes with its lower view. The
+ * upload each holder of the higher view starts to add it is held before the
+ * chain sees it. With `isFirstLeaving` the first of them already started its
+ * self-removal dispute, before any dispute window. Returns both held uploads
+ * and the end of the evidence period.
+ */
+export async function stageHeldEvidence(
+    h: MathPeerTestHarness,
+    { isFirstLeaving = false } = {}
+) {
+    const { forkId, lower, holders } = await stageLowerPeer(h);
+    const uploads = await Promise.all(
+        holders.map(async (peer) => ({
+            peer,
+            recorder: await h.rpcStub.recordDisputeSubmissions(peer.index, {
+                hold: true,
+                forward: true
+            })
+        }))
+    );
+    if (isFirstLeaving) {
+        const [{ peer, recorder }] = uploads;
+        await h.execOnHost(
+            peer,
+            (sm, { forkId }) => {
+                sm.storage.forceExit.setForceExit(true);
+                void sm.disputeManager.dispute(forkId);
+            },
+            { forkId }
+        );
+        await recorder.waitUntilHeld();
+    }
+    const evidenceEnd = await disputeLowerView(h, lower, forkId);
+    for (const { recorder } of uploads) await recorder.waitUntilHeld();
+    return { forkId, uploads, evidenceEnd };
 }

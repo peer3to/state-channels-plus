@@ -98,8 +98,9 @@ async function latestOutboundExitAmounts(
         h.getPeer(observerIndex),
         (sm, args) =>
             (
-                sm.storage.outboundMessages.getLatestMessageBlock()?.messages ??
-                []
+                sm.storage.outboundMessages
+                    .tryGetMessageBlocksInRange()
+                    .blocks.at(-1)?.messages ?? []
             )
                 .filter((message) => message.participant === args.participant)
                 .map((message) => String(message.balance.amount)),
@@ -200,11 +201,14 @@ async function assertLeaverDisputeIsLatestState(
     expect(lastSigned?.height).to.equal(signedAtDispute?.height);
     const signedSnapshotHash = await h.execOnHost(
         h.getPeer(honest[0]!),
-        (sm, args) =>
-            sm.agreementManager.getLatestSignedBlockByParticipant(
-                args.forkId,
-                args.leaver
-            )?.block.stateSnapshotHash,
+        (sm, args) => {
+            const proof = sm.stateProof;
+            // the latest retained block the leaver signed, back from the tip
+            let signed = proof.getTip(args.forkId)?.block;
+            while (signed && !signed.findSignature(args.leaver))
+                signed = proof.getBlock(signed.previousBlockHash);
+            return signed?.stateSnapshotHash;
+        },
         { forkId, leaver: leaverAddress }
     );
     expect(dispute.input.latestStateSnapshotHash).to.equal(signedSnapshotHash);
@@ -473,6 +477,10 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
     const restoreConfirmations = await h.rpcStub.dropNetworkConfirmations(
         leaver.index
     );
+    const releaseReductions = async () => {
+        for (const peer of h.peers)
+            await h.control(peer).stub.restoreReductionTasks(true).request();
+    };
     try {
         // the others consume the join and seat the joiner, then author
         // newer state the leaver never sees until its watchdog disputes
@@ -482,6 +490,8 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
             status: Status.PARTICIPATING,
             waitForPeers: remainingPeerIndices
         });
+        for (const peer of h.peers)
+            await h.control(peer).stub.stubHoldReductionTasks().request();
         await expireWatchdog();
         await h.transition.keepAuthoringUntil({
             until: async () => (await disputes.submissions()).length > 0,
@@ -489,11 +499,14 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
             maximumBlocks: 16
         });
 
-        await h.dispute.resolveDisputeWait({
-            forkId,
-            assertMaliciousRemoved: false,
-            honestPeerIndices: honest
-        });
+        // no dispute enters the window any more; a peer deletes the fork's
+        // disputes once its reduction is final on chain, so they are read
+        // while the reduction is held
+        await waitFor(
+            async () =>
+                (await h.query.killPeriod(forkId, honest[0]!)).isExpired,
+            h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+        );
         const settledHashes = await h.query.getDisputeHashes({
             peerIndices: [honest[0]!],
             disputedForkId: forkId
@@ -505,6 +518,12 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
                 )
             )
         ).filter((dispute) => dispute !== null);
+        await releaseReductions();
+        await h.dispute.resolveDisputeWait({
+            forkId,
+            assertMaliciousRemoved: false,
+            honestPeerIndices: honest
+        });
         const selfRemoval = settledDisputes.find((dispute) =>
             addressesEqual(dispute.input.disputer, leaver.address)
         );
@@ -545,6 +564,7 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
             expect(participants).to.not.include(leaver.address);
         }
     } finally {
+        await releaseReductions();
         await restoreConfirmations();
     }
 }

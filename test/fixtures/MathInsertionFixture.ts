@@ -95,16 +95,12 @@ export async function probeMathInsertion(
                         await machine.setState(args.encodedInitialState);
                         const beforeBalance =
                             await machine.getTotalStateBalance();
-                        const snapshot = sm.storage.getStateSnapshot({
-                            forkId: sm.forkId,
-                            height:
-                                sm.storage.blocks.getNextBlockHeight(
-                                    sm.forkId
-                                ) - 1
-                        });
-                        const inboundBefore =
-                            snapshot?.snapshotData
-                                .latestInboundMessageBlockHash;
+                        const readInbound = () =>
+                            String(
+                                sm.stateProof.getTip(sm.forkId)?.snapshot
+                                    .latestInboundMessageBlockHash
+                            );
+                        const inboundBefore = readInbound();
                         const [tx] = ethers.AbiCoder.defaultAbiCoder().decode(
                             [args.transactionType],
                             args.encodedTransaction
@@ -135,16 +131,8 @@ export async function probeMathInsertion(
                             successes,
                             outboundCounts,
                             nextToWrite: String(await machine.getNextToWrite()),
-                            inboundBefore: String(inboundBefore),
-                            inboundAfter: String(
-                                sm.storage.getStateSnapshot({
-                                    forkId: sm.forkId,
-                                    height:
-                                        sm.storage.blocks.getNextBlockHeight(
-                                            sm.forkId
-                                        ) - 1
-                                })?.snapshotData.latestInboundMessageBlockHash
-                            ),
+                            inboundBefore,
+                            inboundAfter: readInbound(),
                             queueMaximum:
                                 sm.storage.queues.maxChannelParticipants
                         };
@@ -181,7 +169,7 @@ export async function assertInsertionWrongAuthor(h: MathPeerTestHarness) {
         wrong,
         async (sm, args) => ({
             encodedState: String(await sm.diamondStateMachine.getState()),
-            height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+            height: sm.stateProof.getNextBlockHeight(sm.forkId),
             eligibility: sm.membershipService.getCachedSourceEligibility(
                 args.target
             )
@@ -201,7 +189,7 @@ export async function assertInsertionWrongAuthor(h: MathPeerTestHarness) {
         wrong,
         async (sm, args) => ({
             encodedState: String(await sm.diamondStateMachine.getState()),
-            height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+            height: sm.stateProof.getNextBlockHeight(sm.forkId),
             eligibility: sm.membershipService.getCachedSourceEligibility(
                 args.target
             )
@@ -216,16 +204,17 @@ export async function probeWrongLeaderInsertion(h: MathPeerTestHarness) {
     const observer = h.getPeer(0);
     const next = await h.query.getNextPeerToWrite();
     const author = h.peers.find((peer) => peer.address !== next.address)!;
+    // the tip, block two (blocks below the final point are pruned)
     const previous = await h
         .control(observer)
-        .query.getBlockByHeight(h.activeForkId!, 1)
+        .query.getBlockByHeight(h.activeForkId!, 2)
         .request();
     const target = ethers.Wallet.createRandom().address;
     const encodedBlock = await buildAndEncodeBlock(author.signer, {
         header: {
             channelId: h.channelId,
             forkId: h.activeForkId!,
-            transactionCnt: 2,
+            transactionCnt: 3,
             participant: author.address
         },
         transaction: transaction({
@@ -244,7 +233,7 @@ export async function probeWrongLeaderInsertion(h: MathPeerTestHarness) {
             observer,
             async (sm, args) => ({
                 encodedState: String(await sm.diamondStateMachine.getState()),
-                height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+                height: sm.stateProof.getNextBlockHeight(sm.forkId),
                 eligibility: sm.membershipService.getCachedSourceEligibility(
                     args.target
                 )

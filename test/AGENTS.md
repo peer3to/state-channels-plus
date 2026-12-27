@@ -345,9 +345,8 @@ with the suite still green.
   is fully typed — a removed/renamed field is a compile error, your free
   checklist).
 - Canonical full gate: the command in root `AGENTS.md`
-  (`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser`), which runs the Mocha,
-  forge and browser tiers. Mocha files marked `@distributed-requires: lightClient`
-  are left out of it and of CI; they run with `--lc-tests` on the local runner only. Add `--e2e-only` to run only E2E tests (it drops the
+  (`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser --lc-tests`), which runs the Mocha,
+  forge and browser tiers, including the light client tests. Add `--e2e-only` to run only E2E tests (it drops the
   forge and browser tiers), or `--grep <regexp>` for the narrowest relevant
   task.
 - Browser gates and Mocha files marked `// @distributed-requires: browser` need
@@ -359,10 +358,10 @@ with the suite still green.
   "Browser tests" in the root `README.md`.
 - Light client tests need a node with the light client endpoints: mark the file
   `// @distributed-requires: lightClient` and start the node through
-  `LightClientNodeFixture`. They are discovered only with `--lc-tests`, run on
-  the local runner only, with a peer3 node binary (`PEER3_NODE_BIN`, else
-  `zero-fee-node` on `PATH`), are left out of CI's gate until OQ-47's CI job
-  exists, and fail at once with
+  `LightClientNodeFixture`. They are discovered only with `--lc-tests`, which CI passes. They run on
+  distributed protocol 17 workers (skipped with a warning that lists them when
+  none connects; check a green run for it) or on the local runner with a peer3
+  node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`), and fail at once with
   `RPC node doesn't support LC endpoints` otherwise. See "Light client tests" in
   the root `README.md`.
 - Legacy in-process unit/integration: `yarn test`. E2E inline: `yarn test:e2e`.

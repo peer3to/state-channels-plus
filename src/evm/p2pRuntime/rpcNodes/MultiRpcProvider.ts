@@ -1,16 +1,19 @@
+import { ChainReadFailedError } from "./ChainReadFailedError";
 import {
     isCannotAnswerNow,
+    isRevert,
     isUnlistedNodeAnswer,
     type NodeSocket,
     NodeSocketSubscriptions,
     paramsOf
 } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import Clock from "@/Clock";
 import type { ChannelId } from "@/types/types";
 import { sleep } from "@/utils";
-import { ChainReadFailedError } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { reportFatal } from "@/utils/reportFatal";
 import {
     type AbstractProvider,
     type EventFilter,
@@ -278,10 +281,17 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      * socket pushed one and again once the socket ended.
      */
     private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
-    /** The pause between two passes over the nodes of a read no node can answer. */
-    private readonly passDelayMs: number;
     /** Reads waiting for a node's head to move. */
     private readonly headWaiters = new Set<() => void>();
+    /**
+     * The params of requests whose caller has another answer when no node
+     * answers: a gas estimate at the implicit pending block (`estimateGas`
+     * asks the latest block) and a light client's proof read (the logical
+     * read goes to the nodes). Their failure is not reported.
+     */
+    private readonly unreportedRequests = new WeakSet<unknown[]>();
+    /** The failures of requests in {@link unreportedRequests}. */
+    private readonly unreportedFailures = new WeakSet<Error>();
 
     get requestCount(): number {
         return this.sentRequestCount;
@@ -298,16 +308,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         );
     }
 
-    constructor(
-        nodes: readonly RpcNodeProvider[],
-        logger: Logger,
-        {
-            passDelayMs
-        }: {
-            /** How long a read waits before another pass over the nodes: the chain's block time. */
-            passDelayMs: number;
-        }
-    ) {
+    constructor(nodes: readonly RpcNodeProvider[], logger: Logger) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
         // hand it to a retry of the same request without asking a node
         super(undefined, {
@@ -316,7 +317,6 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             cacheTimeout: -1
         });
         this.nodes = nodes;
-        this.passDelayMs = passDelayMs;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
             node.watchConnectionLoss(() => {
@@ -414,16 +414,25 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         try {
             return await super.estimateGas(tx);
         } catch (error) {
-            const hasNoVerdict = error instanceof ChainReadFailedError;
+            // an explicit block tag has no fallback; any other failed read
+            // (the fee data ethers reads first) was reported where it failed
             if (
-                !(isError(error, "CALL_EXCEPTION") || hasNoVerdict) ||
-                tx.blockTag != null
+                tx.blockTag != null ||
+                !(
+                    isError(error, "CALL_EXCEPTION") ||
+                    this.unreportedFailures.has(error as Error)
+                )
             )
                 throw error;
             try {
                 return await super.estimateGas({ ...tx, blockTag: "latest" });
             } catch (latestError) {
-                throw hasNoVerdict ? latestError : error;
+                // the pending revert stands only against a latest revert;
+                // a latest read that got no answer is fatal and wins over a
+                // pending revert, which may never land
+                throw isRevert(error) && isRevert(latestError)
+                    ? error
+                    : latestError;
             }
         }
     }
@@ -439,8 +448,14 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     ): null | { method: string; args: Array<unknown> } {
         const request = super.getRpcRequest(req);
         if (req.method !== "estimateGas" || !request) return request;
-        const block = req.transaction.blockTag ?? "pending";
-        return { method: request.method, args: [...request.args, block] };
+        if (req.transaction.blockTag != null)
+            return {
+                method: request.method,
+                args: [...request.args, req.transaction.blockTag]
+            };
+        const args = [...request.args, "pending"];
+        this.unreportedRequests.add(args);
+        return { method: request.method, args };
     }
 
     // Overrides JsonRpcApiProvider._getSubscriber: block events and contract
@@ -458,6 +473,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             );
         return super._getSubscriber(sub);
     }
+
+    /**
+     * A log `node`'s socket delivered, at its block, before anything handles
+     * it; a subclass may track it. A subscriber on the node's own socket
+     * calls it, since its logs do not come through this provider.
+     */
+    noteDeliveredLog(_node: RpcNodeProvider, _blockNumber: BlockNumber): void {}
 
     // Overrides JsonRpcApiProvider.destroy: also destroys every node and
     // rejects the requests waiting for or in flight on a node.
@@ -490,15 +512,42 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         return (await this.forward(request)).answer;
     }
 
-    /** Called with each log a node's socket delivers, at its block; a subclass may track it. */
-    protected noteDeliveredLog(
-        _node: RpcNodeProvider,
-        _blockNumber: BlockNumber
-    ): void {}
-
-    /** Sends one request to the nodes as {@link forward} does; a node's rejection is thrown. */
+    /**
+     * Sends one auxiliary request to the nodes as {@link forward} does; a
+     * node's rejection is thrown. Its failure is not reported: the logical
+     * read it serves goes to the nodes then.
+     */
     protected requestNode(method: string, params: unknown[]): Promise<unknown> {
+        this.unreportedRequests.add(params);
         return this.send(method, params);
+    }
+
+    /**
+     * Forwards a copy of `request` next to another answer its caller has: a
+     * failure no node answered is not reported. A caller left without its
+     * other answer throws {@link asFailureOf} of that failure.
+     */
+    protected forwardBeside(
+        request: JsonRpcPayload
+    ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
+        const params = [...paramsOf(request)];
+        this.unreportedRequests.add(params);
+        return this.forward({ ...request, params });
+    }
+
+    /**
+     * `error`, the failure of {@link forwardBeside}'s copy of `request`, as
+     * the failure of `request` itself: reported when no node answered and a
+     * failure of `request` is reported (see {@link failRead}).
+     */
+    protected asFailureOf(request: JsonRpcPayload, error: unknown): unknown {
+        if (
+            !(error instanceof ChainReadFailedError) ||
+            this.unreportedRequests.has(paramsOf(request))
+        )
+            return error;
+        this.unreportedFailures.delete(error);
+        return reportFatal(error);
     }
 
     /** The node a request goes to now: the first with an open socket. */
@@ -509,8 +558,9 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     /**
      * The answer to `request` from the first node that gives one, and that
      * node. A pass over the nodes in which none could answer is repeated
-     * after the pass delay; after {@link CHAIN_READ_PASSES} passes (one for a
-     * read at the pending block) the read fails with a `ChainReadFailedError`.
+     * after one block time; after {@link CHAIN_READ_PASSES} passes (one for a
+     * gas estimate at the pending block) the read fails with a
+     * `ChainReadFailedError` (`failRead`).
      * A node's answer no rule names (see `isUnlistedNodeAnswer`) counts as no
      * answer until the last pass, which throws it as the node gave it.
      */
@@ -518,11 +568,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         request: JsonRpcPayload
     ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
         const params = paramsOf(request);
-        // a read at the pending block makes one pass: it is no pinned read,
-        // and its caller (a gas estimate) falls back to the latest block
-        const passes = isPendingRead(request.method, params)
-            ? 1
-            : CHAIN_READ_PASSES;
+        // a gas estimate at the pending block makes one pass: it is no
+        // pinned read
+        const passes =
+            request.method === "eth_estimateGas" &&
+            isPendingRead(request.method, params)
+                ? 1
+                : CHAIN_READ_PASSES;
         const pinnedBlock = pinnedBlockOf(request.method, params);
         // the read gives up on a node reaching its block at this time
         let headWaitDeadline: number | undefined;
@@ -582,8 +634,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             const failure = unlistedAnswer ?? unanswered ?? missingBlock;
             if (failure) {
                 if (pass++ >= passes)
-                    throw unlistedAnswer ?? new ChainReadFailedError(failure);
-                await sleep(this.passDelayMs);
+                    throw unlistedAnswer ?? this.failRead(failure, params);
+                await sleep(Clock.getBlockSpanMs(1));
                 continue;
             }
             // destroyed while the request was on a node
@@ -591,28 +643,41 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (isBehind && pinnedBlock !== undefined) {
                 if (headWaitDeadline === undefined) {
                     headWaitDeadline =
-                        Date.now() + HEAD_WAIT_BLOCK_TIMES * this.passDelayMs;
+                        Date.now() +
+                        Clock.getBlockSpanMs(HEAD_WAIT_BLOCK_TIMES);
                     this.logger.warn(
                         "RPC read waits for a node to reach its block",
                         { method: request.method, block: pinnedBlock }
                     );
                 }
                 if (!(await this.waitForHead(headWaitDeadline - Date.now())))
-                    throw new ChainReadFailedError(
+                    throw this.failRead(
                         new Error(
                             `no RPC node reached block ${pinnedBlock} in ${HEAD_WAIT_BLOCK_TIMES} block times`
-                        )
+                        ),
+                        params
                     );
                 continue;
             }
             if (!this.reconnects)
-                throw makeError(
-                    "no RPC node is connected and none reconnects",
-                    "NETWORK_ERROR",
-                    { event: request.method }
+                throw this.failRead(
+                    new Error("no RPC node is connected and none reconnects"),
+                    params
                 );
             await this.waitForConnectedNode();
         }
+    }
+
+    /**
+     * A request with `params` no node answered: fatal for the runtime,
+     * reported here so no caller handles it. A request whose caller has
+     * another answer is not reported (see {@link unreportedRequests}).
+     */
+    private failRead(cause: unknown, params: unknown[]): ChainReadFailedError {
+        const error = new ChainReadFailedError(cause);
+        if (!this.unreportedRequests.has(params)) return reportFatal(error);
+        this.unreportedFailures.add(error);
+        return error;
     }
 
     private assertServing(method: string): void {

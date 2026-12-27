@@ -6,8 +6,9 @@ Exercises: [StateProofFacet.sol](../../../../../../implementation/source/contrac
 ## Overview
 
 Calls the public proof views through the deployed manager proxy. Cases distinguish undecodable
-retained bytes from decodable genesis-linked controls, check the auditing-data commitment, and
-check standalone finality under an explicitly supplied one-signer threshold. A step fault returns
+retained bytes from decodable controls, check the auditing-data commitment, and
+check standalone finality under an explicitly supplied one-signer threshold. The control dispute holds genesis block
+zero and a linked, signed block one; the finality control uses block one alone. A step fault returns
 true from the invalidity predicate; normal verification predicates reject malformed bytes without
 reverting. The controls exercise their opposite results.
 

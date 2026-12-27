@@ -1,3 +1,4 @@
+import type { StateSnapshot } from "@/models";
 import { Status } from "@/types";
 import {
     assertStateApplicationCache,
@@ -7,8 +8,9 @@ import {
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
-// unsafeSetLatestState is driven through transition.runSetLatestState (the
-// peer's own latest snapshot/state re-applied), so every assertion is about
+// installLatestState is driven through transition.runSetLatestState (the
+// peer's own latest final point and its state re-applied; a shifted
+// timestamp only at the fork genesis), so every assertion is about
 // the service's own decisions: the status recompute and the timeAdjustment
 // folded into the scheduled timeout check.
 
@@ -70,7 +72,8 @@ describe("Unit: StateApplicationService", function () {
 
     it("an older snapshot timestamp shortens the scheduled timeout check by exactly that offset", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
+        // the fork stays at its genesis: only it takes a shifted timestamp
+        await h.lifecycle.start(3);
         const forkId = h.activeForkId!;
 
         const recorder = await h.rpcStub.recordScheduledTasks(0, {
@@ -96,7 +99,8 @@ describe("Unit: StateApplicationService", function () {
 
     it("a snapshot timestamp far in the past → the scheduled delay goes negative (unclamped, pinned)", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
+        // the fork stays at its genesis: only it takes a shifted timestamp
+        await h.lifecycle.start(3);
         const forkId = h.activeForkId!;
 
         const recorder = await h.rpcStub.recordScheduledTasks(0, {
@@ -118,7 +122,7 @@ describe("Unit: StateApplicationService", function () {
         expect(tasks[0].delayMs).to.be.lessThan(0);
     });
 
-    it("unsafeSetGenesisState stores a height-0 snapshot for the fork and swaps the active fork", async function () {
+    it("a genesis install stores a height-0 snapshot for the fork and swaps the active fork", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
         const forkId = h.activeForkId!;
@@ -129,30 +133,28 @@ describe("Unit: StateApplicationService", function () {
         const r = await h.execOnHost(
             h.getPeer(0),
             async (sm, args) => {
-                const next = sm.storage.blocks.getNextBlockHeight(args.forkId);
-                const model =
-                    sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
-                        forkId: args.forkId,
-                        height: next
-                    });
-                const encodedState =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        model.stateMachineStateHash
-                    )!;
-                // a genesis fork id IS the hash of its snapshot data - derive
-                // it the way reduction does
-                const newForkId = model.snapshotDataHash;
-                await sm.stateApplicationService.unsafeSetGenesisState(
-                    model.snapshotData,
-                    encodedState,
-                    newForkId,
-                    Number(model.timestamp)
+                const tip = sm.stateProof.getTip(args.forkId)!;
+                // a fork's id is its genesis snapshot data's hash, as a
+                // reduction derives it
+                const newForkId = tip.snapshot.snapshotDataHash;
+                const struct = {
+                    ...tip.snapshot.toStruct(),
+                    forkId: newForkId,
+                    blockHeight: 0
+                };
+                // the channel open event installs the genesis under the
+                // state mutex
+                const isInstalled = await sm.withMutex(() =>
+                    sm.stateApplicationService.installLatestState({
+                        genesis: (
+                            tip.snapshot.constructor as typeof StateSnapshot
+                        ).from(struct),
+                        finalState: tip.state
+                    })
                 );
-                const genesis =
-                    sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                        newForkId
-                    );
+                const genesis = sm.stateProof.getGenesis(newForkId);
                 return {
+                    isInstalled,
                     activeForkId: String(sm.forkId),
                     newForkId: String(newForkId),
                     previousForkId: String(args.forkId),
@@ -163,6 +165,7 @@ describe("Unit: StateApplicationService", function () {
         );
         await recorder.restore();
 
+        expect(r.isInstalled).to.equal(true);
         expect(r.activeForkId).to.equal(r.newForkId);
         expect(r.activeForkId).to.not.equal(r.previousForkId);
         expect(r.genesisHeight).to.equal(0);

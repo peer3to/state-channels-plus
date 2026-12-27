@@ -27,7 +27,8 @@ export class TimeoutStorage {
         this.timeouts.delete(forkId);
     }
 
-    // drops a refused plain timeout; a forced one stored since survives
+    // drops a refused timeout; a forced one stored since a plain one was
+    // refused survives
     deleteTimeout(forkId: ForkId, refused: TimeoutStruct): void {
         const existingTimeout = this.timeouts.get(forkId);
         if (
@@ -35,7 +36,7 @@ export class TimeoutStorage {
             BigInt(existingTimeout.blockHeight) ===
                 BigInt(refused.blockHeight) &&
             existingTimeout.participant === refused.participant &&
-            !existingTimeout.isForced
+            (refused.isForced || !existingTimeout.isForced)
         )
             this.timeouts.delete(forkId);
     }

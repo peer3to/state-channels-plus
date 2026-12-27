@@ -4,6 +4,7 @@ import { runtimeIsClosed } from "./RuntimeRootObservation";
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
 import { addressesEqual } from "@/utils";
+import type { SyncReductionWindow } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -184,17 +185,23 @@ async function stageObserverSyncedFromRemovedResponder(h: MathPeerTestHarness) {
             minimumBlocks: 1,
             maximumBlocks: 20
         });
-        const syncs = await h
-            .control(observer)
-            .stub.getSyncReductionWindows()
-            .request();
+        // the observer can count as caught up through gossip before the
+        // leaver's sync response is applied: wait for the recorded sync
+        const readSyncWindows = () =>
+            h.control(observer).stub.getSyncReductionWindows().request();
+        let syncs: SyncReductionWindow[] = [];
+        await waitFor(
+            async () => (syncs = await readSyncWindows()).length > 0,
+            h.event.protocolEventTimeoutMs()
+        );
         const initial = syncs[0]!;
         expect(addressesEqual(initial.responder, leaver.address)).to.equal(
             true
         );
         expect(initial.synced).to.equal(true);
         expect(initial.latestForkId).to.equal(newForkId);
-        expect(initial.milestoneCount).to.equal(0);
+        // the successor genesis proof: block zero alone
+        expect(initial.milestoneCount).to.equal(1);
         expect(
             Number(
                 await h
@@ -235,10 +242,15 @@ async function assertObserverCaughtUp(
     await h.assert.sync.peersInSyncWait({
         peerIndices: [...survivors, observer.index]
     });
-    const syncsAfter = await h
-        .control(observer)
-        .stub.getSyncReductionWindows()
-        .request();
+    // a sync is recorded once it returns, after its install: wait for the
+    // record of the catch-up
+    const readSyncWindows = () =>
+        h.control(observer).stub.getSyncReductionWindows().request();
+    let syncsAfter: SyncReductionWindow[] = [];
+    await waitFor(
+        async () => (syncsAfter = await readSyncWindows()).length > 1,
+        h.event.protocolEventTimeoutMs()
+    );
     await h.control(observer).stub.restoreSyncReductionWindows().request();
 
     expect(runtimeIsClosed(observer.p2pInstance)).to.equal(false);

@@ -1,6 +1,8 @@
+import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { RPC_GUARD_REJECTION_ERROR } from "@/rpc/Rpc";
 import { Status } from "@/types";
 import { isEngagedStatus } from "@/types/flags";
+import type { Hash } from "@/types/types";
 import type { RecordedLiveBlockDelivery } from "@test/fixtures/customRpc/harnessControl/services/stub/node/LiveBlockRetentionRecorder";
 import {
     addObserverWithHeldInitialSync,
@@ -8,10 +10,20 @@ import {
     readLiveBlockRetention,
     wrongForkBlock
 } from "@test/fixtures/LiveBlockRetentionStaging";
+import {
+    connectOutsideLobby,
+    lobbyPair,
+    OPENING_WINDOW_SECONDS,
+    readEarlyBlocks,
+    sendEarlyBlock,
+    stubOpeningThatNeverLands,
+    waitForAttempt
+} from "@test/fixtures/PendingOpeningStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { ethers } from "ethers";
 
 describe("WaitForSyncStatusGuard", function () {
     it("a live block received during the initial sync is retained, starts no second sync, and is applied after SYNCED without a resend", async function () {
@@ -39,9 +51,11 @@ describe("WaitForSyncStatusGuard", function () {
             expect(
                 held.deliveries.flatMap((delivery) => delivery.intakes)
             ).to.deep.equal([]);
-            expect(isEngagedStatus(await query.getStatus().request())).to.equal(
-                false
-            );
+            expect(
+                isEngagedStatus(
+                    await h.control(observer).query.getStatus().request()
+                )
+            ).to.equal(false);
             expect(await spectateRequests()).to.equal(1);
         } finally {
             await release();
@@ -55,11 +69,10 @@ describe("WaitForSyncStatusGuard", function () {
             h.event.protocolEventTimeoutMs()
         );
         // the held sync went on and set SYNCED; the observer holds the
-        // participants' chain through the served head
-        expect(
-            await query.getBlockHashAt(forkId, heldHeight).request()
-        ).to.equal(
-            await participant.getBlockHashAt(forkId, heldHeight).request()
+        // participants' block at the live height (blocks below its final
+        // point are pruned)
+        expect(await query.getBlockHashAt(forkId, live).request()).to.equal(
+            await participant.getBlockHashAt(forkId, live).request()
         );
         const after = await readLiveBlockRetention(h, observer);
         const liveDeliveries = after.deliveries.filter(
@@ -297,8 +310,8 @@ describe("WaitForSyncStatusGuard", function () {
             live = Number(
                 await participant.getLatestBlockHeight(forkId).request()
             );
-            // the first block of the channel
-            expect(live).to.equal(0);
+            // the first produced block of the channel, on the genesis block zero
+            expect(live).to.equal(1);
             await waitFor(async () =>
                 (await readLiveBlockRetention(h, founder)).deliveries.some(
                     (delivery) =>
@@ -345,5 +358,348 @@ describe("WaitForSyncStatusGuard", function () {
         expect(firstIntake.intake.status).to.equal(Status.PARTICIPATING);
         expect(after.retainedCount).to.equal(0);
         await MathTestSession.settleDetached();
+    });
+
+    describe("a block sent before this node observes the opening", function () {
+        it("the opening never lands → the matched peer and an unmatched peer that sent blocks are both blacklisted and all their blocks are dropped", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(3, { autoConnect: false });
+            const { lower, higher: receiver } = lobbyPair(h);
+            const outsider = h.getPeer(2);
+            const senders = [lower, outsider];
+            const topic = ethers.id("early-block-never-opened");
+            await h
+                .control(receiver)
+                .stub.stubRecordLiveBlockRetention()
+                .request();
+            // a lobby negotiation admits no new peer: connected before it
+            await connectOutsideLobby(h, outsider, receiver);
+            const opening = await stubOpeningThatNeverLands(h);
+            try {
+                await h.network.joinLobby([lower.index, receiver.index], topic);
+                await opening.waitUntilSigned();
+                const { channelId } = await waitForAttempt(h, receiver);
+                const hashes = [
+                    await sendEarlyBlock(h, lower, receiver, channelId, 1),
+                    await sendEarlyBlock(h, outsider, receiver, channelId, 1),
+                    await sendEarlyBlock(h, lower, receiver, channelId, 2)
+                ];
+                expect(
+                    await readEarlyBlocks(h, receiver, hashes, senders)
+                ).to.deep.equal({
+                    queued: [true, true, true],
+                    intakes: [1, 1, 1],
+                    retainedCount: 0,
+                    blacklisted: [false, false]
+                });
+
+                await opening.expire();
+                expect(
+                    await readEarlyBlocks(h, receiver, hashes, senders)
+                ).to.deep.equal({
+                    queued: [false, false, false],
+                    intakes: [1, 1, 1],
+                    retainedCount: 0,
+                    blacklisted: [true, true]
+                });
+            } finally {
+                await opening.release();
+                await h.network.leaveLobby(
+                    [lower.index, receiver.index],
+                    topic
+                );
+            }
+        });
+
+        it("the opening never lands and the runtime then opens another channel → the block does not run there", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(3, { autoConnect: false });
+            const { lower: sender, higher: receiver } = lobbyPair(h);
+            const nextPeer = h.getPeer(2);
+            const topic = ethers.id("early-block-previous-channel");
+            const nextTopic = ethers.id("early-block-next-channel");
+            await h
+                .control(receiver)
+                .stub.stubRecordLiveBlockRetention()
+                .request();
+            const opening = await stubOpeningThatNeverLands(h);
+            let channelId: string;
+            let hash: Hash;
+            try {
+                await h.network.joinLobby(
+                    [sender.index, receiver.index],
+                    topic
+                );
+                await opening.waitUntilSigned();
+                ({ channelId } = await waitForAttempt(h, receiver));
+                hash = await sendEarlyBlock(h, sender, receiver, channelId, 1);
+                await opening.expire();
+            } finally {
+                await opening.release();
+                await h.network.leaveLobby(
+                    [sender.index, receiver.index],
+                    topic
+                );
+            }
+
+            await h.network.joinLobby(
+                [receiver.index, nextPeer.index],
+                nextTopic
+            );
+            await h.event.waitUntilPeerStatus(
+                receiver.index,
+                Status.PARTICIPATING
+            );
+            expect(
+                await h.control(receiver).query.getChannelId().request()
+            ).to.not.equal(channelId);
+            // one intake: in the channel it was sent for
+            expect(
+                await readEarlyBlocks(h, receiver, [hash], [sender, nextPeer])
+            ).to.deep.equal({
+                queued: [false],
+                intakes: [1],
+                retainedCount: 0,
+                blacklisted: [true, false]
+            });
+            await h.event.waitUntilPeerStatus(
+                nextPeer.index,
+                Status.PARTICIPATING
+            );
+        });
+
+        it("a targeted channel is opened by another pair, and this node's own attempt expires on a chain view without that opening → the block stays queued and its sender gets no verdict; once this node observes the opening, it holds the block", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(4, { autoConnect: false });
+            // the first pair's opening never lands, the second pair's does
+            const { lower, higher: receiver } = lobbyPair(h);
+            const pair = h.peers
+                .slice(2)
+                .sort((a, b) => compareAddresses(a.address, b.address));
+            const [sender] = pair;
+            const channelId = ethers.id("targeted-opened-by-another-pair");
+            const { query } = h.control(receiver);
+            // a lobby negotiation admits no new peer: connected before it
+            await connectOutsideLobby(h, sender, receiver);
+            const connect = (peer: typeof receiver, autoOpen = true) =>
+                peer.p2pInstance.p2pSigner.connectToChannel(channelId, {
+                    autoOpen
+                });
+            const opening = await stubOpeningThatNeverLands(h);
+            const lags: { release: () => Promise<boolean> }[] = [];
+            try {
+                const attempts = [lower, receiver].map((peer) => connect(peer));
+                await opening.waitUntilSigned();
+                await opening.waitUntilPastDeadline();
+                for (const { index } of [lower, receiver])
+                    lags.push(await h.rpcStub.lagChainView(index));
+
+                expect(
+                    await Promise.all(pair.map((peer) => connect(peer)))
+                ).to.deep.equal([true, true]);
+                for (const { index } of pair)
+                    await h.rpcStub.suppressTimeoutCheck(index);
+                await h.transition.submit(
+                    sender,
+                    (contract) => contract.add(1),
+                    { waitForTurn: true, waitForSync: false }
+                );
+                const senderQuery = h.control(sender).query;
+                const forkId = await senderQuery.getForkId().request();
+                const hash = await senderQuery
+                    .getBlockHashAt(forkId, 1)
+                    .request();
+                if (!hash) throw new Error("Expected the sender's block");
+                await waitFor(() => query.isBlockQueued(hash).request());
+                const isQueuedAndBlacklisted = () =>
+                    Promise.all([
+                        query.isBlockQueued(hash).request(),
+                        query.isBlacklisted(sender.address).request()
+                    ]);
+
+                await opening.expire();
+                expect(await Promise.all(attempts)).to.deep.equal([
+                    false,
+                    false
+                ]);
+                expect(await isQueuedAndBlacklisted()).to.deep.equal([
+                    true,
+                    false
+                ]);
+
+                for (const lag of lags.splice(0)) await lag.release();
+                expect(await connect(receiver, false)).to.equal(true);
+                await waitFor(
+                    async () =>
+                        (await query.getLatestBlockHash(forkId).request()) ===
+                        hash,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(await isQueuedAndBlacklisted()).to.deep.equal([
+                    false,
+                    false
+                ]);
+            } finally {
+                for (const lag of lags) await lag.release();
+                await opening.release();
+            }
+        });
+
+        it("the block arrives before this node selected the negotiated channel → it is dropped, never runs in the channel, and its sender gets no verdict", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(2, { autoConnect: false });
+            const { lower: receiver, higher: sender } = lobbyPair(h);
+            const topic = ethers.id("early-block-before-selection");
+            const { query, stub } = h.control(receiver);
+            await stub.stubRecordLiveBlockRetention().request();
+            const hash = await h.rpcStub.withHeldNegotiationReplies(
+                [sender.index],
+                "exchangeTerms",
+                async () => {
+                    await h.network.joinLobby(
+                        [receiver.index, sender.index],
+                        topic
+                    );
+                    const { channelId } = await waitForAttempt(h, receiver);
+                    expect(await query.getChannelId().request()).to.equal(
+                        ethers.ZeroHash
+                    );
+                    return sendEarlyBlock(h, sender, receiver, channelId, 1);
+                }
+            );
+            await h.event.waitUntilPeerStatus(
+                receiver.index,
+                Status.PARTICIPATING
+            );
+            await h.event.waitUntilPeerStatus(
+                sender.index,
+                Status.PARTICIPATING
+            );
+            expect(
+                await readEarlyBlocks(h, receiver, [hash], [sender])
+            ).to.deep.equal({
+                queued: [false],
+                intakes: [0],
+                retainedCount: 0,
+                blacklisted: [false]
+            });
+        });
+
+        it("the attempt ends before a deadline exists → the block is dropped and its sender gets no verdict", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(2, { autoConnect: false });
+            const { lower: sender, higher: receiver } = lobbyPair(h);
+            const topic = ethers.id("early-block-attempt-ended");
+            const { query, stub } = h.control(receiver);
+            await stub.stubRecordLiveBlockRetention().request();
+            // the sender signs its terms: only their expiry ends its attempt
+            await h
+                .control(sender)
+                .stub.stubShortOpeningDeadline(OPENING_WINDOW_SECONDS)
+                .request();
+            await h.rpcStub.withHeldNegotiationReplies(
+                [receiver.index],
+                "openProposal",
+                async () => {
+                    await h.network.joinLobby(
+                        [sender.index, receiver.index],
+                        topic
+                    );
+                    const attempt = await waitForAttempt(h, receiver);
+                    await waitFor(
+                        async () =>
+                            (await query.getChannelId().request()) ===
+                            attempt.channelId
+                    );
+                    const hash = await sendEarlyBlock(
+                        h,
+                        sender,
+                        receiver,
+                        attempt.channelId,
+                        1
+                    );
+                    expect(await query.isBlockQueued(hash).request()).to.equal(
+                        true
+                    );
+                    await h.byzantine.sendRawNegotiationRpc(
+                        sender.index,
+                        receiver.index,
+                        "abort",
+                        [
+                            attempt.attemptNonce,
+                            attempt.selectorChallenge,
+                            attempt.advertiserChallenge,
+                            "peer left the negotiation"
+                        ]
+                    );
+                    await waitFor(
+                        async () =>
+                            (await query.getNegotiationAttempt().request())
+                                ?.attemptNonce !== attempt.attemptNonce
+                    );
+                    expect(
+                        await readEarlyBlocks(h, receiver, [hash], [sender])
+                    ).to.deep.equal({
+                        queued: [false],
+                        intakes: [1],
+                        retainedCount: 0,
+                        blacklisted: [false]
+                    });
+                }
+            );
+            await h.network.leaveLobby([sender.index, receiver.index], topic);
+        });
+
+        it("the opening is observed late → the block runs then, and its sender keeps its connection", async function () {
+            const h = MathTestSession.getHarness();
+            await h.setup(2, { autoConnect: false });
+            // the lower address writes the first block
+            const { lower: sender, higher: receiver } = lobbyPair(h);
+            const topic = ethers.id("early-block-late-opening");
+            const { query, stub } = h.control(receiver);
+            await stub.stubRecordLiveBlockRetention().request();
+            const releaseLogs = await h.rpcStub.holdContractLogs(
+                receiver.index
+            );
+            await h.network.joinLobby([sender.index, receiver.index], topic);
+            await h.event.waitUntilPeerStatus(
+                sender.index,
+                Status.PARTICIPATING
+            );
+            await h.rpcStub.suppressTimeoutCheck(sender.index);
+            await h.transition.submit(sender, (contract) => contract.add(1), {
+                waitForTurn: true,
+                waitForSync: false
+            });
+            const forkId = await h.control(sender).query.getForkId().request();
+            const hash = await h
+                .control(sender)
+                .query.getBlockHashAt(forkId, 1)
+                .request();
+            if (!hash) throw new Error("Expected the sender's block");
+            await waitFor(() => query.isBlockQueued(hash).request());
+            expect(await query.getStatus().request()).to.equal(
+                Status.NOT_OPENED
+            );
+
+            expect(await releaseLogs()).to.deep.equal([]);
+            await waitFor(
+                async () =>
+                    (await query.getLatestBlockHash(forkId).request()) === hash,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(
+                await readEarlyBlocks(h, receiver, [hash], [sender])
+            ).to.deep.equal({
+                queued: [false],
+                intakes: [1],
+                retainedCount: 0,
+                blacklisted: [false]
+            });
+            expect(
+                await query.isTransportClosed(sender.address).request()
+            ).to.equal(false);
+            await MathTestSession.settleDetached();
+        });
     });
 });

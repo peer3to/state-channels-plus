@@ -5,16 +5,16 @@ import { stagePendingJoinMissedByJoinerHandler } from "./PendingJoinEligibilityS
 /** The wrapped chain reads of the join checks that fail once. */
 export type JoinCheckRead =
     | "droppedSignerOnChain"
+    | "landedPendingSet"
     | "landedBlockchainTime"
     | "landedSignerOnChain";
 
 /**
  * A pending joiner whose JOIN the chain lists but whose handler missed it:
- * the join is not observed. One join check runs with its `read` failing
- * once, then another with every read answering. Returns what the failed
- * check left (the recheck delays, whether it armed a recheck, whether the
- * timer armed before it stayed, whether the join and the membership stayed)
- * and what the answered check left.
+ * the join is not observed. One join check runs, as the service queues it,
+ * with its `read` failing once. Returns what it left: whether it armed a
+ * recheck, whether the timer armed before it stayed, whether the join and
+ * the membership stayed, and the read's observation.
  */
 export async function runJoinCheckWithFailingRead(
     h: MathPeerTestHarness,
@@ -22,7 +22,6 @@ export async function runJoinCheckWithFailingRead(
 ) {
     const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
     const stub = h.control(joiner).stub;
-    await stub.stubRecordPendingReadRechecks().request();
     await stub.stubRecordDisputeRequests().request();
     const result = await h.execOnHost(
         joiner,
@@ -47,44 +46,37 @@ export async function runJoinCheckWithFailingRead(
                 join
             ]);
             const expiryTimer = Reflect.get(service, "timer");
-            const checkJoin = Reflect.get(service, "checkJoin");
-            const check = () => Reflect.apply(checkJoin, service, []);
-            const stateOf = () => ({
-                isJoinKept: forceJoin.getJoin()?.id === join.id,
-                status: sm.status,
-                isExpiryTimerKept:
-                    Reflect.get(service, "timer") === expiryTimer,
-                isRecheckArmed:
-                    Reflect.get(service, "readRecheckTimer") !== undefined
-            });
-            const failRead = () =>
-                args.read === "landedBlockchainTime"
-                    ? stub.stubFailBlockchainTimeReads(1)
-                    : stub.stubFailChainReads("getParticipants", 1);
-            const restoreRead = () =>
-                args.read === "landedBlockchainTime"
-                    ? stub.restoreBlockchainTimeReadFailures()
-                    : stub.restoreChainReadFailures();
-            const before = stateOf();
+            const before = sm.status;
             try {
-                failRead();
-                await check();
-                const failed = {
-                    ...stateOf(),
-                    read: stub.getChainReadObservation()
-                };
-                // the recheck's own timer must not run a check meanwhile
+                if (args.read === "landedBlockchainTime")
+                    stub.stubFailBlockchainTimeReads(1);
+                else
+                    stub.stubFailChainReads(
+                        args.read === "landedPendingSet"
+                            ? "getPendingParticipants"
+                            : "getParticipants",
+                        1
+                    );
                 Reflect.apply(
-                    Reflect.get(service, "cancelReadRecheck"),
+                    Reflect.get(service, "requestCheck"),
                     service,
                     []
                 );
-                restoreRead();
-                await check();
-                const answered = stateOf();
-                return { before, failed, answered };
+                // the failed check ends the queue; its report is the fatal one
+                await Reflect.get(service, "checks").catch(() => {});
+                return {
+                    isStatusKept: sm.status === before,
+                    isJoinKept: forceJoin.getJoin()?.id === join.id,
+                    isExpiryTimerKept:
+                        Reflect.get(service, "timer") === expiryTimer,
+                    isRecheckArmed:
+                        Reflect.get(service, "readRecheckTimer") !== undefined,
+                    read: stub.getChainReadObservation()
+                };
             } finally {
-                restoreRead();
+                if (args.read === "landedBlockchainTime")
+                    stub.restoreBlockchainTimeReadFailures();
+                else stub.restoreChainReadFailures();
                 Reflect.apply(Reflect.get(service, "cancelTimer"), service, []);
             }
         },
@@ -92,19 +84,15 @@ export async function runJoinCheckWithFailingRead(
     );
     const requests = await stub.getRecordedDisputeRequests().request();
     await stub.restoreDisputeRequestRecording().request();
-    return {
-        ...result,
-        requests,
-        delays: await stub.getPendingReadRecheckDelays().request()
-    };
+    return { ...result, requests };
 }
 
 /**
  * A spectator the chain does not list holds a join whose authorization
- * ended. One join check runs with its `read` failing once, then another with
- * every read answering. The join is ended by the log the service writes when
- * it does. Returns what each check left: whether the join ended and whether
- * a recheck is armed, with the recheck delays.
+ * ended. One join check runs, as the service queues it, with its `read`
+ * failing once. The join is ended by the log the service writes when it
+ * does. Returns what the check left: how often the join ended, whether the
+ * join stayed and whether a recheck is armed.
  */
 export async function runUnlistedJoinCheckWithFailingRead(
     h: MathPeerTestHarness,
@@ -112,9 +100,7 @@ export async function runUnlistedJoinCheckWithFailingRead(
 ) {
     await h.lifecycle.start(2, 0);
     const spectator = h.getPeer((await h.join.addSpectatorWait()).index);
-    const stub = h.control(spectator).stub;
-    await stub.stubRecordPendingReadRechecks().request();
-    const result = await h.execOnHost(
+    return await h.execOnHost(
         spectator,
         async (sm, args) => {
             const { stub } = sm.p2pManager.localRpc;
@@ -134,48 +120,32 @@ export async function runUnlistedJoinCheckWithFailingRead(
                     endings += 1;
                 return info(...infoArgs);
             };
-            const checkJoin = Reflect.get(service, "checkJoin");
-            const check = () => Reflect.apply(checkJoin, service, []);
-            const stateOf = () => ({
-                endings,
-                isJoinKept: forceJoin.getJoin()?.id === join.id,
-                isRecheckArmed:
-                    Reflect.get(service, "readRecheckTimer") !== undefined
-            });
-            const failRead = () =>
-                args.read === "landedBlockchainTime"
-                    ? stub.stubFailBlockchainTimeReads(1)
-                    : stub.stubFailChainReads("getParticipants", 1);
-            const restoreRead = () =>
-                args.read === "landedBlockchainTime"
-                    ? stub.restoreBlockchainTimeReadFailures()
-                    : stub.restoreChainReadFailures();
             try {
-                failRead();
-                await check();
-                const failed = {
-                    ...stateOf(),
-                    read: stub.getChainReadObservation()
-                };
-                // the recheck's own timer must not run a check meanwhile
+                if (args.read === "landedBlockchainTime")
+                    stub.stubFailBlockchainTimeReads(1);
+                else stub.stubFailChainReads("getParticipants", 1);
                 Reflect.apply(
-                    Reflect.get(service, "cancelReadRecheck"),
+                    Reflect.get(service, "requestCheck"),
                     service,
                     []
                 );
-                restoreRead();
-                await check();
-                return { failed, answered: stateOf() };
+                // the failed check ends the queue; its report is the fatal one
+                await Reflect.get(service, "checks").catch(() => {});
+                return {
+                    endings,
+                    isJoinKept: forceJoin.getJoin()?.id === join.id,
+                    isRecheckArmed:
+                        Reflect.get(service, "readRecheckTimer") !== undefined,
+                    read: stub.getChainReadObservation()
+                };
             } finally {
-                restoreRead();
+                if (args.read === "landedBlockchainTime")
+                    stub.restoreBlockchainTimeReadFailures();
+                else stub.restoreChainReadFailures();
                 logger.info = info;
                 Reflect.apply(Reflect.get(service, "cancelTimer"), service, []);
             }
         },
         { read }
     );
-    return {
-        ...result,
-        delays: await stub.getPendingReadRecheckDelays().request()
-    };
 }

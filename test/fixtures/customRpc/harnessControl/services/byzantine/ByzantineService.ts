@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: worker-side raw-RPC support for mapped lobby E2E declarations
 
 import ByzantineRpcMethods from "./ByzantineRpcMethods";
+import type { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type Rpc from "@/rpc/Rpc";
@@ -37,26 +38,41 @@ export class ByzantineService extends ANetworkRpcService<ByzantineRpcMethods> {
     get sm() {
         return this.p2pManager.stateManager;
     }
-    get storage() {
-        return this.sm.storage;
-    }
 
     /** Head block hash for `forkId`, else the fork's genesis snapshot hash. */
     previousBlockHash(forkId: ForkId): Hash {
-        const prevBlock = this.storage.blocks.getLatestBlock(forkId);
-        return (prevBlock?.hash ??
-            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)
-                ?.hash ??
+        const stateProof = this.sm.stateProof;
+        return (stateProof.getTip(forkId)?.block.hash ??
+            stateProof.getGenesis(forkId)?.hash ??
             ethers.ZeroHash) as Hash;
     }
 
     /** Head block's snapshot hash for `forkId`, else the genesis snapshot hash. */
     stateSnapshotHash(forkId: ForkId): Hash {
-        const prevBlock = this.storage.blocks.getLatestBlock(forkId);
-        return (prevBlock?.stateSnapshotHash ??
-            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)
-                ?.hash ??
+        const stateProof = this.sm.stateProof;
+        return (stateProof.getTip(forkId)?.block.stateSnapshotHash ??
+            stateProof.getGenesis(forkId)?.hash ??
             ethers.ZeroHash) as Hash;
+    }
+
+    /** Inbound height of the head block's snapshot for `forkId`, else the genesis snapshot's. */
+    inboundHeight(forkId: ForkId): bigint {
+        const stateProof = this.sm.stateProof;
+        return BigInt(
+            stateProof.getTip(forkId)?.block.inboundHeight ??
+                stateProof.getGenesis(forkId)
+                    ?.latestInboundMessageBlockHeight ??
+                0
+        );
+    }
+
+    /** This signer's latest authored block among the retained blocks linked back from the tip of `forkId`. */
+    findLatestAuthoredBlock(forkId: ForkId): Block | undefined {
+        const stateProof = this.sm.stateProof;
+        let block = stateProof.getTip(forkId)?.block;
+        while (block && block.author !== this.sm.signerAddress)
+            block = stateProof.getBlock(block.previousBlockHash);
+        return block;
     }
 
     public createRPCMethods(transport: NetworkTransport): ByzantineRpcMethods {

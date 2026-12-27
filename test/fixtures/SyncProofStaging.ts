@@ -1,16 +1,22 @@
 // @spec-test-coverage-ignore: sync proof verification, persistence and reconstruction staging exercised by explicit SpectateSyncProofStart and SyncReconstruction declarations
 import { Block, StateSnapshot } from "@/models";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { Status, type SyncPayload } from "@/types";
-import type { Address, Hash } from "@/types/types";
+import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     chainSnapshot,
+    freshSpectatorSyncedFrom,
     proofHeights,
-    servedPayload
+    servedPayload,
+    stageUnpostedLeave
 } from "@test/fixtures/MilestoneSyncStaging";
-import { postAnchor } from "@test/fixtures/ProofOwnerStaging";
+import {
+    localFinalizedView,
+    postSnapshotFrom
+} from "@test/fixtures/ProofOwnerStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -131,63 +137,33 @@ export async function postSnapshotAt(
 }
 
 /**
- * The peer's own proof through `blockHeight` (default: its head), built by
- * `AgreementManager.buildStateProof` from the chain's anchor and
- * walked by the chain.
+ * The peer's own maintained proof through `blockHeight` (default: its head;
+ * a lower height cuts the kept unfinalized tail), walked by the chain.
  */
 export async function constructProof(
     h: MathPeerTestHarness,
     peerIndex: number,
     blockHeight?: number
 ) {
-    const result = await h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm, args) => {
-            const am = sm.agreementManager;
-            const forkId = sm.forkId;
-            const height =
-                args.blockHeight ??
-                sm.storage.blocks.getLatestBlockHeight(forkId);
-            try {
-                const built = await am.buildStateProof(forkId, height);
-                const chain =
-                    await sm.stateChannelManagerContract.verifyMilestones.staticCall(
-                        {
-                            channelId: sm.channelId,
-                            forkId,
-                            stateProof: built.stateProof,
-                            genesisStateSnapshotData:
-                                built.evidence.genesisStateSnapshotData,
-                            milestoneSnapshots:
-                                built.evidence.milestoneSnapshots
-                        }
-                    );
-                return {
-                    requestedHeight: height,
-                    startHeight: built.startSnapshot.blockHeight,
-                    latestProofHeight:
-                        am.getLatestBlockFromStateProof(built.stateProof)
-                            ?.height ?? null,
-                    // the heights of each milestone's blocks
-                    milestones: built.stateProof.milestones.map((milestone) =>
-                        milestone.blockConfirmations.map(
-                            (confirmation) =>
-                                am.getLastBlockFromMilestone({
-                                    blockConfirmations: [confirmation]
-                                })!.height
-                        )
-                    ),
-                    chainValid: chain.valid,
-                    finalizedSnapshotHash: String(built.finalizedSnapshot.hash)
-                };
-            } catch (error) {
-                return String(error);
-            }
-        },
-        { blockHeight: blockHeight ?? null }
-    );
-    if (typeof result === "string") throw new Error(result);
-    return result;
+    const peer = h.getPeer(peerIndex);
+    const forkId = (await h
+        .control(peer)
+        .query.getForkId()
+        .request()) as ForkId;
+    const view = await h
+        .control(peer)
+        .query.getStateProofVerification(forkId, blockHeight)
+        .request();
+    if (!view) throw new Error(`constructProof: no genesis of fork ${forkId}`);
+    return {
+        requestedHeight: view.blockHeight,
+        startHeight: view.startHeight,
+        latestProofHeight: view.latestProofHeight,
+        // the heights of each milestone's blocks
+        milestones: view.milestoneConfirmationHeights,
+        chainValid: view.verified,
+        finalizedSnapshotHash: view.finalizedSnapshotHash
+    };
 }
 
 /**
@@ -201,6 +177,9 @@ export async function withHeldFreshRequester<T>(
 ): Promise<T> {
     const requester = h.getPeer((await h.join.createSpectatorPeer()).index);
     const stub = h.control(requester).stub;
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+        requester.index
+    );
     await stub.stubHoldSpectateSyncApplication().request();
     try {
         await h.join.connectSpectator(requester);
@@ -212,7 +191,10 @@ export async function withHeldFreshRequester<T>(
         );
         return await run(requester);
     } finally {
-        await stub.restoreHoldSpectateSyncApplication().request();
+        // a requester that aborted keeps its held sync until its disposal
+        if (!requester.eventSpies.onAbort?.called)
+            await stub.restoreHoldSpectateSyncApplication().request();
+        await releaseDisposal();
     }
 }
 
@@ -239,7 +221,7 @@ export async function withEarlyHeldRequester<T>(
     const stub = h.control(requester).stub;
     if (options.gossip === "drop")
         await stub.stubDropNetworkConfirmations().request();
-    else await stub.holdBlockWork("queueDequeue").request();
+    else await stub.holdBlockWork("queue").request();
     try {
         const forkId = String(
             await h.lifecycle.openChannelForParticipants([0, 1, 2])
@@ -264,33 +246,47 @@ export async function withEarlyHeldRequester<T>(
  * (see {@link withEarlyHeldRequester}) whose gossip is dropped, after
  * three blocks and a consumed top-up ({@link consumeTopUp}). With `anchor`
  * "afterTopUp" peer 0 then posts its final point as the chain anchor: the
- * requester's own finalized state stays below it.
+ * requester's own finalized state stays below it. With
+ * `withoutRequesterInbound` the requester never stores the top-up's inbound
+ * block: the write of its handler is held from before the top-up, so the
+ * block's recovery from the chain's logs does not store it either.
  */
 export async function applyAfterConsumedTopUp(
     h: MathPeerTestHarness,
-    options: ApplyOptions & { anchor?: "afterTopUp" } = {}
+    options: ApplyOptions & {
+        anchor?: "afterTopUp";
+        withoutRequesterInbound?: boolean;
+    } = {}
 ) {
     return await withEarlyHeldRequester(
         h,
         { blockCount: 3, gossip: "drop" },
         async (requester, forkId) => {
+            if (options.withoutRequesterInbound)
+                await h.rpcStub.holdInboundMessageStorage(requester.index);
             await consumeTopUp(h);
-            if (options.anchor === "afterTopUp") await postAnchor(h);
-            return await applyPayloads(
-                h,
-                requester,
-                forkId,
-                ["served"],
-                options
+            const apply = () =>
+                applyPayloads(h, requester, forkId, ["served"], options);
+            if (options.anchor !== "afterTopUp") return await apply();
+            // the requester's sync meets the anchor before its event does: a
+            // spectator whose event finds it ahead of its state aborts
+            const releaseLogs = await h.rpcStub.holdContractLogs(
+                requester.index
             );
+            try {
+                expect(await postSnapshotFrom(h, 0)).to.equal("posted");
+                return await apply();
+            } finally {
+                await releaseLogs();
+            }
         }
     );
 }
 
 /**
- * `requester` applies each payload in order through the real
- * `applySyncResponse` (the prototype method, so a held initial sync stays
- * held), in one host call; `"served"` is the responder's answer to a real
+ * `requester` syncs on each payload in order, the payload in place of the
+ * responder's answer (a rejected responder is punished as in any sync; a
+ * held initial sync stays held), in one host call; `"served"` is the responder's answer to a real
  * spectate request pinned to `forkId`. Returns per payload the verdict or
  * the thrown message and the head after it; then the rejection reasons, the
  * responder blacklist, the head, the hash of the state the machine holds,
@@ -349,6 +345,8 @@ export async function applyPayloads(
                     threw: string;
                     head: number;
                 }[] = [];
+                // the verdict of each apply that did not throw
+                const verdicts: string[] = [];
                 // per apply: installs of a latest state, struct replays, and
                 // the local finalized height after it (record-only probes)
                 const stateWrites: number[] = [];
@@ -356,11 +354,11 @@ export async function applyPayloads(
                 const localFinalizedHeights: (number | null)[] = [];
                 const application = sm.stateApplicationService;
                 const ingest = sm.blockIngestService;
-                const install = application.unsafeSetLatestState;
+                const install = application.installLatestState;
                 const replay = ingest.onBlockConfirmationStruct;
                 let writes = 0;
                 let replayed = 0;
-                application.unsafeSetLatestState = (...args) => {
+                application.installLatestState = (...args) => {
                     writes++;
                     return install.apply(application, args);
                 };
@@ -387,43 +385,58 @@ export async function applyPayloads(
                         let accepted = false;
                         let threw = "";
                         try {
-                            // the prototype method: a held initial sync stays held
-                            ({ synced: accepted } = await Object.getPrototypeOf(
-                                service
-                            ).applySyncResponse.call(
-                                service,
+                            const answered =
+                                sm.p2pManager.localRpc.spectate.spectateAnsweredWith(
+                                    encoded
+                                );
+                            // the prototype's check: a held initial sync stays held
+                            const verifier = service["verifier"];
+                            Object.defineProperty(answered, "verifier", {
+                                value: Object.create(verifier, {
+                                    verify: {
+                                        value: Object.getPrototypeOf(verifier)
+                                            .verify
+                                    }
+                                })
+                            });
+                            const { verdict } = await answered.requestSync(
                                 a.responder,
-                                request,
-                                encoded
-                            ));
+                                request.channelId,
+                                request.forkId
+                            );
+                            accepted = verdict === a.verified;
+                            verdicts.push(verdict);
                         } catch (error) {
                             threw = String(error);
                         }
                         outcomes.push({
                             accepted,
                             threw,
-                            head: sm.storage.blocks.getLatestBlockHeight(
-                                a.forkId
-                            )
+                            head: sm.stateProof.getNextBlockHeight(a.forkId) - 1
                         });
                         stateWrites.push(writes);
                         replays.push(replayed);
                         localFinalizedHeights.push(
                             a.readLocalFinality
-                                ? ((
-                                      await sm.agreementManager.getLocalFinalizedSnapshot(
-                                          a.forkId
+                                ? await sm.agreementManager
+                                      .readChainSnapshot()
+                                      .then(
+                                          (chainSnapshot) =>
+                                              sm.agreementManager.getLocalFinalizedSnapshot(
+                                                  a.forkId,
+                                                  chainSnapshot
+                                              )?.blockHeight ?? null
                                       )
-                                  )?.blockHeight ?? null)
                                 : null
                         );
                     }
                 } finally {
-                    application.unsafeSetLatestState = install;
+                    application.installLatestState = install;
                     ingest.onBlockConfirmationStruct = replay;
                 }
                 return {
                     outcomes,
+                    verdicts,
                     stateWrites,
                     replays,
                     localFinalizedHeights,
@@ -434,6 +447,7 @@ export async function applyPayloads(
                 responder: responder.address,
                 forkId,
                 readLocalFinality: !!options.readLocalFinality,
+                verified: SyncVerdict.Verified,
                 encodedPayloads: payloads.map((payload) =>
                     payload === "served"
                         ? null
@@ -445,27 +459,25 @@ export async function applyPayloads(
         const persisted = await h.execOnHost(
             requester,
             async (sm, a, { ethers }) => ({
-                head: sm.storage.blocks.getLatestBlockHeight(a.forkId),
+                ...{
+                    head: sm.stateProof.getNextBlockHeight(a.forkId) - 1,
+                    snapshotsStored: a.snapshotHashes.map(
+                        (snapshotHash) =>
+                            !!sm.stateProof.getSnapshot(snapshotHash)
+                    ),
+                    statesStored: a.stateHashes.map(
+                        (stateHash) => !!sm.stateProof.getFullState(stateHash)
+                    )
+                },
                 installedStateHash: ethers.keccak256(
                     await sm.diamondStateMachine.getState()
-                ),
-                snapshotsStored: a.snapshotHashes.map(
-                    (snapshotHash) =>
-                        !!sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            snapshotHash
-                        )
-                ),
-                statesStored: a.stateHashes.map(
-                    (stateHash) =>
-                        !!sm.storage.stateMachineStates.getStateMachineState(
-                            stateHash
-                        )
                 )
             }),
             { forkId, snapshotHashes, stateHashes }
         );
         return {
             outcomes: applied.outcomes,
+            verdicts: applied.verdicts,
             stateWrites: applied.stateWrites,
             replays: applied.replays,
             localFinalizedHeights: applied.localFinalizedHeights,
@@ -539,9 +551,13 @@ export async function syncSpectatorFromAllRunningPeers(
 }
 
 /**
- * Three participants and blocks 0..2; peer 0 posts the snapshot of block 2
+ * Three participants and the produced blocks 1..3 above the genesis block
+ * zero, each participant authoring one; peer 0 posts the snapshot of block 3
  * (the anchor), then `blocksAfter` blocks follow: final, or with `cutPeer`
  * authored by peers 0 and 1 after peer 2 is cut off, so they stay unfinal.
+ * Every produced block is captured while peer 0 still retains it (see
+ * {@link advanceCapturing}), so {@link servedBlock} and {@link servedState}
+ * answer for blocks peer 0 later prunes below its final point.
  * With `cutPeer` every timeout check is suppressed (peer 2's idle writer
  * slot, and the blocks peer 2 never receives, would open participant-timeout
  * disputes) and peers 0 and 1 do not post their unfinal blocks on chain.
@@ -551,11 +567,12 @@ export async function stageAnchoredHistory(
     h: MathPeerTestHarness,
     options: { blocksAfter: number; cutPeer?: boolean; p2pTime?: number }
 ) {
-    await h.lifecycle.start(3, 3, {
+    await h.lifecycle.start(3, 0, {
         ...(options.p2pTime === undefined
             ? {}
             : { timeConfig: { p2pTime: options.p2pTime } })
     });
+    await advanceCapturing(h, { count: 3, waitForPeers: [0, 1, 2] });
     if (options.cutPeer) {
         for (const index of [0, 1, 2])
             await h.rpcStub.suppressTimeoutCheck(index);
@@ -567,18 +584,18 @@ export async function stageAnchoredHistory(
     }
     const forkId = String(h.activeForkId!);
     const responder = h.getPeer(0);
-    const anchor = await postSnapshotAt(h, responder.index, 2);
+    const anchor = await postSnapshotAt(h, responder.index, 3);
     if (options.cutPeer) {
         await h.network.blacklistAndDisconnectPeer(2);
-        await h.transition.advanceState({
+        await advanceCapturing(h, {
             count: options.blocksAfter,
-            waitForPeers: [0, 1]
+            waitForPeers: [0, 1],
+            unfinal: true
         });
-    } else if (options.blocksAfter > 0)
-        await h.transition.advanceState({
+    } else
+        await advanceCapturing(h, {
             count: options.blocksAfter,
-            waitForPeers: [0, 1, 2],
-            waitForFinalization: true
+            waitForPeers: [0, 1, 2]
         });
     const latestHeight = (await h
         .control(responder)
@@ -594,6 +611,114 @@ export async function stageAnchoredHistory(
     };
 }
 
+/**
+ * Three participants and a synced spectator. Blocks 1 and 2 are final, peer
+ * 0 posts the snapshot of block 2 (the chain's anchor), and block 3 is final
+ * at the spectator too. From then on the spectator takes no gossip while the
+ * participants author two more final blocks: its own final point is above
+ * the chain's anchor and below peer 0's. Returns the anchor, the spectator's
+ * final height and peer 0's payload for its tip.
+ */
+export async function stageSpectatorBelowFinalPoint(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 0);
+    const participants = [0, 1, 2];
+    // synced before block 1: its startup must not spend an author's window
+    const spectator = h.getPeer((await h.join.addSpectatorWait()).index);
+    const everyone = [...participants, spectator.index];
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: participants,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({ peerIndices: everyone });
+    const forkId = String(h.activeForkId!);
+    const responder = h.getPeer(0);
+    const anchor = await postSnapshotAt(h, responder.index, 2);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: participants,
+        waitForFinalization: true
+    });
+    const ownFinalHeight = anchor.blockHeight + 1;
+    await waitFor(
+        async () =>
+            (await localFinalizedView(h, spectator.index))?.height ===
+            ownFinalHeight,
+        h.event.protocolEventTimeoutMs()
+    );
+    await h.control(spectator).stub.stubDropNetworkConfirmations().request();
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: participants,
+        waitForFinalization: true
+    });
+    const payload = await servedPayload(h, responder, forkId);
+    const latestHeight = ownFinalHeight + 2;
+    expect(
+        proofHeights(payload).flat().at(-1),
+        "peer 0 proves its tip"
+    ).to.equal(latestHeight);
+    expect(
+        (await localFinalizedView(h, spectator.index))?.height,
+        "the spectator's final point stays below"
+    ).to.equal(ownFinalHeight);
+    return { forkId, anchor, spectator, ownFinalHeight, latestHeight, payload };
+}
+
+/**
+ * {@link stageUnpostedLeave} (the chain's anchor stays the genesis, which
+ * still seats the leaver), then a fresh spectator syncs past the leave and
+ * takes no more gossip while the remaining participants author two more
+ * final blocks. Returns the spectator, its final height and a copy of the
+ * responder's payload that serves its last milestone alone: provable from
+ * the spectator's own final point, not from the chain's anchor.
+ */
+export async function stageTopMilestonePastUnpostedLeave(
+    h: MathPeerTestHarness
+) {
+    const { forkId, remaining, changeHeight } = await stageUnpostedLeave(h);
+    const responder = h.getPeer(remaining[0]);
+    const spectator = await freshSpectatorSyncedFrom(
+        h,
+        responder,
+        remaining,
+        remaining,
+        forkId,
+        { authorThroughCreation: true }
+    );
+    const ownFinal = await localFinalizedView(h, spectator.index);
+    expect(
+        ownFinal?.height,
+        "the spectator's final point is past the leave"
+    ).to.be.greaterThan(changeHeight);
+    await h.control(spectator).stub.stubDropNetworkConfirmations().request();
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: remaining,
+        waitForFinalization: true
+    });
+    const served = await servedPayload(h, responder, forkId);
+    const heights = proofHeights(served);
+    expect(heights[0][0], "the leave is its own milestone").to.equal(
+        changeHeight
+    );
+    expect(heights.length).to.be.greaterThan(1);
+    expect((await chainSnapshot(h)).isGenesis, "exit unposted").to.equal(true);
+    return {
+        forkId: String(forkId),
+        responder,
+        spectator,
+        ownFinalHeight: ownFinal!.height,
+        latestHeight: heights.at(-1)!.at(-1)!,
+        payload: servingProof(
+            served,
+            [served.stateProof.milestones.at(-1)!.blockConfirmations],
+            [served.milestoneSnapshots.at(-1)!],
+            served.latestFinalizedEncodedState
+        )
+    };
+}
+
 type ServedBlock = {
     hash: string;
     author: string;
@@ -602,17 +727,28 @@ type ServedBlock = {
     snapshot: SnapshotStruct;
 };
 
-/** Peer 0's stored block at `height`: its confirmation, author and committed snapshot. */
-export async function servedBlock(
+/**
+ * Peer 0's blocks and full states as {@link advanceCapturing} captured them
+ * while peer 0 still retained them: peer 0 prunes every block, snapshot and
+ * state below its final point once a later block is final. Keyed by
+ * `forkId:height` and by state hash.
+ */
+const capturedBlocks = new Map<string, ServedBlock>();
+const capturedStates = new Map<string, string>();
+
+/** Peer 0's block at `height` as it stores it now, or null when it holds none. */
+async function readServedBlock(
     h: MathPeerTestHarness,
     forkId: string,
     height: number
-): Promise<ServedBlock> {
+): Promise<ServedBlock | null> {
     const query = h.control(h.getPeer(0)).query;
-    const bundle = (await query.getBlockByHeight(forkId, height).request())!;
-    const snapshot = (await query
+    const bundle = await query.getBlockByHeight(forkId, height).request();
+    if (!bundle) return null;
+    const snapshot = await query
         .getStateSnapshotStructByHash(bundle.stateSnapshotHash)
-        .request())!;
+        .request();
+    if (!snapshot) return null;
     return {
         hash: bundle.hash,
         author: bundle.author,
@@ -625,23 +761,72 @@ export async function servedBlock(
     };
 }
 
-/** Peer 0's encoded state that `snapshot` commits. */
+/**
+ * `count` more blocks, one at a time (final unless `unfinal`); after each,
+ * peer 0's new tip block and its full state are captured for
+ * {@link servedBlock} and {@link servedState}.
+ */
+export async function advanceCapturing(
+    h: MathPeerTestHarness,
+    options: { count: number; waitForPeers: number[]; unfinal?: boolean }
+): Promise<void> {
+    const forkId = String(h.activeForkId!);
+    const query = h.control(h.getPeer(0)).query;
+    for (let step = 0; step < options.count; step++) {
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: options.waitForPeers,
+            ...(options.unfinal ? {} : { waitForFinalization: true })
+        });
+        const height = (await query.getLatestBlockHeight(forkId).request())!;
+        const block = (await readServedBlock(h, forkId, height))!;
+        capturedBlocks.set(`${forkId}:${height}`, block);
+        const stateHash = String(
+            StateSnapshot.from(block.snapshot).stateMachineStateHash
+        );
+        const state = await query.getStateMachineState(stateHash).request();
+        if (state !== null) capturedStates.set(stateHash, state);
+    }
+}
+
+/**
+ * Peer 0's block at `height`: its confirmation, author and committed
+ * snapshot, as stored now or as captured before peer 0 pruned it.
+ */
+export async function servedBlock(
+    h: MathPeerTestHarness,
+    forkId: string,
+    height: number
+): Promise<ServedBlock> {
+    const block =
+        (await readServedBlock(h, forkId, height)) ??
+        capturedBlocks.get(`${forkId}:${height}`);
+    if (!block)
+        throw new Error(
+            `servedBlock: peer 0 holds no block at ${height} of ${forkId} and none was captured`
+        );
+    return block;
+}
+
+/** Peer 0's encoded state that `snapshot` commits, as held now or as captured. */
 export async function servedState(
     h: MathPeerTestHarness,
     snapshot: SnapshotStruct
 ): Promise<string> {
-    const state = await h
-        .control(h.getPeer(0))
-        .query.getStateMachineState(
-            StateSnapshot.from(snapshot).stateMachineStateHash
-        )
-        .request();
-    expect(state).to.not.equal(null);
+    const stateHash = String(
+        StateSnapshot.from(snapshot).stateMachineStateHash
+    );
+    const state =
+        (await h
+            .control(h.getPeer(0))
+            .query.getStateMachineState(stateHash)
+            .request()) ?? capturedStates.get(stateHash);
+    expect(state, "peer 0's state, held or captured").to.not.equal(undefined);
     return state!;
 }
 
 /** `confirmation` with only the confirmation signatures of `signers`. */
-function keepSignatures(
+export function keepSignatures(
     confirmation: ConfirmationStruct,
     signers: string[]
 ): ConfirmationStruct {
@@ -987,14 +1172,21 @@ export async function syncAboveHeldQueuedBlock(h: MathPeerTestHarness) {
                 .getNextBlockHeight(forkId)
                 .request();
             await h.transition.advanceState({
-                count: 2,
+                count: 1,
                 waitForPeers: [0, 1, 2],
                 waitForFinalization: true
             });
+            // read while it is peer 0's final point: the next final block
+            // prunes it
             const queuedHash = await participantQuery
                 .getBlockHashAt(forkId, queuedHeight)
                 .request();
             expect(queuedHash, "the authored block").to.not.equal(null);
+            await h.transition.advanceState({
+                count: 1,
+                waitForPeers: [0, 1, 2],
+                waitForFinalization: true
+            });
             await waitFor(
                 async () => await query.isBlockQueued(queuedHash!).request(),
                 h.event.protocolEventTimeoutMs()
@@ -1070,17 +1262,11 @@ export async function syncAboveHeldQueuedBlock(h: MathPeerTestHarness) {
 export async function stageHeldUnpostedLeave(h: MathPeerTestHarness) {
     await h.lifecycle.start(4, 2);
     const forkId = String(h.activeForkId!);
-    for (const index of [0, 1, 2, 3])
-        await h
-            .control(h.getPeer(index))
-            .stub.stubHoldSnapshotPostSend()
-            .request();
+    const holds = await Promise.all(
+        [0, 1, 2, 3].map((index) => h.rpcStub.holdSnapshotPostSend(index))
+    );
     const release = async () => {
-        for (const index of [0, 1, 2, 3])
-            await h
-                .control(h.getPeer(index))
-                .stub.restoreSnapshotPostSend()
-                .request();
+        for (const hold of holds) await hold.release();
     };
     const before = (await h
         .control(h.getPeer(0))
@@ -1097,39 +1283,44 @@ export async function stageHeldUnpostedLeave(h: MathPeerTestHarness) {
     return { forkId, changeHeight: before + 1, remaining, release };
 }
 
-/** Hold the canonical verifier before execution, preserving its real answer and chain state selection. */
-export async function holdCanonicalProofWalk(
+/** Hold one chain read before execution, preserving its real answer and chain state selection. */
+export async function holdChainRead(
     h: MathPeerTestHarness,
-    peer: Peer
+    peer: Peer,
+    read: "verifyMilestones" | "verifyBalanceInvariantCheckSnapshot"
 ) {
-    await h.execOnHost(peer, (sm) => {
-        const contract = sm.stateChannelManagerContract;
-        const method = contract.getFunction("verifyMilestones");
-        const original = method.staticCall;
-        let release!: () => void;
-        const gate = new Promise<void>((resolve) => {
-            release = resolve;
-        });
-        Reflect.set(contract, "proofReadEntered", false);
-        Reflect.set(contract, "releaseProofRead", release);
-        const held = async (...args: Parameters<typeof original>) => {
-            Reflect.set(contract, "proofReadEntered", true);
-            await gate;
-            return original(...args);
-        };
-        const replacement = Object.defineProperties(
-            (...args: Parameters<typeof method>) => method(...args),
-            {
-                ...Object.getOwnPropertyDescriptors(method),
-                staticCall: { value: held, configurable: true }
-            }
-        );
-        Object.defineProperty(contract, "verifyMilestones", {
-            value: replacement,
-            configurable: true
-        });
-        return true;
-    });
+    await h.execOnHost(
+        peer,
+        (sm, { read }) => {
+            const contract = sm.stateChannelManagerContract;
+            const method = contract.getFunction(read);
+            const original = method.staticCall;
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => {
+                release = resolve;
+            });
+            Reflect.set(contract, "heldReadEntered", false);
+            Reflect.set(contract, "releaseHeldRead", release);
+            const held = async (...args: Parameters<typeof original>) => {
+                Reflect.set(contract, "heldReadEntered", true);
+                await gate;
+                return original(...args);
+            };
+            const replacement = Object.defineProperties(
+                (...args: Parameters<typeof method>) => method(...args),
+                {
+                    ...Object.getOwnPropertyDescriptors(method),
+                    staticCall: { value: held, configurable: true }
+                }
+            );
+            Object.defineProperty(contract, read, {
+                value: replacement,
+                configurable: true
+            });
+            return true;
+        },
+        { read }
+    );
     return {
         entered: () =>
             h.execOnHost(
@@ -1137,17 +1328,21 @@ export async function holdCanonicalProofWalk(
                 (sm) =>
                     Reflect.get(
                         sm.stateChannelManagerContract,
-                        "proofReadEntered"
+                        "heldReadEntered"
                     ) === true
             ),
         release: () =>
-            h.execOnHost(peer, (sm) => {
-                const contract = sm.stateChannelManagerContract;
-                Reflect.get(contract, "releaseProofRead")?.();
-                Reflect.deleteProperty(contract, "verifyMilestones");
-                Reflect.deleteProperty(contract, "proofReadEntered");
-                Reflect.deleteProperty(contract, "releaseProofRead");
-                return true;
-            })
+            h.execOnHost(
+                peer,
+                (sm, { read }) => {
+                    const contract = sm.stateChannelManagerContract;
+                    Reflect.get(contract, "releaseHeldRead")?.();
+                    Reflect.deleteProperty(contract, read);
+                    Reflect.deleteProperty(contract, "heldReadEntered");
+                    Reflect.deleteProperty(contract, "releaseHeldRead");
+                    return true;
+                },
+                { read }
+            )
     };
 }

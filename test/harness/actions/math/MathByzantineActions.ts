@@ -4,7 +4,10 @@ import type { Logger } from "@/utils";
 import { Codec, hash, Type } from "@/utils";
 import type MathPeerTestHarness from "@test/fixtures/MathPeerTestHarness";
 import { ByzantineActions } from "@test/harness/actions/ByzantineActions";
-import type { ForgeSubmitterSnapshotMutate } from "@test/harness/actions/DisputeTamperingActions";
+import type {
+    ForgedSnapshotBuild,
+    ForgeSubmitterSnapshotMutate
+} from "@test/harness/actions/DisputeTamperingActions";
 import type { TestPeer } from "@test/harness/core/types";
 import type { MathStateMachine } from "@typechain-types";
 import {
@@ -91,6 +94,7 @@ export class MathByzantineActions extends ByzantineActions {
             stateSnapshotHash:
                 options?.wrongStateSnapshotHash || (ZeroHash as Hash),
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
             messageBlocks: []
         };
 
@@ -99,6 +103,52 @@ export class MathByzantineActions extends ByzantineActions {
             `Invalid state transition block broadcasted by peer ${peerIndex} (height=${result.height})`
         );
         return result;
+    }
+
+    /**
+     * The peer's next block calls a view and commits the snapshot of the
+     * unchanged state: only the missing state change makes it invalid.
+     */
+    async submitUnchangedStateBlock(
+        peerIndex: number
+    ): Promise<SubmittedBlock> {
+        const peer = this.harness.getPeer(peerIndex);
+        this.harness.contextApi.markMaliciousPeer({
+            maliciousPeerIndex: peerIndex
+        });
+        const forkId = this.harness.activeForkId!;
+        const ctx = await this.harness
+            .control(peer)
+            .query.getBlockBuildingContext(forkId)
+            .request();
+        const timestamp = Math.max(
+            ctx.currentTimestamp,
+            ctx.latestBlockTimestamp ?? 0
+        );
+        const stateSnapshotHash = await this.harness
+            .control(peer)
+            .byzantine.unchangedStateSnapshotHash(forkId, timestamp)
+            .request();
+        return this.submit(peer, {
+            transaction: {
+                header: {
+                    channelId: this.harness.channelId!,
+                    participant: peer.address,
+                    forkId,
+                    transactionCnt: BigInt(ctx.nextBlockHeight),
+                    timestamp: BigInt(timestamp)
+                },
+                body: {
+                    data: (
+                        peer.contractInstance as MathStateMachine
+                    ).interface.encodeFunctionData("getSum")
+                }
+            },
+            stateSnapshotHash,
+            previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
+            messageBlocks: []
+        });
     }
 
     async submitForgedInboundMessageBlock(
@@ -163,6 +213,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash: ctx.stateSnapshotHash,
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: forgedMessageBlock.blockHeight,
             messageBlocks: [forgedMessageBlock]
         };
 
@@ -265,6 +316,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash,
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
             messageBlocks: []
         };
 
@@ -323,6 +375,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash: ethers.ZeroHash as Hash,
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: brokenMessageBlock.blockHeight,
             messageBlocks: [brokenMessageBlock]
         };
 
@@ -360,7 +413,8 @@ export class MathByzantineActions extends ByzantineActions {
                 channelId: this.harness.channelId!,
                 participant: peer.address,
                 forkId,
-                transactionCnt: 0n,
+                // block one: WrongGenesis judges the first produced block
+                transactionCnt: 1n,
                 timestamp: BigInt(ctx.currentTimestamp)
             },
             body: { data: transactionData }
@@ -370,6 +424,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash: ZeroHash as Hash,
             previousBlockHash: wrongPreviousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
             messageBlocks: []
         };
 
@@ -419,6 +474,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash: ZeroHash as Hash,
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
             messageBlocks: []
         };
 
@@ -468,6 +524,7 @@ export class MathByzantineActions extends ByzantineActions {
             transaction,
             stateSnapshotHash: ethers.ZeroHash as Hash,
             previousBlockHash: ctx.previousBlockHash,
+            inboundHeight: BigInt(ctx.latestInboundMessageBlockHeight),
             messageBlocks: []
         };
 
@@ -478,17 +535,26 @@ export class MathByzantineActions extends ByzantineActions {
         return result;
     }
 
+    /** Posts the forged snapshot signed by every peer; returns what it posted. */
     async postFraudulentSnapshot(options: {
         mutate: ForgeSubmitterSnapshotMutate;
         poster?: number;
-    }): Promise<void> {
+    }): Promise<ForgedSnapshotBuild> {
         const poster = options.poster ?? 0;
 
         const forgedSnapshot = await this.harness.tamper.buildForgedSnapshot(
             poster,
             options.mutate
         );
+        await this.postForgedSnapshot(forgedSnapshot, poster);
+        return forgedSnapshot;
+    }
 
+    /** Posts a snapshot `tamper.buildForgedSnapshot` built. */
+    async postForgedSnapshot(
+        forgedSnapshot: ForgedSnapshotBuild,
+        poster: number
+    ): Promise<void> {
         // buildForgedSnapshot signs the forged block with every harness peer.
         // They are colluding signers, so host errors from those peers are
         // expected Byzantine errors rather than failures of the honest path.

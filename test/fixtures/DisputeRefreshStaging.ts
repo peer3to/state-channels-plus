@@ -1,11 +1,13 @@
 // @spec-test-coverage-ignore: real dispute attempts with controlled upload/read failures
 import {
     commitmentOf,
+    committedDisputeLogs,
     holdReductions,
     killedDisputeLogs,
     postSpamDispute
 } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { storeStandingDispute } from "./OwnDisputeConstruction";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
@@ -55,6 +57,10 @@ export async function assertDisputeRefreshPolicy(
         await h.control(peer).stub.stubFailOnChainSlashesRead().request();
     }
     await h.control(peer).stub.recordSlashRecoveries().request();
+    // a contribution without a reason of its own joins a window this node
+    // knows of: it learned that the fork is disputed (plan "A submission
+    // requires a dispute reason"), and the chain refuses it below
+    await storeStandingDispute(h, peer, h.getPeer(2));
     const attempt = h.execOnHost(
         peer,
         async (sm, args) => {
@@ -97,9 +103,12 @@ export async function assertDisputeRefreshPolicy(
                   ? 2
                   : 1
         );
-        if (mode === "read-failure")
+        if (mode === "read-failure") {
             expect(result.error).to.contain("authoritative slash read failed");
-        else expect(result.error).to.equal(null);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "authoritative slash read failed"
+            });
+        } else expect(result.error).to.equal(null);
         expect(await recorder.submissions()).to.have.length(
             mode === "repeat" || mode === "concurrent" ? 2 : 1
         );
@@ -203,9 +212,9 @@ export async function assertInboundHeadMovedDuringUpload(
     for (const peer of h.peers)
         await h.control(peer).stub.stubHoldReductionTasks().request();
     await h.dispute.suppressDisputeInitiation([1, 2]);
-    // a stored fraud proof puts the upload last in a best-effort multicall
-    // with applyFraudProofs: the refusal below is read from the receipt, and
-    // the fraud proof lands anyway
+    // a stored fraud proof puts the upload last in one bundle of independent
+    // calls: the refusal below is read from the receipt, and the fraud proof
+    // before it lands
     const offender = await h.byzantine.storeInvalidTransitionFraudProof(
         disputer.index
     );
@@ -285,6 +294,10 @@ export async function assertInboundHeadMovedDuringUpload(
         await recorder.release();
         const result = await attempt;
         const submissions = await recorder.submissions();
+        expect(submissions[0].method).to.equal("multicallIndependent");
+        expect(submissions[0].fraudProofParticipants).to.deep.equal([
+            offender.address
+        ]);
         expect(submissions[0].revert).to.deep.equal({
             name: "RaceConditionDisputeInboundNotLatest",
             args: [
@@ -305,26 +318,33 @@ export async function assertInboundHeadMovedDuringUpload(
                 stale.latestInboundMessageBlockHash
             );
             expect(await committed()).to.have.length(0);
-            // only the upload was refused: the fraud proof in front of it landed
+            // the fraud proof in front of the refused upload landed
             expect([
                 ...(await h.channelManager.getOnChainSlashedParticipants(
                     h.channelId
                 ))
             ]).to.deep.equal([offender.address]);
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "the inbound run up to the chain's head"
+            });
             return;
         }
 
         // step 4 - the retry loaded the run and its upload lands, anchored at
-        // the head the chain named, with the fraud proof in the same batch
+        // the head the chain named, counting the slash the landed fraud proof
+        // made without sending that proof again
         expect(result.error).to.equal(null);
         expect(result.disputed).to.equal(true);
         expect(submissions).to.have.length(2);
+        expect(submissions[1].innerMethods).to.deep.equal([]);
+        expect(submissions[1].fraudProofParticipants).to.deep.equal([]);
         expect(submissions[1].revert).to.equal(null);
         expect(submissions[1].waited).to.equal(true);
         const retried = Codec.decode(
             submissions[1].encodedDispute,
             Type.Dispute
         ).input;
+        expect(retried.onChainSlashes).to.deep.equal([offender.address]);
         expect(retried.latestInboundMessageBlockHash).to.equal(
             chainHead.latestInboundMessageBlockHash
         );
@@ -410,8 +430,8 @@ async function moveInboundHeadPastDisputer(
 /**
  * The chain refuses the upload with the inbound head it holds, the retry
  * loads the run up to that head, and the chain refuses the retry again at the
- * same head: no progress, so the dispute fails fatally, rolls the marker back
- * and does not upload a third time.
+ * same head: no progress, so the dispute fails fatally with its proof still
+ * frozen and does not upload a third time.
  */
 export async function assertInboundRetryRefusedAtSameHead(
     h: MathPeerTestHarness
@@ -422,6 +442,8 @@ export async function assertInboundRetryRefusedAtSameHead(
     for (const peer of h.peers)
         await h.control(peer).stub.stubHoldReductionTasks().request();
     await h.dispute.suppressDisputeInitiation([1, 2]);
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(disputer).dispute.setForceExit(true).request();
     const { lost, chainHead, anchor } = await moveInboundHeadPastDisputer(
         h,
         disputer,
@@ -441,7 +463,7 @@ export async function assertInboundRetryRefusedAtSameHead(
         expect(result.error).to.equal(
             `${INBOUND_NOT_LATEST} (args: ${chainHead}, ${anchor})`
         );
-        expect(result.disputed).to.equal(false);
+        expect(result.disputed).to.equal(true);
         // the first upload anchors at the local head, the retry at the
         // chain's head it loaded; nothing after the second refusal
         expect(submissions.map(inboundAnchorOf)).to.deep.equal([
@@ -449,6 +471,9 @@ export async function assertInboundRetryRefusedAtSameHead(
             chainHead
         ]);
         expect(await localInboundHead(h, disputer)).to.equal(chainHead);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: INBOUND_NOT_LATEST
+        });
     } finally {
         await recorder.restore();
         await lost.release();
@@ -465,6 +490,8 @@ export async function assertInboundRefusalAtOwnAnchor(
 ): Promise<void> {
     await h.lifecycle.start(3, 0);
     const disputer = h.getPeer(0);
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(disputer).dispute.setForceExit(true).request();
     const anchor = await localInboundHead(h, disputer);
     expect(anchor).to.be.a("string");
     const recorder = await h.rpcStub.recordDisputeSubmissions(disputer.index, {
@@ -485,8 +512,11 @@ export async function assertInboundRefusalAtOwnAnchor(
         expect(result.error).to.equal(
             `${INBOUND_NOT_LATEST} (args: ${anchor}, ${anchor})`
         );
-        expect(result.disputed).to.equal(false);
+        expect(result.disputed).to.equal(true);
         expect(submissions.map(inboundAnchorOf)).to.deep.equal([anchor]);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: INBOUND_NOT_LATEST
+        });
     } finally {
         await recorder.restore();
     }
@@ -497,10 +527,9 @@ export async function assertInboundRefusalAtOwnAnchor(
  * `head`; then reductions are held. The auditor (peer 0) kills spammer 1's
  * invalid dispute with `dispute(forkId, { kill })`. The chain refuses joins
  * while the fork is disputed, so its inbound head cannot move under an open
- * window: the recorder refuses that multicall as a chain at `head` refuses an
- * upload anchored at `older`. The kill is then sent alone, and the retry
- * loads the run up to `head`, uploads without the kill and lands, counting
- * the killed spammer's slash.
+ * window: the auditor's first dispute is anchored back at `older`, which the
+ * chain at `head` refuses. The kill before it lands; the
+ * retry sends only what is outstanding, our upload alone, and it lands.
  */
 export async function assertInboundRefusalOfKillCarryingDispute(
     h: MathPeerTestHarness
@@ -520,14 +549,17 @@ export async function assertInboundRefusalOfKillCarryingDispute(
 
     for (const index of [1, 2, 3]) await h.rpcStub.suppressDisputeKill(index);
     await holdReductions(h);
+    await h.tamper.stubConstructDispute(
+        auditor.index,
+        (dispute, _sm, args) => {
+            dispute.input.latestInboundMessageBlockHash = String(args.older);
+            dispute.input.lastInboundMessageBlockHeight =
+                BigInt(dispute.input.lastInboundMessageBlockHeight) - 1n;
+        },
+        { autoRestore: true, markMalicious: false, args: { older } }
+    );
     const uploads = await h.rpcStub.recordDisputeSubmissions(auditor.index, {
-        forward: true,
-        failWith: {
-            customError: INBOUND_NOT_LATEST,
-            customErrorArgs: [head, older!],
-            times: 1,
-            at: "send"
-        }
+        forward: true
     });
     const loneKills = await h.rpcStub.recordDisputeFraudProofApplies(
         auditor.index
@@ -545,38 +577,42 @@ export async function assertInboundRefusalOfKillCarryingDispute(
         expect(submissions).to.have.length(2);
         const [refused, retried] = submissions;
 
-        // the refused multicall carried the kill in front of the upload
-        expect(refused.method).to.equal("multicallBestEffortLast");
+        // the refused bundle carried the kill in front of the upload
+        expect(refused.method).to.equal("multicallIndependent");
         expect(refused.innerMethods[0]).to.equal("applyDisputeFraudProofs");
-        expect(refused.waited).to.equal(false);
+        expect(refused.revert).to.deep.equal({
+            name: INBOUND_NOT_LATEST,
+            args: [head, older]
+        });
 
-        // the kill went alone and landed
-        const kills = await loneKills.applies();
-        expect(kills).to.have.length(1);
-        expect(kills[0].participants).to.deep.equal([spammer.address]);
-        expect(kills[0].error).to.equal(null);
-        expect(kills[0].waited).to.equal(true);
-        const killed = await killedDisputeLogs(h);
-        expect(killed.map((log) => log.disputer)).to.deep.equal([
-            spammer.address
-        ]);
-
-        // the retry carries no kill, anchors at the chain's head, counts the
-        // killed spammer's slash and lands
-        expect([retried.method, ...retried.innerMethods]).to.not.include(
-            "applyDisputeFraudProofs"
-        );
+        // the retry uploads alone, anchors at the chain's head, counts the
+        // spammer's slash and lands
+        expect(retried.innerMethods).to.deep.equal([]);
+        expect(retried.fraudProofParticipants).to.deep.equal([]);
         expect(retried.revert).to.equal(null);
         expect(retried.waited).to.equal(true);
         const own = Codec.decode(retried.encodedDispute, Type.Dispute);
         expect(own.input.latestInboundMessageBlockHash).to.equal(head);
         expect(own.input.onChainSlashes).to.include(spammer.address);
+
+        // the kill landed once, inside the refused bundle
+        expect(await loneKills.applies()).to.deep.equal([]);
+        const killed = await killedDisputeLogs(h);
+        expect(killed.map((log) => log.disputer)).to.deep.equal([
+            spammer.address
+        ]);
+        const ownLog = (await committedDisputeLogs(h)).find(
+            (log) => log.commitment === commitmentOf(own)
+        );
+        expect(ownLog, "our retried dispute is committed").to.not.be.undefined;
+        expect(killed[0].transactionHash).to.not.equal(ownLog!.transactionHash);
         const commitments = await h.channelManager.getWindowCommitments(
             h.channelId,
             forkId
         );
         expect(commitments).to.include(commitmentOf(own));
-        expect(commitments).to.not.include(commitmentOf(spam));
+        // the killed commitment is kept on chain, marked killed
+        expect(commitments).to.include(commitmentOf(spam));
         expect(
             await h.control(auditor).query.didIDispute(forkId).request()
         ).to.equal(true);

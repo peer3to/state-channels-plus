@@ -27,7 +27,7 @@ waits the four block times and rejects it with a `ChainReadFailedError`, and the
 - `answers a reverting call with the node's revert reason`: REQ-LC-1-JT5PKT.T1.P2
 - `answers a call that reaches a second contract`: REQ-LC-1-JT5PKT.T1.P3
 - `runs a call into one of Ethereum's precompiles without proving the precompile's account`: REQ-LC-1-JT5PKT.T1.P9
-- `answers the block values a call reads as the node's block has them`: REQ-LC-1-JT5PKT.T1.P4, REQ-STPROOF-6-CASBQP.T2.P1
+- `answers the block values a call reads as the node's block has them`: REQ-LC-1-JT5PKT.T1.P32
 - `answers storage, code, balance and nonce reads with the node's own answers`: REQ-LC-1-JT5PKT.T1.P5
 - `answers from the block a mined transaction is in`: REQ-LC-1-JT5PKT.T1.P6
 - `keeps nothing a call wrote`: REQ-LC-1-JT5PKT.T1.P7

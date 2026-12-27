@@ -30,12 +30,13 @@ Attributed monotone merge
 - [x] `UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P28` — clear removes queued entries and coordinate lookups
 - [x] `UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P29` — restore preserves the earliest first-seen time and merges concurrent source attribution
 - [x] `UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P30` — lowercase and checksummed sources share one signature allowance
+- [ ] `UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P31` — an entry without named sources loses their attribution and the confirmations only they supplied, and keeps those another source supplied
 
 ## UNIT-TEST-QUEUE-STORAGE-2-K2F40F
 
 Per-source contribution limits
 
-- Setup: Real factory-built block copies, wallet signatures, explicit origins and N.
+- Setup: Real factory-built block copies, wallet signatures, named suppliers and N.
 - Oracle: Each variation states the exact quota, representation, queue or isolation oracle.
 
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P4` — counts the author first with maximum one
@@ -45,7 +46,7 @@ Per-source contribution limits
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P8` — admits exact values above the source signature boundary
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P9` — repeated copies do not refill the same source allowance
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P10` — another admitted source keeps its own allowance
-- [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P11` — distinct signatures from the same signer consume distinct slots
+- [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P11` — another signature by a held signer in one copy takes no slot
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P12` — shared signatures charge each actual supplier independently
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P13` — an author repeated in confirmations spends only one slot
 - [x] `UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P15` — source capacity rejects a new identity without timestamp mutation
@@ -66,13 +67,13 @@ Per-source contribution limits
 Dequeue rules
 
 - Setup: Queue entries across forks/heights incl. two bodies at one coordinate
-- Oracle: Exact and priority dequeues select correctly; both competing bodies dequeue together; clearFork removes queued entries on the selected fork
+- Oracle: A priority dequeue selects correctly; a dequeue by block hash returns that entry alone; both competing bodies dequeue together; clearFork removes queued entries on the selected fork
 
-- [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P1` — exact coordinate
+- [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P1` — a dequeue removes the entry and returns its attribution
 - [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P2` — lowest ≤ bound priority
 - [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P3` — competing bodies coexist and both return
 - [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P4` — fork clear completeness
-- [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P5` — empty coordinate
+- [x] `UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P5` — a dequeue with nothing queued returns no entry
 
 ## UNIT-TEST-QUEUE-STORAGE-32-5EKHV0
 
@@ -91,7 +92,7 @@ Queued block timestamp merge
 
 Per-source contribution limits
 
-- Setup: Real factory-built block copies, wallet signatures, explicit origins and N.
+- Setup: Real factory-built block copies, wallet signatures, named suppliers and N.
 - Oracle: Each variation states the exact quota, representation, queue or isolation oracle.
 
 - [x] `UNIT-TEST-QUEUE-STORAGE-33-HR26G3.P18` — retains fixed-size unrecoverable bytes within the supplier quota

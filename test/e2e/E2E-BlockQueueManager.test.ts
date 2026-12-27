@@ -4,6 +4,25 @@ import { BlockValidationResult, Status } from "@/types";
 import type { Address } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
+import {
+    INJECTED_MEMBERSHIP_CHAIN_READ_FAILURE,
+    STUBBED_DISPUTED_FORK_CHECK_FAILURE,
+    STUBBED_KILL_PERIOD_READ_FAILURE
+} from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import { observeQueueThroughDisputeFreeze } from "@test/fixtures/DisputeFreezeStaging";
+import {
+    sendLeftForkBlockAfterBlockZeroPruned,
+    sendLeftForkBlockBeforeAndAfterChange
+} from "@test/fixtures/GraceArrivalStaging";
+import { assertIntakeSyncFailure } from "@test/fixtures/IntakeSyncFailureStaging";
+import {
+    processLeftForkBlockArrivedBeforeChange,
+    processUnknownForkBlockArrivedBeforeChange,
+    sendLeftForkBlockAfterChange,
+    sendLeftForkBlockWithinGrace
+} from "@test/fixtures/LeftForkArrivalStaging";
+import { probeOldForkBlockSentAfterForkChange } from "@test/fixtures/OldForkSyncStaging";
+import { storeQueuedBlockBySync } from "@test/fixtures/PastBlockStaging";
 import { assertStoredTipCopyDrainsNextBlock } from "@test/fixtures/QueueDrainStaging";
 import {
     assertStoredCopyQuota,
@@ -36,7 +55,7 @@ describe("E2E: BlockQueueManager", function () {
         await assertSlashAdmission("failed-recovery");
     });
 
-    it("an existing sync handles an unknown-source copy without another wire request", async () => {
+    it("an unknown-source copy that arrives while a sync toward its sender runs asks the sender for its own proof: the valid proofs leave the sender absent, so it is blacklisted with nothing queued", async () => {
         await assertOutsiderProofDoesNotAdmitCopy("busy");
     });
     it("failed ingress sync ends intake with a counted close of its sender, no blacklist and no queued triggering block", async () => {
@@ -46,7 +65,7 @@ describe("E2E: BlockQueueManager", function () {
         await assertSlashPreservesHonestWork();
     });
 
-    it("stored network copies are bounded before each ordinary merge", async () => {
+    it("repeated stored network copies from one source while the first merge is held: a copy filling the source's quota with distinct eligible signers adds exactly the missing signature, the held bytes stay; valid signature variants of the held source add none, its held bytes stay and it is blacklisted", async () => {
         await assertStoredCopyQuota(true);
     });
 
@@ -115,8 +134,16 @@ describe("E2E: BlockQueueManager", function () {
                 },
                 signatures: []
             },
-            keepConnection: false
+            // the intake punished the sender itself
+            keepConnection: true,
+            waitForProcessed: false
         });
+        expect(
+            await h
+                .control(observer)
+                .query.isBlacklisted(h.getPeer(1).address)
+                .request()
+        ).to.equal(true);
 
         const storedBlock = await h
             .control(observer)
@@ -178,8 +205,16 @@ describe("E2E: BlockQueueManager", function () {
                     senderAddress: relayer.address
                 },
                 blockConfirmation: confirmation(signature),
-                keepConnection: false
+                // the intake punished the sender itself
+                keepConnection: true,
+                waitForProcessed: false
             });
+            expect(
+                await h
+                    .control(observer)
+                    .query.isBlacklisted(relayer.address)
+                    .request()
+            ).to.equal(true);
             expect(
                 await h
                     .control(observer)
@@ -331,7 +366,7 @@ describe("E2E: BlockQueueManager", function () {
 
             // The frame was judged inside intake (not dropped at the
             // router): its record is the undecodable judgment, and it
-            // resolved to the rejecting verdict.
+            // resolved once the intake had punished the sender.
             let judged: { outcome: string } | undefined;
             await waitFor(async () => {
                 const records = await h
@@ -347,7 +382,7 @@ describe("E2E: BlockQueueManager", function () {
             }, h.event.protocolEventTimeoutMs());
             expect(judged, "delivered frame was never judged").to.not.be
                 .undefined;
-            expect(judged!.outcome).to.equal("false");
+            expect(judged!.outcome).to.equal("true");
             await waitFor(
                 async () =>
                     await h
@@ -469,16 +504,16 @@ describe("E2E: BlockQueueManager", function () {
                     waitForPeers: [0, 1, 2],
                     waitForFinalization: false
                 });
-                const block1 = await h
+                const block2 = await h
                     .control(supplier)
-                    .query.getBlockByHeight(forkId, 1)
+                    .query.getBlockByHeight(forkId, 2)
                     .request();
-                expect(block1).to.not.be.null;
-                // Future block (height 1 > the blind peer's next height 0).
+                expect(block2).to.not.be.null;
+                // Future block (height 2 > the blind peer's next height 1).
                 await h.transition.ingestBlockConfirmationWait({
                     peerIndex: observerIndex,
                     blockConfirmation: Codec.decode(
-                        block1!.encodedBlockConfirmation,
+                        block2!.encodedBlockConfirmation,
                         Type.BlockConfirmation
                     ),
                     ingestOptions: {
@@ -491,7 +526,7 @@ describe("E2E: BlockQueueManager", function () {
                 expect(
                     await h
                         .control(observer)
-                        .query.isBlockQueued(block1!.hash)
+                        .query.isBlockQueued(block2!.hash)
                         .request()
                 ).to.equal(true);
 
@@ -501,14 +536,14 @@ describe("E2E: BlockQueueManager", function () {
                     async () =>
                         (await h
                             .control(observer)
-                            .query.getBlockByHash(block1!.hash)
+                            .query.getBlockByHash(block2!.hash)
                             .request()) !== null,
                     (timeConfig.agreementTime + 5) * 1000
                 );
                 expect(
                     await h
                         .control(observer)
-                        .query.isBlockQueued(block1!.hash)
+                        .query.isBlockQueued(block2!.hash)
                         .request()
                 ).to.equal(false);
                 expect(
@@ -539,13 +574,14 @@ describe("E2E: BlockQueueManager", function () {
                     waitForPeers: [0, 1, 2],
                     waitForFinalization: false
                 });
-                // Height 1 exists in the source's lineage as a different
+                // Height 2 (above the next height 1) exists in the source's
+                // lineage as a different
                 // block, so the probe succeeds and proves the junk is junk.
                 const junk =
                     await h.byzantine.craftUnbackedFutureBlockConfirmation(
                         supplierIndex,
                         forkId,
-                        1
+                        2
                     );
                 await h.transition.ingestBlockConfirmationWait({
                     peerIndex: observerIndex,
@@ -638,7 +674,7 @@ describe("E2E: BlockQueueManager", function () {
                     await h.byzantine.craftUnbackedFutureBlockConfirmation(
                         supplierIndex,
                         forkId,
-                        1
+                        2
                     );
                 await h.transition.ingestBlockConfirmationWait({
                     peerIndex: observerIndex,
@@ -783,7 +819,7 @@ describe("E2E: BlockQueueManager", function () {
             chainFallbackTime: 30,
             evidenceTime: 8
         };
-        await h.lifecycle.start(4, 0, { timeConfig });
+        await h.lifecycle.start(5, 0, { timeConfig });
 
         const forkId = h.activeForkId;
         expect(forkId).to.not.be.undefined;
@@ -792,6 +828,17 @@ describe("E2E: BlockQueueManager", function () {
         const observerIndex = 3;
         const observer = h.getPeer(observerIndex);
         await h.network.blacklistAndDisconnectPeer(observerIndex);
+        // peer 4 signs nothing: no block becomes final, so the stored block
+        // stays above the final point, where a stray signature is punished
+        await h.network.blacklistAndDisconnectPeer(4);
+
+        // an author posts a block that does not become final, and the post
+        // would reach the observer's queue as a second entry
+        for (const peer of h.peers)
+            await h
+                .control(peer)
+                .stub.stubSuppressMaybePostBlockOnChain()
+                .request();
 
         await h.transition.advanceState({
             count: 2,
@@ -820,36 +867,48 @@ describe("E2E: BlockQueueManager", function () {
         const badSignature = await outsider.signMessage(
             ethers.getBytes(block1!.hash)
         );
-        await h.transition.ingestBlockConfirmationWait({
-            peerIndex: observerIndex,
-            blockConfirmation: {
-                signedBlock: Codec.decode(
-                    block1!.encodedSignedBlock,
-                    Type.SignedBlock
-                ),
-                signatures: [...block1!.confirmationSignatures, badSignature]
-            },
-            ingestOptions: {
-                origin: BlockOrigin.NETWORK,
-                senderAddress: h.getPeer(1).address
-            },
-            keepConnection: true,
-            waitForProcessed: false
+        // The block becomes stored by a sync while the entry still sits in
+        // the queue — the queue timeout must merge it with the entry's
+        // attribution intact.
+        const stored = await storeQueuedBlockBySync(
+            h,
+            observer,
+            h.getPeer(1),
+            String(forkId!),
+            block1!.hash,
+            async () => {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observerIndex,
+                    blockConfirmation: {
+                        signedBlock: Codec.decode(
+                            block1!.encodedSignedBlock,
+                            Type.SignedBlock
+                        ),
+                        signatures: [
+                            ...block1!.confirmationSignatures,
+                            badSignature
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: h.getPeer(1).address
+                    },
+                    keepConnection: true,
+                    waitForProcessed: false
+                });
+                expect(
+                    await h
+                        .control(observer)
+                        .query.getBlockByHash(block1!.hash)
+                        .request()
+                ).to.be.null;
+            }
+        );
+        expect(stored).to.deep.include({
+            syncAccepted: true,
+            queuedAfterSync: true
         });
-        expect(
-            await h
-                .control(observer)
-                .query.getBlockByHash(block1!.hash)
-                .request()
-        ).to.be.null;
-
-        // The block becomes stored out-of-band (as state-proof persistence
-        // does) while the entry still sits in the queue — the queue timeout
-        // must merge it immediately with the entry's attribution intact.
-        await h
-            .control(observer)
-            .transition.storeBlock(block1!.encodedBlockConfirmation)
-            .request();
+        expect(stored.timeouts).to.deep.equal({ ran: 1, errors: [] });
 
         await waitFor(
             async () =>
@@ -943,14 +1002,14 @@ describe("E2E: BlockQueueManager", function () {
             await waitFor(async () => {
                 const block = await h
                     .control(sourcePeer)
-                    .query.getBlockByHeight(newForkId, 0)
+                    .query.getBlockByHeight(newForkId, 1)
                     .request();
                 return Boolean(block?.encodedBlockConfirmation);
             }, h.event.protocolEventTimeoutMs());
 
             const firstBlock = await h
                 .control(sourcePeer)
-                .query.getBlockByHeight(newForkId, 0)
+                .query.getBlockByHeight(newForkId, 1)
                 .request();
             expect(firstBlock).not.to.equal(null);
 
@@ -984,7 +1043,7 @@ describe("E2E: BlockQueueManager", function () {
             expect(
                 await h
                     .control(targetPeer)
-                    .query.getBlockByHeight(newForkId, 0)
+                    .query.getBlockByHeight(newForkId, 1)
                     .request()
             ).to.not.equal(
                 null,
@@ -1012,7 +1071,7 @@ describe("E2E: BlockQueueManager", function () {
                 "target peer state must converge with the reducing peers"
             );
         });
-        it("a local disputed-fork check failure during ingest does not blacklist the honest sender", async function () {
+        it("a disputed-fork check during ingest that no RPC provider answers is fatal, a local failure: nothing queued or stored, the honest sender not blacklisted", async function () {
             const h = TestSession.getHarness();
             const targetPeerIndex = 1;
             const maliciousPeerIndex = 2;
@@ -1055,10 +1114,10 @@ describe("E2E: BlockQueueManager", function () {
             const { bogusBlock, blockConfirmation: networkConfirmation } =
                 await h.byzantine.craftBogusForkBlockZero(sourcePeer.index);
 
-            // The target's disputed-fork check fails on its own local
-            // diamond while it ingests the wrong-fork block: a local
-            // fault, not evidence against the sender. The fault is
-            // installed before the ingest probe, so every recorded
+            // The target's disputed-fork check meets a chain read no RPC
+            // provider answers while it ingests the wrong-fork block: a
+            // local failure, fatal, not evidence against the sender. The
+            // fault is installed before the ingest probe, so every recorded
             // judgment of this block took the faulted path.
             await h
                 .control(targetPeer)
@@ -1072,7 +1131,7 @@ describe("E2E: BlockQueueManager", function () {
             try {
                 // Production gossip is fire-and-forget: the sender's verdict
                 // mapping runs in the receiver's async handler, so a local
-                // fault must not disconnect or blacklist the sender there.
+                // failure must not blacklist the sender there.
                 await h
                     .control(sourcePeer)
                     .byzantine.sendBlockConfirmation(
@@ -1098,7 +1157,7 @@ describe("E2E: BlockQueueManager", function () {
                 }, h.event.protocolEventTimeoutMs());
                 expect(judged, "delivered frame was never judged").to.not.be
                     .undefined;
-                expect(judged!.outcome).to.equal("true");
+                expect(judged!.outcome).to.equal("rejected");
                 // The frame took the faulted path: the disputed-fork check
                 // failed, and no queue entry was created for it (a fault-free
                 // intake of this block would have queued it).
@@ -1126,12 +1185,6 @@ describe("E2E: BlockQueueManager", function () {
                         .query.isBlacklisted(sourcePeer.address)
                         .request()
                 ).to.equal(false);
-                expect(
-                    await h
-                        .control(targetPeer)
-                        .query.isConnectedTo(sourcePeer.address)
-                        .request()
-                ).to.equal(true);
                 // The bogus block exists on no honest peer, so no sync
                 // can install it: only the faulted copy could have
                 // stored it.
@@ -1142,8 +1195,8 @@ describe("E2E: BlockQueueManager", function () {
                         .request()
                 ).to.be.null;
 
-                // The same local fault on the calldata origin: no sender
-                // exists to punish, the copy is dropped, nothing is queued.
+                // The same local failure on the calldata origin: fatal as
+                // well, no sender exists to punish, nothing is queued.
                 // A fresh bogus-fork block always reaches the disputed-fork
                 // check (a real block could settle as past once a sync has
                 // stored it). The synchronous ingest must hit the fault.
@@ -1155,20 +1208,23 @@ describe("E2E: BlockQueueManager", function () {
                         .stub.getDisputedForkCheckObservation()
                         .request()
                 ).failed;
-                const calldataResult = await h
-                    .control(targetPeer)
-                    .transition.ingestBlockConfirmation(
-                        Codec.encode(
-                            blockConfirmation,
-                            Type.BlockConfirmation
-                        ) as string,
-                        {
-                            origin: BlockOrigin.CALLDATA,
-                            onChainTimestamp: Number(calldataBlock.timestamp)
-                        }
-                    )
-                    .request();
-                expect(calldataResult).to.equal(true);
+                await expect(
+                    h
+                        .control(targetPeer)
+                        .transition.ingestBlockConfirmation(
+                            Codec.encode(
+                                blockConfirmation,
+                                Type.BlockConfirmation
+                            ) as string,
+                            {
+                                origin: BlockOrigin.CALLDATA,
+                                onChainTimestamp: Number(
+                                    calldataBlock.timestamp
+                                )
+                            }
+                        )
+                        .request()
+                ).to.be.rejectedWith("stubbed disputed-fork check failure");
                 expect(
                     (
                         await h
@@ -1194,7 +1250,7 @@ describe("E2E: BlockQueueManager", function () {
                         (record) =>
                             record.senderAddress === "" &&
                             record.blockHash === calldataBlock.hash &&
-                            record.outcome === "true"
+                            record.outcome === "rejected"
                     ),
                     "calldata copy was never judged"
                 ).to.equal(true);
@@ -1219,9 +1275,13 @@ describe("E2E: BlockQueueManager", function () {
                     .request();
                 await race.release();
             }
+            // both failures reached the fatal funnel
+            await TestSession.settleDetached({
+                expectedErrorIncludes: STUBBED_DISPUTED_FORK_CHECK_FAILURE
+            });
         });
 
-        it("a kill-period chain read failure while scheduling fork recovery does not blacklist the honest sender", async function () {
+        it("a kill-period chain read no RPC provider answers while scheduling fork recovery is fatal, a local failure: nothing queued or stored, the honest sender not blacklisted", async function () {
             const h = TestSession.getHarness();
             const targetPeerIndex = 1;
             const maliciousPeerIndex = 2;
@@ -1244,7 +1304,7 @@ describe("E2E: BlockQueueManager", function () {
                 // Open a dispute window on the target's current fork, then
                 // deliver a block on another fork: scheduling fork recovery
                 // for it reads the kill period from the chain, and that
-                // read fails on the target's own provider.
+                // read fails on the target's own provider: fatal.
                 await h.dispute.createInvalidStateTransitionDispute(
                     maliciousPeerIndex,
                     { forkId: originalForkId, resetEventSpies: false }
@@ -1296,7 +1356,7 @@ describe("E2E: BlockQueueManager", function () {
                 }, h.event.protocolEventTimeoutMs());
                 expect(judged, "delivered frame was never judged").to.not.be
                     .undefined;
-                expect(judged!.outcome).to.equal("true");
+                expect(judged!.outcome).to.equal("rejected");
                 expect(
                     (
                         await h
@@ -1322,12 +1382,6 @@ describe("E2E: BlockQueueManager", function () {
                 expect(
                     await h
                         .control(targetPeer)
-                        .query.isConnectedTo(sourcePeer.address)
-                        .request()
-                ).to.equal(true);
-                expect(
-                    await h
-                        .control(targetPeer)
                         .query.getBlockByHash(bogusBlock.hash)
                         .request()
                 ).to.equal(null);
@@ -1345,9 +1399,13 @@ describe("E2E: BlockQueueManager", function () {
                     .stub.restoreIngestOutcomeRecording()
                     .request();
             }
+            // the failure reached the fatal funnel
+            await TestSession.settleDetached({
+                expectedErrorIncludes: STUBBED_KILL_PERIOD_READ_FAILURE
+            });
         });
 
-        it("a local failure during the sender's eligibility refresh does not blacklist the honest sender", async function () {
+        it("a chain read no RPC provider answers during the sender's eligibility refresh is fatal, a local failure: the copy not queued, the honest sender not blacklisted", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             await h.assert.sync.peersInSyncWait();
@@ -1374,12 +1432,12 @@ describe("E2E: BlockQueueManager", function () {
             await h.control(receiver).stub.recordIngestOutcomes().request();
             await h
                 .control(receiver)
-                .stub.observeAdmission({ failMembership: true })
+                .stub.observeAdmission({ failMembership: "chainRead" })
                 .request();
             try {
                 // Clear the receiver's eligibility caches, so the author's
                 // next copy must run the authoritative refresh — whose
-                // pinned chain read now fails on the receiver's side.
+                // chain read now fails on the receiver's side: fatal.
                 await h.execOnHost(receiver, async (sm) => {
                     sm.membershipService.resetEligibility();
                     return true;
@@ -1414,7 +1472,7 @@ describe("E2E: BlockQueueManager", function () {
                 }, h.event.protocolEventTimeoutMs());
                 expect(judged, "author's copy was never judged").to.not.be
                     .undefined;
-                expect(judged!.outcome).to.equal("true");
+                expect(judged!.outcome).to.equal("rejected");
 
                 const admission = await h
                     .control(receiver)
@@ -1429,12 +1487,6 @@ describe("E2E: BlockQueueManager", function () {
                         .query.isBlacklisted(author!.address)
                         .request()
                 ).to.equal(false);
-                expect(
-                    await h
-                        .control(receiver)
-                        .query.isConnectedTo(author!.address)
-                        .request()
-                ).to.equal(true);
                 // No "not stored" assertion: an honest sync may install
                 // the author's block independently of the faulted copy.
             } finally {
@@ -1447,110 +1499,20 @@ describe("E2E: BlockQueueManager", function () {
                     .stub.restoreIngestOutcomeRecording()
                     .request();
             }
+            // the failure reached the fatal funnel
+            await TestSession.settleDetached({
+                expectedErrorIncludes: INJECTED_MEMBERSHIP_CHAIN_READ_FAILURE
+            });
         });
 
-        it("an absent sender whose intake-gate sync fails on our side gets no verdict", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
-            const { peer: outsider } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1],
-                minimumBlocks: 2,
-                maximumBlocks: 20
-            });
-            await h.assert.sync.peersInSyncWait({
-                waitForFinalization: true
-            });
-
-            const observer = h.getPeer(0);
-            const stored = await h
-                .control(outsider)
-                .query.getLatestBlockBundle(h.activeForkId!)
-                .request();
-            expect(stored, "expected a verified spectator block").to.not.be
-                .null;
-            const storedHash = Block.fromBlockConfirmation(
-                Codec.decode(
-                    stored!.encodedBlockConfirmation,
-                    Type.BlockConfirmation
-                )
-            ).hash;
-
-            await h.control(observer).stub.recordIngestOutcomes().request();
-            await h.control(observer).stub.stubThrowSyncApplication().request();
-            await h
-                .control(observer)
-                .stub.observeAdmission({ source: outsider.address })
-                .request();
-            try {
-                // The outsider is absent from the observer's membership, so
-                // intake syncs from it — and applying that payload now
-                // throws on the observer's own side.
-                await h
-                    .control(outsider)
-                    .byzantine.sendBlockConfirmation(
-                        stored!.encodedBlockConfirmation,
-                        observer.address
-                    )
-                    .request();
-
-                let judged: { outcome: string } | undefined;
-                await waitFor(async () => {
-                    const records = await h
-                        .control(observer)
-                        .stub.getIngestOutcomeRecords()
-                        .request();
-                    judged = records.find(
-                        (record) =>
-                            record.senderAddress === outsider.address &&
-                            record.blockHash === storedHash
-                    );
-                    return judged !== undefined;
-                }, h.event.protocolEventTimeoutMs());
-                expect(judged, "delivered frame was never judged").to.not.be
-                    .undefined;
-                expect(judged!.outcome).to.equal("true");
-                expect(
-                    (
-                        await h
-                            .control(observer)
-                            .stub.getSyncApplicationObservation()
-                            .request()
-                    ).thrown
-                ).to.be.greaterThan(0);
-                expect(
-                    (
-                        await h
-                            .control(observer)
-                            .stub.getAdmissionObservation()
-                            .request()
-                    ).networkEntries
-                ).to.equal(0);
-                expect(
-                    await h
-                        .control(observer)
-                        .query.isBlacklisted(outsider.address)
-                        .request()
-                ).to.equal(false);
-                expect(
-                    await h
-                        .control(observer)
-                        .query.isConnectedTo(outsider.address)
-                        .request()
-                ).to.equal(true);
-            } finally {
-                await h
-                    .control(observer)
-                    .stub.restoreSyncApplicationStub()
-                    .request();
-                await h
-                    .control(observer)
-                    .stub.restoreAdmissionObservation()
-                    .request();
-                await h
-                    .control(observer)
-                    .stub.restoreIngestOutcomeRecording()
-                    .request();
-            }
+        it("an absent sender whose intake-gate sync fails on our side: fatal, an internal failure; the copy is not queued, the sender gets no verdict", async function () {
+            await assertIntakeSyncFailure(TestSession.getHarness(), "internal");
+        });
+        it("an absent sender whose intake-gate sync meets a chain read no RPC provider answers on our side: fatal, a local failure; the copy is not dropped for redelivery, the sender gets no verdict", async function () {
+            await assertIntakeSyncFailure(
+                TestSession.getHarness(),
+                "chainRead"
+            );
         });
 
         it("queues an unknown-fork block for sync; the failed sync, not the queue, punishes the supplier", async function () {
@@ -1618,16 +1580,24 @@ describe("E2E: BlockQueueManager", function () {
                     .request()
             ).to.be.null;
 
-            // The consequence arrives through the sync flow, not the queue: the
-            // supplier cannot prove the fork, so the failed sync closes the
-            // connection with one strike and no verdict. `queueTimeout` removes
-            // the block before it issues that sync probe, so once the strike
-            // lands the eviction has already happened - asserted synchronously
-            // below.
-            await h.assert.rpc.peerStruckWithoutBlacklist({
+            // The consequence arrives through the sync flow, not the queue:
+            // the supplier proves the observer's own fork as the latest, not
+            // the fabricated fork it owes: blacklisted, not a retry strike.
+            // `queueTimeout` removes the block before it issues that sync
+            // probe, so once the verdict lands the eviction has already
+            // happened - asserted synchronously below.
+            await h.assert.rpc.peerBlacklistedAndDisconnected({
                 observer,
-                target: author
+                target: author,
+                expectedStatus: observerStatus
             });
+            expect(
+                await h
+                    .control(observer)
+                    .query.getStrikes(author.address)
+                    .request(),
+                "a fabricated fork is no retry strike"
+            ).to.equal(0);
             expect(
                 await h
                     .control(observer)
@@ -1734,14 +1704,17 @@ describe("E2E: BlockQueueManager", function () {
                                 .request()
                         ).completed === 1
                 );
+                // the sync proved the successor, whose lineage can neither
+                // carry nor exclude the old fork's block: not proven, and no
+                // verdict on the supplier
                 expect(
                     (
                         await h
                             .control(observer)
                             .stub.getQueueProbeObservation()
                             .request()
-                    ).succeeded
-                ).to.equal(1);
+                    ).proven
+                ).to.equal(0);
                 expect(
                     await h.control(observer).query.getForkId().request()
                 ).to.equal(successor);
@@ -1828,16 +1801,9 @@ describe("E2E: BlockQueueManager", function () {
             await restoreSync();
         });
 
-        it("unknown fork: only the sender is asked and cut; the author keeps the observer", async function () {
+        it("an unknown-fork block sent after the participant's current fork was in place: only the sender is asked; its valid latest-fork proof does not prove the block's fork, so it is blacklisted; the participant stays PARTICIPATING and the author keeps it", async function () {
             const h = TestSession.getHarness();
-            const timeConfig = {
-                p2pTime: 3,
-                agreementTime: 4,
-                chainFallbackTime: 30,
-                evidenceTime: 8
-            };
-            await h.lifecycle.start(3, 0, { timeConfig });
-
+            await h.lifecycle.start(3, 0);
             const observer = h.getPeer(0);
             const author = h.getPeer(1);
             const supplier = h.getPeer(2);
@@ -1845,36 +1811,24 @@ describe("E2E: BlockQueueManager", function () {
                 .control(observer)
                 .query.getForkId()
                 .request();
-            const observerStatus = await h
-                .control(observer)
-                .query.getStatus()
-                .request();
 
-            const { blockConfirmation } =
-                await h.byzantine.craftBogusForkBlockZero(author.index);
-            await h.transition.ingestBlockConfirmationWait({
-                peerIndex: observer.index,
-                blockConfirmation,
-                ingestOptions: {
-                    origin: BlockOrigin.NETWORK,
-                    senderAddress: supplier.address
-                },
-                keepConnection: true,
-                waitForProcessed: false
+            const probed = await probeOldForkBlockSentAfterForkChange(h, {
+                requester: observer,
+                sender: supplier,
+                author
             });
 
-            // The sender cannot prove the fork: its failed sync probe is one
-            // strike, not a verdict. The author is never asked.
-            await h.assert.rpc.peerStruckWithoutBlacklist({
-                observer,
-                target: supplier
+            // the served latest-fork proof is valid, but it is not of the
+            // block's fork. The author is never asked
+            expect(probed).to.deep.equal({
+                rejections: [],
+                provenSources: 0,
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                authorStrikes: 0,
+                isRequesterBlacklistedBySender: false,
+                isRequesterAborted: false
             });
-            expect(
-                await h
-                    .control(observer)
-                    .query.getStrikes(author.address)
-                    .request()
-            ).to.equal(0);
             expect(
                 await h
                     .control(author)
@@ -1886,13 +1840,25 @@ describe("E2E: BlockQueueManager", function () {
             ).to.equal(originalForkId);
             expect(
                 await h.control(observer).query.getStatus().request()
-            ).to.equal(observerStatus);
+            ).to.equal(Status.PARTICIPATING);
         });
 
-        it("a later spectator drops a replayed old-fork block the chain shows as disputed: nobody is asked to sync, nobody is struck or blacklisted, and the spectator stays connected", async function () {
+        it("a later spectator that never held an old fork receives a replayed block of it: only the replayer is asked to prove it; its latest-fork proof is of another fork, so the replaying participant is blacklisted and the spectator aborts", async function () {
             const h = TestSession.getHarness();
+            // a genuine old-fork block, captured while its fork is active:
+            // the old fork's proof is deleted once its reduction is final on
+            // chain. The tip's author is not the next writer, which the
+            // scenario makes malicious
+            await h.lifecycle.start(4, 2);
+            await h.assert.sync.peersInSyncWait();
+            const oldBlock = await h
+                .control(h.getPeer(0))
+                .query.getLatestBlockBundle(h.activeForkId!)
+                .request();
+            const maliciousPeerIndex = (await h.query.getNextPeerToWrite())
+                .index;
             const { originalForkId, newForkId, honestPeers } =
-                await h.scenario.fourPeersDisputeResolution();
+                await h.scenario.disputeWithReduction({ maliciousPeerIndex });
             const honestIndices = honestPeers.map((peer) => peer.index);
             // the peers' fork update puts the chain on the successor -> a later
             // sync starts after the dispute, so the spectator has no local
@@ -1916,24 +1882,12 @@ describe("E2E: BlockQueueManager", function () {
                 maximumBlocks: 20
             });
             const spectator = h.getPeer(spawned.index);
-            const [author, replayer] = honestPeers;
-
-            // a genuine old-fork block the author signed
-            const oldTip = await h
-                .control(author)
-                .query.getLatestBlockHeight(originalForkId)
-                .request();
-            let oldBlock = null;
-            for (let height = oldTip!; height >= 0 && !oldBlock; height--) {
-                const bundle = await h
-                    .control(author)
-                    .query.getBlockByHeight(originalForkId, height)
-                    .request();
-                if (bundle?.author === author.address) oldBlock = bundle;
-            }
-            expect(oldBlock, "author signed no old-fork block").to.not.equal(
-                null
-            );
+            const author = honestPeers.find(
+                (peer) => peer.address === oldBlock!.author
+            )!;
+            const replayer = honestPeers.find(
+                (peer) => peer.index !== author.index
+            )!;
             const probe = await h
                 .control(spectator)
                 .validation.probeIsDisputedFork(originalForkId, false)
@@ -1944,73 +1898,59 @@ describe("E2E: BlockQueueManager", function () {
             ).to.equal(true);
             expect(probe.onChainQueries).to.be.greaterThan(0);
 
+            // keeps the spectator's control reachable after its abort
+            const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+                spectator.index
+            );
             const restoreSync = await h.rpcStub.recordSpectateSync(
                 spectator.index,
                 { forward: true }
             );
-            // the spectator answers once it has handled the block
-            expect(
-                await h
-                    .control(replayer)
-                    .byzantine.requestBlockConfirmation(
-                        oldBlock!.encodedBlockConfirmation,
-                        spectator.address
-                    )
-                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() })
-            ).to.deep.equal({ ok: true });
-            // the disputed-fork check drops the block before it is queued
-            // (a replayed block that did reach the queue would hit the same
-            // check first at its timeout): no sync probe to the replayer or
-            // to the author
-            expect(
-                await h
-                    .control(spectator)
-                    .query.isBlockQueued(oldBlock!.hash)
-                    .request()
-            ).to.equal(false);
-            expect(
-                await h.rpcStub.spectateSyncCallCount(spectator.index)
-            ).to.equal(0);
-            expect(
-                await h
-                    .control(spectator)
-                    .query.getStrikes(replayer.address)
-                    .request()
-            ).to.equal(0);
-            expect(
-                await h
-                    .control(spectator)
-                    .query.isBlacklisted(replayer.address)
-                    .request()
-            ).to.equal(false);
-            expect(
-                await h
-                    .control(spectator)
-                    .query.isConnectedTo(replayer.address)
-                    .request()
-            ).to.equal(true);
-            expect(
-                await h
-                    .control(spectator)
-                    .query.getStrikes(author.address)
-                    .request()
-            ).to.equal(0);
-            expect(
-                await h
-                    .control(author)
-                    .query.isBlacklisted(spectator.address)
-                    .request()
-            ).to.equal(false);
-            expect(
-                await h
-                    .control(spectator)
-                    .query.getBlockByHash(oldBlock!.hash)
-                    .request()
-            ).to.be.null;
-            await restoreSync();
+            const query = h.control(spectator).query;
+            try {
+                // the spectator answers once it has handled the block: the
+                // fork is unfamiliar to it, so the block waits in its queue
+                expect(
+                    await h
+                        .control(replayer)
+                        .byzantine.requestBlockConfirmation(
+                            oldBlock!.encodedBlockConfirmation,
+                            spectator.address
+                        )
+                        .request({
+                            timeoutMs: h.event.protocolEventTimeoutMs()
+                        })
+                ).to.deep.equal({ ok: true });
+                expect(
+                    await query.isBlockQueued(oldBlock!.hash).request()
+                ).to.equal(true);
+                // its queue timeout asks the replayer, never the author
+                await waitFor(
+                    async () =>
+                        await query.isBlacklisted(replayer.address).request(),
+                    h.event.protocolEventTimeoutMs()
+                );
+                await waitFor(
+                    () => spectator.eventSpies.onAbort?.called ?? false
+                );
+                expect(
+                    await h.rpcStub.spectateSyncTargetsWait(spectator.index, 1)
+                ).to.deep.equal([replayer.address]);
+                expect(
+                    await query.getStrikes(author.address).request()
+                ).to.equal(0);
+                expect(
+                    await query.isBlacklisted(author.address).request()
+                ).to.equal(false);
+                expect(await query.getBlockByHash(oldBlock!.hash).request()).to
+                    .be.null;
+            } finally {
+                await restoreSync();
+                await releaseDisposal();
+            }
         });
 
-        it("still recovers via local reduction when the raced block is on yet another unknown fork", async function () {
+        it("still recovers via local reduction when the raced block is on yet another unknown fork; its sender serves the latest fork, not the block's fork: blacklisted with no strike, although the block arrived before the fork change", async function () {
             const h = TestSession.getHarness();
             const targetPeerIndex = 1;
             const maliciousPeerIndex = 2;
@@ -2046,6 +1986,9 @@ describe("E2E: BlockQueueManager", function () {
             const author = h.getPeer(reducingHonestPeers[0]);
             const { bogusBlock, blockConfirmation } =
                 await h.byzantine.craftBogusForkBlockZero(author.index);
+            const probe = () =>
+                h.control(targetPeer).stub.getQueueProbeObservation().request();
+            await h.control(targetPeer).stub.holdQueueProbe().request();
 
             await h.transition.ingestBlockConfirmationWait({
                 peerIndex: targetPeerIndex,
@@ -2058,8 +2001,8 @@ describe("E2E: BlockQueueManager", function () {
                 waitForProcessed: false
             });
 
-            // Gate on onSetState, not getForkId: unsafeSetLatestState sets
-            // this.forkId ~2 awaits before it fires onSetState, so waiting on
+            // Gate on onSetState, not getForkId: the install sets the fork
+            // before it fires onSetState, so waiting on
             // the fork id lets the count assertion race in and read 0.
             await h.event.waitForEventCounts(
                 "onSetState",
@@ -2101,12 +2044,25 @@ describe("E2E: BlockQueueManager", function () {
                     .query.getBlockByHash(bogusBlock.hash)
                     .request()
             ).to.be.null;
-            // The supplier cannot prove the bogus fork - the failed sync
-            // strikes them without a verdict.
-            await h.assert.rpc.peerStruckWithoutBlacklist({
-                observer: targetPeer,
-                target: author
-            });
+            await waitFor(async () => (await probe()).entered === 1);
+            await h.control(targetPeer).stub.releaseQueueProbe().request();
+            await waitFor(async () => (await probe()).completed === 1);
+            // The supplier serves its verified latest fork, not the unknown
+            // fork it owes: not proven, and blacklisted at once
+            // whatever the block's arrival.
+            expect((await probe()).proven).to.equal(0);
+            expect(
+                await h
+                    .control(targetPeer)
+                    .query.getStrikes(author.address)
+                    .request()
+            ).to.equal(0);
+            expect(
+                await h
+                    .control(targetPeer)
+                    .query.isBlacklisted(author.address)
+                    .request()
+            ).to.equal(true);
 
             await race.release();
             await h.event.waitWhileEventCountsStayAtMost(
@@ -2172,13 +2128,13 @@ describe("E2E: BlockQueueManager", function () {
             await waitFor(async () => {
                 const block = await h
                     .control(sourcePeer)
-                    .query.getBlockByHeight(newForkId, 0)
+                    .query.getBlockByHeight(newForkId, 1)
                     .request();
                 return Boolean(block?.encodedBlockConfirmation);
             }, h.event.protocolEventTimeoutMs());
             const firstBlock = await h
                 .control(sourcePeer)
-                .query.getBlockByHeight(newForkId, 0)
+                .query.getBlockByHeight(newForkId, 1)
                 .request();
 
             // With nothing reducible the block queues for sync instead.
@@ -2240,7 +2196,7 @@ describe("E2E: BlockQueueManager", function () {
                 async () =>
                     (await h
                         .control(targetPeer)
-                        .query.getBlockByHeight(newForkId, 0)
+                        .query.getBlockByHeight(newForkId, 1)
                         .request()) !== null,
                 h.event.protocolEventTimeoutMs()
             );
@@ -2322,18 +2278,6 @@ describe("E2E: BlockQueueManager", function () {
                             strategy.fraudProofService as any;
                         const disputeManager = strategy.disputeManager as any;
 
-                        // The proof builder itself must refuse a fork with no
-                        // genesis snapshot - descriptively, not via a `!`.
-                        let thrownMessage = "";
-                        try {
-                            fraudProofService.createWrongGenesisProof(
-                                entry.block
-                            );
-                        } catch (e) {
-                            thrownMessage =
-                                e instanceof Error ? e.message : String(e);
-                        }
-
                         let proofs = 0;
                         let disputes = 0;
                         const originalProof =
@@ -2354,9 +2298,10 @@ describe("E2E: BlockQueueManager", function () {
                             return {};
                         };
                         try {
-                            const result =
-                                await strategy.wrongGenesisDetected(entry);
-                            return { result, proofs, disputes, thrownMessage };
+                            const result = await strategy.wrongGenesisDetected({
+                                entry
+                            });
+                            return { result, proofs, disputes };
                         } finally {
                             fraudProofService.createWrongGenesisProof =
                                 originalProof;
@@ -2367,9 +2312,6 @@ describe("E2E: BlockQueueManager", function () {
                 );
 
                 expect(r).to.not.equal(null);
-                expect(r!.thrownMessage).to.match(
-                    /Missing genesis snapshot for fork/
-                );
                 expect(r!.result).to.equal(BlockValidationResult.DISCONNECT);
                 expect(r!.proofs).to.equal(0);
                 expect(r!.disputes).to.equal(0);
@@ -2395,7 +2337,7 @@ describe("E2E: BlockQueueManager", function () {
                 await h.lifecycle.start(3, 0, {
                     timeConfig: { agreementTime: 10 }
                 });
-                // Setup only needs block 0 present on the observer - don't
+                // Setup only needs block one present on the observer - don't
                 // gate on suite-wide finalization (load-flake under parallel).
                 await h.transition.advanceState({
                     waitForPeers: [0],
@@ -2411,7 +2353,7 @@ describe("E2E: BlockQueueManager", function () {
                         const disputeManager = strategy.disputeManager as any;
                         const fraudProofService =
                             strategy.fraudProofService as any;
-                        const block = sm.storage.blocks.getBlock(sm.forkId, 0)!;
+                        const block = sm.stateProof.getBlock(sm.forkId, 1)!;
                         const entry = sm.storage.queues.createEntry(block, {
                             origin: args.origin
                         });
@@ -2433,6 +2375,10 @@ describe("E2E: BlockQueueManager", function () {
                         // Record-only: an on-chain dispute against an honest
                         // block would derail the session; the proof stays real.
                         let storedBeforeDispute = false;
+                        let onDispute!: () => void;
+                        const disputeReached = new Promise<void>(
+                            (resolve) => (onDispute = resolve)
+                        );
                         disputeManager.dispute = async (forkId: unknown) => {
                             storedBeforeDispute = proofHash
                                 ? !!sm.storage.fraudProofs.getFraudProofByHash(
@@ -2440,11 +2386,16 @@ describe("E2E: BlockQueueManager", function () {
                                   )
                                 : false;
                             disputed.push(String(forkId));
+                            onDispute();
                             return {};
                         };
                         try {
-                            const result =
-                                await strategy.wrongGenesisDetected(entry);
+                            const result = await strategy.wrongGenesisDetected({
+                                entry
+                            });
+                            // the requested dispute is detached: it routes
+                            // the fraud proof
+                            await disputeReached;
                             return {
                                 result,
                                 disputed,
@@ -2565,7 +2516,7 @@ describe("E2E: BlockQueueManager", function () {
                             const restored =
                                 !!sm.storage.queues.getQueuedEntry(hash);
                             const stored =
-                                sm.storage.blocks.getBlock(hash) !== undefined;
+                                sm.stateProof.getBlock(hash) !== undefined;
                             const syncDelta =
                                 stub.spectateSyncCallCount - syncBase;
 
@@ -2598,15 +2549,26 @@ describe("E2E: BlockQueueManager", function () {
     });
 
     describe("committed dispute on the current fork", function () {
-        it("a committed dispute discards the queued block and rejects the leader's genuine next block; the head stays put", async function () {
+        it("learning the dispute freezes the fork at once: both queued blocks of the fork stay queued while the fork is still current, before any queue timeout or reduction", async function () {
+            const observed = await observeQueueThroughDisputeFreeze(
+                TestSession.getHarness()
+            );
+            expect(observed).to.deep.equal({
+                queuedBefore: [true, true],
+                queuedAfter: [true, true],
+                isStoppedBefore: false,
+                isStoppedAfter: true,
+                isForkStillCurrent: true
+            });
+        });
+        it("a committed dispute keeps the queued block and queues the leader's genuine next block, and executes neither; the head stays put", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 2);
             const leaderIndex = (await h.query.getNextPeerToWrite()).index;
             const observerIndex = h.peers.find(
                 (peer) => peer.index !== leaderIndex
             )!.index;
-            // the disputed fork stays the observer's current fork, and its
-            // queued block can leave the queue only through the dispute
+            // the disputed fork stays the observer's current fork
             const race = await h.rpcStub.holdReductionRace(observerIndex);
             const queueTimeouts = await h.rpcStub.holdScheduledTasks(
                 observerIndex,
@@ -2653,17 +2615,13 @@ describe("E2E: BlockQueueManager", function () {
                 1,
                 { mode: "atLeast" }
             );
-            await waitFor(
-                async () =>
-                    (await control.query
-                        .getQueuedRetention(queuedHash)
-                        .request()) === null,
-                h.event.protocolEventTimeoutMs()
-            );
-            expect(await queueTimeouts.heldCount()).to.be.greaterThan(0);
+            expect(
+                await control.query.getQueuedRetention(queuedHash).request(),
+                "the frozen fork keeps its queue"
+            ).to.not.equal(null);
 
-            // the genuine next block arrives after the commitment: rejected
-            // at intake, so it is never queued for execution and validation
+            // the genuine next block arrives after the commitment: it waits
+            // in the paused queue, with no drain scheduled for it
             const executions = await h.rpcStub.holdScheduledTasks(
                 observerIndex,
                 "BlockQueueManager.tryExecuteFromQueue"
@@ -2676,7 +2634,7 @@ describe("E2E: BlockQueueManager", function () {
                 .request();
             expect(
                 await control.query.getQueuedRetention(authored.hash).request()
-            ).to.equal(null);
+            ).to.not.equal(null);
             expect(await executions.heldCount()).to.equal(0);
             await executions.release(false);
             expect(
@@ -2695,6 +2653,138 @@ describe("E2E: BlockQueueManager", function () {
                 replayEvents: false,
                 runHeldTasks: false,
                 keepTasksHeld: true
+            });
+        });
+    });
+
+    describe("a block on a fork this node left", function () {
+        it("a spectator that left the fork receives a block on it after the grace period: the sender is blacklisted at once with no sync request, and the spectator aborts", async function () {
+            const verdict = await sendLeftForkBlockAfterChange(
+                TestSession.getHarness(),
+                "spectator"
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: true,
+                targetStatus: Status.OPENED
+            });
+        });
+
+        it("a participant that left the fork receives a block on it after the grace period: the sender is blacklisted at once with no sync request, and the participant stays PARTICIPATING", async function () {
+            const verdict = await sendLeftForkBlockAfterChange(
+                TestSession.getHarness(),
+                "participant"
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING
+            });
+        });
+
+        it("a participant that left the fork, its retained proof full at the chain's milestone block bound, receives a new-height block on it after the grace period: judged as an old-fork block, not as a block at the bound; the sender is blacklisted at once with no sync request", async function () {
+            const verdict = await sendLeftForkBlockAfterChange(
+                TestSession.getHarness(),
+                "participant",
+                true
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING
+            });
+        });
+
+        it("a participant that left the fork receives a block on it within the grace period → dropped with no verdict: no blacklist, no strike, no sync request, not queued", async function () {
+            const verdict = await sendLeftForkBlockWithinGrace(
+                TestSession.getHarness()
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: false,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING
+            });
+        });
+
+        it("a participant that left the fork receives a block on it within the grace time, but a posted snapshot pruned the new fork's block zero → the grace period is over: the sender is blacklisted", async function () {
+            const verdict = await sendLeftForkBlockWithinGrace(
+                TestSession.getHarness(),
+                true
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING
+            });
+        });
+
+        it("a block on the fork that arrived before the change and is processed after it is dropped with no verdict: no blacklist, no strike, no sync request", async function () {
+            const verdict = await processLeftForkBlockArrivedBeforeChange(
+                TestSession.getHarness()
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: false,
+                senderStrikes: 0,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING,
+                timeoutsRun: 1
+            });
+        });
+    });
+
+    describe("a block on a fork this node did not know", function () {
+        it("a final block on the successor pruned its block zero with grace time left → the grace is over: the sender of a block on the left fork is blacklisted with no sync request, and the participant stays PARTICIPATING", async function () {
+            expect(
+                await sendLeftForkBlockAfterBlockZeroPruned(
+                    TestSession.getHarness()
+                )
+            ).to.deep.include({
+                isSenderBlacklisted: true,
+                syncRequests: 0,
+                isQueued: false,
+                isTargetAborted: false,
+                targetStatus: Status.PARTICIPATING
+            });
+        });
+        it("one block on the left fork from two senders, the first copy before the change and the second after the grace period → only the second sender is blacklisted, also when the first copy is processed last", async function () {
+            expect(
+                await sendLeftForkBlockBeforeAndAfterChange(
+                    TestSession.getHarness()
+                )
+            ).to.deep.equal({
+                processed: { ran: 1, errors: [] },
+                isEarlyBlacklisted: false,
+                isLateBlacklisted: true
+            });
+        });
+        it("a spectator's block on an unknown fork arrived before its fork change and is probed after it; the sender proves the successor, not the block's fork → the sender is blacklisted with no strike and the spectator aborts", async function () {
+            const verdict = await processUnknownForkBlockArrivedBeforeChange(
+                TestSession.getHarness()
+            );
+            expect(verdict).to.deep.equal({
+                isSenderBlacklisted: true,
+                senderStrikes: 0,
+                syncRequests: 1,
+                isQueued: false,
+                isTargetAborted: true,
+                targetStatus: Status.OPENED
             });
         });
     });
@@ -2726,7 +2816,7 @@ describe("E2E: BlockQueueManager", function () {
                     const manager = sm.blockQueueManager as any;
                     const timeoutManager = sm.timeoutManager as any;
                     const agreementTime = sm.timeConfig.agreementTime;
-                    const block = sm.storage.blocks.getBlock(
+                    const block = sm.stateProof.getBlock(
                         args.forkId as any,
                         0
                     )!;

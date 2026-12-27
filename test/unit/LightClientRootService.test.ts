@@ -43,7 +43,9 @@ describe("LightClientService over its RPC surface", function () {
         });
         hostRoot = started.hostRoot;
         const { lightClient } = started;
-        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        lightClient
+            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .send();
         lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
         const replies = [];
         for (const message of messages)
@@ -289,11 +291,13 @@ describe("LightClientService over its RPC surface", function () {
         });
 
         // another node serves now: what the first one pushed is not read
-        lightClient.servingChanged(OTHER_NODE, undefined).send();
+        lightClient.servingChanged({ node: OTHER_NODE, blockTimeMs: 0 }).send();
         const other = await read();
         expect(other.status).to.equal("failed");
 
-        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        lightClient
+            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .send();
         expect(await read()).to.deep.include({
             status: "answered",
             source: "pushedState"

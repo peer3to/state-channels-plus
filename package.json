@@ -198,6 +198,7 @@
     "scripts/infra",
     "test/utils/nodeInfra.js",
     "test/utils/nodeInfra.d.ts",
+    "test/utils/peer3FeeData.js",
     "test/browser/chromiumLaunch.js",
     "test/browser/localDiscoveryRelayHub.mjs"
   ],

@@ -1,7 +1,7 @@
 import { Codec, Type } from "./Codec";
 import { recoverSigner } from "@/cache";
 import { Block } from "@/models";
-import { Address, Bytes, Signature } from "@/types/types";
+import { Address, Bytes, Hash, Signature } from "@/types/types";
 import {
     JoinChannelStruct,
     OpenChannelStruct,
@@ -44,6 +44,40 @@ export class SignatureUtils {
         const encoded = Codec.encode(joinChannel, Type.JoinChannel);
         const signature = await this.signMsg(encoded, signer);
         return { encoded, signature };
+    }
+
+    /**
+     * A threshold member's countersignature for a join or top-up collected
+     * for the snapshot `expectedSnapshotHash`. The joiner itself signs the
+     * encoded join alone (`signJoinChannel`).
+     */
+    public static countersignJoin(
+        encodedJoinChannel: Bytes,
+        expectedSnapshotHash: Hash,
+        signer: Signer
+    ): Promise<Signature> {
+        return this.signMsg(
+            Codec.encode(
+                { encodedJoinChannel, expectedSnapshotHash },
+                Type.JoinChannelCountersignData
+            ),
+            signer
+        );
+    }
+
+    /** Who gave `signature` as a join countersignature for `expectedSnapshotHash`. */
+    public static getJoinCountersigner(
+        encodedJoinChannel: Bytes,
+        expectedSnapshotHash: Hash,
+        signature: Signature
+    ): Address {
+        return this.getSignerAddress(
+            Codec.encode(
+                { encodedJoinChannel, expectedSnapshotHash },
+                Type.JoinChannelCountersignData
+            ),
+            signature
+        );
     }
 
     public static async signOpenChannel(

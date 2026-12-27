@@ -10,6 +10,8 @@ import {
 } from "./p2pRuntime/setupP2pRuntime";
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
 import ADiamondStateMachine, {
+    type InboundResponse,
+    type LocalGenesisHook,
     type LocalUtilityChecks
 } from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
@@ -18,6 +20,7 @@ import { Address, Bytes } from "@/types/types";
 import { Codec, convertEthersValue, createEthersResultProxy } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
+import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import {
     LocalDisputeExecutor,
     LocalDisputeExecutor__factory,
@@ -52,9 +55,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         stateMachineAddress: Address,
         contractInterface: ethers.Interface,
         localDisputeExecutor: LocalDisputeExecutor,
-        localUtilityChecks: LocalUtilityChecks
+        localUtilityChecks: LocalUtilityChecks,
+        localGenesisHook: LocalGenesisHook
     ) {
-        super(localDisputeExecutor, localUtilityChecks);
+        super(localDisputeExecutor, localUtilityChecks, localGenesisHook);
         this.contractExecutor = contractExecutor;
         this.stateMachineAddress = stateMachineAddress;
         this.contractInterface = contractInterface;
@@ -76,6 +80,23 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
 
     public getStateMachineAddress(): Address {
         return this.stateMachineAddress;
+    }
+
+    /**
+     * The same machine over another deployment of the state machine
+     * contract: it shares the contract executor and the local dispute executor.
+     */
+    public withStateMachineAddress(
+        stateMachineAddress: Address
+    ): EvmDiamondStateMachine {
+        return new EvmDiamondStateMachine(
+            this.contractExecutor,
+            stateMachineAddress,
+            this.contractInterface,
+            this.localDisputeExecutor,
+            this.localUtilityChecks,
+            this.localGenesisHook
+        );
     }
 
     public setStateManager(stateManager: StateManager) {
@@ -108,10 +129,11 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
             // The one publication: bus listeners in this realm (isolated), any
             // attached ethers instances (via attachContractEvents), and the
             // port bridge to the other realm all ride this emit. This runs
-            // synchronously inside the transition success path, BEFORE the
-            // next onTurn publishes — ordering-critical consumers subscribe on
-            // the bus. A bridge failure is logged and processing continues:
-            // a contract event must never fail the transition.
+            // synchronously at the commit of its block (live, or at a sync's
+            // install), BEFORE the next onTurn publishes — ordering-critical
+            // consumers subscribe on the bus. A bridge failure is logged and
+            // processing continues: a contract event must never fail the
+            // transition.
             try {
                 this.stateManager?.events.emit(
                     "contractEvents",
@@ -360,7 +382,9 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         }
     }
 
-    async processInboundMessage(message: MessageStruct): Promise<boolean> {
+    async processInboundMessage(
+        message: MessageStruct
+    ): Promise<InboundResponse> {
         const callData = this.getEncodedCalldata("processInboundMessage", [
             message
         ]);
@@ -374,8 +398,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 ["bool"],
                 result.returnValue
             );
-            this.processLogs(result.logs);
-            return Boolean(success);
+            return {
+                success: Boolean(success),
+                successCallback: () => this.processLogs(result.logs)
+            };
         } catch (error) {
             throw this.createContextError("processInboundMessage", error);
         }
@@ -401,6 +427,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
     /**
      * Creates a standalone EVM state machine
      * @param deployStateMachine A deployer that creates the replicated state machine locally
+     * @param consumerFacetCode The deployed consumer facet's code: its pure genesis hook runs on a local copy
      * @param contractInterface The interface of the state machine contract
      * @returns A new EvmStateMachine instance
      */
@@ -408,6 +435,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         contractExecutor: AContractExecutor,
         localStateMachineAddress: Address,
         diamondStateMachineAddress: Address,
+        consumerFacetCode: ethers.BytesLike,
         contractInterface: ethers.Interface,
         signer: Signer,
         disputeExecutionGasLimit: number
@@ -427,6 +455,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
             await deployLocalDisputeExecutorWithStateMachineAddress(
                 diamondStateMachineAddress,
                 localSigner,
+                consumerFacetCode,
                 disputeExecutionGasLimit
             );
 
@@ -449,7 +478,11 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 localStateMachineAddress,
                 contractInterface,
                 localDisputeExecutor,
-                localUtilityChecks
+                localUtilityChecks,
+                connectStateChannelManager(
+                    diamondResult.consumerFacetAddress,
+                    localSigner
+                )
             ),
             deploymentResult: diamondResult
         };

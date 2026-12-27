@@ -5,23 +5,30 @@ Exercises: [StateChannelManagerProxy.sol](../../../../../implementation/source/c
 
 ## Overview
 
-The suite calls `multicallBestEffortLast` on a deployed diamond with `open` calls as legs. Two opens
-of one channel make the last call revert with `RaceConditionChannelAlreadyOpen`: the test expects
-`MulticallLastCallFailed` with that exact revert data, reads the opened channel's participants and
-checks the empty result slot. A failing open in front of a last open of another channel must revert
-the whole call with the same error and open neither channel. An open followed by a
-`getParticipants` read is run through `multicall` and, after a state revert, through
-`multicallBestEffortLast`: the results must be equal and the recorded logs must hold no failure event.
-Three boundary cases: an empty call list returns no results and no failure event; a sole successful open
-returns the same result as `multicall`, opens the channel and emits no failure event; a sole open of an
-already-open channel returns one empty result and emits `MulticallLastCallFailed` with the
-`RaceConditionChannelAlreadyOpen` data, and the whole call does not revert.
+The suite calls `multicall` and `multicallIndependent` on a deployed diamond with `open` calls as legs. A second
+open of one channel reverts with `RaceConditionChannelAlreadyOpen` and is the failing leg.
+
+`multicall` is atomic: a failing first, last or sole call reverts the whole call with its exact revert data and
+opens no channel. When every call succeeds, each result is returned in order, and an empty list returns no results.
+
+`multicallIndependent` keeps every other call. The cases read the opened channels and check the recorded
+`MulticallCallFailed` logs for the index and the exact revert data. A failed leg that opened a channel before its
+revert leaves nothing behind. A sole failed call does not revert the transaction, and an empty list emits nothing. A
+gas sweep below the cost of the calls reverts every call and emits no failure report.
+
+One case reads the channel status and `getBlockTimestamp` in one `multicall` before and after the open.
 
 ## Tests
 
-- `test_multicallBestEffortLast_lastCallReverts_keepsEarlierEffectsAndEmitsRevertData`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P1
-- `test_multicallBestEffortLast_earlierCallReverts_revertsWhole`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P2
-- `test_multicallBestEffortLast_allCallsSucceed_matchesMulticall`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P3
-- `test_multicallBestEffortLast_emptyList_returnsNoResultsAndEmitsNothing`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P4
-- `test_multicallBestEffortLast_soleCallSucceeds_returnsItsResultAndEmitsNothing`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P5
-- `test_multicallBestEffortLast_soleCallReverts_returnsEmptyResultAndEmitsRevertData`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P6
+- `test_multicall_lastCallReverts_revertsWholeWithItsRevertData`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P3
+- `test_multicall_earlierCallReverts_revertsWhole`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P36
+- `test_multicall_allCallsSucceed_returnsEachResult`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P37
+- `test_multicall_emptyList_returnsNoResults`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P38
+- `test_multicall_soleCallReverts_revertsWithItsRevertData`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P39
+- `test_multicallIndependent_middleCallFails_keepsEarlierAndLaterCalls`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P5, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P7
+- `test_multicallIndependent_failedCallUndoesItsOwnEffects`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P7, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P8
+- `test_multicallIndependent_severalFailures_reportsEachWithItsIndexAndRevertData`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P9
+- `test_multicallIndependent_soleCallFails_transactionSucceedsWithItsReport`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P8, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P10
+- `test_multicallIndependent_emptyList_succeedsAndEmitsNothing`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P9, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P11
+- `test_multicallIndependent_lackOfGas_revertsEveryCall`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P6, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P12
+- `test_multicall_blockTimestampDatesTheChannelStatus`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P13

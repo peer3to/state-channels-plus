@@ -10,7 +10,10 @@ import type {
     HarnessControlRpc,
     HarnessControlRpcShape
 } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
-import type { DisputeValidationRun } from "@test/fixtures/customRpc/harnessControl/services/dispute/DisputeService";
+import type {
+    DisputeValidationRun,
+    FraudProofCall
+} from "@test/fixtures/customRpc/harnessControl/services/dispute/DisputeService";
 import { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
 import type {
     DisputeAuditingDataStruct,
@@ -59,6 +62,8 @@ export class DisputeOrchestrator<
         dispute: DisputeStruct;
         disputeConfirmation: DisputeConfirmationStruct;
         auditingData: DisputeAuditingDataStruct;
+        /** the fraud proofs the peer's own upload sends before the dispute */
+        fraudProofCalls: FraudProofCall[];
     }> {
         const targetForkId = forkId ?? this.harness.activeForkId;
         if (!targetForkId) {
@@ -67,7 +72,8 @@ export class DisputeOrchestrator<
         const {
             encodedDispute,
             encodedDisputeConfirmation,
-            encodedAuditingData
+            encodedAuditingData,
+            fraudProofCalls
         } = await this.harness
             .control(this.harness.getPeer(peerIndex))
             .dispute.constructDispute(targetForkId)
@@ -81,7 +87,8 @@ export class DisputeOrchestrator<
             auditingData: Codec.decode(
                 encodedAuditingData,
                 Type.DisputeAuditingData
-            )
+            ),
+            fraudProofCalls
         };
     }
 
@@ -122,10 +129,11 @@ export class DisputeOrchestrator<
         forkId?: ForkId;
         finalAuthorPeerIndex?: number;
         /**
-         * Upload the final dispute without its auditing data, so every
-         * other peer rebuilds it on commit before installing the result.
+         * Upload the final dispute with or without its auditing data; as
+         * the author builds it by default. Without it, every other peer
+         * rebuilds it on commit before installing the result.
          */
-        withoutAuditingData?: boolean;
+        isAuditingDataPosted?: boolean;
     }): Promise<SubmittedFinalDispute> {
         const forkId = options.forkId ?? this.harness.activeForkId!;
         const finalAuthor =
@@ -181,7 +189,7 @@ export class DisputeOrchestrator<
                 forkId,
                 finalAuthor.index,
                 honestPeers.map((peer) => peer.index),
-                options.withoutAuditingData
+                options.isAuditingDataPosted
             );
         } catch (error) {
             await this.restoreDisputeInitiation(
@@ -556,12 +564,13 @@ export class DisputeOrchestrator<
         forkId: ForkId,
         finalAuthorPeerIndex: number,
         suppressedPeerIndices: number[],
-        withoutAuditingData = false
+        isAuditingDataPosted?: boolean
     ): Promise<SubmittedFinalDispute> {
         const posted = await this.harness.tamper.postTamperedDispute(
             finalAuthorPeerIndex,
             (dispute) => {
-                if (withoutAuditingData) dispute.postedAuditingData = false;
+                if (isAuditingDataPosted !== undefined)
+                    dispute.postedAuditingData = isAuditingDataPosted;
             },
             {
                 forkId,

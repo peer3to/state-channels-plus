@@ -104,7 +104,33 @@ export class DisputeStorage {
         return this.disputedForks.get(forkId) ?? false;
     }
 
+    /** Whether a dispute of `forkId` is stored. */
+    hasDispute(forkId: ForkId): boolean {
+        for (const confirmation of this.disputes.values())
+            if (this.forkOf(confirmation) === forkId) return true;
+        return false;
+    }
+
+    // ====================================
+    // DELETE
+    // ====================================
+
+    /** Drops a fork's disputes and own-upload marker once its reduction is final on chain. */
+    deleteFork(forkId: ForkId): void {
+        this.disputedForks.delete(forkId);
+        for (const [disputeHash, confirmation] of this.disputes)
+            if (this.forkOf(confirmation) === forkId)
+                this.disputes.delete(disputeHash);
+    }
+
     // ====================================
     // PRIVATE HELPERS
     // ====================================
+
+    private forkOf(confirmation: DisputeConfirmationStruct): ForkId {
+        return Codec.decode(
+            confirmation.signedDispute.encodedDispute,
+            Type.Dispute
+        ).input.forkId as ForkId;
+    }
 }

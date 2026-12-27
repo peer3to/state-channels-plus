@@ -24,6 +24,8 @@ the manager's single-completion convergence permutation; the mismatch-fatal and 
 permutations, and the executor's convergence-classification permutations, are not demonstrated
 here and stay unassigned.
 
+Two cases post a snapshot on the adopted successor, which clears the old fork's window while the removed peer's attempt is held. The attempt finds no window: its completion resolves with nothing installed, no retry, no dispute and no abort.
+
 The live-sync cases settle the old fork's pending callers without an outcome, preserve an already
 completed reduction result, and resume held reads without obsolete writes or timers. The chain-event
 case also observes cancellation of the old timer, the sync installation's leave follow-up, and completion
@@ -53,12 +55,15 @@ the peer's chain nonce is unchanged.
 - `a live fork switch during candidate computation persists no old-fork work`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P12
 - `a live sync during the admission read does not recreate the old operation`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P11, UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P9
 - `a reduced-result chain event after live sync finishes without an obsolete operation`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P10, REQ-DISPUTE-PIPE-4-3YVDSA.T1.P12, UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P8, UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P10
+- `a snapshot post on the adopted successor clears the window while the removed peer's attempt is held before its first kill period read → the attempt finds no window: its completion resolves with nothing installed, no retry, no dispute and no abort`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P34
+- `a snapshot post on the adopted successor clears the window while the removed peer's attempt is held at its dispute read → the fresh kill period read finds no window: its completion resolves with nothing installed, no retry, no dispute and no abort`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P35
 - `returns undefined without retaining an operation for a non-disputed fork`: none
 - `keeps future timer state independent from reduction completion`: none
 - `reuses one resolved outcome for duplicate terminal triggers`: UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P1
 - `checks the dispute status before starting reduction`: none
 - `serializes concurrent ordinary reduction attempts`: none
 - `an abort while a reduction attempt is held sends no transaction once the attempt is released`: UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P14, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P26
+- `an abort while the reduce send is held after the local install sends no transaction once the send is released`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P20, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P25
 - `an abort while the reduction genesis application is held at setState sends no transaction once it is released`: UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P15, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P27
 - `a getParticipants failure after the canonical setState aborts without committing`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P7, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P17
 - `a getNextToWrite failure after the canonical setState aborts without committing`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P8, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P18
@@ -67,4 +72,3 @@ the peer's chain nonce is unchanged.
 - `rejects a reject outcome at setState without installing a wrapper`: none
 - `rejects an unknown location without installing a wrapper`: none
 - `rejects an unknown outcome and extra keys without installing a wrapper`: none
-- `an abort while the reduce send is held after the local install sends no transaction once the send is released`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P20, REQ-DISPUTE-PIPE-3-PHE3SQ.T1.P25

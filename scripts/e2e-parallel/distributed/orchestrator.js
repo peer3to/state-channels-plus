@@ -32,7 +32,11 @@ const {
 } = require("../shared/constants");
 const { CostCache } = require("../shared/costCache");
 const { budgetHoldReason } = require("../shared/scheduling");
-const { normalizeTaskRunner, TASK_RUNNERS } = require("../shared/taskRunners");
+const {
+    normalizeTaskRunner,
+    TASK_REQUIREMENTS,
+    TASK_RUNNERS
+} = require("../shared/taskRunners");
 const { TaskCoordinator } = require("../shared/taskCoordinator");
 const { fromWireCostBudget, toWireTask } = require("./taskWire");
 const { OrchestratorLogStore } = require("./orchestratorLogStore");
@@ -129,15 +133,33 @@ function isRoutineDiscoveryFailure(error) {
     return isDiscoveryAuthenticationFailure(error);
 }
 
-/** The runners the worker host can execute; throws for an unleasable host. */
-function assertCompatibleWorkerProtocol(capabilities) {
-    const runners = runnersForDistributedProtocol(
-        capabilities?.distributedProtocol
-    );
-    if (runners) return runners;
-    throw new Error(
-        `Distributed worker protocol mismatch: orchestrator accepts ${MIN_COMPATIBLE_DISTRIBUTED_PROTOCOL}-${DISTRIBUTED_PROTOCOL_VERSION}, worker host provides ${capabilities?.distributedProtocol ?? "none"}. Update and restart the worker host or rebase this branch.`
-    );
+/**
+ * The runners the worker host can execute; throws for an unleasable host. A
+ * `--parachain` run that forwards `PEER3_NODE_LIGHT_CLIENT=1` starts every slot
+ * node with `--light-client`, so it leases only hosts whose image has a node
+ * with that flag, rather than mixing plain and light client slot nodes.
+ */
+function assertCompatibleWorkerProtocol(capabilities, baseEnv = {}) {
+    const version = capabilities?.distributedProtocol;
+    const runners = runnersForDistributedProtocol(version);
+    if (!runners) {
+        throw new Error(
+            `Distributed worker protocol mismatch: orchestrator accepts ${MIN_COMPATIBLE_DISTRIBUTED_PROTOCOL}-${DISTRIBUTED_PROTOCOL_VERSION}, worker host provides ${version ?? "none"}. Update and restart the worker host or rebase this branch.`
+        );
+    }
+    if (
+        baseEnv.PARACHAIN === "1" &&
+        baseEnv.PEER3_NODE_LIGHT_CLIENT === "1" &&
+        !runners.has(TASK_REQUIREMENTS.LIGHT_CLIENT)
+    ) {
+        const required = minimumProtocolForTask({
+            requires: [TASK_REQUIREMENTS.LIGHT_CLIENT]
+        });
+        throw new Error(
+            `Light client run: this --parachain run forwards PEER3_NODE_LIGHT_CLIENT=1, so every slot node starts with --light-client, which needs a worker host on distributed protocol ${required} or newer; worker host provides ${version}.`
+        );
+    }
+    return runners;
 }
 
 /**
@@ -776,7 +798,8 @@ async function runDistributed(options) {
             let runners;
             try {
                 runners = assertCompatibleWorkerProtocol(
-                    ready.header.capabilities
+                    ready.header.capabilities,
+                    options.baseEnv
                 );
             } catch (error) {
                 info.ban(true);

@@ -1,5 +1,5 @@
 import { StateSnapshot } from "@/models";
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { Status, timeoutWaitTime } from "@/types";
 import { Codec, Type } from "@/utils";
 import {
@@ -214,7 +214,7 @@ describe("E2E: Bot connection fixes", function () {
         ).to.deep.equal([joiner.address]);
     });
 
-    it("E26: a latest-state sync request served by a responder whose installed state lags the chain-derived fork succeeds without blacklisting either side", async function () {
+    it("E26: a latest-state sync request to a responder whose installed state lags the chain-derived fork while its successor install runs is answered and succeeds without blacklisting either side", async function () {
         const outcome = await syncLatestFromUninstalledSuccessor(
             TestSession.getHarness()
         );
@@ -306,7 +306,7 @@ describe("E2E: Bot connection fixes", function () {
         );
     });
 
-    it("H11 (responder still syncing): a fresh observer whose only chain-eligible handshake is a participant with its own initial sync in flight gets a still-syncing answer, keeps the connection, asks again after half a window and syncs from it once that sync succeeds", async function () {
+    it("H11 (responder still syncing): a fresh observer whose only chain-eligible handshake is a participant with its own initial sync in flight gets a still-syncing answer, keeps the connection, asks again after one agreement time and syncs from it once that sync succeeds", async function () {
         const h = TestSession.getHarness();
         const {
             participant,
@@ -321,16 +321,18 @@ describe("E2E: Bot connection fixes", function () {
             observerConnected
         } = await syncFromSyncingParticipant(h, "success");
         expect(responderStatusAtRequest).to.equal(Status.OPENED);
-        expect(syncResults[0]).to.equal(SyncResult.ResponderSyncing);
-        expect(syncResults.at(-1)).to.equal(SyncResult.Synced);
+        expect(syncResults[0].verdict).to.equal(SyncVerdict.ResponderSyncing);
+        expect(syncResults.at(-1)?.verdict).to.equal(SyncVerdict.Verified);
         expect(
             syncResults
                 .slice(0, -1)
-                .every((result) => result === SyncResult.ResponderSyncing)
+                .every(
+                    ({ verdict }) => verdict === SyncVerdict.ResponderSyncing
+                )
         ).to.equal(true);
         expect(syncTargets.every((target) => target === responder.address)).to
             .be.true;
-        expect(nextRequestDelayMs).to.be.at.least(windowMs / 2);
+        expect(nextRequestDelayMs).to.be.at.least(windowMs);
         expect(responderConnected).to.equal(true);
         expect(observerConnected).to.equal(true);
         expect(await h.control(responder).query.getStatus().request()).to.equal(
@@ -371,9 +373,9 @@ describe("E2E: Bot connection fixes", function () {
         } = await syncPastSyncingParticipant(h);
         // the check of the other participant started no second sync
         expect(syncCallsBeforeAnswer).to.equal(1);
-        expect(syncResults[0]).to.equal(SyncResult.ResponderSyncing);
+        expect(syncResults[0].verdict).to.equal(SyncVerdict.ResponderSyncing);
         expect(syncTargets[0]).to.equal(responder.address);
-        expect(syncResults.at(-1)).to.equal(SyncResult.Synced);
+        expect(syncResults.at(-1)?.verdict).to.equal(SyncVerdict.Verified);
         expect(syncTargets.at(-1)).to.equal(participant.address);
         // asked at once, not on the one-window re-ask
         expect(nextRequestDelayMs).to.be.below(windowMs);
@@ -408,9 +410,11 @@ describe("E2E: Bot connection fixes", function () {
         // A re-ask that reaches the failing responder fails: a real failure,
         // so the observer aborts at once instead of at its deadline.
         const [firstResult, ...reAskResults] = syncResults;
-        expect(firstResult).to.equal(SyncResult.ResponderSyncing);
+        expect(firstResult.verdict).to.equal(SyncVerdict.ResponderSyncing);
         expect(
-            reAskResults.every((result) => result === SyncResult.Failed)
+            reAskResults.every(
+                ({ verdict }) => verdict === SyncVerdict.Suspected
+            )
         ).to.equal(true);
         expect(
             syncTargets.every((target) => target === responder.address)
@@ -439,7 +443,7 @@ describe("E2E: Bot connection fixes", function () {
         expect(syncResults.length).to.be.at.least(1);
         expect(
             syncResults.every(
-                (result) => result === SyncResult.ResponderSyncing
+                ({ verdict }) => verdict === SyncVerdict.ResponderSyncing
             )
         ).to.equal(true);
         expect(syncTargets.every((target) => target === responder.address)).to
@@ -471,7 +475,7 @@ describe("E2E: Bot connection fixes", function () {
         } = await probeSyncingParticipant(h);
         expect(probe.response).to.deep.equal({ isResponderSyncing: true });
         expect(probe.elapsedMs).to.be.below(probe.windowMs);
-        expect(probe.syncResult).to.equal(SyncResult.ResponderSyncing);
+        expect(probe.syncResult.verdict).to.equal(SyncVerdict.ResponderSyncing);
         expect(responderStatusAfterProbe).to.equal(Status.OPENED);
         expect(toResponder).to.deep.equal({ connected: true, strikes: 0 });
         await h.assert.rpc.peerNotExcluded({
@@ -504,7 +508,7 @@ describe("E2E: Bot connection fixes", function () {
             responderConnected
         } = await probeOpenedRuntimeWithoutParticipant(h);
         expect(spectatorConnected).to.equal(true);
-        expect(syncResult).to.equal(SyncResult.ResponderSyncing);
+        expect(syncResult.verdict).to.equal(SyncVerdict.ResponderSyncing);
         expect(responderAfterProbe).to.deep.equal({
             status: Status.OPENED,
             syncCalls: 0,

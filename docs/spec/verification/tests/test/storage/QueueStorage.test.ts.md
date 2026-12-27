@@ -5,7 +5,7 @@ Exercises: [QueueStorage.ts](../../../../implementation/source/src/storage/Queue
 
 ## Overview
 
-Real factory-built blocks and wallet signatures exercise source quotas, byte equality, exact supplier attribution, trusted timestamps, ordinary dequeue/restore behavior, and the isolated Storage facade. The store performs no signer recovery. Network admission and sync are covered by the queue-manager suites.
+Real factory-built blocks and wallet signatures exercise source quotas, byte equality, exact supplier attribution, trusted timestamps, ordinary dequeue/restore behavior, and the isolated Storage facade. Each block keeps one signature per signer, so distinct confirmation values in the quota cases come from distinct wallets; each dequeue uses the priority read. Network admission and sync are covered by the queue-manager suites.
 
 ## Tests
 
@@ -16,7 +16,7 @@ Real factory-built blocks and wallet signatures exercise source quotas, byte equ
 - `admits exact values above the source signature boundary`: REQ-QSTORE-2-VYWJAQ.T1.P16, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P8
 - `repeated copies do not refill the same source allowance`: REQ-QSTORE-2-VYWJAQ.T1.P17, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P9, UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P6, REQ-QSTORE-1-PS769J.T1.P5
 - `another admitted source keeps its own allowance`: REQ-QSTORE-2-VYWJAQ.T1.P18, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P10
-- `distinct signatures from the same signer consume distinct slots`: REQ-QSTORE-2-VYWJAQ.T1.P19, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P11
+- `another signature by a held signer in one copy takes no slot`: REQ-QSTORE-2-VYWJAQ.T1.P19, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P11
 - `shared signatures charge each actual supplier independently`: REQ-QSTORE-2-VYWJAQ.T1.P20, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P12, UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P5, REQ-QSTORE-1-PS769J.T1.P4
 - `an author repeated in confirmations spends only one slot`: REQ-QSTORE-2-VYWJAQ.T1.P21, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P13
 - `equivalent signature encodings deduplicate`: REQ-QSTORE-2-VYWJAQ.T1.P45, UNIT-TEST-QUEUE-STORAGE-2-K2F40F.P26
@@ -37,7 +37,7 @@ Real factory-built blocks and wallet signatures exercise source quotas, byte equ
 - `merge preserves the existing rule for defined timestamp`: UNIT-TEST-QUEUE-STORAGE-32-5EKHV0.P5
 - `restore with zero timestamp replaces a concurrently supplied timestamp`: UNIT-TEST-QUEUE-STORAGE-32-5EKHV0.P2
 - `restore without timestamp preserves a concurrently supplied timestamp`: UNIT-TEST-QUEUE-STORAGE-32-5EKHV0.P1
-- `exact dequeue removes the entry and returns its attribution`: REQ-QSTORE-3-DEKYG6.T1.P15, REQ-QSTORE-3-DEKYG6.T1.P4, UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P1, UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P5
+- `a dequeue removes the entry and returns its attribution`: REQ-QSTORE-3-DEKYG6.T1.P4, REQ-QSTORE-3-DEKYG6.T1.P15, UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P1, UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P5
 - `priority dequeue chooses the lowest eligible height`: REQ-QSTORE-3-DEKYG6.T1.P2, UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P2
 - `two hashes at the same coordinates remain separate`: UNIT-TEST-QUEUE-STORAGE-3-1S43MC.P3
 - `standalone proof input preserves signatures without inventing a source`: UNIT-TEST-QUEUE-STORAGE-1-6W5SYT.P27

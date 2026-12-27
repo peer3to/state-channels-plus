@@ -26,21 +26,10 @@ The early targeted-cancel case parks the first opened-status read of a connect w
 through the stub service, cancels during that read and then releases it; the cancel must return `true`,
 the connect `false`, and the lobby must show no matching session and no joined topic.
 
-The held participant-check cases park the observer's real chain participant reads through the stub
-service while the initial deadline task runs. With the reads still held, they check that the observer is
-neither aborted nor disposed, stays `OPENED` and sent no sync request. Then they release the reads as
-participant, as "not a participant", as a rejection, one at a time with two held reads, or after both
-checked transports were closed. A participant answer must give one sync request and `SYNCED`. Every other
-end must close the host and settle connect `false`; a rejection must also give one error-level line per
-rejected read and a detached error with the stub failure. The two-window case holds every participant's
-spectate response and reads the initial sync's recorded settlement: result `false`, a request timeout of
-two windows, and more than one and a half windows from start to settle. The still-syncing deadline case
-gives the observer one participant whose own initial sync is held, so it answers that it is still
-syncing; the observer's first answer is parked after it is recorded while the held deadline task runs:
-no abort, `OPENED`. Releasing the answer must schedule one new two-window deadline; two later answers
-schedule none, leave the participant connected with no strike, and the restarted deadline aborts the
-observer with connect `false` and no state set. The genesis-settle case holds
-the deadline task, checks that the settle cancelled it, then runs the held task and expects no abort.
+The initial-sync cases use participants that never answer, keep answering still syncing, or have their participant check held. They read the requests, the one deadline of two agreement windows, the abort and the connect result. The deadline also passes while a check or a sync is held: the observer does not abort before the held work ends, a check that ends then starts no sync, and only a verified sync succeeds. The genesis-settle case expects no abort from a deadline task that runs after the settle.
+
+The deadline-start cases keep the observer without a connection or connect a participant at a chosen time. They read the delays of the
+scheduled deadline tasks and run the held task to reach the deadline.
 
 The after-cut probe disposes the manager, then builds a Holepunch transport and an open WebRTC
 channel through the real constructors over recording sockets and feeds each a dispatch frame; both
@@ -98,17 +87,22 @@ no swarm.
 - `unsigned targeted failure retains the target and blacklists neither peer`: UNIT-TEST-LOCAL-P2P-SIGNER-1-Q80VPW.P1, REQ-TJOIN-5-Q795M7.T1.P11
 - `explicit same-ID retry creates a fresh matcher and negotiation attempt`: UNIT-TEST-LOCAL-P2P-SIGNER-1-Q80VPW.P2, REQ-TJOIN-5-Q795M7.T1.P2
 - `fatal initial sync closes its root and rejects later same-channel client calls`: UNIT-TEST-LOCAL-P2P-SIGNER-1-Q80VPW.P3, REQ-TJOIN-5-Q795M7.T1.P4
-- `observer initial sync request to a participant that never answers times out after two agreement windows`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P42, REQ-TJOIN-3-DCZKS6.T1.P18, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P114
-- `observer holds the initial deadline while a still-syncing answer is in flight, restarts it on that participant's first still-syncing answer only, and aborts at the restarted deadline`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P47, UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P48
-- `observer connect resolves false when no participant handshake completes within the initial window`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P28, REQ-TJOIN-3-DCZKS6.T1.P6
-- `observer holds the initial deadline while a completed handshake's participant check runs and syncs once the check answers participant`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P37, REQ-TJOIN-3-DCZKS6.T1.P13
-- `observer aborts once a held participant check ends without a sync after the initial deadline elapsed`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P38, REQ-TJOIN-3-DCZKS6.T1.P14
-- `observer aborts and keeps the error log once a held participant check rejects after the initial deadline elapsed`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P39, REQ-TJOIN-3-DCZKS6.T1.P15
-- `observer holds the initial deadline until the last of two participant checks ends without a sync`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P40, REQ-TJOIN-3-DCZKS6.T1.P16
-- `observer aborts once its held participant checks end on closed transports after the initial deadline elapsed`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P41, REQ-TJOIN-3-DCZKS6.T1.P17
+- `observer initial sync request to a participant that never answers times out after two agreement windows and fails the initial sync at once, with no other participant asked`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P42, REQ-TJOIN-3-DCZKS6.T1.P18
+- `observer asks its only, still-syncing participant again one agreement time after each answer and aborts at its one deadline of two agreement times, that participant kept`: UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P1
+- `a synced observer that loses a participant's connection and gets it back starts no second initial sync`: UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P2
+- `no peer connects to an observer of an open channel within two agreement times → it aborts once, with no sync deadline started and nobody blacklisted`: REQ-SYNC-10-J8A5X2.T1.P22
+- `the first peer connects to an observer of an open channel before its connection deadline → that deadline is cancelled, a fresh sync deadline of two agreement times starts once, and the observer syncs before it`: REQ-SYNC-10-J8A5X2.T1.P17
+- `a second peer connects to an observer whose first peer is still checked → the deadline of the first connection stays the only one; it passes, the first peer's check ends, and the observer aborts without a check of the second`: REQ-SYNC-10-J8A5X2.T1.P18
+- `a peer connected before the observer sees the channel open → the deadline starts at the opening, before its discovery join ends`: REQ-SYNC-10-J8A5X2.T1.P19
+- `the initial-sync deadline passes while a participant check runs → the check ends first; its answer starts no sync and the observer aborts`: REQ-TJOIN-3-DCZKS6.T1.P19, UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P3
+- `the initial-sync deadline passes while a sync runs and the sync is verified after it → the observer is SYNCED and does not abort`: REQ-SYNC-10-J8A5X2.T1.P20
+- `the initial-sync deadline passes while a sync runs and its participant answers it is still syncing → the observer aborts without another ask`: REQ-SYNC-10-J8A5X2.T1.P7
+- `observer checks and asks one participant at a time: the second participant's check starts only after the first one's ended, and then it syncs`: UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P4
+- `observer does not ask a participant whose connection closed during its check; with nobody left it aborts at its deadline`: REQ-SYNC-10-J8A5X2.T1.P6, UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P5
 - `observer connect resolves true when chain genesis lands before any participant handshake`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P29, REQ-TJOIN-3-DCZKS6.T1.P7
 - `observer cancels the initial deadline when chain genesis settles the wait and stays synced if it still runs`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P32
-- `observer ignores a stale false sync result once chain genesis already synced it`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P30, REQ-TJOIN-3-DCZKS6.T1.P8
+- `chain genesis syncs an observer before any peer connects → its connection deadline is cancelled, a late run of it does not abort, and connect succeeds`: UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P29
+- `observer ignores a late failed sync result once chain genesis already synced it`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P30, REQ-TJOIN-3-DCZKS6.T1.P8
 - `observer connect rejects with RootDisposedError when the runtime aborts while the initial wait is armed`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P31
 - `observer connect rejects with RootDisposedError when the runtime is disposed while the initial wait is armed, and the frozen connect does not hold the disposal`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P49, REQ-RUNTIME-3-VQXW59.T1.P93
 - `observer connect rejects with RootDisposedError when the runtime aborts during the discovery join`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P35
@@ -117,5 +111,6 @@ no swarm.
 - `a late sync success after the abort changes nothing`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P33
 - `a late sync failure after the abort changes nothing`: UNIT-TEST-P2P-MANAGER-1-9DNSRZ.P34
 - `reports a failed participant read after an OPENED handshake to the runtime's top-level error handling, with no connection hook`: REQ-AUTH-5-BQG9AG.T2.P1, UNIT-TEST-HANDSHAKE-ROUTING-1-XAEYM2.P11
+- `a participant read that fails after the initial sync's deadline passed → its failure is reported, then the initial sync aborts, with no connection hook`: REQ-SYNC-10-J8A5X2.T1.P21, UNIT-TEST-INITIAL-SYNC-1-MCFDHB.P26
 - `reports a throwing sync after an OPENED handshake to the runtime's top-level error handling, with no connection hook`: REQ-AUTH-5-BQG9AG.T2.P2, UNIT-TEST-HANDSHAKE-ROUTING-1-XAEYM2.P12
 - `drops a participant read that fails during runtime teardown: no error, no connection hook`: REQ-AUTH-5-BQG9AG.T2.P3, UNIT-TEST-HANDSHAKE-ROUTING-1-XAEYM2.P13

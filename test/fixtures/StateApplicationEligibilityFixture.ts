@@ -2,7 +2,10 @@ import { buildAndEncodeBlock } from "../factory";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { BlockOrigin } from "@/storage/QueueStorage";
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
+import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { MathTestSession } from "@test/harness";
+import type { BlockWorkHold } from "@test/harness/actions/rpcStubActions";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -25,69 +28,47 @@ export async function assertStateApplicationCache(
         mode === "failed-chain-read"
             ? observer.address
             : ethers.Wallet.createRandom().address;
-    const historicalHeight =
-        mode === "failed-chain-read"
-            ? await h.execOnHost(h.getPeer(observer.index), (sm) =>
-                  sm.storage.blocks.getLatestBlockHeight(sm.forkId)
-              )
-            : 0;
+    await holdTipPoint(h, observer.index);
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [...new Set([0, 1, observer.index])],
-        waitForFinalization: false
+        // a real newcomer signs its block: a signature that merges between
+        // the two observations below would move the final point. A random
+        // one never signs, so the block never becomes final
+        waitForFinalization: mode === "failed-chain-read"
     });
     const result = await h.execOnHost(
         h.getPeer(observer.index),
         async (sm, args) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
-                        sm.forkId,
-                        args.historicalHeight
-                    )!;
-                    const model =
-                        sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            historical.stateSnapshotHash
-                        )!;
-                    const encodedState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            model.stateMachineStateHash
-                        )!;
+                    const {
+                        block: historical,
+                        model,
+                        encodedState
+                    } = Reflect.get(sm, "heldTipPoint");
+                    Reflect.deleteProperty(sm, "heldTipPoint");
                     const machine = sm.diamondStateMachine;
-                    const before = {
+                    const forkId = sm.forkId;
+                    const observe = async () => ({
                         encodedState: String(await machine.getState()),
                         eligibility:
                             sm.membershipService.getCachedSourceEligibility(
                                 args.newcomer
                             ),
                         status: sm.status,
-                        forkId: sm.forkId
-                    };
+                        forkId: sm.forkId,
+                        finalHash:
+                            sm.stateProof.getFinalPoint(forkId)!.block.hash,
+                        heldBlocks: sm.stateProof
+                            .getSignedBlocks(forkId)
+                            .map((block) => block.hash)
+                    });
+                    const before = await observe();
                     const read = machine.getNextToWrite.bind(machine);
                     const readChain = sm.membershipService.isSignerOnChain.bind(
                         sm.membershipService
                     );
-                    const storeSnapshot =
-                        sm.storage.stateSnapshots.storeStateSnapshot.bind(
-                            sm.storage.stateSnapshots
-                        );
-                    const storeState =
-                        sm.storage.stateMachineStates.storeStateMachineState.bind(
-                            sm.storage.stateMachineStates
-                        );
-                    let writes = 0;
                     let chainReads = 0;
-                    sm.storage.stateSnapshots.storeStateSnapshot = (
-                        ...args
-                    ) => {
-                        writes++;
-                        return storeSnapshot(...args);
-                    };
-                    sm.storage.stateMachineStates.storeStateMachineState = (
-                        ...args
-                    ) => {
-                        writes++;
-                        return storeState(...args);
-                    };
                     sm.membershipService.isSignerOnChain = async () => {
                         chainReads++;
                         if (args.mode === "failed-chain-read")
@@ -106,39 +87,36 @@ export async function assertStateApplicationCache(
                         return result;
                     };
                     try {
-                        await sm.stateApplicationService.unsafeSetLatestState(
-                            model.toStruct(),
-                            encodedState
+                        // a later point installs as a synced start at its block
+                        await sm.stateApplicationService.installLatestState(
+                            model.isGenesis
+                                ? { genesis: model, finalState: encodedState }
+                                : {
+                                      genesis:
+                                          sm.stateProof.getGenesis(forkId)!,
+                                      finalState: encodedState,
+                                      synced: {
+                                          point: model,
+                                          block: historical
+                                      }
+                                  }
                         );
                     } catch {
                         failed = true;
                     } finally {
                         machine.getNextToWrite = read;
                         sm.membershipService.isSignerOnChain = readChain;
-                        sm.storage.stateSnapshots.storeStateSnapshot =
-                            storeSnapshot;
-                        sm.storage.stateMachineStates.storeStateMachineState =
-                            storeState;
                     }
                     return {
                         before,
-                        after: {
-                            encodedState: String(await machine.getState()),
-                            eligibility:
-                                sm.membershipService.getCachedSourceEligibility(
-                                    args.newcomer
-                                ),
-                            status: sm.status,
-                            forkId: sm.forkId
-                        },
+                        after: await observe(),
                         failed,
-                        writes,
                         chainReads
                     };
                 },
                 { taskName: "StateApplicationEligibilityFixture" }
             ),
-        { newcomer, mode, historicalHeight }
+        { newcomer, mode }
     );
     expect(result.before.eligibility).to.equal(SourceEligibility.ELIGIBLE);
     if (mode === "success") {
@@ -150,7 +128,6 @@ export async function assertStateApplicationCache(
     } else {
         expect(result.after).to.deep.equal(result.before);
         expect(result.failed).to.equal(true);
-        expect(result.writes).to.equal(0);
         if (mode === "failed-chain-read") expect(result.chainReads).to.equal(1);
     }
 }
@@ -164,38 +141,63 @@ export async function assertCacheDuringSnapshotPreparation() {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
+    // the first produced block: it holds `retained`, not `removed`
+    await holdTipPoint(h, 0);
     await h.transition.insertParticipantOffChain(removed, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
     const observer = h.getPeer(0),
         control = h.control(observer);
-    const hold = await h.rpcStub.holdBlockWork(
-        observer.index,
-        "stateApplicationInspection"
-    );
     await control.stub.observeAdmission().request();
-    const application = h.execOnHost(observer, (sm) =>
-        sm.withMutex(
-            async () => {
-                const block = sm.storage.blocks.getBlock(sm.forkId, 0)!;
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        block.stateSnapshotHash
-                    )!;
-                const encodedState =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        snapshot.stateMachineStateHash
-                    )!;
-                await sm.stateApplicationService.unsafeSetLatestState(
-                    snapshot.toStruct(),
-                    encodedState
-                );
-            },
-            { taskName: "heldSnapshotPreparation" }
-        )
+    // intake reads its source's eligibility outside the state mutex; its
+    // queue steps take it. The copy is parked at that read, then the
+    // preparation takes the mutex, then the read runs during it
+    await holdIntakeEligibility(h, observer, retained);
+    const encodedBlockConfirmation = await buildAndEncodeBlock(
+        observer.signer,
+        {
+            header: {
+                channelId: h.channelId,
+                forkId: h.activeForkId!,
+                transactionCnt: 50
+            }
+        }
     );
+    const intake = control.transition
+        .ingestBlockConfirmation(encodedBlockConfirmation, {
+            origin: BlockOrigin.NETWORK,
+            senderAddress: retained
+        })
+        .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+    let hold: BlockWorkHold | undefined;
+    let application: Promise<void> | undefined;
     try {
+        await waitFor(
+            async () => (await readIntakeEligibility(h, observer)).entered
+        );
+        hold = await h.rpcStub.holdBlockWork(
+            observer.index,
+            "stateApplicationInspection"
+        );
+        application = h.execOnHost(observer, (sm) =>
+            sm.withMutex(
+                async () => {
+                    const { block, model, encodedState } = Reflect.get(
+                        sm,
+                        "heldTipPoint"
+                    );
+                    Reflect.deleteProperty(sm, "heldTipPoint");
+                    // a later point installs as a synced start at its block
+                    await sm.stateApplicationService.installLatestState({
+                        genesis: sm.stateProof.getGenesis(sm.forkId)!,
+                        finalState: encodedState,
+                        synced: { point: model, block }
+                    });
+                },
+                { taskName: "heldSnapshotPreparation" }
+            )
+        );
         await hold.waitUntilEntered();
         expect(
             (await control.query.getSourceEligibility(retained).request()) ===
@@ -205,24 +207,13 @@ export async function assertCacheDuringSnapshotPreparation() {
             (await control.query.getSourceEligibility(removed).request()) ===
                 SourceEligibility.ELIGIBLE
         ).to.equal(true);
-        const encodedBlockConfirmation = await buildAndEncodeBlock(
-            observer.signer,
-            {
-                header: {
-                    channelId: h.channelId,
-                    forkId: h.activeForkId!,
-                    transactionCnt: 50
-                }
-            }
-        );
-        expect(
-            await control.transition
-                .ingestBlockConfirmation(encodedBlockConfirmation, {
-                    origin: BlockOrigin.NETWORK,
-                    senderAddress: retained
-                })
-                .request()
-        ).to.equal(true);
+        await releaseIntakeEligibility(h, observer);
+        let read: IntakeEligibilityRead | undefined;
+        await waitFor(async () => {
+            read = await readIntakeEligibility(h, observer);
+            return read.resolved !== undefined;
+        });
+        expect(read!.resolved === SourceEligibility.ELIGIBLE).to.equal(true);
         expect(
             (await control.stub.getAdmissionObservation().request()).chainReads
         ).to.equal(0);
@@ -232,6 +223,7 @@ export async function assertCacheDuringSnapshotPreparation() {
         ).to.equal(0);
         await hold.release();
         await application;
+        expect(await intake).to.equal(true);
         expect(
             (await control.query.getSourceEligibility(retained).request()) ===
                 SourceEligibility.ELIGIBLE
@@ -241,19 +233,86 @@ export async function assertCacheDuringSnapshotPreparation() {
                 SourceEligibility.ELIGIBLE
         ).to.equal(false);
     } finally {
-        await hold.release();
+        await releaseIntakeEligibility(h, observer);
+        await hold?.release();
         await application;
+        await intake.catch(() => undefined);
         await h.execOnHost(observer, (sm) =>
-            sm.blockQueueManager.clearFork(sm.forkId)
+            sm.storage.queues.clearFork(sm.forkId)
         );
         await control.stub.restoreAdmissionObservation().request();
     }
+}
+
+type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
+
+/**
+ * Parks the peer's next eligibility read of `source` (the intake's read,
+ * outside the state mutex) until `releaseIntakeEligibility`, and records
+ * that it was entered and what it resolved.
+ */
+async function holdIntakeEligibility(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer,
+    source: string
+): Promise<void> {
+    await h.execOnHost(
+        peer,
+        (sm, args) => {
+            const membership = sm.membershipService;
+            const resolve =
+                membership.resolveSourceEligibility.bind(membership);
+            const gate: {
+                entered: boolean;
+                resolved?: number;
+                release: () => void;
+            } = { entered: false, release: () => undefined };
+            const released = new Promise<void>((done) => {
+                gate.release = done;
+            });
+            Reflect.set(sm, "heldIntakeEligibility", gate);
+            membership.resolveSourceEligibility = async (address) => {
+                if (address !== args.source) return resolve(address);
+                Reflect.deleteProperty(membership, "resolveSourceEligibility");
+                gate.entered = true;
+                await released;
+                const eligibility = await resolve(address);
+                gate.resolved = eligibility;
+                return eligibility;
+            };
+        },
+        { source }
+    );
+}
+
+/** Whether the held intake check started, and what it resolved to. */
+type IntakeEligibilityRead = { entered: boolean; resolved?: SourceEligibility };
+
+function readIntakeEligibility(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer
+): Promise<IntakeEligibilityRead> {
+    return h.execOnHost(peer, (sm) => {
+        const gate = Reflect.get(sm, "heldIntakeEligibility");
+        return { entered: gate.entered, resolved: gate.resolved };
+    });
+}
+
+function releaseIntakeEligibility(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer
+): Promise<void> {
+    return h.execOnHost(peer, (sm) => {
+        Reflect.get(sm, "heldIntakeEligibility")?.release();
+    });
 }
 
 export async function assertReductionCache() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
     const newcomer = ethers.Wallet.createRandom().address;
+    // the first produced block, before the newcomer
+    await holdTipPoint(h, 0);
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
@@ -263,54 +322,62 @@ export async function assertReductionCache() {
         (sm, args) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
-                        sm.forkId,
-                        0
-                    )!;
-                    const snapshot =
-                        sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            historical.stateSnapshotHash
-                        )!;
-                    const encodedState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            snapshot.stateMachineStateHash
-                        )!;
+                    const { model: snapshot, encodedState } = Reflect.get(
+                        sm,
+                        "heldTipPoint"
+                    );
+                    Reflect.deleteProperty(sm, "heldTipPoint");
                     const before =
                         sm.membershipService.getCachedSourceEligibility(
                             args.newcomer
                         );
                     const forkBefore = sm.forkId;
-                    const applied =
-                        await sm.stateApplicationService.unsafeApplyReductionGenesis(
-                            {
-                                ...snapshot.toStruct(),
-                                forkId: snapshot.snapshotDataHash,
-                                blockHeight: 0
-                            },
-                            encodedState,
-                            undefined
-                        );
+                    await sm.stateApplicationService.installReductionGenesis({
+                        genesis: snapshot.constructor.from({
+                            ...snapshot.toStruct(),
+                            forkId: snapshot.snapshotDataHash,
+                            blockHeight: 0
+                        }),
+                        finalState: encodedState
+                    });
                     return {
-                        applied,
                         before,
                         after: sm.membershipService.getCachedSourceEligibility(
                             args.newcomer
                         ),
                         forkBefore,
                         forkAfter: sm.forkId,
-                        published:
-                            !!sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                                snapshot.snapshotDataHash
-                            )
+                        published: !!sm.stateProof.getGenesis(
+                            snapshot.snapshotDataHash
+                        )
                     };
                 },
                 { taskName: "reductionCache" }
             ),
         { newcomer }
     );
-    expect(result.applied).to.equal(true);
     expect(result.before).to.equal(SourceEligibility.ELIGIBLE);
     expect(result.after).to.equal(SourceEligibility.ABSENT);
     expect(result.forkAfter).not.to.equal(result.forkBefore);
     expect(result.published).to.equal(true);
+}
+
+/**
+ * Keeps `peerIndex`'s tip block, its snapshot and its full state on its host
+ * (read back as `heldTipPoint`): the peer prunes them once a later block is
+ * final.
+ */
+async function holdTipPoint(
+    h: ReturnType<typeof MathTestSession.getHarness>,
+    peerIndex: number
+): Promise<void> {
+    await h.execOnHost(h.getPeer(peerIndex), async (sm) => {
+        const {
+            block,
+            snapshot: model,
+            state: encodedState
+        } = sm.stateProof.getTip(sm.forkId)!;
+        Reflect.set(sm, "heldTipPoint", { block, model, encodedState });
+        return true;
+    });
 }

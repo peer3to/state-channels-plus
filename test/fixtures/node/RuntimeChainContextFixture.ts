@@ -2,11 +2,13 @@
 import {
     prepareRuntimeSetup,
     startRuntimeTransportModesFixture,
-    stopRuntimeTransportModesFixture
+    stopRuntimeTransportModesFixture,
+    type RuntimeSetup
 } from "../RuntimeTransportModesFixture";
 import { createLoggerSdkFixture } from "./LoggerServiceFixture";
 import { setupObservedP2pRuntime } from "./ObservedP2pSetup";
 import SimpleNumberStorageArtifact from "../../../artifacts/contracts/test/SimpleNumberStorage.sol/SimpleNumberStorage.json";
+import MathConsumerFacetArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import { startLogReceiver } from "../logging/LogUploader.fixture";
 import {
     createContractExecutor,
@@ -187,15 +189,44 @@ export async function assertStartupReplayGasReadFailure(
     }
 }
 
+type StartupOutcome = {
+    /** The startup failure, or undefined when the runtime started. */
+    failure: unknown;
+    /** Whether every runtime root the start created closed. */
+    rootsClosed: boolean;
+};
+
+/** Starts the prepared runtime and disposes it again when it started. */
+async function observeStartup(setup: RuntimeSetup): Promise<StartupOutcome> {
+    const before = new Set(RootCreationControl.roots);
+    const startedRoots: AInternalRpcRoot[] = [];
+    let failure: unknown;
+    try {
+        const instance = await setupObservedP2pRuntime(
+            setup.scm,
+            setup.deployedStateMachine,
+            setup.deployStateMachine,
+            setup.setupOptions,
+            { onRuntimeRoot: (root) => startedRoots.push(root) }
+        );
+        await instance.dispose();
+    } catch (error) {
+        failure = error;
+    }
+    const rootsClosed =
+        startedRoots.length > 0 &&
+        startedRoots.every((root) => !RootCreationControl.roots.has(root)) &&
+        [...RootCreationControl.roots].every((root) => before.has(root));
+    return { failure, rootsClosed };
+}
+
 /**
  * Real runtime startup against the Math manager with MAX_TRANSACTION_GAS set
- * `offset` gas from the manager's replay requirement. Returns that
- * requirement, the startup failure, or undefined when the runtime started
- * (it is disposed again), and whether every runtime root it started closed.
+ * `offset` gas from the manager's replay requirement, which it also returns.
  */
 export async function startWithTransactionCapFromReplayGas(
     offset: bigint
-): Promise<{ replayGas: bigint; failure: unknown; rootsClosed: boolean }> {
+): Promise<StartupOutcome & { replayGas: bigint }> {
     await startRuntimeTransportModesFixture();
     try {
         const setup = await prepareRuntimeSetup({
@@ -204,34 +235,32 @@ export async function startWithTransactionCapFromReplayGas(
             readyOptions: {}
         });
         const replayGas = await setup.scm.getStateTransitionReplayGas();
-        const before = new Set(RootCreationControl.roots);
-        const startedRoots: AInternalRpcRoot[] = [];
-        let failure: unknown;
-        try {
-            const instance = await setupObservedP2pRuntime(
-                setup.scm,
-                setup.deployedStateMachine,
-                setup.deployStateMachine,
-                {
-                    ...setup.setupOptions,
-                    config: {
-                        ...setup.setupOptions.config,
-                        MAX_TRANSACTION_GAS: Number(replayGas + offset)
-                    }
-                },
-                { onRuntimeRoot: (root) => startedRoots.push(root) }
-            );
-            await instance.dispose();
-        } catch (error) {
-            failure = error;
-        }
-        const rootsClosed =
-            startedRoots.length > 0 &&
-            startedRoots.every(
-                (root) => !RootCreationControl.roots.has(root)
-            ) &&
-            [...RootCreationControl.roots].every((root) => before.has(root));
-        return { replayGas, failure, rootsClosed };
+        setup.setupOptions.config = {
+            ...setup.setupOptions.config,
+            MAX_TRANSACTION_GAS: Number(replayGas + offset)
+        };
+        return { replayGas, ...(await observeStartup(setup)) };
+    } finally {
+        await stopRuntimeTransportModesFixture();
+    }
+}
+
+/** Real runtime startup against a manager whose consumer facet has no code. */
+export async function startWithCodelessConsumerFacet(): Promise<StartupOutcome> {
+    await startRuntimeTransportModesFixture();
+    try {
+        return await observeStartup(
+            await prepareRuntimeSetup({
+                runSdkInThread: false,
+                vmDedicatedThread: false,
+                managerConsumerFacet: {
+                    ...MathConsumerFacetArtifact,
+                    // an initcode that stops at once deploys no code
+                    bytecode: "0x00",
+                    deployedBytecode: "0x"
+                }
+            })
+        );
     } finally {
         await stopRuntimeTransportModesFixture();
     }

@@ -1,5 +1,6 @@
 import { pinnedBlockOf } from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
-import { Status } from "@/types";
+import { recordHostErrors } from "@test/fixtures/BotConnectionFixesStaging";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import { stageRemovedWhileAway } from "@test/fixtures/RemovedWhileAwayStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -9,8 +10,9 @@ import { ethers } from "ethers";
 /**
  * Sites that read the chain and used to take a read that got no answer for a
  * verdict: the channel select, the removal check of a peer that was away, the
- * open negotiation. A read with no answer is no verdict: the site undoes what
- * it set, asks again, or ends without blaming the peer.
+ * open negotiation. A read that no RPC provider answers is no verdict: the
+ * channel select undoes what it set; the removal check and the open
+ * negotiation fail fatally, blaming no peer.
  */
 /**
  * Seconds of chain fallback time for a test that leaves its channel without
@@ -38,6 +40,11 @@ describe("E2E: chain read sites", function () {
             );
 
         expect(failure).to.be.instanceOf(Error);
+        // a read no RPC provider answers is also reported as fatal
+        await TestSession.expectFirstDetachedError({
+            includes: CHAIN_READ_FAILED_MESSAGE,
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
         expect(
             await validation().getChannelSubscriptionCounts().request()
         ).to.deep.equal([0]);
@@ -48,116 +55,69 @@ describe("E2E: chain read sites", function () {
         ).to.deep.equal([1]);
     });
 
-    it("a removal check whose chain read got no answer reads again, and ends nothing while the chain still lists the signer", async function () {
-        const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 0);
-        const peer = h.getPeer(0);
-        const stub = h.control(peer).stub;
-        await stub.recordMembershipEndChecks().request();
-        // the check's first chain read gets no answer
-        await stub.failNextSignerOnChainReads(1).request();
-
-        // a snapshot that lists no one and that the peer never installed
-        await h.execOnHost(peer, async (sm) => {
-            const emptyBalance = { amount: 0n, data: "0x" };
-            await sm.leaveChannelService["dropIfRemovedWhileAway"]({
-                forkId: sm.forkId,
-                blockHeight: 0n,
-                timestamp: 1n,
-                snapshotData: {
-                    originForkId: sm.forkId,
-                    stateMachineStateHash: sm.forkId,
-                    participants: [],
-                    latestInboundMessageBlockHash: sm.forkId,
-                    latestInboundMessageBlockHeight: 0n,
-                    latestOutboundMessageBlockHash: sm.forkId,
-                    latestOutboundMessageBlockHeight: 0n,
-                    totalDeposits: emptyBalance,
-                    totalWithdrawals: emptyBalance
-                }
-            });
-        });
-
-        // the recheck read again and the chain listed the signer
-        await waitFor(
-            async () =>
-                (await stub.getMembershipEndChecks().request())
-                    .signerOnChainAnswers.length === 1,
-            h.event.protocolEventTimeoutMs()
-        );
-        const checks = await stub.getMembershipEndChecks().request();
-        expect(checks.signerOnChainAnswers).to.deep.equal([true]);
-        expect(checks.dropCount).to.equal(0);
-        expect(await h.control(peer).query.getStatus().request()).to.equal(
-            Status.PARTICIPATING
-        );
-    });
-
-    it("a peer removed by a snapshot it never installed, whose first removal check read got no answer, reads again, finds the chain no longer lists it and leaves", async function () {
+    it("a peer removed by a snapshot it never installed, whose removal check read no RPC provider answers, is fatal: the runtime's error funnel reports the chain read failure", async function () {
         const h = TestSession.getHarness();
         const { pausedIndex, releaseLogs } = await stageRemovedWhileAway(h);
         const paused = h.getPeer(pausedIndex);
-        const stub = h.control(paused).stub;
-        await stub.recordMembershipEndChecks().request();
-        await stub.failNextSignerOnChainReads(1).request();
+        const hostErrors = recordHostErrors(paused);
+        try {
+            await h
+                .control(paused)
+                .stub.failNextSignerOnChainReads(1)
+                .request();
 
-        await releaseLogs([
-            "DisputeCommitted",
-            "DisputeCommittedWithAuditingData"
-        ]);
-        await releaseLogs();
+            await releaseLogs([
+                "DisputeCommitted",
+                "DisputeCommittedWithAuditingData"
+            ]);
+            await releaseLogs();
 
-        await h.event.waitUntilLeftChannel(pausedIndex);
-        const checks = await stub.getMembershipEndChecks().request();
-        // the read that got no answer is no verdict; the read after it is
-        expect(checks.signerOnChainAnswers).to.include(false);
-        expect(checks.signerOnChainAnswers).to.not.include(true);
-        expect(checks.dropCount).to.be.greaterThan(0);
-        expect(
-            h.event.getEventCallCount(pausedIndex, "onLeftChannel")
-        ).to.equal(1);
-        expect(await h.control(paused).query.getStatus().request()).to.equal(
-            Status.SYNCED
-        );
+            await waitFor(
+                async () =>
+                    hostErrors.errors.some((message) =>
+                        message.includes("stubbed signer on chain read failure")
+                    ),
+                h.event.protocolEventTimeoutMs()
+            );
+        } finally {
+            hostErrors.remove();
+        }
     });
 
-    it("an open negotiation whose own channel select read got no answer ends without blaming the counterparty: it is not blacklisted and the pair opens one channel", async function () {
+    it("an open negotiation whose own channel select read no RPC provider answers is fatal at that peer: the runtime's error funnel reports the chain read failure and neither peer blacklists the other", async function () {
         const h = TestSession.getHarness();
         await h.setup(2, { autoConnect: false });
         const topic = ethers.id("e2e-chain-read-site-open-negotiation");
         const [lowerIndex, higherIndex] = h.network.lobbyRoleIndices();
-        const lower = h.control(h.peers[lowerIndex]);
-        const higher = h.control(h.peers[higherIndex]);
+        const hostErrors = recordHostErrors(h.peers[lowerIndex]);
         // the lower peer's channel select reads the head once and fails
         await h.chainReads.failNextHeadRead(lowerIndex);
 
         try {
             await h.network.joinLobby([lowerIndex, higherIndex], topic);
-
             await waitFor(
                 async () =>
-                    (
-                        await Promise.all(
-                            [lower, higher].map((peer) =>
-                                peer.query.getStatus().request()
-                            )
-                        )
-                    ).every((status) => status === Status.PARTICIPATING),
-                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true }),
-                200
+                    hostErrors.errors.some((message) =>
+                        message.includes("stubbed head read failure")
+                    ),
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
             );
-            expect(
-                await lower.query
-                    .isBlacklisted(h.peers[higherIndex].address)
-                    .request()
-            ).to.equal(false);
-            expect(
-                await higher.query
-                    .isBlacklisted(h.peers[lowerIndex].address)
-                    .request()
-            ).to.equal(false);
+            for (const [index, other] of [
+                [lowerIndex, higherIndex],
+                [higherIndex, lowerIndex]
+            ])
+                expect(
+                    await h
+                        .control(h.peers[index])
+                        .query.isBlacklisted(h.peers[other].address)
+                        .request()
+                ).to.equal(false);
         } finally {
-            await h.network.leaveLobby([lowerIndex, higherIndex], topic);
+            hostErrors.remove();
+            // the application stops a runtime its error funnel reports, as
+            // the lower peer's: its lobby join never ends otherwise
+            await h.peers[lowerIndex].p2pInstance.dispose();
+            await h.network.leaveLobby([higherIndex], topic);
         }
     });
 

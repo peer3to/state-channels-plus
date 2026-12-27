@@ -30,6 +30,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips BlockCommitment`: UNIT-TEST-CODEC-1-HFAA3B.P4
 - `round-trips JoinChannel`: UNIT-TEST-CODEC-1-HFAA3B.P5
 - `round-trips SignedJoinChannel`: UNIT-TEST-CODEC-1-HFAA3B.P6
+- `round-trips JoinChannelCountersignData`: UNIT-TEST-CODEC-1-HFAA3B.P67
 - `round-trips JoinChannelConfirmation`: UNIT-TEST-CODEC-1-HFAA3B.P7
 - `round-trips OpenChannel`: UNIT-TEST-CODEC-1-HFAA3B.P8
 - `round-trips BlockConfirmation`: UNIT-TEST-CODEC-1-HFAA3B.P9
@@ -53,6 +54,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips InvalidTimestamp fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P27
 - `round-trips WrongGenesis fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P28
 - `round-trips ForgedInboundMessageBlock fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P29
+- `round-trips ConflictingHistories fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P62
 - `round-trips DisputeNotLatestState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P30
 - `round-trips DisputeInvalidOutputState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P31
 - `round-trips DisputeInvalidStateProof fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P32
@@ -73,8 +75,8 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips DisputeInboundAnchorBehindLatestState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P57
 - `round-trips DisputeStateProofBelowOnChainAnchor fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P58
 - `round-trips TimeoutSupersededByFinalState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P59
-- `round-trips DisputeConflictsWithFinalState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P60
 - `round-trips DisputeInvalidOutboundRun fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P61
+- `round-trips DisputeInvalidFinalizedState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P63
 - `decodes a primitive EVM return value without object conversion`: UNIT-TEST-CODEC-1-HFAA3B.P47
 - `decodes a dynamic EVM array without object conversion`: UNIT-TEST-CODEC-1-HFAA3B.P48
 - `decodes a named EVM tuple to an object by default`: UNIT-TEST-CODEC-1-HFAA3B.P49
@@ -87,4 +89,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `rejects noncanonical block bytes identically to UtilityFacet`: UNIT-TEST-CODEC-1-HFAA3B.P54, INV-MIRROR-1-VAF778.T1.P11, REQ-DATA-1-1KNRQS.T1.P10, REQ-DATA-1-1KNRQS.T1.P11, REQ-DATA-1-1KNRQS.T1.P12
 - `accepts canonical block bytes across hex casing and byte arrays`: UNIT-TEST-CODEC-1-HFAA3B.P55
 - `accepts canonical and rejects trailing-word encodings for every Codec type`: UNIT-TEST-CODEC-1-HFAA3B.P56, REQ-DATA-1-1KNRQS.T1.P13
+- `refuses a sync payload that names the same bytes many times by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P64, REQ-DATA-1-1KNRQS.T1.P19
+- `refuses a sync payload whose 4,000 blocks name one list that claims 40,000 messages by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P65, REQ-DATA-1-1KNRQS.T1.P20
+- `refuses a sync payload whose last list claims the most entries a word can hold by its layout, before its values are decoded`: UNIT-TEST-CODEC-1-HFAA3B.P66, REQ-DATA-1-1KNRQS.T1.P20
 - `Block model wrappers enforce canonical decoding failure policy`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P30

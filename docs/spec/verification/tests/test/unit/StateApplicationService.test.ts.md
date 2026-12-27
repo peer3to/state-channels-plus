@@ -14,6 +14,7 @@ one-peer initial sync, so it assigns no targeted-join permutation. The related r
 
 ## Tests
 
+- `failed chain membership inspection restores VM state without publishing storage, fork or eligibility`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P15
 - `snapshot preparation preserves the complete previous cache for concurrent intake until publication`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P10
 - `successful reduction replaces the old-fork cache with its committed genesis participants`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P11
 - `successful same-fork snapshot replacement publishes its participant set atomically`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P13
@@ -22,5 +23,4 @@ one-peer initial sync, so it assigns no targeted-join permutation. The related r
 - `applying a snapshot that does not list me → SYNCED recomputed from a wrong PARTICIPATING`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P3
 - `an older snapshot timestamp shortens the scheduled timeout check by exactly that offset`: none
 - `a snapshot timestamp far in the past → the scheduled delay goes negative (unclamped, pinned)`: none
-- `unsafeSetGenesisState stores a height-0 snapshot for the fork and swaps the active fork`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P1
-- `failed chain membership inspection restores VM state without publishing storage, fork or eligibility`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P15
+- `a genesis install stores a height-0 snapshot for the fork and swaps the active fork`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P1

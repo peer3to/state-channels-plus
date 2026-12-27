@@ -1,4 +1,3 @@
-import type { Block, StateSnapshot } from "@/models";
 import type { SignedBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { SignatureLike, BytesLike, AddressLike, BigNumberish } from "ethers";
 
@@ -20,11 +19,6 @@ export type Bytes = BytesLike;
 export type Amount = BigNumberish;
 
 // composite types
-
-export type BlockOrSnapshot = {
-    block?: Block;
-    stateSnapshot?: StateSnapshot;
-};
 
 export type BlockCalldata = {
     signedBlock: SignedBlockStruct;

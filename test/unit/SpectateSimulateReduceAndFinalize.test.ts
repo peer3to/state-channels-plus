@@ -1,10 +1,14 @@
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import {
     appendForgedInboundSuccessor,
     redirectDisputesToChannelWithoutWindow,
     redirectDisputesToForkWithoutWindow,
     stageChainWindowReduction
 } from "@test/fixtures/DisputeWindowInboundSyncStaging";
-import { reduceWindowOnChain } from "@test/fixtures/PinnedSyncStaging";
+import {
+    reduceWindowOnChain,
+    syncAcrossWindowClearedDuringJudgement
+} from "@test/fixtures/PinnedSyncStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -19,7 +23,7 @@ describe("Unit: SpectateService simulateReduceAndFinalize", function () {
         expect(await staged.chainReducedForkId()).to.equal(ethers.ZeroHash);
     });
 
-    it("window the chain reduced to the expected fork → false", async function () {
+    it("window the chain reduced to the expected fork → false: the call only checks the claim and commits nothing, the chain keeps its fork", async function () {
         const h = TestSession.getHarness();
         const staged = await stageChainWindowReduction(h);
         await reduceWindowOnChain(h, 0, staged.sourceForkId);
@@ -28,6 +32,9 @@ describe("Unit: SpectateService simulateReduceAndFinalize", function () {
             staged.reducedForkId
         );
         expect(await staged.reduce(staged.payload)).to.equal(false);
+        expect(await staged.chainReducedForkId()).to.equal(
+            staged.reducedForkId
+        );
     });
 
     it("window the chain reduced to another fork than expected → throws the expectation mismatch, the chain keeps its fork", async function () {
@@ -45,7 +52,10 @@ describe("Unit: SpectateService simulateReduceAndFinalize", function () {
         );
     });
 
-    it("disputes naming a fork without a dispute window → false, the chain window stays unreduced", async function () {
+    // the sync rejects such disputes before this call ("dispute window
+    // mismatch", SpectateService.test); the chain call itself has no window
+    // to reduce and commits nothing
+    it("disputes naming a fork without a dispute window → false: the call passes without a window to reduce, the chain window stays unreduced", async function () {
         const staged = await stageChainWindowReduction(
             TestSession.getHarness()
         );
@@ -54,7 +64,7 @@ describe("Unit: SpectateService simulateReduceAndFinalize", function () {
         expect(await staged.chainReducedForkId()).to.equal(ethers.ZeroHash);
     });
 
-    it("disputes naming a channel without a dispute window → false, the chain window stays unreduced", async function () {
+    it("disputes naming a channel without a dispute window → false: the call passes without a window to reduce, the chain window stays unreduced", async function () {
         const staged = await stageChainWindowReduction(
             TestSession.getHarness()
         );
@@ -86,5 +96,17 @@ describe("Unit: SpectateService simulateReduceAndFinalize", function () {
             (await h.query.killPeriod(staged.sourceForkId, 2)).isExpired
         ).to.equal(false);
         expect(await staged.chainReducedForkId()).to.equal(ethers.ZeroHash);
+    });
+
+    it("a sync read the served unreduced window on chain, and the chain cleared it before the sync's own reduction call → abstained: no rejection, no strike, the responder is not blacklisted", async function () {
+        const outcome = await syncAcrossWindowClearedDuringJudgement(
+            TestSession.getHarness()
+        );
+        expect(outcome.isWindowOnChainAtHold, "premise").to.equal(true);
+        expect(outcome.isWindowOnChainAtRelease, "premise").to.equal(false);
+        expect(outcome.result.verdict).to.equal(SyncVerdict.Abstained);
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.strikesOnSource).to.equal(0);
+        expect(outcome.isSourceBlacklisted).to.equal(false);
     });
 });

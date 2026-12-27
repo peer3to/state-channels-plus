@@ -19,6 +19,8 @@ export async function assertAdmittedBlockPrecedesDispute(
         .query.getLatestBlockHeight(forkId)
         .request();
     if (before === null) throw new Error("Missing staged block height");
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(peer).dispute.setForceExit(true).request();
     const held = await h.rpcStub.holdBlockWork(peer.index, point);
     const recorded = await h.rpcStub.recordDisputeSubmissions(peer.index);
     const write = h.transition.submit(author, (contract) => contract.add(1), {
@@ -45,14 +47,13 @@ export async function assertAdmittedBlockPrecedesDispute(
         const state = await h.execOnHost(
             peer,
             (sm, args) => {
-                const signed =
-                    sm.agreementManager.getLatestSignedBlockByParticipant(
-                        args.forkId,
-                        sm.signerAddress
-                    );
+                // the latest retained block this signer signed, back from the tip
+                let signed = sm.stateProof.getTip(args.forkId)?.block;
+                while (signed && !signed.findSignature(sm.signerAddress))
+                    signed = sm.stateProof.getBlock(signed.previousBlockHash);
                 return {
-                    height: signed?.block.height,
-                    snapshotHash: signed?.block.stateSnapshotHash,
+                    height: signed?.height,
+                    snapshotHash: signed?.stateSnapshotHash,
                     marker: sm.storage.disputes.didIDispute(args.forkId)
                 };
             },
@@ -82,6 +83,8 @@ export async function assertBlockWorkAfterDisputeRollback(
         .query.getLatestBlockHeight(forkId)
         .request();
     if (before === null) throw new Error("Missing staged block height");
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(peer).dispute.setForceExit(true).request();
     const failure = await h.rpcStub.recordDisputeSubmissions(peer.index, {
         failWith: {
             customError: "RaceConditionDisputeEvidencePeriodExpired",
@@ -94,22 +97,29 @@ export async function assertBlockWorkAfterDisputeRollback(
         } catch (error) {
             return error instanceof Error ? error.message : String(error);
         }
-        return "no error";
+        return {
+            marker: sm.storage.disputes.didIDispute(sm.forkId),
+            isFrozen: sm.stateProof.isFrozen(sm.forkId)
+        };
     });
     // a lost evidence race is a no-op that rolls the marker back
-    expect(result).to.equal("no error");
+    expect(result).to.deep.equal({ marker: false, isFrozen: false });
+    const submissions = await failure.submissions();
+    expect(submissions).to.have.length(1);
+    expect(submissions[0].revert?.name).to.equal(
+        "RaceConditionDisputeEvidencePeriodExpired"
+    );
+    expect(submissions[0].waited).to.equal(false);
     await failure.restore();
     await h.transition.submit(h.getPeer(authoring ? 0 : 1), (contract) =>
         contract.add(1)
     );
-    const signedHeight = await h.execOnHost(
-        peer,
-        (sm) =>
-            sm.agreementManager.getLatestSignedBlockByParticipant(
-                sm.forkId,
-                sm.signerAddress
-            )?.block.height
-    );
+    const signedHeight = (
+        await h
+            .control(peer)
+            .query.getLatestSignedBlockByParticipant(forkId, peer.address)
+            .request()
+    )?.height;
     expect(signedHeight).to.equal(before + 1);
 }
 
@@ -121,6 +131,8 @@ export async function assertDisputedForkDoesNotSign(
     const disputer = h.getPeer(0);
     const author = h.getPeer(1);
     const forkId = h.activeForkId!;
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(disputer).dispute.setForceExit(true).request();
 
     // The dispute parks inside its construction, after the marker
     // and before the dispute is stored: the one window in which a
@@ -154,8 +166,8 @@ export async function assertDisputedForkDoesNotSign(
     }
     expect(await inFlight).to.equal(true);
     await recorder.restore();
-    // Peer 0 neither signed nor kept the block: a fork it disputes is
-    // closed to its signature and dropped by its dead-fork gate.
+    // Peer 0 neither signed nor stored the block: a fork it disputes is
+    // closed to its signature, and the block waits in the paused queue.
     const stored = await h
         .control(disputer)
         .query.getBlockByHeight(forkId, delivered!)

@@ -1,15 +1,15 @@
-import AValidationStrategy, {
-    ParticipantSnapshots
-} from "./AValidationStrategy";
+import AValidationStrategy from "./AValidationStrategy";
 import BlockValidationStrategy from "./BlockValidationStrategy";
 import { Block } from "@/models";
 import type ParticipantTimeoutService from "@/stateManager/chainFallback/ParticipantTimeoutService";
-import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
+import type { BlockRun } from "@/types/blockRun";
+import { Address } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import { ConflictingHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export default class CalldataCommittedStrategy extends AValidationStrategy {
     constructor(
@@ -33,39 +33,39 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
     ): Promise<BlockValidationResult> {
         // The block is committed on-chain by a participant (otherwise we're not interested in the calldata) -> the participant created an objective fault
         // no fraud proof proves a bad signature -> force the author's timeout
-        this.forceTimeout(Block.fromBlockConfirmation(blockConfirmation));
+        this.participantTimeoutService.forceTimeout(
+            Block.fromBlockConfirmation(blockConfirmation)
+        );
         return BlockValidationResult.DISPUTE;
     }
     public async wrongChannel(block: Block): Promise<BlockValidationResult> {
         return this.blockValidationStrategy.wrongChannel(block);
     }
     public async channelNotOpened(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // not ready
-        return this.blockValidationStrategy.channelNotOpened(entry);
+        return this.blockValidationStrategy.channelNotOpened(run);
     }
     public async malformedConfirmationSignatures(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         signatures: Set<Signature>
     ): Promise<BlockValidationResult> {
         // a queued calldata copy merges gossip copies' signatures -> judged as gossip
         return this.blockValidationStrategy.malformedConfirmationSignatures(
-            entry,
+            run,
             signatures
         );
     }
 
     public async notAllSingersAreParticipants(
-        entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
-        participantSnapshots?: ParticipantSnapshots
+        run: BlockRun,
+        unexpectedSignatures: Set<Signature>
     ): Promise<BlockValidationResult> {
         // a queued calldata copy merges gossip copies' signatures -> judged as gossip
         return this.blockValidationStrategy.notAllSingersAreParticipants(
-            entry,
-            unexpectedSignatures,
-            participantSnapshots
+            run,
+            unexpectedSignatures
         );
     }
     public async noNewSignaturesOnExistingBlock(
@@ -76,17 +76,19 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
         );
     }
     public async goodNewSignaturesOnExistingBlock(
-        block: Block
+        block: Block,
+        union: readonly Address[]
     ): Promise<BlockValidationResult> {
         // a queued calldata copy merges gossip copies' signatures -> judged as gossip
         return this.blockValidationStrategy.goodNewSignaturesOnExistingBlock(
-            block
+            block,
+            union
         );
     }
     public async blockAuthorIsNotParticipant(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        return this.blockValidationStrategy.blockAuthorIsNotParticipant(entry);
+        return this.blockValidationStrategy.blockAuthorIsNotParticipant(run);
     }
     public async doubleSignDetected(
         conflictingBlock: Block,
@@ -98,17 +100,26 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
             block
         );
     }
-    public async invalidStateTransitionDetected(
-        block: Block
+    public async conflictingHistoriesDetected(
+        block: Block,
+        historiesProof: ConflictingHistoriesProofStruct,
+        slashes: Address[]
     ): Promise<BlockValidationResult> {
-        return this.blockValidationStrategy.invalidStateTransitionDetected(
-            block
+        return this.blockValidationStrategy.conflictingHistoriesDetected(
+            block,
+            historiesProof,
+            slashes
         );
     }
-    public async wrongGenesisDetected(
-        entry: QueuedBlockEntry
+    public async invalidStateTransitionDetected(
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        return this.blockValidationStrategy.wrongGenesisDetected(entry);
+        return this.blockValidationStrategy.invalidStateTransitionDetected(run);
+    }
+    public async wrongGenesisDetected(
+        run: BlockRun
+    ): Promise<BlockValidationResult> {
+        return this.blockValidationStrategy.wrongGenesisDetected(run);
     }
     public async forgedInboundMessageBlockDetected(
         block: Block,
@@ -120,40 +131,43 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
         );
     }
     public async conflictingButNotLinkedBlockDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         return this.blockValidationStrategy.conflictingButNotLinkedBlockDetected(
-            entry
+            run
         );
     }
     public async blockForkIsDisputed(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        return this.blockValidationStrategy.blockForkIsDisputed(entry);
+        return this.blockValidationStrategy.blockForkIsDisputed(run);
     }
     public async blockIsNotNextAndIsInTheFuture(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        return this.blockValidationStrategy.blockIsNotNextAndIsInTheFuture(
-            entry
-        );
+        return this.blockValidationStrategy.blockIsNotNextAndIsInTheFuture(run);
     }
     public async blockIsNotLinkedAndIsNotFirstBlock(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // We have to FORCE TIMEOUT this - the force timeout challenge HAS TO require that presenting this calldata on-chain is linked to the dispute.StateProof for the disputeFraudProof to be accepted,
         // otherwise our dispute.StateProof will reveal information for the timeout peer to do a dispute containing a double sign or invalid state transition fraud proof, which when reduce will cancel the timeout
-        this.forceTimeout(entry.block);
+        this.participantTimeoutService.forceTimeout(run.entry.block);
         return this.blockValidationStrategy.blockIsNotLinkedAndIsNotFirstBlock(
-            entry
+            run
         );
     }
     public async objectiveInvalidTimestampDetected(
-        block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         return this.blockValidationStrategy.objectiveInvalidTimestampDetected(
-            block
+            run
         );
+    }
+    public async latePostDetected(
+        run: BlockRun
+    ): Promise<BlockValidationResult> {
+        return this.blockValidationStrategy.latePostDetected(run);
     }
     public async subjectiveInvalidTimestampDetected(
         _block: Block
@@ -161,16 +175,6 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
         // Chain commitment timing is checked objectively before this hook.
         throw new Error(
             "Subjective timing is not applicable to chain-committed blocks"
-        );
-    }
-    private forceTimeout(block: Block): void {
-        this.participantTimeoutService.scheduleCheck(
-            block.forkId,
-            block.height,
-            block.author,
-            0,
-            "timeoutParticipantAfterPostedBlockRejected",
-            true
         );
     }
 }

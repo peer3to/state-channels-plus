@@ -1,4 +1,4 @@
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { TransportType } from "@/transport";
 import { Status } from "@/types";
 import { channelIdToTargetedJoinTopic } from "@/utils";
@@ -6,24 +6,21 @@ import { channelIdToTargetedJoinTopic } from "@/utils";
 import {
     assertLateSyncResultAfterAbortChangesNothing,
     assertObserverConnectRejectsOnEnd,
-    INITIAL_SYNC_DEADLINE_TASK,
+    INITIAL_SYNC_RETRY_TASK,
+    passInitialSyncDeadline,
     withFreshInitialSyncObserver,
-    withInitialDeadlineElapsedDuringHeldChecks
+    withHeldParticipantCheck,
+    withPeerlessInitialSyncObserver
 } from "@test/fixtures/AbortDuringInitialSyncStaging";
 import {
-    PARTICIPANT_CHECK_STUB_FAILURE,
+    INITIAL_SYNC_DEADLINE_TASK,
     type SpectateSyncSettle
 } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import { PARTICIPANT_READ_FAILURE } from "@test/fixtures/customRpc/p2pManagerProbe/P2PManagerProbeService";
 import { runHandshakeFailure } from "@test/fixtures/HandshakeFailureStaging";
-import {
-    crashLogUploadOverrides,
-    decodeUpload,
-    startLogReceiver
-} from "@test/fixtures/logging/LogUploader.fixture";
 import { withObserverOfSyncingParticipant } from "@test/fixtures/MilestoneSyncStaging";
 import { P2PManagerFixture } from "@test/fixtures/P2PManagerFixture";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
-import { MathTestSession as TestSession } from "@test/harness";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -933,7 +930,7 @@ describe("P2PManager", function () {
             }
         });
 
-        it("observer initial sync request to a participant that never answers times out after two agreement windows", async function () {
+        it("observer initial sync request to a participant that never answers times out after two agreement windows and fails the initial sync at once, with no other participant asked", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -952,7 +949,13 @@ describe("P2PManager", function () {
                         h.rpcStub.holdSpectateResponses(index)
                     )
                 );
-                // The false result is parked until it is read: it aborts the host.
+                // the initial-sync deadline is as long as the request: it
+                // must not end the sync first
+                const deadline = await h.rpcStub.holdScheduledTasks(
+                    observerIndex,
+                    INITIAL_SYNC_DEADLINE_TASK
+                );
+                // The result is parked until it is read: it aborts the host.
                 const restoreSyncRecorder = await h.rpcStub.recordSpectateSync(
                     observerIndex,
                     { forward: true, holdResults: true }
@@ -963,8 +966,6 @@ describe("P2PManager", function () {
                         observer.p2pInstance.p2pSigner.connectToChannel(
                             h.channelId
                         );
-                    // The first sync call is the initial one; later calls
-                    // (queue-timeout probes) share its in-flight request.
                     let settle: SpectateSyncSettle | undefined;
                     await waitFor(async () => {
                         settle = (
@@ -972,13 +973,19 @@ describe("P2PManager", function () {
                         ).find((entry) => entry.callNumber === 1);
                         return settle !== undefined;
                     }, h.event.protocolEventTimeoutMs());
-                    expect(settle!.result).to.equal(SyncResult.Failed);
+                    expect(settle!.result.verdict).to.equal(
+                        SyncVerdict.Suspected
+                    );
                     // The request got the two-window default (one window is 2s).
                     expect(settle!.requestTimeoutMs).to.equal(2 * 2 * 1000);
                     // It ran into that timeout: a one-window bound ends before 3s.
                     expect(
                         settle!.settledAt - settle!.startedAt
                     ).to.be.greaterThan(1.5 * 2 * 1000);
+                    expect(
+                        await h.rpcStub.spectateSyncCallCount(observerIndex)
+                    ).to.equal(1);
+                    await deadline.release(false);
                     await restoreSyncRecorder();
                     isRecorderRestored = true;
                     expect(await connect).to.equal(false);
@@ -989,7 +996,7 @@ describe("P2PManager", function () {
             });
         });
 
-        it("observer holds the initial deadline while a still-syncing answer is in flight, restarts it on that participant's first still-syncing answer only, and aborts at the restarted deadline", async function () {
+        it("observer asks its only, still-syncing participant again one agreement time after each answer and aborts at its one deadline of two agreement times, that participant kept", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -1005,103 +1012,50 @@ describe("P2PManager", function () {
                 h,
                 async ({ observer, responder }) => {
                     const observerIndex = observer.index;
-                    // The first answer is parked after it is recorded: from
-                    // the observer's side its request is still running.
+                    const { query } = h.control(observer);
                     const restoreSyncRecorder =
                         await h.rpcStub.recordSpectateSync(observerIndex, {
-                            forward: true,
-                            holdResults: true
+                            forward: true
                         });
-                    // recorded under the hold: running the held deadline
-                    // restores scheduling to the recorder
                     const schedules =
                         await h.rpcStub.recordScheduledTasks(observerIndex);
+                    // held until the re-asks were read
                     const deadline = await h.rpcStub.holdScheduledTasks(
                         observerIndex,
                         INITIAL_SYNC_DEADLINE_TASK
                     );
-                    let isDeadlineHeld = true;
-                    let isRecorderRestored = false;
+                    const releaseDisposal =
+                        await h.rpcStub.holdRuntimeDisposal(observerIndex);
+                    let isDeadlineRun = false;
                     try {
                         const connect =
                             observer.p2pInstance.p2pSigner.connectToChannel(
                                 h.channelId
                             );
-                        let settles: SpectateSyncSettle[] = [];
-                        await waitFor(async () => {
-                            settles =
-                                await h.rpcStub.spectateSyncSettles(
-                                    observerIndex
-                                );
-                            return (
-                                settles.length === 1 &&
-                                (await deadline.heldCount()) === 1
-                            );
-                        }, h.event.protocolEventTimeoutMs());
-                        expect(settles[0].result).to.equal(
-                            SyncResult.ResponderSyncing
-                        );
-                        // the request keeps its own two-window timeout
-                        expect(settles[0].requestTimeoutMs).to.equal(
-                            2 * 2 * 1000
-                        );
-
-                        // The deadline ends while that request runs: it is
-                        // held, no abort.
-                        expect(await deadline.runHeld()).to.deep.equal({
-                            ran: 1,
-                            errors: []
-                        });
-                        isDeadlineHeld = false;
-                        expect(
-                            await h.execOnHost(observer, async (sm) =>
-                                Boolean(sm.isDisposed)
-                            )
-                        ).to.equal(false);
-                        expect(
-                            await h
-                                .control(observer)
-                                .query.getStatus()
-                                .request()
-                        ).to.equal(Status.OPENED);
-                        expect(
-                            observer.eventSpies.onAbort?.called ?? false
-                        ).to.equal(false);
-
-                        // The first still-syncing answer lands: it restarts
-                        // the two-window deadline. Re-recording releases it
-                        // and keeps recording the re-asks unparked.
-                        await h.rpcStub.recordSpectateSync(observerIndex, {
-                            forward: true
-                        });
-                        // two later answers: the second re-ask is scheduled
-                        // only once the first later answer was handled
-                        await waitFor(async () => {
-                            settles =
-                                await h.rpcStub.spectateSyncSettles(
-                                    observerIndex
-                                );
-                            return settles.length >= 2;
-                        }, h.event.protocolEventTimeoutMs());
-                        expect(
-                            settles.every(
-                                (settle) =>
-                                    settle.result ===
-                                    SyncResult.ResponderSyncing
-                            )
-                        ).to.equal(true);
-                        // later answers from the same participant do not
-                        // restart it
-                        expect(
+                        const retryDelays = async () =>
                             (await schedules.tasks())
                                 .filter(
                                     (task) =>
                                         task.taskName ===
-                                        INITIAL_SYNC_DEADLINE_TASK
+                                        INITIAL_SYNC_RETRY_TASK
                                 )
-                                .map((task) => task.delayMs)
-                        ).to.deep.equal([2 * 2 * 1000]);
-                        const query = h.control(observer).query;
+                                .map((task) => task.delayMs);
+                        await waitFor(
+                            async () => (await retryDelays()).length >= 2,
+                            h.event.protocolEventTimeoutMs()
+                        );
+                        // from the answer's end: at most one agreement time
+                        for (const delayMs of await retryDelays())
+                            expect(delayMs).to.be.within(1000, 2 * 1000);
+                        const settles =
+                            await h.rpcStub.spectateSyncSettles(observerIndex);
+                        expect(settles.length).to.be.at.least(2);
+                        for (const { result } of settles)
+                            expect(result.verdict).to.equal(
+                                SyncVerdict.ResponderSyncing
+                            );
+                        // no answer armed another deadline
+                        expect(await deadline.heldCount()).to.equal(1);
                         expect(
                             await query
                                 .isConnectedTo(responder.address)
@@ -1110,15 +1064,29 @@ describe("P2PManager", function () {
                         expect(
                             await query.getStrikes(responder.address).request()
                         ).to.equal(0);
-                        // The restarted deadline aborts the observer; its
-                        // disposal ends the control port, so restore first.
+                        expect(
+                            observer.eventSpies.onAbort?.called ?? false
+                        ).to.equal(false);
+
+                        isDeadlineRun = true;
+                        expect(await deadline.runHeld()).to.deep.equal({
+                            ran: 1,
+                            errors: []
+                        });
+                        await h.event.waitForPeers(
+                            "onAbort",
+                            [observerIndex],
+                            1
+                        );
+                        expect(
+                            await query
+                                .isBlacklisted(responder.address)
+                                .request()
+                        ).to.equal(false);
                         await schedules.restore();
                         await restoreSyncRecorder();
-                        isRecorderRestored = true;
+                        await releaseDisposal();
                         expect(await connect).to.equal(false);
-                        expect(observer.eventSpies.onAbort?.called).to.equal(
-                            true
-                        );
                         expect(
                             h.event.getEventCallCount(
                                 observerIndex,
@@ -1126,140 +1094,312 @@ describe("P2PManager", function () {
                             )
                         ).to.equal(0);
                     } finally {
-                        if (isDeadlineHeld) await deadline.release(false);
-                        if (!isRecorderRestored) {
+                        if (!isDeadlineRun) {
+                            await deadline.release(false);
                             await schedules.restore();
                             await restoreSyncRecorder();
+                            await releaseDisposal();
                         }
                     }
                 }
             );
         });
 
-        it("observer connect resolves false when no participant handshake completes within the initial window", async function () {
-            await fixture!.cleanup();
-            fixture = new P2PManagerFixture();
-            await fixture.setup({
-                timeConfig: {
-                    agreementTime: 2,
-                    p2pTime: 2,
-                    chainFallbackTime: 2,
-                    evidenceTime: 2
-                }
-            });
-            const h = fixture.getHarness();
-            await h.lifecycle.openChannelForParticipants([0, 1]);
-            await h.network.joinSelectedKey([0, 1], String(h.channelId));
-            const observerIndex = h.peers.length;
-            await h.createPeer(
-                observerIndex,
-                h.signerFor(slotAccountIndex(observerIndex))
-            );
-            const observer = h.getPeer(observerIndex);
-            const host = clientRootFor(
-                observer.p2pInstance
-            ).p2pRuntimeHostRemoteRoot!;
-            // Block handshake initiation on every runtime so the observer never
-            // reaches a participant sync request; the pre-request bound must
-            // settle the connect the way a timed-out sync request would.
-            await Promise.all(
-                h.peers.map((peer) =>
-                    h
-                        .control(peer)
-                        .stub.stubBlockHandshakeAndRecordSpectateGuard()
-                        .request()
-                )
-            );
-            try {
-                const startedAt = Date.now();
-                expect(
-                    await observer.p2pInstance.p2pSigner.connectToChannel(
-                        h.channelId
-                    )
-                ).to.equal(false);
-                const elapsedMs = Date.now() - startedAt;
-                expect(elapsedMs).to.be.greaterThan(2 * 2 * 1000 - 500);
-                expect(elapsedMs).to.be.lessThan(2 * 2 * 1000 + 6000);
-                await waitFor(
-                    () => host.isClosed,
-                    h.event.protocolEventTimeoutMs()
-                );
-            } finally {
-                await Promise.all(
-                    h.peers
-                        .filter((peer) => peer.index !== observerIndex)
-                        .map((peer) =>
-                            h
-                                .control(peer)
-                                .stub.restoreBlockedHandshake()
-                                .request()
-                        )
-                );
-            }
-        });
-
-        it("observer holds the initial deadline while a completed handshake's participant check runs and syncs once the check answers participant", async function () {
-            await fixture!.cleanup();
-            fixture = new P2PManagerFixture();
-            await fixture.setup({
-                timeConfig: {
-                    agreementTime: 2,
-                    p2pTime: 2,
-                    chainFallbackTime: 2,
-                    evidenceTime: 2
-                }
-            });
-            const h = fixture.getHarness();
+        it("a synced observer that loses a participant's connection and gets it back starts no second initial sync", async function () {
+            const h = fixture!.getHarness();
             await withFreshInitialSyncObserver(h, async (observer) => {
-                const observerIndex = observer.index;
                 const restoreSyncRecorder = await h.rpcStub.recordSpectateSync(
-                    observerIndex,
+                    observer.index,
                     { forward: true }
                 );
                 try {
-                    await withInitialDeadlineElapsedDuringHeldChecks(
-                        h,
-                        observer,
-                        {},
-                        async ({ connect, releaseChecks }) => {
-                            expect(
-                                await h.execOnHost(observer, async (sm) =>
-                                    Boolean(sm.isDisposed)
-                                )
-                            ).to.equal(false);
-                            expect(
-                                await h
-                                    .control(observer)
-                                    .query.getStatus()
-                                    .request()
-                            ).to.equal(Status.OPENED);
-                            expect(
-                                await h.rpcStub.spectateSyncCallCount(
-                                    observerIndex
-                                )
-                            ).to.equal(0);
-                            await releaseChecks("chain");
-                            expect(await connect).to.equal(true);
-                            expect(
-                                await h.rpcStub.spectateSyncCallCount(
-                                    observerIndex
-                                )
-                            ).to.equal(1);
-                            expect(
-                                await h
-                                    .control(observer)
-                                    .query.getStatus()
-                                    .request()
-                            ).to.equal(Status.SYNCED);
-                        }
+                    expect(
+                        await observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        )
+                    ).to.equal(true);
+                    const syncs = await h.rpcStub.spectateSyncCallCount(
+                        observer.index
                     );
+                    expect(syncs).to.equal(1);
+                    const participant = h.getPeer(0);
+                    for (const [from, to] of [
+                        [observer, participant],
+                        [participant, observer]
+                    ])
+                        await h
+                            .control(from)
+                            .network.blacklistAndDisconnectPeerByAddress(
+                                to.address
+                            )
+                            .request();
+                    await h.network.restorePairDiscovery(
+                        observer.index,
+                        participant.index
+                    );
+                    await h.rpc.waitForHandshakeCompleted(
+                        observer.index,
+                        participant.address
+                    );
+                    await waitFor(
+                        () =>
+                            h
+                                .control(observer)
+                                .query.isConnectedTo(participant.address)
+                                .request(),
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    expect(
+                        await h.rpcStub.spectateSyncCallCount(observer.index)
+                    ).to.equal(1);
+                    expect(
+                        await h.control(observer).query.getStatus().request()
+                    ).to.equal(Status.SYNCED);
                 } finally {
                     await restoreSyncRecorder();
                 }
             });
         });
 
-        it("observer aborts once a held participant check ends without a sync after the initial deadline elapsed", async function () {
+        it("no peer connects to an observer of an open channel within two agreement times → it aborts once, with no sync deadline started and nobody blacklisted", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withPeerlessInitialSyncObserver(
+                h,
+                async ({
+                    observer,
+                    connectionDeadline,
+                    connectionDelaysMs,
+                    deadlineDelaysMs
+                }) => {
+                    const connect =
+                        observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        );
+                    await waitFor(
+                        async () =>
+                            (await connectionDeadline.heldCount()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    expect(await connectionDelaysMs()).to.deep.equal([
+                        2 * 2 * 1000
+                    ]);
+                    expect(
+                        observer.eventSpies.onAbort?.called ?? false
+                    ).to.equal(false);
+
+                    expect(await connectionDeadline.runHeld()).to.deep.equal({
+                        ran: 1,
+                        errors: []
+                    });
+                    await h.event.waitForPeers("onAbort", [observer.index], 1);
+                    expect(await connect).to.equal(false);
+                    expect(await deadlineDelaysMs()).to.deep.equal([]);
+                    expect(observer.eventSpies.onAbort?.callCount).to.equal(1);
+                    const { query } = h.control(observer);
+                    for (const index of [0, 1])
+                        expect(
+                            await query
+                                .isBlacklisted(h.getPeer(index).address)
+                                .request()
+                        ).to.equal(false);
+                }
+            );
+        });
+
+        it("the first peer connects to an observer of an open channel before its connection deadline → that deadline is cancelled, a fresh sync deadline of two agreement times starts once, and the observer syncs before it", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withPeerlessInitialSyncObserver(
+                h,
+                async ({
+                    observer,
+                    connectPeer,
+                    connectionDeadline,
+                    deadline,
+                    deadlineDelaysMs
+                }) => {
+                    const connect =
+                        observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        );
+                    await waitFor(
+                        async () =>
+                            (await connectionDeadline.heldCount()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    expect(await deadlineDelaysMs()).to.deep.equal([]);
+
+                    // the sync cannot settle while the check is held: only
+                    // the connection ends the connection deadline
+                    const { stub } = h.control(observer);
+                    await stub.holdParticipantCheck().request();
+                    await connectPeer(0);
+                    await waitFor(
+                        async () =>
+                            (await stub
+                                .getHeldParticipantCheckCount()
+                                .request()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    expect(await connectionDeadline.cancelledCount()).to.equal(
+                        1
+                    );
+                    expect(await deadlineDelaysMs()).to.deep.equal([
+                        2 * 2 * 1000
+                    ]);
+                    expect(await deadline.cancelledCount()).to.equal(0);
+                    await stub.releaseParticipantCheck("chain").request();
+                    expect(await connect).to.equal(true);
+                    expect(await deadline.cancelledCount()).to.equal(1);
+                    expect(
+                        await h.control(observer).query.getStatus().request()
+                    ).to.equal(Status.SYNCED);
+                }
+            );
+        });
+
+        it("a second peer connects to an observer whose first peer is still checked → the deadline of the first connection stays the only one; it passes, the first peer's check ends, and the observer aborts without a check of the second", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withPeerlessInitialSyncObserver(
+                h,
+                async ({
+                    observer,
+                    connectPeer,
+                    deadline,
+                    deadlineDelaysMs
+                }) => {
+                    const { stub } = h.control(observer);
+                    await stub.holdParticipantCheck().request();
+                    const connect =
+                        observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        );
+                    await h.event.waitUntilPeerStatus(
+                        observer.index,
+                        Status.OPENED
+                    );
+                    await connectPeer(0);
+                    // the first peer's check runs, so its deadline does too
+                    await waitFor(
+                        async () =>
+                            (await stub
+                                .getHeldParticipantCheckCount()
+                                .request()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    await connectPeer(1);
+                    expect(await deadlineDelaysMs()).to.deep.equal([
+                        2 * 2 * 1000
+                    ]);
+                    expect(await deadline.cancelledCount()).to.equal(0);
+                    expect(await deadline.runHeld()).to.deep.equal({
+                        ran: 1,
+                        errors: []
+                    });
+                    expect(
+                        observer.eventSpies.onAbort?.called ?? false
+                    ).to.equal(false);
+                    await stub
+                        .releaseOneParticipantCheck("notParticipant")
+                        .request();
+                    await h.event.waitForPeers("onAbort", [observer.index], 1);
+                    expect(await connect).to.equal(false);
+                    expect(
+                        await stub.getHeldParticipantCheckCount().request()
+                    ).to.equal(1);
+                    await stub.releaseParticipantCheck("chain").request();
+                }
+            );
+        });
+
+        it("a peer connected before the observer sees the channel open → the deadline starts at the opening, before its discovery join ends", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withPeerlessInitialSyncObserver(
+                h,
+                async ({
+                    observer,
+                    connectPeer,
+                    connectionDelaysMs,
+                    deadline,
+                    deadlineDelaysMs
+                }) => {
+                    await h.network.joinSelectedKey(
+                        [observer.index],
+                        String(h.channelId)
+                    );
+                    await connectPeer(0);
+                    expect(
+                        await h.control(observer).query.getStatus().request()
+                    ).to.equal(Status.NOT_OPENED);
+                    expect(await deadlineDelaysMs()).to.deep.equal([]);
+                    // held to the runtime's end: only the opening can start it
+                    await h
+                        .control(observer)
+                        .stub.stubHoldDiscoveryJoin(0)
+                        .request();
+                    const connect =
+                        observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        );
+                    // it ends with the runtime, after this body
+                    void connect.catch(() => undefined);
+                    await waitFor(
+                        async () => (await deadline.heldCount()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    expect(await deadlineDelaysMs()).to.deep.equal([
+                        2 * 2 * 1000
+                    ]);
+                    expect(await connectionDelaysMs()).to.deep.equal([]);
+                    expect(await deadline.runHeld()).to.deep.equal({
+                        ran: 1,
+                        errors: []
+                    });
+                    await h.event.waitForPeers("onAbort", [observer.index], 1);
+                }
+            );
+        });
+
+        it("the initial-sync deadline passes while a participant check runs → the check ends first; its answer starts no sync and the observer aborts", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -1272,113 +1412,33 @@ describe("P2PManager", function () {
             });
             const h = fixture.getHarness();
             await withFreshInitialSyncObserver(h, async (observer) => {
-                const host = clientRootFor(
-                    observer.p2pInstance
-                ).p2pRuntimeHostRemoteRoot!;
-                await withInitialDeadlineElapsedDuringHeldChecks(
+                const { stub } = h.control(observer);
+                await h.rpcStub.recordSpectateSync(observer.index, {
+                    forward: true
+                });
+                await withHeldParticipantCheck(
                     h,
                     observer,
-                    {},
-                    async ({ connect, releaseChecks }) => {
+                    async ({ elapseDeadline, releaseChecks }) => {
+                        await elapseDeadline();
                         expect(
-                            await h
-                                .control(observer)
-                                .query.getStatus()
-                                .request()
-                        ).to.equal(Status.OPENED);
-                        // The check answers "not a participant": no sync starts, so
-                        // the held deadline fires when the check ends.
-                        await releaseChecks("notParticipant");
-                        await waitFor(
-                            () => host.isClosed,
-                            h.event.protocolEventTimeoutMs()
+                            observer.eventSpies.onAbort?.called ?? false
+                        ).to.equal(false);
+                        await releaseChecks("chain");
+                        await h.event.waitForPeers(
+                            "onAbort",
+                            [observer.index],
+                            1
                         );
-                        expect(await connect).to.equal(false);
+                        expect(
+                            await stub.getSpectateSyncCallCount().request()
+                        ).to.equal(0);
                     }
                 );
             });
         });
 
-        it("observer aborts and keeps the error log once a held participant check rejects after the initial deadline elapsed", async function () {
-            await fixture!.cleanup();
-            // the aborting observer uploads its logs: the error lines are read there
-            const receiver = await startLogReceiver();
-            try {
-                fixture = new P2PManagerFixture();
-                await fixture.setup({
-                    configOverrides: crashLogUploadOverrides(receiver.url),
-                    timeConfig: {
-                        agreementTime: 2,
-                        p2pTime: 2,
-                        chainFallbackTime: 2,
-                        evidenceTime: 2
-                    }
-                });
-                const h = fixture.getHarness();
-                await withFreshInitialSyncObserver(h, async (observer) => {
-                    const host = clientRootFor(
-                        observer.p2pInstance
-                    ).p2pRuntimeHostRemoteRoot!;
-                    await withInitialDeadlineElapsedDuringHeldChecks(
-                        h,
-                        observer,
-                        {},
-                        async ({ connect, releaseChecks }) => {
-                            expect(
-                                await h
-                                    .control(observer)
-                                    .query.getStatus()
-                                    .request()
-                            ).to.equal(Status.OPENED);
-                            const rejected = await releaseChecks("throw");
-                            await waitFor(
-                                () => host.isClosed,
-                                h.event.protocolEventTimeoutMs()
-                            );
-                            expect(await connect).to.equal(false);
-                            // Each rejected check is rethrown as a fatal handshake failure.
-                            await TestSession.expectFirstDetachedError({
-                                includes: PARTICIPANT_CHECK_STUB_FAILURE,
-                                timeoutMs: h.event.protocolEventTimeoutMs()
-                            });
-                            // uploads carry each store's entries past its cursor once
-                            const failureLines = () =>
-                                receiver.requests
-                                    .filter(
-                                        (upload) =>
-                                            upload.peerAddress ===
-                                            observer.address
-                                    )
-                                    .flatMap(decodeUpload)
-                                    .filter(
-                                        (entry) =>
-                                            entry.message ===
-                                            "Participant read or sync after handshake failed"
-                                    )
-                                    .map(
-                                        (entry) =>
-                                            (entry.meta[0] as { error: string })
-                                                .error
-                                    );
-                            await waitFor(
-                                () => failureLines().length >= rejected,
-                                h.event.protocolEventTimeoutMs()
-                            );
-                            expect(failureLines()).to.deep.equal(
-                                Array.from(
-                                    { length: rejected },
-                                    () => PARTICIPANT_CHECK_STUB_FAILURE
-                                )
-                            );
-                        }
-                    );
-                });
-            } finally {
-                await receiver.close();
-            }
-        });
-
-        it("observer holds the initial deadline until the last of two participant checks ends without a sync", async function () {
+        it("the initial-sync deadline passes while a sync runs and the sync is verified after it → the observer is SYNCED and does not abort", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -1391,53 +1451,111 @@ describe("P2PManager", function () {
             });
             const h = fixture.getHarness();
             await withFreshInitialSyncObserver(h, async (observer) => {
-                const host = clientRootFor(
-                    observer.p2pInstance
-                ).p2pRuntimeHostRemoteRoot!;
-                const stub = h.control(observer).stub;
-                h.event.resetEventSpies(observer.index);
-                // Both participants completed a handshake; both checks are held.
-                await withInitialDeadlineElapsedDuringHeldChecks(
+                const { stub } = h.control(observer);
+                await stub.stubHoldSpectateSyncApplication().request();
+                const outcome = await passInitialSyncDeadline(h, observer, {
+                    isSyncHeld: async () =>
+                        (await stub
+                            .getHeldSpectateSyncApplicationCount()
+                            .request()) === 1,
+                    releaseSync: () =>
+                        stub.restoreHoldSpectateSyncApplication().request()
+                });
+                expect(outcome).to.deep.equal({
+                    connected: true,
+                    status: Status.SYNCED,
+                    isAborted: false,
+                    syncCount: 1
+                });
+            });
+        });
+
+        it("the initial-sync deadline passes while a sync runs and its participant answers it is still syncing → the observer aborts without another ask", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withObserverOfSyncingParticipant(
+                h,
+                async ({ observer, responder }) => {
+                    const { stub } = h.control(responder);
+                    await stub.holdSpectateResponses().request();
+                    const outcome = await passInitialSyncDeadline(h, observer, {
+                        isSyncHeld: async () =>
+                            (await stub
+                                .getHeldSpectateResponseCount()
+                                .request()) === 1,
+                        releaseSync: () =>
+                            stub.releaseSpectateResponses().request()
+                    });
+                    expect(outcome.connected).to.equal(false);
+                    expect(outcome.isAborted).to.equal(true);
+                    expect(outcome.syncCount).to.equal(1);
+                }
+            );
+        });
+
+        it("observer checks and asks one participant at a time: the second participant's check starts only after the first one's ended, and then it syncs", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withFreshInitialSyncObserver(h, async (observer) => {
+                const { stub, query } = h.control(observer);
+                await withHeldParticipantCheck(
                     h,
                     observer,
-                    { heldChecks: 2 },
-                    async ({ connect, releaseChecks }) => {
+                    async ({ connect, checkCount, releaseChecks }) => {
+                        await waitFor(
+                            async () =>
+                                (
+                                    await query
+                                        .getConnectedPeerAddresses()
+                                        .request()
+                                ).length === 2,
+                            h.event.protocolEventTimeoutMs()
+                        );
+                        expect(
+                            await checkCount(),
+                            "both are connected, one is checked"
+                        ).to.equal(1);
                         expect(
                             await stub
                                 .releaseOneParticipantCheck("notParticipant")
                                 .request()
                         ).to.equal(true);
-                        // The connection hook runs after the first check's own end.
-                        await h.event.waitForEventCounts("onConnection", [
-                            { peerId: observer.index, expectedCount: 1 }
-                        ]);
-                        // The other check still runs: the deadline stays held.
-                        expect(
-                            await h.execOnHost(observer, async (sm) =>
-                                Boolean(sm.isDisposed)
-                            )
-                        ).to.equal(false);
-                        expect(
-                            await h
-                                .control(observer)
-                                .query.getStatus()
-                                .request()
-                        ).to.equal(Status.OPENED);
-                        // The other check was released alone above: one is still parked.
-                        expect(await releaseChecks("notParticipant")).to.equal(
-                            1
-                        );
                         await waitFor(
-                            () => host.isClosed,
+                            async () => (await checkCount()) === 2,
                             h.event.protocolEventTimeoutMs()
                         );
-                        expect(await connect).to.equal(false);
+                        expect(await query.getStatus().request()).to.equal(
+                            Status.OPENED
+                        );
+                        await releaseChecks("chain");
+                        expect(await connect).to.equal(true);
+                        expect(await query.getStatus().request()).to.equal(
+                            Status.SYNCED
+                        );
                     }
                 );
             });
         });
 
-        it("observer aborts once its held participant checks end on closed transports after the initial deadline elapsed", async function () {
+        it("observer does not ask a participant whose connection closed during its check; with nobody left it aborts at its deadline", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -1450,49 +1568,45 @@ describe("P2PManager", function () {
             });
             const h = fixture.getHarness();
             await withFreshInitialSyncObserver(h, async (observer) => {
-                const host = clientRootFor(
-                    observer.p2pInstance
-                ).p2pRuntimeHostRemoteRoot!;
-                await withInitialDeadlineElapsedDuringHeldChecks(
+                const { network, query, stub } = h.control(observer);
+                await h.rpcStub.recordSpectateSync(observer.index, {
+                    forward: true
+                });
+                await withHeldParticipantCheck(
                     h,
                     observer,
-                    {},
-                    async ({ connect, releaseChecks }) => {
-                        // Every checked transport closes while its check is held.
-                        for (const peer of h.peers.slice(0, 2)) {
-                            expect(
-                                await h
-                                    .control(observer)
-                                    .network.blacklistAndDisconnectPeerByAddress(
-                                        peer.address
-                                    )
-                                    .request()
-                            ).to.equal(true);
-                        }
+                    async ({ elapseDeadline, releaseChecks }) => {
+                        for (const peer of h.peers.slice(0, 2))
+                            await network
+                                .blacklistAndDisconnectPeerByAddress(
+                                    peer.address
+                                )
+                                .request();
                         await waitFor(
                             async () =>
                                 (
-                                    await h
-                                        .control(observer)
-                                        .query.getConnectedPeerAddresses()
+                                    await query
+                                        .getConnectedPeerAddresses()
                                         .request()
                                 ).length === 0,
                             h.event.protocolEventTimeoutMs()
                         );
-                        expect(
-                            await h
-                                .control(observer)
-                                .query.getStatus()
-                                .request()
-                        ).to.equal(Status.OPENED);
-                        // The checks answer "participant", but their transports are
-                        // closed: no sync starts, and the last check's end aborts.
                         await releaseChecks("chain");
-                        await waitFor(
-                            () => host.isClosed,
-                            h.event.protocolEventTimeoutMs()
+                        expect(await query.getStatus().request()).to.equal(
+                            Status.OPENED
                         );
-                        expect(await connect).to.equal(false);
+                        expect(
+                            observer.eventSpies.onAbort?.called ?? false
+                        ).to.equal(false);
+                        await elapseDeadline();
+                        await h.event.waitForPeers(
+                            "onAbort",
+                            [observer.index],
+                            1
+                        );
+                        expect(
+                            await stub.getSpectateSyncCallCount().request()
+                        ).to.equal(0);
                     }
                 );
             });
@@ -1578,14 +1692,9 @@ describe("P2PManager", function () {
             const h = fixture.getHarness();
             await withFreshInitialSyncObserver(h, async (observer) => {
                 const observerIndex = observer.index;
-                await Promise.all(
-                    h.peers.map((peer) =>
-                        h
-                            .control(peer)
-                            .stub.stubBlockHandshakeAndRecordSpectateGuard()
-                            .request()
-                    )
-                );
+                const { stub } = h.control(observer);
+                // the first connected peer stays unasked
+                await stub.holdParticipantCheck().request();
                 const deadline = await h.rpcStub.holdScheduledTasks(
                     observerIndex,
                     INITIAL_SYNC_DEADLINE_TASK
@@ -1602,7 +1711,7 @@ describe("P2PManager", function () {
                     );
                     await h.lifecycle.applyChannelOpenedEvent(observerIndex);
                     expect(await connect).to.equal(true);
-                    // The settle cancelled the pre-request deadline.
+                    // The settle cancelled the deadline.
                     expect(await deadline.cancelledCount()).to.equal(1);
                     // A deadline that still runs after the settle must not abort.
                     isDeadlineRun = true;
@@ -1620,19 +1729,56 @@ describe("P2PManager", function () {
                     ).to.equal(false);
                 } finally {
                     if (!isDeadlineRun) await deadline.release(false);
-                    await Promise.all(
-                        h.peers.map((peer) =>
-                            h
-                                .control(peer)
-                                .stub.restoreBlockedHandshake()
-                                .request()
-                        )
-                    );
+                    await stub.releaseParticipantCheck("chain").request();
                 }
             });
         });
 
-        it("observer ignores a stale false sync result once chain genesis already synced it", async function () {
+        it("chain genesis syncs an observer before any peer connects → its connection deadline is cancelled, a late run of it does not abort, and connect succeeds", async function () {
+            await fixture!.cleanup();
+            fixture = new P2PManagerFixture();
+            await fixture.setup({
+                timeConfig: {
+                    agreementTime: 2,
+                    p2pTime: 2,
+                    chainFallbackTime: 2,
+                    evidenceTime: 2
+                }
+            });
+            const h = fixture.getHarness();
+            await withPeerlessInitialSyncObserver(
+                h,
+                async ({ observer, connectionDeadline, deadlineDelaysMs }) => {
+                    const connect =
+                        observer.p2pInstance.p2pSigner.connectToChannel(
+                            h.channelId
+                        );
+                    await waitFor(
+                        async () =>
+                            (await connectionDeadline.heldCount()) === 1,
+                        h.event.protocolEventTimeoutMs()
+                    );
+                    await h.lifecycle.applyChannelOpenedEvent(observer.index);
+                    expect(await connect).to.equal(true);
+                    expect(await connectionDeadline.cancelledCount()).to.equal(
+                        1
+                    );
+                    expect(await connectionDeadline.runHeld()).to.deep.equal({
+                        ran: 1,
+                        errors: []
+                    });
+                    expect(await deadlineDelaysMs()).to.deep.equal([]);
+                    expect(
+                        observer.eventSpies.onAbort?.called ?? false
+                    ).to.equal(false);
+                    expect(
+                        await h.control(observer).query.getStatus().request()
+                    ).to.equal(Status.SYNCED);
+                }
+            );
+        });
+
+        it("observer ignores a late failed sync result once chain genesis already synced it", async function () {
             await fixture!.cleanup();
             fixture = new P2PManagerFixture();
             await fixture.setup({
@@ -1647,7 +1793,7 @@ describe("P2PManager", function () {
             await withFreshInitialSyncObserver(h, async (observer) => {
                 const observerIndex = observer.index;
                 // Participants accept the handshake but never answer the sync
-                // request, so the observer's request times out as false after two
+                // request, so the observer's request times out after two
                 // agreement windows. Genesis from the chain lands first.
                 const releases = await Promise.all(
                     [0, 1].map((index) =>
@@ -1672,8 +1818,8 @@ describe("P2PManager", function () {
                     );
                     await h.lifecycle.applyChannelOpenedEvent(observerIndex);
                     expect(await connect).to.equal(true);
-                    // The held request runs into its two-window timeout; the
-                    // false result is handled in the same turn it settles.
+                    // The held request runs into its two-window timeout; its
+                    // result is handled in the same turn it settles.
                     let settle: SpectateSyncSettle | undefined;
                     await waitFor(async () => {
                         settle = (
@@ -1681,7 +1827,9 @@ describe("P2PManager", function () {
                         ).find((entry) => entry.callNumber === 1);
                         return settle !== undefined;
                     }, h.event.protocolEventTimeoutMs());
-                    expect(settle!.result).to.equal(SyncResult.Failed);
+                    expect(settle!.result.verdict).to.equal(
+                        SyncVerdict.Suspected
+                    );
                     expect(
                         await h.control(observer).query.getStatus().request()
                     ).to.equal(Status.SYNCED);
@@ -1714,7 +1862,7 @@ describe("P2PManager", function () {
                     // Settled by the abort, well inside the two-window deadline.
                     settledWithinMs: 2 * 2 * 1000,
                     // participants never answer the handshake, so the connect
-                    // parks on the armed initial wait
+                    // waits for its first peer
                     stage: async () => {
                         await Promise.all(
                             h.peers.map((peer) =>
@@ -1757,7 +1905,7 @@ describe("P2PManager", function () {
                     end: "dispose",
                     settledWithinMs: 2 * 2 * 1000,
                     // participants never answer the handshake, so the connect
-                    // parks on the armed initial wait
+                    // waits for its first peer
                     stage: async () => {
                         await Promise.all(
                             h.peers.map((peer) =>
@@ -1899,23 +2047,48 @@ describe("P2PManager", function () {
     });
 });
 
-// ethers' refusal of an eth_call on the runtime's closed chain provider
+// the closed chain provider's refusal of a chain read: ethers' own when the
+// read starts after the close, the RPC node provider's when it was already
+// waiting for its node connection; a light client asks for the state's proof
+// or its watch, and refuses a read its own shutdown cut off
 const CLOSED_PROVIDER_CHAIN_READ =
-    /^provider destroyed; cancelled request \(operation="eth_call", code=UNSUPPORTED_OPERATION,/;
+    /^((RPC node )?provider destroyed; cancelled request \(operation="(eth_call|state_getReadProof|lightClient_watchStorage)", code=UNSUPPORTED_OPERATION,|Light client shut down before the read finished$)/;
 // the same refusal of the head read that applying a sync response starts with
 const CLOSED_PROVIDER_HEAD_READ =
-    /^provider destroyed; cancelled request \(operation="eth_blockNumber", code=UNSUPPORTED_OPERATION,/;
+    /^(RPC node )?provider destroyed; cancelled request \(operation="eth_blockNumber", code=UNSUPPORTED_OPERATION,/;
+
+/**
+ * The handshake's participant read failed once on the closed provider. The
+ * same close can also end a background read of the light client.
+ */
+function expectOneParticipantReadFailure(hostErrors: Error[]) {
+    const messages = hostErrors.map(({ message }) => message);
+    expect(
+        messages.filter((message) =>
+            message.startsWith(PARTICIPANT_READ_FAILURE)
+        )
+    ).to.have.length(1);
+    for (const message of messages)
+        expect(message.replace(PARTICIPANT_READ_FAILURE, "")).to.match(
+            CLOSED_PROVIDER_CHAIN_READ
+        );
+}
 
 describe("P2PManager handshake chain failures", function () {
     it("reports a failed participant read after an OPENED handshake to the runtime's top-level error handling, with no connection hook", async function () {
         const result = await runHandshakeFailure("read");
 
-        expect(result.hostErrors).to.have.length(1);
-        expect(result.hostErrors[0].message).to.match(
-            CLOSED_PROVIDER_CHAIN_READ
-        );
+        expectOneParticipantReadFailure(result.hostErrors);
         expect(result.hookCount).to.equal(0);
         expect(result.aborted).to.equal(false);
+    });
+
+    it("a participant read that fails after the initial sync's deadline passed → its failure is reported, then the initial sync aborts, with no connection hook", async function () {
+        const result = await runHandshakeFailure("late read");
+
+        expectOneParticipantReadFailure(result.hostErrors);
+        expect(result.hookCount).to.equal(0);
+        expect(result.aborted).to.equal(true);
     });
 
     it("reports a throwing sync after an OPENED handshake to the runtime's top-level error handling, with no connection hook", async function () {

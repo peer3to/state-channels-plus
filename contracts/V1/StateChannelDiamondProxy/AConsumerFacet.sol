@@ -5,11 +5,15 @@ import "../StateChannelManagerInterface.sol";
 import "./StateChannelManagerStorage.sol";
 
 abstract contract AConsumerFacet is StateChannelManagerStorage {
-    function openChannelGenesis(JoinChannel[] memory successfulJoinChannels, bytes memory optionalOpeningData)
+    /// @dev The genesis state for the opening joins; every signer and observer calls it off-chain, `open` never does.
+    ///     The SDK runs it on a local copy of this facet's code, so it must call no other contract (no external library).
+    ///     The chain records the participants of the signed terms, not the ones of this state: the returned state must
+    ///     seat exactly the participants of `joinChannels`, in their order. No contract checks it.
+    function openChannelGenesis(JoinChannel[] memory joinChannels, bytes memory optionalOpeningData)
         external
         pure
         virtual
-        returns (bytes memory encodedGenesisState, address[] memory participants);
+        returns (bytes memory encodedGenesisState);
 
     function deposit(JoinChannel memory joinChannel) external virtual returns (bool);
 

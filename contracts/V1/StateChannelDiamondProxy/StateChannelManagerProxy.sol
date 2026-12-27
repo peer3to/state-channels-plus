@@ -29,6 +29,13 @@ contract StateChannelManagerProxy is StateChannelCommon {
     uint256 private constant DEFAULT_EVIDENCE_TIME = 30;
     uint256 private constant DEFAULT_MAX_CHANNEL_PARTICIPANTS = 32;
 
+    // config words the proxy's own code reads, kept in code -> no cold SLOAD per call. The storage words stay: facets
+    // run under delegatecall and read the state machine, utility facet and participant maximum from storage
+    AStateMachine private immutable codeStateMachine;
+    address private immutable codeUtilityFacet;
+    address private immutable codeConsumerFacet;
+    uint256 private immutable codeMaxChannelParticipants;
+
     constructor(
         address _stateMachineImplementation,
         address _disputeManagerFacet,
@@ -56,7 +63,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
         joinChannelFacetAddress = _joinChannelFacet;
         stateProofFacetAddress = _stateProofFacet;
         utilityFacetAddress = _utilityFacet;
-        consumerFacetAddress = _consumerFacet;
 
         _registerRoute(DisputeManagerFacet.uploadDispute.selector, _disputeManagerFacet);
         _registerRoute(DisputeManagerFacet.uploadDisputeWithCalldata.selector, _disputeManagerFacet);
@@ -65,8 +71,10 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(DisputeVerificationFacet.reduceOutputToSnapshotData.selector, _disputeVerificationFacet);
         _registerRoute(DisputeVerificationFacet.reduceAndFinalize.selector, _disputeVerificationFacet);
         _registerRoute(DisputeVerificationFacet.verifyBalanceInvariantCheckSnapshot.selector, _disputeVerificationFacet);
+        _registerRoute(DisputeVerificationFacet.isBalanceInvariantBroken.selector, _disputeVerificationFacet);
         _registerRoute(FraudProofFacet.applyFraudProofs.selector, _fraudProofFacet);
         _registerRoute(FraudProofFacet.hasInvalidTimestamp.selector, _fraudProofFacet);
+        _registerRoute(FraudProofFacet.getConflictingHistoriesSigners.selector, _fraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.applyDisputeFraudProofs.selector, _disputeFraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.validateTimeoutCalldataPostedProof.selector, _disputeFraudProofFacet);
         _registerRoute(DisputeFraudProofFacet.isAuditingDataOmissionAllowed.selector, _disputeFraudProofFacet);
@@ -82,8 +90,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(StateProofFacet.isStateProofBelowOnChainAnchor.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isTimeoutSupersededByFinalState.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isStateProofStepInvalid.selector, _stateProofFacet);
-        _registerRoute(StateProofFacet.isDisputeConflictingWithFinalState.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isDisputeOutboundRunInvalid.selector, _stateProofFacet);
+        _registerRoute(StateProofFacet.isDisputeFinalizedStateInvalid.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isInvalidBlockStructureInStateProof.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.verifyMilestones.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.verifyMilestonesFromTrustedStart.selector, _stateProofFacet);
@@ -101,7 +109,9 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(UtilityFacet.getOpenChannelIds.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getChannelBalance.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isChannelOpen.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getBlockTimestamp.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isForkDisputed.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getStateSnapshotAndForkDispute.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getP2pTime.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getAgreementTime.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getChainFallbackTime.selector, _utilityFacet);
@@ -109,6 +119,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(UtilityFacet.getGasLimit.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getStateTransitionReplayGas.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getMaxChannelParticipants.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getMaxEncodedDisputeBytes.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getMaxMilestoneBlocks.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getAllTimes.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getBlockCallDataCommitment.selector, _utilityFacet);
         _registerRoute(UtilityFacet.hasInboundMessageBlock.selector, _utilityFacet);
@@ -132,6 +144,11 @@ contract StateChannelManagerProxy is StateChannelCommon {
         gasLimit = _disputeExecutionGasLimitOrDefault(_disputeExecutionGasLimit);
         maxChannelParticipants =
             _maxChannelParticipants == 0 ? DEFAULT_MAX_CHANNEL_PARTICIPANTS : _maxChannelParticipants;
+
+        codeStateMachine = AStateMachine(_stateMachineImplementation);
+        codeUtilityFacet = _utilityFacet;
+        codeConsumerFacet = _consumerFacet;
+        codeMaxChannelParticipants = maxChannelParticipants;
     }
 
     fallback() external {
@@ -165,7 +182,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
             block.timestamp <= maxTimestamp, RaceConditionBlockCalldataTimestampTooLate(maxTimestamp, block.timestamp)
         );
         bytes32 commitment = keccak256(abi.encode(signedBlock, block.timestamp));
-        Block memory _block = UtilityFacet(utilityFacetAddress).decodeBlock(signedBlock.encodedBlock);
+        Block memory _block = UtilityFacet(codeUtilityFacet).decodeBlock(signedBlock.encodedBlock);
 
         // Extract values for better readability
         bytes32 channelId = _block.transaction.header.channelId;
@@ -195,8 +212,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
     function open(OpenChannelConfirmation calldata openChannelConfirmation) public virtual {
         OpenChannel memory openChannelData = abi.decode(openChannelConfirmation.encodedOpenChannel, (OpenChannel));
         require(openChannelData.channelId != bytes32(0), ErrorInvalidJoinChannel());
-        (bool isOpen,) = _isChannelOpen(openChannelData.channelId);
-        require(!isOpen, RaceConditionChannelAlreadyOpen(openChannelData.channelId));
+        require(!_isChannelOpen(openChannelData.channelId), RaceConditionChannelAlreadyOpen(openChannelData.channelId));
         // Opening terms are valid up to and including their deadline, the same boundary as joinChannel
         require(
             openChannelData.deadlineTimestamp >= block.timestamp,
@@ -204,8 +220,12 @@ contract StateChannelManagerProxy is StateChannelCommon {
         );
 
         require(
-            openChannelData.participants.length <= _getMaxChannelParticipants(),
-            ErrorTooManyParticipants(openChannelData.participants.length, _getMaxChannelParticipants())
+            openChannelData.participants.length <= codeMaxChannelParticipants,
+            ErrorTooManyParticipants(openChannelData.participants.length, codeMaxChannelParticipants)
+        );
+        require(
+            openChannelData.participants.length >= 2,
+            ErrorAtLeastTwoParticipantsRequired(openChannelData.participants.length)
         );
 
         // reject duplicate participants
@@ -219,9 +239,9 @@ contract StateChannelManagerProxy is StateChannelCommon {
         }
 
         // set zero balance for on-chain deposits/withdrawals
-        Balance memory zeroBalance = stateMachineImplementation.getZeroBalance();
+        Balance memory zeroBalance = codeStateMachine.getZeroBalance();
         {
-            ChannelBalance storage channelBalance = channelBalances[openChannelData.channelId];
+            StoredChannelBalance storage channelBalance = channelBalances[openChannelData.channelId];
             channelBalance.totalDeposits = zeroBalance;
             channelBalance.totalWithdrawals = zeroBalance;
             channelBalance.latestInboundMessageBlockHash = bytes32(0);
@@ -229,7 +249,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
             channelBalance.latestOutboundMessageBlockHeight = 0;
         }
         // verify threshold signature - must be from all participants - this is deterministic - no race condition on-chain
-        (bool isValid, string memory reason) = UtilityFacet(utilityFacetAddress)
+        (bool isValid, string memory reason) = UtilityFacet(codeUtilityFacet)
             .verifyThresholdSigned(
                 openChannelData.participants,
                 openChannelConfirmation.encodedOpenChannel,
@@ -247,30 +267,21 @@ contract StateChannelManagerProxy is StateChannelCommon {
             });
         }
 
-        (MessageBlock memory inboundBlock, Balance memory newTotalDeposits, JoinChannel[] memory processedJoins) =
-            StateChannelManagerProxy(address(this)).depositAssetsComposable(joinChannels, openChannelData.isAtomic);
+        (MessageBlock memory inboundBlock, Balance memory newTotalDeposits) =
+            StateChannelManagerProxy(address(this)).depositAssetsComposable(joinChannels);
 
-        require(processedJoins.length >= 2, ErrorAtLeastTwoParticipantsRequired(processedJoins.length));
-        bytes32 inboundHead = keccak256(abi.encode(inboundBlock));
-        bytes memory result = _delegatecall(
-            consumerFacetAddress,
-            abi.encodeCall(AConsumerFacet.openChannelGenesis, (processedJoins, openChannelData.data))
-        );
-        (bytes memory genesisState, address[] memory participants) = abi.decode(result, (bytes, address[]));
-
+        // the participants agreed the genesis off-chain; the chain records its signed hash
         SnapshotData memory genesisSnapshotData = SnapshotData({
             originForkId: bytes32(0),
-            stateMachineStateHash: keccak256(genesisState),
-            participants: participants,
-            latestInboundMessageBlockHash: inboundHead,
+            stateMachineStateHash: openChannelData.genesisStateHash,
+            participants: openChannelData.participants,
+            latestInboundMessageBlockHash: keccak256(abi.encode(inboundBlock)),
             latestInboundMessageBlockHeight: inboundBlock.blockHeight,
             latestOutboundMessageBlockHash: bytes32(0),
             latestOutboundMessageBlockHeight: 0,
             totalDeposits: newTotalDeposits,
             totalWithdrawals: zeroBalance
         });
-
-        channelBalances[openChannelData.channelId].latestInboundMessageBlockHeight = inboundBlock.blockHeight;
 
         bytes32 forkId = keccak256(abi.encode(genesisSnapshotData));
         StateSnapshot memory genesisStateSnapshot = StateSnapshot({
@@ -281,59 +292,40 @@ contract StateChannelManagerProxy is StateChannelCommon {
 
         _appendOpenChannel(openChannelData.channelId);
 
-        emit ChannelOpened(openChannelData.channelId, genesisStateSnapshot, genesisState);
+        emit ChannelOpened(openChannelData.channelId, genesisStateSnapshot, openChannelData.data);
     }
 
     // ********** public/external DIAMOND functions **********
 
-    // @dev Callable only by diamond facets - performs the deposit of the specific assets by interpreting `joinChannel` - returns bool success
-    function depositAssetsComposable(JoinChannel[] memory joinChannels, bool isAtomic)
+    // @dev Callable only by diamond facets - deposits every `joinChannel` atomically - returns the inbound JOIN block and the new deposit totals
+    function depositAssetsComposable(JoinChannel[] memory joinChannels)
         public
         virtual
         onlySelf
-        returns (
-            MessageBlock memory messageBlock,
-            Balance memory newTotalDeposits,
-            JoinChannel[] memory successfulJoins
-        )
+        returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
     {
         require(joinChannels.length > 0, ErrorNoJoinChannelProvided());
         bytes32 channelId = joinChannels[0].channelId;
 
-        JoinChannel[] memory filteredJoinChannels = new JoinChannel[](joinChannels.length);
-        uint256 successfulJoinCount = 0;
+        // Build message block representing the inbound joins; any failed deposit reverts the whole batch
+        Message[] memory messages = new Message[](joinChannels.length);
         for (uint256 i = 0; i < joinChannels.length; i++) {
             bytes memory result =
-                _delegatecall(consumerFacetAddress, abi.encodeCall(AConsumerFacet.deposit, (joinChannels[i])));
-            bool success = abi.decode(result, (bool));
-            if (!success && isAtomic) revert ErrorJoinChannelAtomicFailure(i, joinChannels[i].participant);
-            if (success) {
-                filteredJoinChannels[successfulJoinCount++] = joinChannels[i];
-            }
-        }
-        require(successfulJoinCount > 0, ErrorNoSuccessfulJoinChannel());
-        // Resize the array to the number of successful joins - only ok for shrinking the array
-        filteredJoinChannels = _shrinkJoinChannelArray(filteredJoinChannels, successfulJoinCount);
-
-        // Build message block representing the inbound joins
-        Message[] memory messages = new Message[](successfulJoinCount);
-        for (uint256 i = 0; i < successfulJoinCount; i++) {
+                _delegatecall(codeConsumerFacet, abi.encodeCall(AConsumerFacet.deposit, (joinChannels[i])));
+            if (!abi.decode(result, (bool))) revert ErrorJoinChannelAtomicFailure(i, joinChannels[i].participant);
             messages[i] = Message({
                 messageType: MESSAGE_TYPE_JOIN,
-                participant: filteredJoinChannels[i].participant,
-                balance: filteredJoinChannels[i].balance,
-                data: abi.encode(filteredJoinChannels[i])
+                participant: joinChannels[i].participant,
+                balance: joinChannels[i].balance,
+                data: abi.encode(joinChannels[i])
             });
         }
-        (messageBlock, newTotalDeposits) = _appendInboundMessages(channelId, messages);
-
-        return (messageBlock, newTotalDeposits, filteredJoinChannels);
+        return _appendInboundMessages(channelId, messages);
     }
 
     /// @dev Callable only by diamond facets - performs the withdrawal of the specific assets by interpreting `exitChannel` - returns bool success
     function withdrawAssetsComposable(ExitChannel memory exitChannel) public virtual onlySelf returns (bool) {
-        bytes memory result =
-            _delegatecall(consumerFacetAddress, abi.encodeCall(AConsumerFacet.withdraw, (exitChannel)));
+        bytes memory result = _delegatecall(codeConsumerFacet, abi.encodeCall(AConsumerFacet.withdraw, (exitChannel)));
         return abi.decode(result, (bool));
     }
 
@@ -343,14 +335,14 @@ contract StateChannelManagerProxy is StateChannelCommon {
         returns (bool, bytes memory encodedModifiedState, Message[] memory outboundMessages)
     {
         //channelId not used currently since all channels have the same SM - later they can be mapped to different ones
-        stateMachineImplementation.setState(encodedState);
+        codeStateMachine.setState(encodedState);
         (bool success, bytes memory response) =
-            address(stateMachineImplementation).call(abi.encodeCall(stateMachineImplementation.stateTransition, _tx));
+            address(codeStateMachine).call(abi.encodeCall(AStateMachine.stateTransition, _tx));
         if (!success) _requireFundedReplay(response);
         if (success && response.length > 0) {
             (, outboundMessages) = abi.decode(response, (bool, Message[]));
         }
-        return (success, stateMachineImplementation.getState(), outboundMessages);
+        return (success, codeStateMachine.getState(), outboundMessages);
     }
 
     function multicall(bytes[] calldata calls) external returns (bytes[] memory results) {
@@ -367,28 +359,71 @@ contract StateChannelManagerProxy is StateChannelCommon {
         }
     }
 
-    /// @notice `multicall` whose last call is best effort: every earlier call
-    ///     must succeed as in `multicall`, but a revert of the last call keeps
-    ///     the earlier effects and is reported as `MulticallLastCallFailed`
-    ///     with its raw revert data. Its result is then empty.
-    function multicallBestEffortLast(bytes[] calldata calls) external returns (bytes[] memory results) {
-        results = new bytes[](calls.length);
+    /// Runs every call of `calls` in order and keeps the effects of each call that succeeded: a failed call undoes
+    /// only its own effects, and the calls after it still run. `MulticallCallFailed` records each failed call with
+    /// its revert data, so a successful transaction alone does not show that every call succeeded. A failure for
+    /// lack of gas is no answer of the call: it reverts the whole transaction, as `multicall` does, so the sender
+    /// retries with enough gas.
+    function multicallIndependent(bytes[] calldata calls) external {
         for (uint256 i = 0; i < calls.length; i++) {
             (bool success, bytes memory result) = address(this).delegatecall(calls[i]);
-            if (!success) {
-                if (i == calls.length - 1) {
-                    emit MulticallLastCallFailed(result);
-                    break;
-                }
-                assembly ("memory-safe") {
-                    revert(add(result, 32), mload(result))
-                }
-            }
-            results[i] = result;
+            if (success) continue;
+            _requireFundedCall(result);
+            emit MulticallCallFailed(i, result);
         }
     }
 
     // ********** private/internal functions **********
+
+    /// @dev Bubbles up a call failure caused by too little gas: the call ran out of gas (empty returndata, or the
+    /// reasonless revert `_delegatecall` turns it into), or a state-transition replay or an outbound balance sum
+    /// refused to run without its full budget.
+    function _requireFundedCall(bytes memory result) internal pure {
+        bytes4 selector;
+        if (result.length >= 4) {
+            assembly ("memory-safe") {
+                selector := mload(add(result, 32))
+            }
+        }
+        if (
+            result.length == 0
+                || keccak256(result) == keccak256(abi.encodeWithSignature("Error(string)", DELEGATECALL_FAILED))
+                || selector == ErrorStateTransitionFrameOutOfGas.selector
+                || selector == ErrorInsufficientGasForStateTransition.selector
+                || selector == ErrorOutboundBalanceSumOutOfGas.selector
+        ) {
+            assembly ("memory-safe") {
+                revert(add(result, 32), mload(result))
+            }
+        }
+    }
+
+    function _appendInboundMessages(bytes32 channelId, Message[] memory messages)
+        internal
+        returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
+    {
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
+        messageBlock.previousBlockHash = channelBalance.latestInboundMessageBlockHash;
+        uint256 nextBlockHeight = channelBalance.latestInboundMessageBlockHeight + 1;
+        messageBlock.blockHeight = nextBlockHeight;
+        messageBlock.messages = messages;
+
+        newTotalDeposits = channelBalance.totalDeposits;
+        for (uint256 i = 0; i < messages.length; i++) {
+            newTotalDeposits = codeStateMachine.addBalance(newTotalDeposits, messages[i].balance);
+        }
+
+        messageBlock.totalBalance = newTotalDeposits;
+        messageBlock.timestamp = block.timestamp;
+
+        bytes32 blockHash = keccak256(abi.encode(messageBlock));
+
+        _persistInboundMessageBlock(channelId, blockHash, messageBlock);
+        channelBalance.latestInboundMessageBlockHash = blockHash;
+        channelBalance.latestInboundMessageBlockHeight = uint128(nextBlockHeight);
+        channelBalance.totalDeposits = newTotalDeposits;
+        emit InboundMessagesProcessed(channelId, messageBlock);
+    }
 
     /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
     /// the caller. A machine frame that refused to run without its full stipend, or that ran out
@@ -419,6 +454,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
     ///     behaviour of falling through to the consumer facet.
     function _facetForSelector(bytes4 sig) internal view returns (address) {
         SelectorRoute memory route = selectorRoutes[sig];
-        return route.configured ? route.facet : consumerFacetAddress;
+        return route.configured ? route.facet : codeConsumerFacet;
     }
 }

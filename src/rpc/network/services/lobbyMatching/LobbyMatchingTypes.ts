@@ -39,6 +39,12 @@ export type LobbyMatchingServiceOptions = {
 };
 
 export type LobbyJoinOptions = {
+    /**
+     * Check it against the genesis hook's own limits before joining: when the
+     * hook rejects a match's stakes, the search continues, but one of the two
+     * peers suspends the other until its runtime is disposed, also after a
+     * new join with another balance.
+     */
     balance?: BalanceStruct;
     /** Omit or pass null to keep matching until a match or explicit leave. */
     matchTimeoutMs?: number | null;

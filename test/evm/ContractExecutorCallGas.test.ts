@@ -12,6 +12,7 @@ import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { EVM } from "@ethereumjs/evm";
 import {
     assertStartupReplayGasReadFailure,
+    startWithCodelessConsumerFacet,
     startWithTransactionCapFromReplayGas
 } from "@test/fixtures/node/RuntimeChainContextFixture";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -141,5 +142,14 @@ describe("ContractExecutor call gas", function () {
     it("a replay requirement equal to MAX_TRANSACTION_GAS starts the runtime", async function () {
         const { failure } = await startWithTransactionCapFromReplayGas(0n);
         expect(failure).to.equal(undefined);
+    });
+
+    it("a consumer facet without code rejects readiness and closes the runtime", async function () {
+        const { failure, rootsClosed } = await startWithCodelessConsumerFacet();
+        expect(rootsClosed).to.equal(true);
+        expect(failure).to.be.instanceOf(Error);
+        expect((failure as Error).message).to.include(
+            "the deployed consumer facet has no code"
+        );
     });
 });

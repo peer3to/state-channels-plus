@@ -1,6 +1,6 @@
 import { Status } from "@/types";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
-import { joinDeadlineIn } from "@test/fixtures/PinnedPendingSetExitStaging";
+import { joinDeadlineIn } from "@test/fixtures/MembershipReadStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";

@@ -69,6 +69,7 @@ export const BlockEthersType = `tuple(
   ${TransactionEthersType} transaction,
   bytes32 stateSnapshotHash,
   bytes32 previousBlockHash,
+  uint inboundHeight,
   ${MessageBlockEthersType}[] messageBlocks
 )`;
 
@@ -84,6 +85,11 @@ bytes encodedJoinChannel,
 bytes signature
 )`;
 
+export const JoinChannelCountersignDataEthersType = `tuple(
+bytes encodedJoinChannel,
+bytes32 expectedSnapshotHash
+)`;
+
 export const JoinChannelConfirmationEthersType = `tuple(
 ${SignedJoinChannelEthersType} signedJoinChannel,
 bytes[] signatures
@@ -94,7 +100,7 @@ bytes32 channelId,
 address[] participants,
 ${BalanceEthersType}[] balances,
 uint deadlineTimestamp,
-bool isAtomic,
+bytes32 genesisStateHash,
 bytes data
 )`;
 

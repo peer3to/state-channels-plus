@@ -5,7 +5,7 @@ import {
     JoinCollectionError
 } from "./JoinCollectionError";
 import Clock from "@/Clock";
-import StateSnapshot from "@/models/StateSnapshot";
+import type StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
@@ -38,6 +38,12 @@ export type PreparedJoinChannelConfirmation = {
     confirmation: JoinChannelConfirmationStruct;
     expectedSnapshotHash: Hash;
     expectedForkId: ForkId;
+};
+
+/** A threshold member's countersignature of a join, and the snapshot it is given for. */
+export type JoinCountersignature = {
+    signature: Signature;
+    snapshotHash: Hash;
 };
 
 /** One threshold member's countersignature, or why it has none. */
@@ -93,34 +99,6 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             throw new Error("collectJoinChannelConfirmation: join expired");
         }
 
-        const snapshot = StateSnapshot.from(
-            await sm.stateChannelManagerContract.getStateSnapshot(
-                joinChannel.channelId
-            )
-        );
-        const expectedSnapshotHash = snapshot.hash;
-        const expectedForkId = snapshot.forkID;
-        const thresholdParticipants =
-            await sm.membershipService.getOnChainThresholdSet(
-                String(joinChannel.channelId) as ChannelId
-            );
-        const localAddress = String(sm.signerAddress);
-
-        await this.waitForThresholdReachability(
-            thresholdParticipants.map(String),
-            localAddress
-        );
-
-        const chainTime = await Clock.getBlockchainTime();
-        const remainingSeconds =
-            Number(joinChannel.deadlineTimestamp) - chainTime.timestamp;
-        if (remainingSeconds <= 0) {
-            throw new Error("collectJoinChannelConfirmation: join expired");
-        }
-        const timeoutMs = Math.min(
-            sm.timeConfig.agreementTime * 1000,
-            remainingSeconds * 1000
-        );
         const { encoded, signature } = await SignatureUtils.signJoinChannel(
             joinChannel,
             sm.signer
@@ -129,52 +107,42 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             encodedJoinChannel: encoded,
             signature: String(signature)
         };
-        const encodedSignedJoinChannel = String(
-            Codec.encode(signedJoinChannel, Type.SignedJoinChannel)
-        );
-        const outcomes = await Promise.all(
-            thresholdParticipants.map(
-                async (participant): Promise<CountersignatureOutcome> =>
-                    addressesEqual(participant, localAddress)
-                        ? {
-                              signature: String(
-                                  await SignatureUtils.signMsg(
-                                      encoded,
-                                      sm.signer
-                                  )
-                              )
-                          }
-                        : this.requestCountersignature(
-                              participant,
-                              encoded,
-                              encodedSignedJoinChannel,
-                              timeoutMs
-                          )
-            )
-        );
-        // every member's outcome is in, so the error names each missing one
-        const signatures: string[] = [];
-        const failures: JoinCollectionFailure[] = [];
-        for (const outcome of outcomes) {
-            if ("failure" in outcome) failures.push(outcome.failure);
-            else signatures.push(outcome.signature);
+        const channelId = String(joinChannel.channelId) as ChannelId;
+        for (let retries = 0; ; retries++) {
+            try {
+                return await this.collectForSnapshot(
+                    joinChannel,
+                    signedJoinChannel,
+                    await sm.agreementManager.readChainSnapshot(channelId)
+                );
+            } catch (error) {
+                if (
+                    !(error instanceof JoinCollectionError) ||
+                    !error.isSnapshotRace() ||
+                    retries === sm.storage.queues.maxChannelParticipants ||
+                    !this.hasTimeForAnotherRound(joinChannel)
+                )
+                    throw error;
+                this.logger.info(
+                    "A member signed the join for another snapshot; collecting again after a block",
+                    { failures: error.failures }
+                );
+            }
+            // within a block every peer's chain view shows the same snapshot
+            await new Promise<void>((resolve) => {
+                sm.timeoutManager.scheduleTask(
+                    resolve,
+                    Clock.getBlockSpanMs(1),
+                    "join collection for a moved snapshot"
+                );
+            });
         }
-        if (failures.length > 0) throw new JoinCollectionError(failures);
-
-        return {
-            confirmation: {
-                signedJoinChannel,
-                signatures
-            },
-            expectedSnapshotHash,
-            expectedForkId
-        };
     }
 
     public async signJoinRequest(
         transport: NetworkTransport,
         encodedSignedJoinChannel: string
-    ): Promise<{ signature: Signature }> {
+    ): Promise<JoinCountersignature> {
         const peerAddress = transport.peerAddress;
         if (!peerAddress) {
             throw new Error("requestJoinSignature: missing peer address");
@@ -202,16 +170,20 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         if (joinChannel.channelId !== sm.channelId) {
             throw new Error("requestJoinSignature: channel mismatch");
         }
-        // No snapshot or fork check: the signature covers only the encoded
-        // join. The joiner's pins are separate submission arguments that the
-        // contract checks for the joiner.
-        // Only local reads: the contract checks the deadline again at
-        // submission.
+        // the contract checks the deadline again at submission
         if (Number(joinChannel.deadlineTimestamp) < Clock.getTimeInSeconds()) {
             throw new Error("requestJoinSignature: join expired");
         }
 
-        if (!(await sm.membershipService.isSignerInThresholdSet())) {
+        // The signature admits the joiner only while the chain holds this
+        // snapshot: a member removed later cannot join with it. The snapshot is
+        // the one this member reads, never one the joiner names: a joiner can
+        // predict the snapshot after its own exit.
+        const [isInThresholdSet, snapshot] = await Promise.all([
+            sm.membershipService.isSignerInThresholdSet(),
+            sm.agreementManager.readChainSnapshot()
+        ]);
+        if (!isInThresholdSet) {
             throw new Error(
                 "requestJoinSignature: local signer not in threshold"
             );
@@ -227,12 +199,91 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             throw error;
         }
 
-        // TODO: add a configurable admission filter, including optional snapshot-scoped consent.
-        const signature = await SignatureUtils.signMsg(
+        // TODO: add a configurable admission filter.
+        const signature = await SignatureUtils.countersignJoin(
             encodedJoinChannel,
+            snapshot.hash,
             sm.signer
         );
-        return { signature: String(signature) };
+        return { signature: String(signature), snapshotHash: snapshot.hash };
+    }
+
+    /**
+     * One collection round: every threshold member's countersignature over
+     * the signed join for `snapshot`, which the confirmation is pinned to.
+     */
+    private async collectForSnapshot(
+        joinChannel: JoinChannelStruct,
+        signedJoinChannel: SignedJoinChannelStruct,
+        snapshot: StateSnapshot
+    ): Promise<PreparedJoinChannelConfirmation> {
+        const sm = this.p2pManager.stateManager;
+        const expectedSnapshotHash = snapshot.hash;
+        const expectedForkId = snapshot.forkID;
+        const thresholdParticipants =
+            await sm.membershipService.getOnChainThresholdSet(
+                String(joinChannel.channelId) as ChannelId
+            );
+        const localAddress = String(sm.signerAddress);
+
+        await this.waitForThresholdReachability(
+            thresholdParticipants.map(String),
+            localAddress
+        );
+
+        const chainTime = await Clock.getBlockchainTime();
+        const remainingSeconds =
+            Number(joinChannel.deadlineTimestamp) - chainTime.timestamp;
+        if (remainingSeconds <= 0) {
+            throw new Error("collectJoinChannelConfirmation: join expired");
+        }
+        const timeoutMs = Math.min(
+            sm.timeConfig.agreementTime * 1000,
+            remainingSeconds * 1000
+        );
+        const encodedJoinChannel = signedJoinChannel.encodedJoinChannel;
+        const encodedSignedJoinChannel = String(
+            Codec.encode(signedJoinChannel, Type.SignedJoinChannel)
+        );
+        const outcomes = await Promise.all(
+            thresholdParticipants.map(
+                async (participant): Promise<CountersignatureOutcome> =>
+                    addressesEqual(participant, localAddress)
+                        ? {
+                              signature: String(
+                                  await SignatureUtils.countersignJoin(
+                                      encodedJoinChannel,
+                                      expectedSnapshotHash,
+                                      sm.signer
+                                  )
+                              )
+                          }
+                        : this.requestCountersignature(
+                              participant,
+                              encodedJoinChannel,
+                              encodedSignedJoinChannel,
+                              expectedSnapshotHash,
+                              timeoutMs
+                          )
+            )
+        );
+        // every member's outcome is in, so the error names each missing one
+        const signatures: string[] = [];
+        const failures: JoinCollectionFailure[] = [];
+        for (const outcome of outcomes) {
+            if ("failure" in outcome) failures.push(outcome.failure);
+            else signatures.push(outcome.signature);
+        }
+        if (failures.length > 0) throw new JoinCollectionError(failures);
+
+        return {
+            confirmation: {
+                signedJoinChannel,
+                signatures
+            },
+            expectedSnapshotHash,
+            expectedForkId
+        };
     }
 
     /**
@@ -243,6 +294,7 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         participant: Address,
         encodedJoinChannel: Bytes,
         encodedSignedJoinChannel: string,
+        expectedSnapshotHash: Hash,
         timeoutMs: number
     ): Promise<CountersignatureOutcome> {
         const failure = (
@@ -255,7 +307,7 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
                 detail
             }
         });
-        let response: { signature: Signature };
+        let response: JoinCountersignature;
         try {
             response = await this.remoteRpc.joinChannelService
                 .requestJoinSignature(encodedSignedJoinChannel)
@@ -263,11 +315,14 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         } catch (error) {
             return failure("no-answer", errorMessage(error));
         }
-        const signature = String(response.signature);
+        let signature: string;
         let recovered: Address;
         try {
-            recovered = SignatureUtils.getSignerAddress(
+            // a member can answer with anything, also with no object at all
+            signature = String(response.signature);
+            recovered = SignatureUtils.getJoinCountersigner(
                 encodedJoinChannel,
+                response.snapshotHash,
                 signature
             );
         } catch (error) {
@@ -275,7 +330,25 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         }
         if (!addressesEqual(recovered, participant))
             return failure("wrong-signer", `signed by ${recovered}`);
+        if (response.snapshotHash !== expectedSnapshotHash)
+            return failure(
+                "other-snapshot",
+                `signed for ${response.snapshotHash}`
+            );
         return { signature };
+    }
+
+    /**
+     * Whether the join outlives the wait for a block and the longest round
+     * after it: the reachability grace and one answer window.
+     */
+    private hasTimeForAnotherRound(joinChannel: JoinChannelStruct): boolean {
+        return (
+            Number(joinChannel.deadlineTimestamp) - Clock.getTimeInSeconds() >
+            Clock.getBlockSpanMs(1) / 1000 +
+                this.getReachabilityGraceSeconds() +
+                this.p2pManager.stateManager.timeConfig.agreementTime
+        );
     }
 
     private async waitForThresholdReachability(
@@ -297,9 +370,7 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         const timeout =
             this.p2pManager.stateManager.timeoutManager.scheduleTask(
                 () => timedOut.abort(),
-                this.p2pManager.stateManager.timeConfig.agreementTime *
-                    2 *
-                    1000,
+                this.getReachabilityGraceSeconds() * 1000,
                 "join threshold participant reachability"
             );
         const handshake = await this.p2pManager.stateManager.events.next(
@@ -317,5 +388,10 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
                     detail: "no transport after the reachability grace"
                 }))
             );
+    }
+
+    /** How long a collection waits for a threshold member that is not connected. */
+    private getReachabilityGraceSeconds(): number {
+        return this.p2pManager.stateManager.timeConfig.agreementTime * 2;
     }
 }

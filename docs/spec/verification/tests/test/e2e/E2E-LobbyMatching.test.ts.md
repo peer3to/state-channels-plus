@@ -19,14 +19,23 @@ The normal matching case counts on-chain transactions: the higher participant se
 transaction and the lower sends none. The exact submitted payload and both signatures are asserted by the
 `OpenChannelNegotiationService` suite.
 
+The opening-data case runs both peers with a custom root that derives opening data from the agreed terms, on a
+consumer whose genesis folds that data in. It checks that the recorded state hash is the one of
+the opening's own joins and data and not of empty data, that both runtimes run the chain's fork with that hash, and that both hold block one with two signatures.
+
+The rejected-terms case matches two real peers whose deposits overflow the Math genesis hook's sum. The lower peer
+suspends the higher one, neither blacklists the other and no channel opens. Both stay in the lobby, a third peer
+joins, and the lower opens the only channel with it. The higher peer then holds exactly one strike against the lower:
+the lost first match, with no second one.
+
 The promotion case holds matched negotiation on both peers and asserts that each already lists the other
-in ordinary connection tracking while no channel ID exists, so the block of turn #0 is broadcast to it.
+in ordinary connection tracking while no channel ID exists, so the first block is broadcast to it.
 Both joins then leave and the held negotiations fail: neither peer rematches and both connection sets
 are empty.
 The commitment-handoff upgrade case also asserts that the WebRTC replacement is in that set.
 
 The first-block case holds `completeLobby` on both founders after the open, advances one turn, and
-asserts that both reach block #0 while neither founder's `onPostingCalldata` fired, so the block reached
+asserts that both reach block #1 while neither founder's `onPostingCalldata` fired, so the block reached
 the other founder over P2P and not through the chain fallback.
 
 The pending-selection upgrade case holds the pick reply and its matching RPC-expiry task until the real WebRTC upgrade completes. It asserts one captured expiry task, pending selection and no blacklist, then releases the reply and observes channel opening. The bound-order cases exercise timeout liability separately.
@@ -52,7 +61,7 @@ expires and the selector blacklists the advertiser, the selector has no negotiat
 neither peer has a channel ID. When expiry does not apply the failure policy, the case times out
 waiting for the blacklist.
 
-The signed-attempt remote-abort case waits for both peers to observe transport closure before checking their respective zero/one strike outcomes. Run 453 queried the lower peer before its socket-close event arrived. The signature retention and eventual chain-opening assertions remain unchanged; runtime revalidation is pending.
+The signed-attempt remote-abort case waits for both peers to observe transport closure before checking their respective zero/one strike outcomes.
 
 The expired-opening case shortens the lower proposer's opening window to six seconds with a host stub
 that offsets only the clock read that derives the deadline. Six seconds is below the higher peer's
@@ -89,6 +98,8 @@ deadline before leaving the lobby.
 ## Tests
 
 - `matches two authenticated peers, derives one ID, and opens one channel`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P1, REQ-LOBBY-1-PZTPKD.T1.P1, REQ-LOBBY-9-N894C0.T1.P8, REQ-NEG-1-RTKPT1.T1.P7
+- `opens a channel whose genesis depends on opening data both peers derive, and both sign its first block`: INV-NEG-1-6FW90P.T1.P20
+- `suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer`: INV-NEG-1-6FW90P.T1.P21
 - `keeps two caller-supplied lobby topics isolated`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P2, REQ-LOBBY-1-PZTPKD.T1.P2
 - `converges four peers on one topic into two exclusive pairs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P3, INV-LOBBY-1-TW7RZT.T1.P1, INV-LOBBY-1-TW7RZT.T1.P3, REQ-LOBBY-4-E0TARV.T1.P3
 - `suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P4, REQ-LOBBY-7-BXQ1QA.T1.P1, REQ-LOBBY-7-BXQ1QA.T1.P3, REQ-LOBBY-7-BXQ1QA.T1.P8
@@ -99,7 +110,7 @@ deadline before leaving the lobby.
 - `keeps a pending selection intact through a successful transport upgrade`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P9, REQ-LOBBY-6-QSZEXP.T1.P1, REQ-LOBBY-8-31BE0F.T1.P3
 - `keeps the committed pair intact when transport upgrade completes during negotiation handoff`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P10, REQ-LOBBY-8-31BE0F.T1.P6
 - `promotes the committed peer into the connection set at commitment and drops it when the negotiation fails`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P21
-- `delivers block #0 of a lobby-opened channel over P2P before the lobby session ends`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P22
+- `delivers block #1 of a lobby-opened channel over P2P before the lobby session ends`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P22
 - `keeps a reservation unchanged under stale, duplicate, malformed, and wrong-peer RPCs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P7, REQ-LOBBY-4-E0TARV.T1.P4, REQ-LOBBY-9-N894C0.T1.P1, REQ-LOBBY-2-TSWRV6.T1.P5
 - `queues early negotiation while matched initialization and ID selection are held`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P8
 - `defers the advertiser's first negotiation request that reaches the selector before its commit acknowledgement: one channel opens and neither side blacklists the other`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P18
@@ -115,7 +126,3 @@ deadline before leaving the lobby.
 - `closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline`: REQ-NEG-4-ZQ0985.T1.P19
 - `excludes a proposer whose opening deadline leaves less than the minimum window, without submitting`: INV-NEG-1-6FW90P.T1.P11
 - `retries a targeted connect on the same runtime after a remote abort`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P17
-
-The ordinary regression keeps transcript-derived negotiation distinct from targeted fixed-ID work. Matching
-returns a generic committed peer; `joinLobby` starts negotiation and consumes its direct outcome. An
-already-open derived ID is a protocol failure with punishment, listener cleanup, and no raw-topic sync path.

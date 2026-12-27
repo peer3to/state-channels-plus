@@ -6,7 +6,6 @@ import { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import {
     hash as randomHash,
-    randomAddress,
     blockStructWithTransactionHeader
 } from "@test/factory";
 import {
@@ -16,10 +15,21 @@ import {
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
 import {
+    captureEarlierView,
+    stubEarlierViewDispute
+} from "@test/fixtures/EarlierViewStaging";
+import {
+    auditWithoutPostedData,
+    installSuccessorBeforeItsReduction
+} from "@test/fixtures/FailedAuditStaging";
+import { stageUninstalledFinalReducedFork } from "@test/fixtures/ProofOwnerStaging";
+import { expectSlashedSignerRefused } from "@test/fixtures/SlashedSignerRefusal";
+import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
 } from "@test/harness";
 import { DisputeTampering } from "@test/harness/actions/DisputeTamperingActions";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroHash } from "ethers";
 
@@ -39,9 +49,9 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeInboundHashNotInChain
             );
-            expect(run.storedProof?.proofParticipant).to.equal(
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
                 h.getPeer(0).address
-            );
+            ]);
             expect(run.disputeFraudProofCount).to.equal(1);
         });
     });
@@ -73,11 +83,12 @@ describe("Unit: DisputeValidationService", function () {
         it("milestones[-1].blockConfirmations[-1] header.channelId = random -> false + DisputeStateProofHeaderMismatch", async function () {
             const h = TestSession.getHarness();
             // no block is final while peer 2 is away: the proof is one
-            // genesis-linked run from block 0, so its last block is eligible
+            // genesis-linked run from block 0, so its last block is eligible;
+            // the implicitly final genesis lets it omit auditing data
             await h.scenario.preDisputeSetupDisconnectedPeer();
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
-            expect(dispute.postedAuditingData).to.equal(true);
+            expect(dispute.postedAuditingData).to.equal(false);
 
             const bc = dispute.input.stateProof.milestones
                 .at(-1)!
@@ -109,11 +120,12 @@ describe("Unit: DisputeValidationService", function () {
         it("milestones[-1].blockConfirmations[-1] header.forkId = random -> false + DisputeStateProofHeaderMismatch", async function () {
             const h = TestSession.getHarness();
             // no block is final while peer 2 is away: the proof is one
-            // genesis-linked run from block 0, so its last block is eligible
+            // genesis-linked run from block 0, so its last block is eligible;
+            // the implicitly final genesis lets it omit auditing data
             await h.scenario.preDisputeSetupDisconnectedPeer();
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
-            expect(dispute.postedAuditingData).to.equal(true);
+            expect(dispute.postedAuditingData).to.equal(false);
 
             const bc = dispute.input.stateProof.milestones
                 .at(-1)!
@@ -201,57 +213,27 @@ describe("Unit: DisputeValidationService", function () {
             );
         });
 
-        it("dispute.input.onChainSlashes += unslashed address -> false + DisputeOnChainSlashesNotSubset", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 3);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-
-            const outsider = randomAddress();
-            dispute.input.onChainSlashes = [
-                ...dispute.input.onChainSlashes,
-                outsider
-            ];
-
-            const run = await h.dispute.auditDispute(1, dispute);
-            expect(run).to.include({ outcome: "returned", isValid: false });
-            expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeOnChainSlashesNotSubset
-            );
-        });
-
         it("stateProof truncated below the disputer's latest signed block -> false + DisputeNotLatestState carrying that block", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 5);
+            await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
 
-            // truncate host-side so input hashes stay consistent with the
-            // shorter proof (same recipe as the notLatestState e2e)
-            await h.tamper.stubConstructDispute(
-                0,
-                async (dispute, sm) => {
-                    await sm.p2pManager.localRpc.dispute.truncateStateProofToHeight(
-                        dispute,
-                        2
-                    );
-                },
-                { autoRestore: true }
-            );
+            // the disputer's view at block 2, captured before finality moves
+            // past it (same recipe as the notLatestState e2e)
+            const earlierView = await captureEarlierView(h, 0, 2);
+            await h.transition.advanceState({ count: 3 });
+            await stubEarlierViewDispute(h, 0, earlierView, {
+                autoRestore: true
+            });
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
 
             // sanity: the auditor knows a newer block signed by the disputer
             const disputer = h.getPeer(0).address;
-            const seen = await h.execOnHost(
-                h.getPeer(1),
-                async (sm, args) => {
-                    const result =
-                        sm.agreementManager.getLatestSignedBlockByParticipant(
-                            args.forkId,
-                            args.disputer
-                        );
-                    return { height: result ? result.block.height : -1 };
-                },
-                { forkId, disputer }
-            );
+            const latestSigned = await h
+                .control(h.getPeer(1))
+                .query.getLatestSignedBlockByParticipant(forkId, disputer)
+                .request();
+            const seen = { height: latestSigned ? latestSigned.height : -1 };
             expect(seen.height).to.be.greaterThan(2);
 
             const run = await h.dispute.auditDispute(1, dispute);
@@ -288,18 +270,11 @@ describe("Unit: DisputeValidationService", function () {
 
             // sanity: exactly at the boundary the strict `>` must not flag
             const disputer = h.getPeer(0).address;
-            const seen = await h.execOnHost(
-                h.getPeer(1),
-                async (sm, args) => {
-                    const result =
-                        sm.agreementManager.getLatestSignedBlockByParticipant(
-                            args.forkId,
-                            args.disputer
-                        );
-                    return { height: result ? result.block.height : -1 };
-                },
-                { forkId, disputer }
-            );
+            const latestSigned = await h
+                .control(h.getPeer(1))
+                .query.getLatestSignedBlockByParticipant(forkId, disputer)
+                .request();
+            const seen = { height: latestSigned ? latestSigned.height : -1 };
             expect(seen.height).to.equal(
                 Number(auditingData.latestStateSnapshot.blockHeight)
             );
@@ -527,9 +502,9 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeInboundAnchorBehindLatestState
             );
-            expect(run.storedProof?.proofParticipant).to.equal(
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
                 h.getPeer(0).address
-            );
+            ]);
             expect(run.disputeFraudProofCount).to.equal(1);
         });
 
@@ -565,9 +540,9 @@ describe("Unit: DisputeValidationService", function () {
             expect(
                 DisputeFraudProofType.DisputeInboundAnchorBehindLatestState
             ).to.equal(217);
-            expect(run.storedProof?.proofParticipant).to.equal(
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
                 h.getPeer(0).address
-            );
+            ]);
             expect(run.disputeFraudProofCount).to.equal(1);
         });
 
@@ -782,13 +757,20 @@ describe("Unit: DisputeValidationService", function () {
             });
         });
 
-        it("stateProof.milestones = [] -> stored genesis snapshot + forkId == snapshotDataHash, true", async function () {
+        it("a genesis proof (block zero alone) -> stored genesis snapshot + forkId == snapshotDataHash, true", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 0); // no blocks -> empty proof
+            // no produced block: the proof is never empty, it holds block zero
+            await h.lifecycle.start(3, 0);
             const forkId = h.activeForkId!;
             await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            expect(dispute.input.stateProof.milestones.length).to.equal(0);
+            const [genesisRun] = dispute.input.stateProof.milestones;
+            expect(dispute.input.stateProof.milestones.length).to.equal(1);
+            expect(genesisRun.blockConfirmations.length).to.equal(1);
+            expect(
+                Block.fromBlockConfirmation(genesisRun.blockConfirmations[0])
+                    .isGenesis
+            ).to.equal(true);
 
             // premises for the genesis branches: the dispute pins the genesis
             // snapshot and the forkId is its snapshot-data hash
@@ -816,8 +798,8 @@ describe("Unit: DisputeValidationService", function () {
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
             // no block is final while peer 2 is away: the unfinalized run
-            // builds on genesis from block 0, and peer 2's missing signature
-            // makes the auditing data required
+            // builds on genesis from block 0; genesis is implicitly final, so
+            // peer 2's missing signature does not make auditing data required
             expect(dispute.input.stateProof.milestones.length).to.equal(1);
             const firstBlock = Codec.decode(
                 dispute.input.stateProof.milestones[0].blockConfirmations[0]
@@ -827,17 +809,25 @@ describe("Unit: DisputeValidationService", function () {
             expect(
                 Number(firstBlock.transaction.header.transactionCnt)
             ).to.equal(0);
-            expect(dispute.postedAuditingData).to.equal(true);
+            expect(dispute.postedAuditingData).to.equal(false);
 
             const run = await h.dispute.auditDispute(0, dispute, auditingData);
             expect(run).to.include({ outcome: "returned", isValid: true });
             expect(run.disputeFraudProofCount).to.equal(0);
         });
 
-        it("dispute.input.forkId = random on an empty stateProof -> no stored genesis, the audit throws", async function () {
+        it("dispute.input.forkId and block zero's fork = random on a genesis proof -> no stored genesis, the audit throws", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 0); // empty proof -> genesis snapshot branch
+            // block zero alone -> genesis snapshot branch
+            await h.lifecycle.start(3, 0);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            const [genesisRun] = dispute.input.stateProof.milestones;
+            expect(dispute.input.stateProof.milestones.length).to.equal(1);
+            expect(genesisRun.blockConfirmations.length).to.equal(1);
+            expect(
+                Block.fromBlockConfirmation(genesisRun.blockConfirmations[0])
+                    .isGenesis
+            ).to.equal(true);
             dispute.input.requireExistingDisputeWindow = false;
             // no reason stated -> the audited path ends in InvalidDisputeReason
             const audited = await h.dispute.auditDispute(1, dispute);
@@ -848,8 +838,23 @@ describe("Unit: DisputeValidationService", function () {
 
             // an unknown fork keeps passing the channel-scoped inbound check
             // but has no stored genesis: the proof evidence cannot be read,
-            // and missing data is fatal instead of a skipped audit
-            dispute.input.forkId = randomHash();
+            // and missing data is fatal instead of a skipped audit. Block
+            // zero names the same fork, so the header check passes; it has
+            // no signature to redo.
+            const unknownForkId = randomHash();
+            dispute.input.forkId = unknownForkId;
+            const blockZero =
+                dispute.input.stateProof.milestones[0].blockConfirmations[0];
+            blockZero.signedBlock.encodedBlock = Codec.encode(
+                blockStructWithTransactionHeader(
+                    Codec.decode(
+                        blockZero.signedBlock.encodedBlock,
+                        Type.Block
+                    ),
+                    { forkId: unknownForkId }
+                ),
+                Type.Block
+            );
             const unknownFork = await h.dispute.auditDispute(1, dispute);
             expect(unknownFork.outcome).to.equal("threw");
             expect(
@@ -897,6 +902,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
             );
+            await expectSlashedSignerRefused(h);
         });
 
         // Disposition: unreachable, kept skipped. Predecessor invariant: with
@@ -1000,17 +1006,12 @@ describe("Unit: DisputeValidationService", function () {
     describe("replay", function () {
         it("same invalid dispute audited twice -> false both times, disputeFraudProofs stays at 1", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 5);
-            await h.tamper.stubConstructDispute(
-                0,
-                async (dispute, sm) => {
-                    await sm.p2pManager.localRpc.dispute.truncateStateProofToHeight(
-                        dispute,
-                        2
-                    );
-                },
-                { autoRestore: true }
-            );
+            await h.lifecycle.start(3, 2);
+            const earlierView = await captureEarlierView(h, 0, 2);
+            await h.transition.advanceState({ count: 3 });
+            await stubEarlierViewDispute(h, 0, earlierView, {
+                autoRestore: true
+            });
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
 
             const first = await h.dispute.auditDispute(1, dispute);
@@ -1052,9 +1053,8 @@ describe("Unit: DisputeValidationService", function () {
 
         it("dispute.input.timeout.participant = a peer that is not next to write -> false + TimeoutParticipantNotNext", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
-            await h.tamper.plantFreshTimeoutForNextWriter(0);
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            // a window opened after the full wait: only the accused is wrong
+            const { dispute } = await postTimelyNextWriterTimeout(h);
 
             const next = dispute.input.timeout.participant;
             const wrong = h.peers.find((p) => p.address !== next)!.address;
@@ -1067,11 +1067,11 @@ describe("Unit: DisputeValidationService", function () {
             );
         });
 
-        it("window creation timestamp >= previous block timestamp + timeoutWaitTime -> timeout checks pass, true", async function () {
+        it("window creation timestamp > previous block timestamp + timeoutWaitTime -> timeout checks pass, true", async function () {
             const h = TestSession.getHarness();
             const posted = await postTimelyNextWriterTimeout(h);
             // premise: the window was created after the writer's full wait
-            expect(posted.windowTs).to.be.greaterThanOrEqual(posted.deadline);
+            expect(posted.windowTs).to.be.greaterThan(posted.deadline);
 
             const run = await h.dispute.auditDispute(1, posted.dispute);
             expect(run).to.include({ outcome: "returned", isValid: true });
@@ -1139,6 +1139,54 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.disputeFraudProofCount).to.equal(1);
         });
 
+        it("the chain holds a counted post of the previous block this node cannot recover -> false + TimeoutTooEarly from the block's signed timestamp", async function () {
+            const h = TestSession.getHarness();
+            const {
+                observer: auditor,
+                author: timedOut,
+                parentAuthor,
+                postParent
+            } = await h.scenario.unpostedParentUnsignedByNextWriter({
+                timeConfig: {
+                    p2pTime: 2,
+                    agreementTime: 8,
+                    chainFallbackTime: 10,
+                    evidenceTime: 20
+                }
+            });
+            for (const { index } of h.peers) {
+                await h.rpcStub.holdReductionRace(index);
+                await h.rpcStub.suppressDisputeKill(index);
+                await h.rpcStub.suppressTimeoutCheck(index);
+            }
+            const hiddenLogs = await h.rpcStub.hideChainLogs(auditor.index);
+            await postParent();
+            await h.tamper.plantFreshTimeoutForParticipant(
+                parentAuthor.index,
+                timedOut.address
+            );
+            const { dispute } = await h.tamper.postTamperedDispute(
+                parentAuthor.index,
+                () => {}
+            );
+
+            const run = await h.dispute.auditDispute(auditor.index, dispute);
+            await hiddenLogs.restore();
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
+            // the proof shows no post: the deadline ran from the signed timestamp
+            expect(
+                Number(
+                    Codec.decode(
+                        run.storedProof!.encodedProof,
+                        DisputeFraudProofType.TimeoutTooEarly
+                    ).previousBlockOnChainTimestamp
+                )
+            ).to.equal(0);
+        });
+
         // Disposition: reachable only with owned chain time, kept skipped.
         // timeoutTimestamp is the window's creation block timestamp and
         // previousTimestamp comes from the stored previous block or snapshot
@@ -1149,12 +1197,12 @@ describe("Unit: DisputeValidationService", function () {
         // runs on the shared slot node (test/AGENTS.md forbids node-wide time
         // RPCs there), and withIsolatedHardhatNode serves raw-provider tests
         // only, with no deployment, peers or discovery. Both sides of the
-        // strict `<` stay pinned: "window creation timestamp < previous block
+        // boundary stay pinned (the chain's own edge in TimeoutDeadline.t.sol): "window creation timestamp < previous block
         // timestamp + timeoutWaitTime -> false + TimeoutTooEarly", "window
-        // creation timestamp >= previous block timestamp + timeoutWaitTime ->
+        // creation timestamp > previous block timestamp + timeoutWaitTime ->
         // timeout checks pass, true", and the three-way forfeit test below,
         // which moves previousTimestamp across the same comparison.
-        it.skip("window creation timestamp == previous block timestamp + timeoutWaitTime -> accepted", function () {});
+        it.skip("window creation timestamp == previous block timestamp + timeoutWaitTime -> false + TimeoutTooEarly", function () {});
 
         it("timeout.participantSignatureOnPreviousBlock: 0x / timed-out signer / other signer -> TimeoutTooEarly, none, TimeoutTooEarly", async function () {
             const h = TestSession.getHarness();
@@ -1164,7 +1212,7 @@ describe("Unit: DisputeValidationService", function () {
                 timeConfig: { agreementTime: 10, evidenceTime: 8 }
             });
             await h.transition.advanceState({ count: 2 });
-            // height 2: peer 3 cannot confirm -> the author posts calldata
+            // height 3: peer 3 cannot confirm -> the author posts calldata
             await h
                 .control(h.getPeer(3))
                 .stub.stubRejectIngestedConfirmations()
@@ -1190,19 +1238,19 @@ describe("Unit: DisputeValidationService", function () {
                 await h.rpcStub.holdReductionRace(i);
             }
 
-            const block2 = await h
+            const block3 = await h
                 .control(h.getPeer(1))
-                .query.getBlockByHeight(forkId, 2)
+                .query.getBlockByHeight(forkId, 3)
                 .request();
-            expect(block2!.onChainTimestamp).to.not.equal(null);
-            const tAuth = block2!.timestamp;
-            const tCal = block2!.onChainTimestamp!;
+            expect(block3!.onChainTimestamp).to.not.equal(null);
+            const tAuth = block3!.timestamp;
+            const tCal = block3!.onChainTimestamp!;
             const wait = timeoutWaitTime(
                 resolveTestTimeConfig({ agreementTime: 10, evidenceTime: 8 }),
-                3
+                4
             );
 
-            // Capture the writer from block 2 before opening the window:
+            // Capture the writer from block 3 before opening the window:
             // concurrent dispute audits temporarily install replay state in the VM.
             const nextWriter = await h
                 .control(h.getPeer(1))
@@ -1224,17 +1272,17 @@ describe("Unit: DisputeValidationService", function () {
             expect(windowTs).to.be.greaterThan(tAuth + wait);
             expect(windowTs).to.be.lessThan(tCal + wait);
 
-            // disputer 0's proof heads at block 2; timeout blames height 3,
-            // the writer after block 2 as the auditor holding it computes
+            // disputer 0's proof heads at block 3; timeout blames height 4,
+            // the writer after block 3 as the auditor holding it computes
             await h.tamper.plantFreshTimeoutForParticipant(0, nextWriter);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            expect(Number(dispute.input.timeout.blockHeight)).to.equal(3);
+            expect(Number(dispute.input.timeout.blockHeight)).to.equal(4);
             // a calldata-committed head counts as final, so constructDispute
             // has no auditing data to post
             expect(dispute.postedAuditingData).to.equal(false);
 
             const prevBlock = Block.fromSignedBlock(
-                Codec.decode(block2!.encodedSignedBlock, Type.SignedBlock)
+                Codec.decode(block3!.encodedSignedBlock, Type.SignedBlock)
             );
             const timedOut = h.peers.find(
                 (p) => p.address === dispute.input.timeout.participant
@@ -1265,6 +1313,22 @@ describe("Unit: DisputeValidationService", function () {
             expect(invalidSig.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.TimeoutTooEarly
             );
+
+            // the upload verifies the status of the named author: its post
+            // counts when it was on chain then, a later one does not
+            dispute.input.timeout.participantSignatureOnPreviousBlock = "0x";
+            dispute.input.timeout.previousBlockProducer = prevBlock.author;
+            dispute.input.timeout.previousBlockProducerPostedCalldata = true;
+            const postedAtUpload = await h.dispute.auditDispute(1, dispute);
+            expect(postedAtUpload.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
+            dispute.input.timeout.previousBlockProducerPostedCalldata = false;
+            const postedLater = await h.dispute.auditDispute(1, dispute);
+            expect(postedLater.outcome).to.equal("returned");
+            expect(postedLater.storedProof?.disputeFraudProofType).to.not.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
         });
 
         // Disposition: unreachable, kept skipped. Predecessor invariants: the
@@ -1289,22 +1353,27 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.TimeoutCalldataPosted
             );
-            expect(run.storedProof?.proofParticipant).to.equal(disputerAddress);
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
+                disputerAddress
+            ]);
         });
 
         it("timeout.blockHeight = an honest first block whose calldata is on-chain -> false + TimeoutCalldataPosted", async function () {
             const h = TestSession.getHarness();
             const { run, postedBlock, disputerAddress } =
                 await auditTimeoutOfCalldataPostedBlock(h, { blocksBefore: 0 });
-            // premise: the posted block is the fork's first block
+            // premise: the posted block is the fork's first produced block,
+            // block one after the genesis block zero
             expect(
                 Number(postedBlock.transaction.header.transactionCnt)
-            ).to.equal(0);
+            ).to.equal(1);
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.TimeoutCalldataPosted
             );
-            expect(run.storedProof?.proofParticipant).to.equal(disputerAddress);
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
+                disputerAddress
+            ]);
         });
 
         it("timeout.blockHeight = an honest block carrying an inbound top-up whose calldata is on-chain -> false + TimeoutCalldataPosted", async function () {
@@ -1324,10 +1393,12 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.TimeoutCalldataPosted
             );
-            expect(run.storedProof?.proofParticipant).to.equal(disputerAddress);
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
+                disputerAddress
+            ]);
         });
 
-        it("stale local previousBlockCalldata -> validateTimeoutCalldataPostedProof false, audit continues without TimeoutCalldataPosted", async function () {
+        it("timeout that verified no post of the preceding block -> a later post is not counted: a timely posting still refutes the timeout (TimeoutCalldataPosted, disputer slashed)", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(4, 0, {
                 timeConfig: { evidenceTime: 8 }
@@ -1355,15 +1426,18 @@ describe("Unit: DisputeValidationService", function () {
                 await h.rpcStub.holdReductionRace(i);
             }
 
-            const block1 = await h
-                .control(h.getPeer(1))
-                .query.getBlockByHeight(forkId, 1)
+            // block 2 heads the disputer's proof; block 3 went to calldata.
+            // Read it from the disputer: the calldata-committed block 3 is
+            // final on the others, which prune the block below it.
+            const block2 = await h
+                .control(h.getPeer(3))
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             const wait = timeoutWaitTime(
                 resolveTestTimeConfig({ evidenceTime: 8 }),
-                2
+                3
             );
-            await h.event.waitUntilTimestamp(block1!.timestamp + wait + 1);
+            await h.event.waitUntilTimestamp(block2!.timestamp + wait + 1);
             await h.control(h.getPeer(2)).dispute.setForceExit(true).request();
             await h.tamper.postTamperedDispute(2, () => {}, {
                 markMalicious: false
@@ -1378,28 +1452,34 @@ describe("Unit: DisputeValidationService", function () {
                 .control(h.getPeer(3))
                 .stub.restoreRejectIngestedConfirmations()
                 .request();
-            expect(Number(dispute.input.timeout.blockHeight)).to.equal(2);
+            expect(Number(dispute.input.timeout.blockHeight)).to.equal(3);
 
-            // stale previous-block calldata on the auditor: its proof claims
-            // timestamp 1 while the chain commitment carries the real one ->
-            // the preflight commitment compare rejects the proof
-            await h.control(h.getPeer(1)).stub.stubCalldataPosting().request();
-            await h
-                .control(h.getPeer(1))
-                .validation.stageBlockCalldata(block1!.encodedSignedBlock, 1)
-                .request();
             // only the block author may post its calldata on-chain
-            const block1Author = h.peers.find(
-                (p) => p.address === block1!.author
+            const block2Author = h.peers.find(
+                (p) => p.address === block2!.author
             )!;
             await h.transition.postBlockCalldataOnChainWait(
-                block1Author,
-                block1!.encodedSignedBlock
+                block2Author,
+                block2!.encodedSignedBlock
             );
 
             const run = await h.dispute.auditDispute(1, dispute);
-            expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(run.storedProof).to.equal(undefined);
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutCalldataPosted
+            );
+            expect(run.storedProof?.proofSlashes).to.deep.equal([
+                h.getPeer(3).address
+            ]);
+            // the proof shows no post: the deadline ran from the signed timestamp
+            expect(
+                Number(
+                    Codec.decode(
+                        run.storedProof!.encodedProof,
+                        DisputeFraudProofType.TimeoutCalldataPosted
+                    ).previousBlockOnChainTimestamp
+                )
+            ).to.equal(0);
         });
 
         it("timeout dispute audited before the window reaches the local chain view -> throw", async function () {
@@ -1427,8 +1507,14 @@ describe("Unit: DisputeValidationService", function () {
     describe("race", function () {
         it("a replay holds the state mutex with the predecessor state installed while the timeout audit peeks the next writer -> the audit settles under the hold and judges the disputed state, true, no TimeoutParticipantNotNext", async function () {
             const h = TestSession.getHarness();
-            const { dispute } = await postTimelyNextWriterTimeout(h);
-            const replay = await holdReplayOnPredecessorState(h, 1, dispute);
+            const { dispute, predecessorState } =
+                await postTimelyNextWriterTimeout(h);
+            const replay = await holdReplayOnPredecessorState(
+                h,
+                1,
+                dispute,
+                predecessorState
+            );
             try {
                 const run = await h.dispute.auditDispute(1, dispute);
 
@@ -1450,7 +1536,7 @@ describe("Unit: DisputeValidationService", function () {
             }
         });
 
-        it("fork advances while the audit is parked at getOnChainSlashedParticipants -> false + DisputeNotLatestState", async function () {
+        it("fork advances while the audit is parked before its latest-state checks -> false + DisputeNotLatestState", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -1463,34 +1549,27 @@ describe("Unit: DisputeValidationService", function () {
 
             await h
                 .control(h.getPeer(1))
-                .stub.stubHoldOnChainSlashesQuery()
+                .stub.stubHoldLatestStateAudit()
                 .request();
             const auditPromise = h.dispute.auditDispute(1, dispute);
             await h
                 .control(h.getPeer(1))
-                .stub.waitForHeldOnChainSlashesQuery()
+                .stub.waitForHeldLatestStateAudit()
                 .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
 
             // real state moves while the audit is parked mid-flight
             await h.transition.advanceState({ count: 2 });
             const disputer = h.getPeer(0).address;
-            const seen = await h.execOnHost(
-                h.getPeer(1),
-                async (sm, args) => {
-                    const result =
-                        sm.agreementManager.getLatestSignedBlockByParticipant(
-                            args.forkId,
-                            args.disputer
-                        );
-                    return { height: result ? result.block.height : -1 };
-                },
-                { forkId, disputer }
-            );
+            const latestSigned = await h
+                .control(h.getPeer(1))
+                .query.getLatestSignedBlockByParticipant(forkId, disputer)
+                .request();
+            const seen = { height: latestSigned ? latestSigned.height : -1 };
             expect(seen.height).to.be.greaterThan(snapshotHeight);
 
             await h
                 .control(h.getPeer(1))
-                .stub.restoreOnChainSlashesQuery()
+                .stub.restoreLatestStateAudit()
                 .request();
             const run = await auditPromise;
 
@@ -1509,6 +1588,92 @@ describe("Unit: DisputeValidationService", function () {
             expect(
                 Number(newerBlock.transaction.header.transactionCnt)
             ).to.equal(seen.height);
+        });
+    });
+
+    // a failed audit is ignored only when both hold: the chain holds the
+    // fork's reduction final, and this node installed the successor
+    describe("failed audit of a reduced fork", function () {
+        const MISSING_DATA = "auditing data missing";
+
+        it("the reduction is final on chain and the successor is not installed yet -> the failure throws; once the successor is installed -> the same failure is ignored, no counter", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, release, installedWait } =
+                await stageUninstalledFinalReducedFork(h);
+            let run;
+            try {
+                run = await auditWithoutPostedData(h, 0, forkId);
+            } finally {
+                await release();
+            }
+            expect(run).to.include({
+                outcome: "threw",
+                disputeFraudProofCount: 0
+            });
+            expect(run.outcome === "threw" ? run.threwMessage : "").to.contain(
+                MISSING_DATA
+            );
+
+            await installedWait();
+            await waitFor(
+                async () =>
+                    (await h
+                        .control(h.getPeer(0))
+                        .query.getForkId()
+                        .request()) !== forkId,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(await auditWithoutPostedData(h, 0, forkId)).to.include({
+                outcome: "obsolete",
+                disputeFraudProofCount: 0
+            });
+        });
+
+        it("the successor is installed and the reduction is not on chain yet -> the failure throws; once the reduction is final on chain -> the same failure is ignored, no counter", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, commitReduction } =
+                await installSuccessorBeforeItsReduction(h);
+            const run = await auditWithoutPostedData(h, 0, forkId);
+            expect(run).to.include({
+                outcome: "threw",
+                disputeFraudProofCount: 0
+            });
+            expect(run.outcome === "threw" ? run.threwMessage : "").to.contain(
+                MISSING_DATA
+            );
+
+            await commitReduction();
+            expect(await auditWithoutPostedData(h, 0, forkId)).to.include({
+                outcome: "obsolete",
+                disputeFraudProofCount: 0
+            });
+        });
+
+        it("a dispute of a fork this node never held -> the failure throws, no counter", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            // the chain holds no window of it, as of a fork long settled
+            dispute.input.forkId = randomHash();
+            const reads = await h.chainReads.observe(
+                1,
+                "isDisputeInboundHashValid"
+            );
+            await h.chainReads.failNextChainRead(
+                1,
+                "isDisputeInboundHashValid",
+                "revert"
+            );
+
+            const run = await h.dispute.auditDispute(1, dispute);
+
+            expect(run).to.include({
+                outcome: "threw",
+                disputeFraudProofCount: 0
+            });
+            expect((await reads.observation()).chain.failures).to.have.length(
+                1
+            );
         });
     });
 });

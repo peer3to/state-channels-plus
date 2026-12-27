@@ -1,73 +1,50 @@
-import AValidationStrategy, {
-    ParticipantSnapshots
-} from "./AValidationStrategy";
+import AValidationStrategy from "./AValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
 import FraudProofService from "../utils/FraudProofService";
 import Clock from "@/Clock";
 import DisputeManager from "@/disputeManager";
 import { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
-import Storage from "@/storage";
+import type ParticipantTimeoutService from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import {
     getSourcePeersAndAuthor,
-    getSourcePeers,
-    type QueuedBlockEntry
+    getSourcePeers
 } from "@/storage/QueueStorage";
-import { BlockValidationResult, Signature, Status } from "@/types";
+import { BlockValidationResult, Signature } from "@/types";
+import type { BlockRun } from "@/types/blockRun";
+import { Address } from "@/types/types";
 import { Logger } from "@/utils";
-import { readChain } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import { ConflictingHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export default class BlockValidationStrategy extends AValidationStrategy {
-    readonly fraudProofService: FraudProofService;
     protected readonly logger: Logger;
     constructor(
-        private readonly storage: Storage,
         private readonly p2pManager: P2PManager,
         private readonly disputeManager: DisputeManager,
         private readonly blockQueueManager: BlockQueueManager,
+        private readonly fraudProofService: FraudProofService,
+        private readonly participantTimeoutService: ParticipantTimeoutService,
         logger: Logger
     ) {
         super();
         this.logger = logger.child({ component: "BlockValidation" });
-        this.fraudProofService = new FraudProofService(
-            this.storage,
-            this.logger
-        );
     }
     public get enforcesLiveForkAndOrderingGates(): boolean {
         return true;
     }
+    /** Only a cut sender or a disputed block ends the connection. */
     public async interpretFinalValidationResult(
         blockValidationResult: BlockValidationResult
     ): Promise<boolean> {
-        switch (blockValidationResult) {
-            case BlockValidationResult.SUCCESS:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.NOT_READY:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.DUPLICATE:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.NOT_ENOUGH_TIME:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.DISCONNECT:
-                // disconnect
-                return false;
-            case BlockValidationResult.BROADCAST:
-                return true;
-            case BlockValidationResult.DISPUTE:
-                return false;
-            default:
-                return true;
-        }
+        return (
+            blockValidationResult !== BlockValidationResult.DISCONNECT &&
+            blockValidationResult !== BlockValidationResult.DISPUTE
+        );
     }
     public async authenticateBlockFailed(
         _block: BlockConfirmationStruct
@@ -78,32 +55,34 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DISCONNECT;
     }
     public async channelNotOpened(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // not ready
-        this.blockQueueManager.restoreQueuedEntry(entry, this);
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async malformedConfirmationSignatures(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         signatures: Set<Signature>
     ): Promise<BlockValidationResult> {
-        this.blockQueueManager.disconnectPeersForSignatures(entry, signatures);
-        entry.block.removeConfirmationSignatures(signatures);
+        await this.blockQueueManager.disconnectPeersForSignatures(
+            run.entry,
+            signatures
+        );
+        run.entry.block.removeConfirmationSignatures(signatures);
         return BlockValidationResult.SUCCESS;
     }
 
     public async notAllSingersAreParticipants(
-        entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
-        _participantSnapshots?: ParticipantSnapshots
+        run: BlockRun,
+        unexpectedSignatures: Set<Signature>
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
+        const block = run.entry.block;
         // Punish the offenders: the transports that supplied the stray
         // signatures (byzantine — honest peers strip strays before
         // re-gossiping), resolved from the entry's signature -> source map.
-        this.blockQueueManager.disconnectPeersForSignatures(
-            entry,
+        await this.blockQueueManager.disconnectPeersForSignatures(
+            run.entry,
             unexpectedSignatures
         );
         if (unexpectedSignatures.has(block.originalSignature)) {
@@ -128,29 +107,26 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DUPLICATE;
     }
     public async goodNewSignaturesOnExistingBlock(
-        block: Block
+        block: Block,
+        union: readonly Address[]
     ): Promise<BlockValidationResult> {
         // Pending joiners also receive late confirmations before their join lands.
-        // Persist them, but start relaying only after participant promotion,
-        // and only for blocks whose participant union contains us: a leaver
-        // whose exit is pending persists later growth without relaying it.
-        this.storage.blocks.storeBlock(block);
+        // Persist them; the relay rule of a committed block decides the rest.
         const sm = this.p2pManager.stateManager;
-        if (
-            sm.status !== Status.PARTICIPATING ||
-            !sm.membershipService.isSignerInBlockUnion(block)
-        )
+        // another merge may have added the same signatures meanwhile:
+        // nothing new is relayed
+        if (!sm.stateProof.mergeSignatures(block))
+            return this.noNewSignaturesOnExistingBlock(block);
+        if (!sm.blockCommitService.shouldRelayBlock(union))
             return BlockValidationResult.SUCCESS;
-        this.p2pManager.remoteRpc.stateTransitionService
-            .onBlockConfirmation(block.blockConfirmationStruct)
-            .broadcast();
+        sm.blockCommitService.relay(block);
         return BlockValidationResult.BROADCAST;
     }
     public async blockAuthorIsNotParticipant(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         this.p2pManager.disconnectAndBlacklistPeers(
-            getSourcePeersAndAuthor(entry)
+            getSourcePeersAndAuthor(run.entry)
         );
         return BlockValidationResult.DISCONNECT;
     }
@@ -166,31 +142,65 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }
-    public async invalidStateTransitionDetected(
-        block: Block
+    public async conflictingHistoriesDetected(
+        block: Block,
+        historiesProof: ConflictingHistoriesProofStruct,
+        slashes: Address[]
     ): Promise<BlockValidationResult> {
+        // provable fraud: the proof and our dispute together; as with a
+        // double sign, DISPUTE disconnects the peers that sent the block
+        this.logger.warn("Conflicting histories signed", {
+            blockHeight: block.height,
+            slashes
+        });
+        this.fraudProofService.createConflictingHistoriesProof(
+            historiesProof,
+            slashes
+        );
+        this.disputeManager.requestDispute(block.forkId);
+        return BlockValidationResult.DISPUTE;
+    }
+    public async invalidStateTransitionDetected(
+        run: BlockRun
+    ): Promise<BlockValidationResult> {
+        const block = run.entry.block;
+        const stateProof = this.p2pManager.stateManager.getStateProof(run);
+        const predecessor = stateProof.getReplayPredecessor(block);
+        // pruning dropped the predecessor's state: the offense is no longer
+        // provable, so the block is ignored
+        if (!predecessor) {
+            this.logger.warn(
+                "Invalid state transition not provable: the predecessor state is pruned",
+                {
+                    block: LoggerUtils.getBlockMetadata(block, stateProof)
+                }
+            );
+            return BlockValidationResult.DUPLICATE;
+        }
         this.logger.warn("Invalid state transition detected", {
             blockAuthor: block.author,
             blockHeight: block.height
         });
-        this.fraudProofService.createInvalidStateTransitionProof(block);
+        this.fraudProofService.createInvalidStateTransitionProof(
+            block,
+            predecessor
+        );
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }
     public async wrongGenesisDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
-        if (
-            !this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                block.forkId
-            )
-        ) {
+        const block = run.entry.block;
+        const genesis = this.p2pManager.stateManager
+            .getStateProof(run)
+            .getGenesis(block.forkId);
+        if (!genesis) {
             // Defense in depth: the queue's fork gate should keep
             // unknown-fork blocks out of validation entirely. No genesis
             // snapshot means no fraud proof to build and no dispute to raise
             // — cut the suppliers instead.
-            const culprits = getSourcePeersAndAuthor(entry);
+            const culprits = getSourcePeersAndAuthor(run.entry);
             this.logger.warn(
                 "Missing genesis reached validation despite fork gate - blacklisting sources and author",
                 {
@@ -200,7 +210,7 @@ export default class BlockValidationStrategy extends AValidationStrategy {
                 }
             );
             // Cut the transport suppliers AND the signer: the author put its
-            // name on a height-0 block for a fork we have no genesis for. This
+            // name on a block one for a fork we have no genesis for. This
             // branch is defense-in-depth only (the fork gate should keep
             // unknown-fork blocks out of validation); an honest first block on
             // a not-yet-known fork is queued + timeout-synced, never reaching
@@ -208,43 +218,42 @@ export default class BlockValidationStrategy extends AValidationStrategy {
             this.p2pManager.disconnectAndBlacklistPeers(culprits);
             return BlockValidationResult.DISCONNECT;
         }
-        // the chain holds the fork past genesis -> it no longer judges block 0, a proof would revert
+        // the chain holds the fork past genesis -> it no longer judges block one, a proof would revert
         const stateManager = this.p2pManager.stateManager;
         if (
             await stateManager.diamondStateMachine.isForkPastGenesis(
-                await readChain(() =>
-                    stateManager.stateChannelManagerContract.getStateSnapshot(
-                        block.channelId
-                    )
+                await stateManager.stateChannelManagerContract.getStateSnapshot(
+                    block.channelId
                 ),
                 block.forkId
             )
         )
-            return this.handlePastGenesisBlockZero(entry);
+            return this.handlePastGenesisBlockOne(run);
         this.logger.warn("Wrong genesis detected", {
             blockAuthor: block.author,
             blockHeight: block.height
         });
-        this.fraudProofService.createWrongGenesisProof(block);
+        this.fraudProofService.createWrongGenesisProof(block, genesis);
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }
-    /** An unlinked block 0 on a fork the chain holds past genesis: nothing is provable, so cut or drop it. */
-    public handlePastGenesisBlockZero(
-        entry: QueuedBlockEntry
-    ): BlockValidationResult {
-        const block = entry.block;
-        // another author's block 0 against the stored one -> cut, nothing to prove
-        if (this.storage.blocks.getBlock(block.forkId, 0)) {
+    /** A block one not linked to block zero on a fork the chain holds past genesis: nothing is provable, so cut or drop it. */
+    public handlePastGenesisBlockOne(run: BlockRun): BlockValidationResult {
+        const block = run.entry.block;
+        const stateProof = this.p2pManager.stateManager.getStateProof(run);
+        // another author's block one against the stored one -> cut, nothing to prove
+        if (stateProof.getBlock(block.forkId, 1)) {
             this.p2pManager.disconnectAndBlacklistPeers(
-                getSourcePeersAndAuthor(entry)
+                getSourcePeersAndAuthor(run.entry)
             );
             return BlockValidationResult.DISCONNECT;
         }
         // our own genesis may be the wrong one (a past-genesis sync cannot check its timestamp) -> drop, no verdict
         this.logger.warn(
-            "Unlinked block 0 on a fork the chain holds past genesis - dropped",
-            { block: LoggerUtils.getBlockMetadata(block, this.storage) }
+            "Block one not linked to block zero on a fork the chain holds past genesis - dropped",
+            {
+                block: LoggerUtils.getBlockMetadata(block, stateProof)
+            }
         );
         return BlockValidationResult.DUPLICATE;
     }
@@ -264,67 +273,60 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DISPUTE;
     }
     public async conflictingButNotLinkedBlockDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // Malformed linkage, not a provable fraud proof - drop the sender.
-        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(entry));
+        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(run.entry));
         return BlockValidationResult.DISCONNECT;
     }
     public async blockForkIsDisputed(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
-        // Suppliers that already acknowledged the dispute knowingly built on
-        // a dead fork - disconnect/blacklist them.
-        let acknowledgedCount = 0;
-        for (const peer of getSourcePeers(entry)) {
-            if (
-                this.p2pManager.localRpc.isForkDisputedService.didPeerAcknowledgeDisputedFork(
-                    peer as string,
-                    block.forkId
-                )
-            ) {
-                acknowledgedCount++;
-                this.p2pManager.disconnectAndBlacklistPeerByEvmAddress(peer);
-            }
-        }
-        if (
-            getSourcePeers(entry).size > 0 &&
-            acknowledgedCount === getSourcePeers(entry).size
-        ) {
-            // Every supplier was byzantine - nothing honest to wait for.
-            return BlockValidationResult.DISCONNECT;
-        }
-
-        // Discard the entry; disputed forks are cleared, not retried.
+        // the entry was queued before this node saw the dispute, so no
+        // source is at fault: it waits in the paused queue for the
+        // reduction or the unfreeze
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async blockIsNotNextAndIsInTheFuture(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // Not ready: put it back and let the queue timeout be the sole sync
         // probe (no arrival-time sync from strategy hooks - that punished honest
         // peers before the convergence window).
-        this.blockQueueManager.restoreQueuedEntry(entry, this);
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async blockIsNotLinkedAndIsNotFirstBlock(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // Malformed linkage, not a provable fraud proof - drop the sender.
-        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(entry));
+        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(run.entry));
         return BlockValidationResult.DISCONNECT;
     }
     public async objectiveInvalidTimestampDetected(
-        block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
+        const block = run.entry.block;
         this.logger.warn("Invalid timestamp detected", {
             blockAuthor: block.author,
             blockHeight: block.height
         });
-        this.fraudProofService.createInvalidTimestampProof(block);
+        this.fraudProofService.createInvalidTimestampProof(
+            block,
+            this.p2pManager.stateManager
+                .getStateProof(run)
+                .getPrevious(block.coordinates).block
+        );
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
+    }
+    public async latePostDetected(
+        run: BlockRun
+    ): Promise<BlockValidationResult> {
+        // rejected unsigned; the senders of the block are not at fault
+        this.participantTimeoutService.forceTimeout(run.entry.block);
+        return BlockValidationResult.NOT_ENOUGH_TIME;
     }
     public async subjectiveInvalidTimestampDetected(
         block: Block

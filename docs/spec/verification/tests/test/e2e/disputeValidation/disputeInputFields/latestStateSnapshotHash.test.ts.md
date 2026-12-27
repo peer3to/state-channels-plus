@@ -5,11 +5,11 @@ Exercises: [DisputeValidationService](../../../../../../implementation/source/sr
 
 ## Overview
 
-Nine cases cover empty, unfinalized genesis-zero milestone, and threshold-final milestone proofs across direct and calldata-posted disputes. Synced and intentionally isolated auditors prove the latest snapshot hash remains bound to the authoritative proof state. The synced empty-proof and milestone-only no-calldata cases construct the honest replacement after the auditor observes the kill, so a pre-kill output cannot become final under the smaller post-kill threshold.
+Nine cases submit a dispute with a random latest snapshot hash, with an empty state proof, an unfinalized block-zero milestone, or a threshold-final milestone. An empty proof with omitted data gives the missing-data counter; every other case gives `DisputeInvalidStateProof`. Different peers audit, synced or isolated from the head. The synced empty-proof and milestone-only cases with omitted data build the honest replacement after the auditor saw the kill, so an output from before the kill cannot become final under the smaller threshold.
 
 ## Tests
 
-- `[no calldata] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof`: REQ-FP-7-4DD0D7.T8.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P95
+- `[no calldata] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeLastMilestoneNotFinalAndNoAuditingData`: REQ-FP-7-4DD0D7.T8.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P95
 - `[no calldata] dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof`: REQ-FP-7-4DD0D7.T8.P2, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P96
 - `[no calldata] dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof (killed by peer 3)`: REQ-FP-7-4DD0D7.T8.P3, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P97
 - `[calldata posted] dispute.input.stateProof = {} AND dispute.input.latestStateSnapshotHash = random → DisputeInvalidStateProof`: REQ-FP-7-4DD0D7.T8.P4, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P98

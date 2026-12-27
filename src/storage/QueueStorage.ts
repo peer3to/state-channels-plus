@@ -1,14 +1,7 @@
 import { coordinateKey, CoordinateKey } from "./keys";
 import Clock from "@/Clock";
-import { Block, StateSnapshot } from "@/models";
-import {
-    Address,
-    BlockHeight,
-    Bytes,
-    ForkId,
-    Hash,
-    Signature
-} from "@/types/types";
+import { Block } from "@/models";
+import { Address, BlockHeight, ForkId, Hash, Signature } from "@/types/types";
 
 import { getChecksumAddress } from "@/utils/address";
 
@@ -22,23 +15,10 @@ export type QueueBlockOptions =
     | { origin: BlockOrigin.NETWORK; senderAddress: Address }
     | { origin: BlockOrigin.CALLDATA | BlockOrigin.PROOF };
 
-/**
- * What a replayed block is judged from: the block it extends (none for the
- * fork genesis), that block's resulting snapshot and its state.
- */
-export type BlockPredecessor = {
-    block?: Block;
-    snapshot: StateSnapshot;
-    state: Bytes;
-};
-
 export type QueuedBlockEntry = {
     block: Block;
     firstSeenAt: number;
-    origin: QueueBlockOptions["origin"];
     sourcesToSignatures: Map<Address, Set<Signature>>;
-    /** set only by dispute replay: judge the block from this, not storage */
-    predecessor?: BlockPredecessor;
 };
 
 export function getSourcePeers(entry: QueuedBlockEntry): Set<Address> {
@@ -60,6 +40,36 @@ export function getSignatureSuppliers(
             )
             .map(([source]) => source)
     );
+}
+
+/**
+ * `entry` without `sources`: their attribution goes, and so do the
+ * confirmation signatures no other source supplied.
+ */
+export function withoutSources(
+    entry: QueuedBlockEntry,
+    sources: ReadonlySet<Address>
+): QueuedBlockEntry {
+    if (sources.size === 0) return entry;
+    const kept = new Map(
+        [...entry.sourcesToSignatures].filter(
+            ([source]) => !sources.has(source)
+        )
+    );
+    const keptSignatures = new Set(
+        [...kept.values()].flatMap((supplied) => [...supplied])
+    );
+    const dropped = new Set(
+        [...entry.sourcesToSignatures]
+            .filter(([source]) => sources.has(source))
+            .flatMap(([, supplied]) => [...supplied])
+            .filter((signature) => !keptSignatures.has(signature))
+    );
+    const block = entry.block
+        .authorSignedCopy()
+        .expandSignatures(entry.block.confirmationSignatures)
+        .removeConfirmationSignatures(dropped);
+    return { ...entry, block, sourcesToSignatures: kept };
 }
 
 // Production injects the deployed maximum.
@@ -89,7 +99,6 @@ export class QueueStorage {
             // arguments), so the entry reuses its decode and hash.
             block: block.authorSignedCopy(),
             firstSeenAt: Clock.getTimeInSeconds(),
-            origin: options.origin,
             sourcesToSignatures: new Map()
         };
         // Each source gets N values including the author: at most N² across N sources.
@@ -147,64 +156,6 @@ export class QueueStorage {
         }
     }
 
-    private mergeEntry(
-        target: QueuedBlockEntry,
-        incoming: QueuedBlockEntry
-    ): boolean {
-        if (!incoming.sourcesToSignatures.size) {
-            target.block.mergeFrom(incoming.block);
-            return true;
-        }
-        const signatures = new Set<Signature>();
-        const liveSignatures = incoming.block.allSignatures;
-        let acceptedSource = false;
-        for (const [source, offered] of incoming.sourcesToSignatures) {
-            let supplied = target.sourcesToSignatures.get(source);
-            if (!supplied) {
-                // At most maxChannelParticipants sources
-                if (
-                    target.sourcesToSignatures.size >=
-                    this.maxChannelParticipants
-                )
-                    continue;
-                supplied = new Set();
-                target.sourcesToSignatures.set(source, supplied);
-            }
-            acceptedSource = true;
-            for (const signature of offered) {
-                if (!supplied.has(signature)) {
-                    // At most maxChannelParticipants signatures per source
-                    if (supplied.size >= this.maxChannelParticipants) continue;
-                    supplied.add(signature);
-                }
-                if (liveSignatures.has(signature)) signatures.add(signature);
-            }
-        }
-        if (!acceptedSource) return false;
-        signatures.delete(target.block.originalSignature);
-        // The target's decode is reused: same signed bytes, no confirmations.
-        const admitted = target.block.authorSignedCopy();
-        admitted.onChainTimestamp = incoming.block.onChainTimestamp;
-        admitted.expandSignatures(signatures);
-        target.block.mergeFrom(admitted);
-        return true;
-    }
-
-    tryDequeueAt(forkId: ForkId, height: BlockHeight): QueuedBlockEntry[] {
-        const key = coordinateKey(forkId, height);
-        const hashSet = this.blocksByCoordinates.get(key);
-
-        if (!hashSet) {
-            return [];
-        }
-
-        const entries = this.dequeueHashes(hashSet);
-
-        this.blocksByCoordinates.delete(key);
-
-        return entries;
-    }
-
     tryDequeuePriority(
         forkId: ForkId,
         maxHeight: BlockHeight
@@ -231,16 +182,6 @@ export class QueueStorage {
         this.blocksByCoordinates.delete(lowestKey);
 
         return entries;
-    }
-
-    isBlockQueued(block: Block, options?: { hash?: Hash }): boolean {
-        const blockHash = options?.hash || block.hash;
-
-        if (!this.queuedBlocks.has(blockHash)) {
-            return false;
-        }
-
-        return true;
     }
 
     getQueuedEntry(blockHash: Hash): QueuedBlockEntry | undefined {
@@ -279,6 +220,49 @@ export class QueueStorage {
     clear(): void {
         this.queuedBlocks.clear();
         this.blocksByCoordinates.clear();
+    }
+
+    private mergeEntry(
+        target: QueuedBlockEntry,
+        incoming: QueuedBlockEntry
+    ): boolean {
+        if (!incoming.sourcesToSignatures.size) {
+            target.block.mergeFrom(incoming.block);
+            return true;
+        }
+        const signatures = new Set<Signature>();
+        const liveSignatures = incoming.block.allSignatures;
+        let hasAcceptedSource = false;
+        for (const [source, offered] of incoming.sourcesToSignatures) {
+            let supplied = target.sourcesToSignatures.get(source);
+            if (!supplied) {
+                // At most maxChannelParticipants sources
+                if (
+                    target.sourcesToSignatures.size >=
+                    this.maxChannelParticipants
+                )
+                    continue;
+                supplied = new Set();
+                target.sourcesToSignatures.set(source, supplied);
+            }
+            hasAcceptedSource = true;
+            for (const signature of offered) {
+                if (!supplied.has(signature)) {
+                    // At most maxChannelParticipants signatures per source
+                    if (supplied.size >= this.maxChannelParticipants) continue;
+                    supplied.add(signature);
+                }
+                if (liveSignatures.has(signature)) signatures.add(signature);
+            }
+        }
+        if (!hasAcceptedSource) return false;
+        signatures.delete(target.block.originalSignature);
+        // The target's decode is reused: same signed bytes, no confirmations.
+        const admitted = target.block.authorSignedCopy();
+        admitted.onChainTimestamp = incoming.block.onChainTimestamp;
+        admitted.expandSignatures(signatures);
+        target.block.mergeFrom(admitted);
+        return true;
     }
 
     private addHashToCoordinateIndex(

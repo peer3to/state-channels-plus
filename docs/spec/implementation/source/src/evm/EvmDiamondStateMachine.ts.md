@@ -8,6 +8,7 @@
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
+- [`REQ-ENFSM-3-JZK0FB` (Genesis derivation)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-3-jzk0fb)
 - [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - [`INV-SM-2-0FTJ2T` (getState/\_setState exact inverses)](../../../../specification/protocol-model/state-machines.md#inv-sm-2-0ftj2t)
 - [`REQ-SM-2-PHCRFR` (Canonical, deterministic, lossless serialization)](../../../../specification/protocol-model/state-machines.md#req-sm-2-phcrfr)
@@ -44,7 +45,7 @@ Invalid transition versus local failure
 ABI encoding/decoding
 
 - Setup: Call each adapter method over a real `AContractExecutor` bound to a deployed state machine; the adapter encodes calldata with `contractInterface.encodeFunctionData`, sends mutations through `executeCall` and views through `simulateCall`, and decodes with `Codec.decodeEvmResult` or the ABI coder.
-- Oracle: Each method sends its own function's selector and arguments, and returns the same values as the contract's direct call (`(bool, Message[])` for `stateTransition`, bytes for `getState`, address for the selectors, `BalanceStruct` fields for the balance methods, bool for `processInboundMessage`).
+- Oracle: Each method sends its own function's selector and arguments, and returns the same values as the contract's direct call (`(bool, Message[])` for `stateTransition`, bytes for `getState`, address for the selectors, `BalanceStruct` fields for the balance methods, success and a log callback for `processInboundMessage`).
 - Specification: [`REQ-SM-9-QK86SJ` (A conforming state machine MUST provide the complete interface above)](../../../../specification/protocol-model/state-machines.md#req-sm-9-qk86sj)
 - Specification tests: [`REQ-SM-9-QK86SJ.T1`](../../../../specification/protocol-model/state-machines.md#req-sm-9-qk86sj.t1)
 
@@ -125,7 +126,7 @@ Balance adapter
 Inbound/lifecycle operations
 
 - Setup: Call `processInboundMessage` with join and custom messages, the read-only views `getParticipants`, `getNextToWrite` and `runView`, `getStateMachineAddress` and `dispose`, then repeat with a failing executor.
-- Oracle: `processInboundMessage` returns the contract's bool, changes state through `executeCall` and publishes its logs; views leave `getState` unchanged; `getStateMachineAddress` returns the constructor address; `dispose` does nothing; failures throw `StateMachineInterface.<method>: …`, except `getParticipants`, which propagates the raw error.
+- Oracle: `processInboundMessage` returns the contract's success with a callback that publishes its logs, and changes state through `executeCall`; no log is published before the callback runs; views leave `getState` unchanged; `getStateMachineAddress` returns the constructor address; `dispose` does nothing; failures throw `StateMachineInterface.<method>: …`, except `getParticipants`, which propagates the raw error.
 - Specification: [`REQ-SM-7-Y38NTY` (\_joinChannel handles admission and top-up)](../../../../specification/protocol-model/state-machines.md#req-sm-7-y38nty), [`REQ-SM-9-QK86SJ` (A conforming state machine MUST provide the complete interface above)](../../../../specification/protocol-model/state-machines.md#req-sm-9-qk86sj)
 - Specification tests: [`REQ-SM-7-Y38NTY.T1`](../../../../specification/protocol-model/state-machines.md#req-sm-7-y38nty.t1), [`REQ-SM-9-QK86SJ.T1`](../../../../specification/protocol-model/state-machines.md#req-sm-9-qk86sj.t1)
 

@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: monotonic sync-install staging exercised by explicit SpectateService and E2E declarations
+import { heldProof } from "./AtomicSyncStaging";
 import { joinAsPendingParticipant } from "./OlderDisputeStaging";
 import { stageSpectatorBehindUnfinalizedTail } from "./SyncReplayBaseStaging";
 import { BlockOrigin } from "@/storage/QueueStorage";
@@ -7,7 +8,6 @@ import type { ForkId } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
-    keepOnlyAuthorSignatures,
     latestHeight,
     missingBlockHeights,
     nextWriters,
@@ -65,7 +65,6 @@ async function stageSourcesAtTwoFinalPoints(
             peer.index !== silent.index
     )!;
     await h.rpcStub.suppressTimeoutCheck(observer.index);
-    await h.control(observer).stub.recordConfirmationOperations().request();
     await h.rpcStub.dropNetworkConfirmations(observer.index);
     await h.rpcStub.dropNetworkConfirmations(behind.index);
     const behindPayload = await servedPayload(h, behind, forkId);
@@ -124,24 +123,6 @@ async function stageSourcesAtTwoFinalPoints(
         tip,
         baseStateHash: hash(behindPayload.latestFinalizedEncodedState)
     };
-}
-
-/**
- * After the observer installed the tip from `ahead`, its tip keeps only the
- * author's signature, and the block below it is one the observer never
- * held: the observer cannot prove its own tip final, as when its history
- * has gaps, so `behind`'s proof is walked from below the base and its
- * replay base is `behind`'s final point.
- */
-async function forgetTipFinality(
-    h: MathPeerTestHarness,
-    staged: TwoFinalPoints
-): Promise<void> {
-    const { forkId, observer, baseHeight, tip } = staged;
-    expect(
-        await missingBlockHeights(h, observer, forkId, baseHeight + 1, tip)
-    ).to.deep.equal([baseHeight + 1]);
-    await keepOnlyAuthorSignatures(h, observer.index, forkId, [tip]);
 }
 
 /** The observer's VM state is the one `ahead` holds at the same height. */
@@ -207,10 +188,13 @@ async function expectObserverExecutesLiveBlocks(
 /**
  * The observer syncs from `ahead` and installs the tip: it never computes
  * the state at the base. It then syncs from `behind`, whose payload is
- * based there: the observer keeps its own state (no install), drops the
- * replayed block it never had and merges the stored one, and executes the
- * next live blocks. A pending joiner stays pending, disputes nothing, and
- * is seated by the next live block.
+ * based there: its final point is below the observer's own, so the
+ * observer keeps its view (no install, no replay of the older prefix) and
+ * does not store the block above the base it never had; the sync succeeds
+ * with no verdict, and the observer's proof keeps its final point and
+ * blocks, merging the served signatures. It then executes
+ * the next live blocks. A pending joiner stays
+ * pending, disputes nothing, and is seated by the next live block.
  */
 export async function assertStaleBaseKeepsLocalState(
     h: MathPeerTestHarness,
@@ -234,10 +218,15 @@ export async function assertStaleBaseKeepsLocalState(
     expect(
         await control.query.getStateMachineState(staged.baseStateHash).request()
     ).to.equal(null);
-    await forgetTipFinality(h, staged);
+    const before = await heldProof(h, observer, forkId);
+    expect(before.proof, "premise - the observer proves its tip").to.not.equal(
+        null
+    );
 
     await control.stub.stubRecordUnsafeSetLatestState().request();
     try {
+        // behind's final point is below the observer's: the observer keeps
+        // its view, with no verdict on `behind`
         expect(
             await syncFromResponder(h, observer, behind, forkId, tip)
         ).to.deep.equal({
@@ -246,6 +235,35 @@ export async function assertStaleBaseKeepsLocalState(
             blacklisted: false,
             latestHeight: tip
         });
+        // the view is kept: the same final point, blocks, tip and state;
+        // the served signatures merge into the held blocks
+        const after = await heldProof(h, observer, forkId);
+        expect({ ...after, proof: null }).to.deep.equal({
+            ...before,
+            proof: null
+        });
+        const [beforeProof, afterProof] = [before, after].map(
+            (held) =>
+                JSON.parse(held.proof!) as {
+                    blockHeight: number;
+                    finalized: string;
+                    milestones: { block: string; signatures: string[] }[][];
+                }
+        );
+        expect(afterProof.finalized).to.equal(beforeProof.finalized);
+        expect(afterProof.blockHeight).to.equal(beforeProof.blockHeight);
+        expect(
+            afterProof.milestones.map((run) => run.map(({ block }) => block))
+        ).to.deep.equal(
+            beforeProof.milestones.map((run) => run.map(({ block }) => block))
+        );
+        beforeProof.milestones.forEach((run, index) =>
+            run.forEach(({ signatures }, position) =>
+                expect(
+                    afterProof.milestones[index][position].signatures
+                ).to.include.members(signatures)
+            )
+        );
         expect(
             await control.stub.wasUnsafeSetLatestStateCalled().request(),
             "an older base must not be installed over a later local height"
@@ -273,7 +291,8 @@ export async function assertStaleBaseKeepsLocalState(
  * application of `behind`'s answer (based at the final point below the
  * tip) is held until `ahead`'s sync installed the tip, then released: the
  * observer keeps its state, cuts no source, and executes the next live
- * blocks.
+ * blocks. `behind`'s final point is below the observer's, so its sync
+ * keeps the observer's view and succeeds.
  */
 export async function assertTwoSourceProbeKeepsLocalState(
     h: MathPeerTestHarness
@@ -316,13 +335,13 @@ export async function assertTwoSourceProbeKeepsLocalState(
                 .getStateMachineState(staged.baseStateHash)
                 .request()
         ).to.equal(null);
-        await forgetTipFinality(h, staged);
         await control.stub.stubRecordUnsafeSetLatestState().request();
         await held.release();
         await waitFor(
             async () => (await held.results()).length === 1,
             h.event.protocolEventTimeoutMs()
         );
+        // the observer keeps its view: a success with no verdict
         expect(await held.results()).to.deep.equal([true]);
         expect(
             await control.stub.wasUnsafeSetLatestStateCalled().request(),

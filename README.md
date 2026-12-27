@@ -57,10 +57,13 @@ The SDK abstracts away most of the complexities of the system and is designed to
 
 ### Upgrade notes
 
+- Opening a channel no longer runs the consumer facet's genesis hook on chain. The peers agree its hash off-chain and sign it in `OpenChannel.genesisStateHash`, which replaces `isAtomic`; deposits are always all-or-nothing. `openChannelGenesis` returns only the encoded state, which must seat exactly the participants of the given joins, in their order: the chain records the participants of the signed terms and no contract compares the two. It must be pure and call no other contract, an external library included: each runtime reads the deployed consumer facet's code once at start and runs the hook on a local copy. `ChannelOpened` carries the snapshot and the opening data instead of the genesis state, and the `onChannelOpened` hook's third argument is that opening data. `depositAssetsComposable` loses `isAtomic` and returns no join list. `createStandaloneFromLocalStateMachineWithExecutor` takes the consumer facet's code after the diamond state machine address, and `deployLocalDisputeExecutorWithStateMachineAddress` after the signer; it returns the local copy's address as `consumerFacetAddress`. Rebuild any bundled ABI, and upgrade every SDK together with the manager address: an SDK from before this change can still open a channel on a new manager, but the manager then records its `isAtomic` flag as the genesis hash, so no peer can install the genesis and the deposits stay locked. Block old clients before you publish the new address. The hook runs under the gas limit of a local call, no longer under the block gas limit. If the hook rejects a match's stakes, `joinLobby` keeps searching, and one of the two peers suspends the other until its runtime is disposed, also after a new join with another stake. A corrected stake does not lift that suspension, and it can be in the other peer's runtime, so check the stake against your hook's own limits before `joinLobby`. The error `ErrorNoSuccessfulJoinChannel` is gone.
 - `inboundMessageBlockMap` now stores a `StoredInboundBlock` (link, height, timestamp, deposit total, JOIN participants) instead of the full `MessageBlock`. Read message data from `InboundMessagesProcessed`. The storage layout changes: deploy a new proxy and redeploy every facet with it. Do not reuse facet addresses from an earlier deployment; the constructor does not detect a facet built for another layout (`FIND-DEPLOY-1-T2XFRK`).
+- The final close now deletes the channel's balance tracker: `getChannelBalance` reads zero afterwards, so read final totals from `WithdrawalsUpdated` and `InboundMessagesProcessed`. The balance tracker now also holds the channel's position in the open-channel list, and the consumer facet's address is no longer stored, so the storage layout changes: deploy a new proxy and redeploy every facet with it.
+- A new event, `DisputeWindowUpdated(channelId, forkId, evidenceEnd, killEnd)`, reports each dispute window's ends (0, 0 when cleared). The peer3 parachain's free lane reads it with `ChannelOpened` and `StateSnapshotUpdated` instead of the manager's storage, so its `set_target` takes no slot numbers.
 - `GAS_USAGE_SETTLE_MS` is replaced by `GAS_USAGE_SETTLE_BLOCKS` (default 3): a gas-usage read waits that many blocks at the measured block time, at most half its request timeout. An old `GAS_USAGE_SETTLE_MS` override is ignored.
 - State-machine diamonds MUST route `getNextToWriteOf(bytes)` from `AStateMachine` to the state-machine facet. It sets the given state, so call it only as a simulated call (`eth_call`). The SDK uses it to read the next writer of a given state. An unrouted selector makes every timeout audit throw.
-- The `requestJoinSignature` peer RPC no longer carries the joiner's snapshot and fork pins, and countersigners no longer check them. Mixed SDK versions cannot sign joins: an old countersigner refuses a new collector's request.
+- The `requestJoinSignature` peer RPC no longer carries the joiner's snapshot and fork pins. A countersigner signs for the snapshot it reads on the chain and answers with that snapshot's hash next to its signature. A join or top-up countersignature now covers the encoded `JoinChannelCountersignData` struct (`encodedJoinChannel`, `expectedSnapshotHash`) instead of the encoded join alone, and `JoinChannelFacet` checks it for the submitted snapshot hash; the joiner's own signature is unchanged. Use `SignatureUtils.countersignJoin` where a confirmation is built by hand. Redeploy `JoinChannelFacet` together with the SDK upgrade: mixed SDK versions cannot sign joins, and an old confirmation is refused by the new facet.
 - `ContractExecutorInitialization` no longer has a `config` field. A worker root gets its creator's config from the worker bootstrap; a consumer that builds executor roots directly must drop the field.
 - `LocalDiamond.onInboundMessagesProcessed` now takes `(channelId, messageBlock)` only. Rebuild any bundled local-diamond ABI.
 - `LocalDiamond`, `connectLocalDiamond` and `LocalDiamondContract` are removed. The local dispute computations and verifications run on `LocalDisputeExecutor`, and the pure checks on the local `UtilityFacet`. The `LocalDiamondSigner` export is renamed to `LocalContractExecutorSigner`. Rebuild any bundled local ABI.
@@ -176,8 +179,12 @@ default. `--e2e-only` selects the Mocha end-to-end tier and drops the forge and
 browser tiers with it. Use `--mocha-test-pattern`, `--forge-test-pattern` or
 `--browser-test-pattern` when only one tier needs a filename filter.
 
-`--parachain` runs the slot nodes and tests on the parachain dev node
-(`PEER3_NODE_BIN`, default `zero-fee-node` on `PATH`) instead of Hardhat. The
+Local and distributed test slots default to the Peer3 parachain with light-client
+endpoints enabled. The explicit `--parachain` flag still works. For local slots set
+`PEER3_NODE_BIN` or put `zero-fee-node` on `PATH`. Distributed slots use protocol
+17 workers. Set `PEER3_NODE_LIGHT_CLIENT=0` for a comparison without those
+endpoints. Use `--hardhat` only for legacy slot tests. This does not change
+contract compilation or separate test harnesses that launch their own nodes. The
 runner image copies the node from the image peer3-parachain publishes
 (`docker/zero-fee-node.Dockerfile` there), pinned by digest. A PR that changes
 that pin also runs the chosen node-sensitive cases (pending-block gas estimates
@@ -414,29 +421,34 @@ state. When no node binary can be found, or against a node that does not list
 the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
 
 `LightClientPrecompileStub.test.ts` also needs the node to store the revert
-stub at each chain precompile address: node PR #3 plus the stub change
-(`feat/poker-precompile-stub` in `peer3-parachain`, not merged yet). On a node
-without the stub at `0x…0101`, which is every binary built from PR #3 alone,
-its `getCode` asserts fail.
+stub at each chain precompile address, which `peer3-parachain` does since its
+PR #11. On a node without the stub at `0x…0101` its `getCode` asserts fail.
 
 Two suites, `LightClientChannelFollow.test.ts` and
 `LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes, so they need all three of `--lc-tests`, `--parachain` and
-`PEER3_NODE_LIGHT_CLIENT=1` (which makes each slot node start with the light
-client endpoints), with `PEER3_NODE_BIN` naming the node binary; without them
-they fail at once:
+nodes. Keep the default light-client setting for these tests.
 
 ```shell
-PEER3_NODE_BIN=/path/to/zero-fee-node PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
 ```
 
-These tests run on the local runner only. No distributed worker protocol
-advertises `lightClient`, because the runner image's pinned node
-(`PEER3_NODE_IMAGE` in
-`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) has no light client,
-so a distributed run skips them with a warning that lists them. The remaining
-step is to pin a node with the light client in that image, advertise
-`lightClient` again from the worker protocol, and pass `--lc-tests` in CI.
+A distributed run hands these tests only to worker hosts on distributed
+protocol 17 or newer, whose runner image carries a node with the light client
+endpoints (`PEER3_NODE_IMAGE` in
+`scripts/e2e-parallel/distributed/runner-image.Dockerfile`), and skips them with
+a warning that lists them when no such host connects. The image puts
+`zero-fee-node` on `PATH`, where the tests find it without `PEER3_NODE_BIN`.
+The runner forwards the light-client setting to the workers automatically.
+
+```shell
+yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+```
+
+Such a run starts every slot node with `--light-client`, so the orchestrator
+refuses worker hosts below protocol 17 for the whole run, with a warning naming
+each one. CI's distributed gate passes `--lc-tests`. A PR that moves the runner image
+runs `LightClientEndpoints.test.ts` and `LightClientPrecompileStub.test.ts` in
+that image on the local runner.
 
 ### Distributed parallel tests
 
@@ -807,16 +819,16 @@ See the [persistent PR review service guide](docs/pr-review-bot.md) for setup, a
 
 Normal parallel runs omit `e2eParallel*.test.*` runner self-tests, browser
 checks (both browser gates and Mocha files marked `@distributed-requires: browser`)
-and light client tests (Mocha files marked `@distributed-requires: lightClient`, local runner only).
+and light client tests (Mocha files marked `@distributed-requires: lightClient`).
 Enable them explicitly, including when using `--grep`:
 
 ```shell
 yarn test:parallel:distributed --test-parallel-script
 yarn test:parallel:distributed --test-browser
-yarn test:parallel:distributed --test-parallel-script --test-browser
+yarn test:parallel:distributed --test-parallel-script --test-browser --lc-tests
 PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
 ```
 
-CI passes the first two flags, and `--parachain`, for the full test gate; see
-[Light client tests](#light-client-tests) for `--lc-tests`. `--browser-only` still selects only
+CI passes all three flags, and `--parachain`, for the full test gate; see
+[Light client tests](#light-client-tests) for what `--lc-tests` needs. `--browser-only` still selects only
 browser gates. `--e2e-only` retains its existing tier restrictions.

@@ -25,7 +25,7 @@ export const StateProofEthersType = `tuple(
 
 export const FraudProofEthersType = `tuple(
     uint8 proofType,
-    address participant,
+    address[] slashes,
     bytes encodedProof
 )`;
 
@@ -64,19 +64,22 @@ export const DisputeConfirmationEthersType = `tuple(
 // These are ABI tuple definitions used for encoding/decoding spectate sync payloads
 // over RPC without relying on JSON serialization (which breaks on bigint).
 
-export const DisputeWindowVerificationEthersType = `tuple(
+export const DisputeWindowReductionEthersType = `tuple(
     ${DisputeConfirmationEthersType}[] disputeConfirmations,
-    bytes32 forkId,
     ${StateSnapshotEthersType} latestStateSnapshot,
     bytes latestEncodedStateMachineState,
-    ${MessageBlockEthersType}[] inboundMessageBlocksAppliedInReduce,
-    bytes32 reducedForkId
+    ${MessageBlockEthersType}[] inboundMessageBlocksAppliedInReduce
+)`;
+
+export const DisputeWindowVerificationEthersType = `tuple(
+    bytes32 forkId,
+    bytes32 reducedForkId,
+    ${DisputeWindowReductionEthersType}[] reduction
 )`;
 
 export const SyncPayloadEthersType = `tuple(
     ${DisputeWindowVerificationEthersType}[] disputeWindows,
     ${StateSnapshotEthersType} latestForkGenesisSnapshot,
-    bytes latestForkGenesisEncodedState,
     ${StateProofEthersType} stateProof,
     ${StateSnapshotEthersType}[] milestoneSnapshots,
     bytes latestFinalizedEncodedState,
@@ -100,7 +103,6 @@ export const BlockInvalidStateTransitionProofEthersType = `tuple(
 export const InvalidTimestampProofEthersType = `tuple(
             ${SignedBlockEthersType} invalidBlock,
             ${SignedBlockEthersType} previousBlock,
-            ${StateSnapshotEthersType} previousStateSnapshot,
             bytes participantSignatureOnPreviousBlock,
             uint256 previousBlockOnChainTimestamp
             )`;
@@ -113,6 +115,11 @@ export const WrongGenesisProofEthersType = `tuple(
 export const ForgedInboundMessageBlockProofEthersType = `tuple(
     ${SignedBlockEthersType} invalidBlock,
     ${MessageBlockEthersType} forgedInboundMessageBlock
+)`;
+
+export const ConflictingHistoriesProofEthersType = `tuple(
+    ${BlockConfirmationEthersType}[] historyA,
+    ${BlockConfirmationEthersType}[] historyB
 )`;
 
 export const IncorrectDataProofEthersType = `tuple(
@@ -159,7 +166,8 @@ export const DisputeInvalidStateProofProofEthersType = `tuple(
 
 export const DisputeInvalidBalanceInvariantProofEthersType = `tuple(
     ${StateSnapshotEthersType} latestStateSnapshot,
-    bytes latestStateMachineState
+    bytes latestStateMachineState,
+    ${MessageBlockEthersType}[] laterOutboundMessageBlocks
 )`;
 
 export const DisputeOnChainSlashesNotSubsetProofEthersType = `tuple(
@@ -173,7 +181,6 @@ export const TimeoutThresholdProofEthersType = `tuple(
 )`;
 
 export const TimeoutCalldataPostedProofEthersType = `tuple(
-    ${SnapshotDataEthersType} genesisStateSnapshotData,
     ${StateSnapshotEthersType} latestStateSnapshot,
     bytes latestStateStateMachineState,
     ${SignedBlockEthersType} postedBlock,
@@ -212,8 +219,8 @@ export const TimeoutParticipantNotNextProofEthersType = `tuple(
 )`;
 
 export const TimeoutTooEarlyProofEthersType = `tuple(
-    ${SnapshotDataEthersType} genesisStateSnapshotData,
-    uint256 previousBlockOnChainTimestamp
+    uint256 previousBlockOnChainTimestamp,
+    ${SignedBlockEthersType} previousBlockcalldata
 )`;
 
 export const DisputeInvalidBlockInStateProofApplyFraudProofEthersType = `tuple(
@@ -248,12 +255,25 @@ export const TimeoutSupersededByFinalStateProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof
 )`;
 
-export const DisputeConflictsWithFinalStateProofEthersType = `tuple(
-    ${ProofWalkInputEthersType} finalProof,
-    uint256 milestoneIndex,
-    uint256 blockIndex
-)`;
-
 export const DisputeInvalidOutboundRunProofEthersType = `tuple(
     ${DisputeAuditingDataEthersType} auditingData
 )`;
+
+export const DisputeInvalidFinalizedStateProofEthersType = `tuple(
+    ${DisputeAuditingDataEthersType} auditingData
+)`;
+
+/**
+ * The chain's kill period of a dispute window (`isKillPeriodExpired`), read
+ * at `latest`. The chain answers `isExpired = false` for a missing window.
+ */
+export type KillPeriod = {
+    windowExists: boolean;
+    isExpired: boolean;
+    killPeriodEnd: bigint;
+};
+
+/** Whether no kill can land in `killPeriod`: it is over or the window is gone. */
+export function isKillPeriodOver(killPeriod: KillPeriod): boolean {
+    return killPeriod.isExpired || !killPeriod.windowExists;
+}

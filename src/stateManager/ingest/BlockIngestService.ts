@@ -1,15 +1,15 @@
 import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
-import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
 import { Block } from "@/models";
 import {
-    BlockOrigin,
-    type BlockPredecessor,
-    type QueuedBlockEntry
-} from "@/storage/QueueStorage";
+    BlockPosition,
+    type StateProofModule
+} from "@/stateProof/StateProofModule";
+import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
+import { type BlockRun, getRunPredecessor } from "@/types/blockRun";
 import { Address, Bytes } from "@/types/types";
-import { difference, Logger } from "@/utils";
+import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
@@ -20,7 +20,9 @@ import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/type
  * Runs an inbound block confirmation through the verification pipeline and
  * commits it on success. Entered from the queue (`BlockQueueManager`) with a
  * source-attributed entry, or from a struct-only caller via
- * `onBlockConfirmationStruct`.
+ * `onBlockConfirmationStruct`. A detached run (a `BlockRun` with a detached
+ * `stateProof`: a sync's dry run or a dispute replay) runs on that proof and
+ * the separate dry-run state machine alone: no queue, no live effect.
  */
 export default class BlockIngestService {
     private readonly logger: Logger;
@@ -34,24 +36,27 @@ export default class BlockIngestService {
 
     /**
      * Struct adapter for callers that replay confirmations outside the queue
-     * (dispute stateProof replay, spectate sync): wraps into a sourceless
-     * entry — those pipelines don't punish by transport. Dispute replay
-     * passes the `predecessor` the block is judged from.
+     * (dispute replay, a sync's dry run): wraps into an entry with no
+     * transport. Both pass the detached `stateProof`
+     * (`StateProofModule.detached`) the block runs on, from its tip: a
+     * committed block is appended to it, and a block it cannot process now
+     * is not appended (the caller reads the detached proof). A dry run names
+     * the peer that served the block as its `source`, so the strategy's side
+     * effects punish it like a live sender; dispute replay has none.
      */
     public async onBlockConfirmationStruct(
         blockConfirmation: BlockConfirmationStruct,
-        options?: {
-            validationStrategy?: AValidationStrategy;
-            predecessor?: BlockPredecessor;
+        options: {
+            validationStrategy: AValidationStrategy;
+            stateProof: StateProofModule;
+            source?: Address;
         }
     ): Promise<boolean> {
         // Same decoding as network intake: bytes that do not decode are
         // refused through the strategy, like an inauthentic block.
         const block = Block.tryFromBlockConfirmation(blockConfirmation);
         if (!block) {
-            const strategy =
-                options?.validationStrategy ||
-                this.stateManager.getActiveValidationStrategy();
+            const strategy = options.validationStrategy;
             return this.rejectBlock(
                 strategy,
                 await strategy.authenticateBlockFailed(blockConfirmation),
@@ -63,25 +68,33 @@ export default class BlockIngestService {
                 }
             );
         }
-        const entry = this.stateManager.storage.queues.createEntry(block, {
-            origin: BlockOrigin.PROOF
-        });
-        entry.predecessor = options?.predecessor;
-        return this.onBlockConfirmation(entry, options);
+        const entry = this.stateManager.storage.queues.createEntry(
+            block,
+            options.source
+                ? { origin: BlockOrigin.NETWORK, senderAddress: options.source }
+                : { origin: BlockOrigin.PROOF }
+        );
+        return this.onBlockConfirmation(
+            { entry, stateProof: options.stateProof },
+            options
+        );
     }
 
     // Passes the block confirmation through a verification pipeline.
-    // The entry is the CRDT accumulation of the block up to scheduling; the
-    // run is atomic over it and its source attribution.
+    // The run's entry is the CRDT accumulation of the block up to
+    // scheduling; the run is atomic over it and its source attribution.
     // returns true if the block is valid and the state transition is successful
     // returns false -> the calling context should disconnect from the peer
     public async onBlockConfirmation(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         options?: {
             validationStrategy?: AValidationStrategy;
         }
     ): Promise<boolean> {
         const sm = this.stateManager;
+        const { entry } = run;
+        const stateProof = sm.getStateProof(run);
+        const stateMachine = sm.getStateMachine(run);
         let strategy: AValidationStrategy | undefined;
         let block: Block | undefined;
         let keepConnection: boolean | undefined;
@@ -98,35 +111,59 @@ export default class BlockIngestService {
                 sm.getActiveValidationStrategy(entry.block);
             block = entry.block;
 
-            // A fork transition can land while we wait for the mutex, so the
-            // block's fork may no longer be current. Don't validate against the
-            // wrong fork: restore the entry for a timeout sync if we don't
-            // recognize its fork as known-past, or drop it if we've moved past
-            // it. The dispute strategy runs disputed/other-fork state-proof
-            // blocks by design, so it is exempt.
-            if (
-                !(strategy instanceof DisputeValidationStrategy) &&
-                block.forkId !== sm.forkId
-            ) {
-                if (await sm.validationService.isKnownStaleFork(block.forkId)) {
-                    this.logger.verbose(
-                        "onBlockConfirmation - dropping entry from a known stale fork (fork changed under mutex)",
-                        { blockHash: block.hash, blockForkId: block.forkId }
-                    );
-                } else {
-                    sm.blockQueueManager.restoreQueuedEntry(entry, strategy);
+            if (run.stateProof) {
+                // a dry run runs only a block of the detached proof's fork
+                // that it does not hold (a held one gives its signatures).
+                // Nothing is queued
+                const position = stateProof.hasProof(block.forkId)
+                    ? stateProof.locateBlock(block)
+                    : undefined;
+                if (position === BlockPosition.Retained)
+                    stateProof.mergeSignatures(block);
+                if (
+                    position !== BlockPosition.Ahead &&
+                    position !== BlockPosition.Conflicting
+                ) {
+                    keepConnection = true;
+                    return keepConnection;
                 }
-                keepConnection = true; // not a peer fault
-                return keepConnection;
+            } else {
+                // A fork transition can land while we wait for the mutex, so the
+                // block's fork may no longer be current. Don't validate against the
+                // wrong fork: drop it if this node left the fork, else restore the
+                // entry for a timeout sync that proves the unfamiliar fork.
+                if (block.forkId !== sm.forkId) {
+                    if (!sm.blockQueueManager.isSettledAsOldEntry(entry))
+                        sm.blockQueueManager.restoreQueuedEntry(run, strategy);
+                    keepConnection = true; // not a peer fault
+                    return keepConnection;
+                }
+
+                if (sm.blockQueueManager.isPastBlock(block)) {
+                    sm.blockQueueManager.settlePastBlock(entry, strategy);
+                    return true;
+                }
             }
 
-            // a replayed block is re-judged from its predecessor even when past
+            // no slot left: the last milestone stays full at the chain's block
+            // bound after finality and compaction, and its dispute was requested.
+            // The block is not inspected, executed or committed, and it is
+            // not the sender's fault. A detached run judges the received
+            // history, not this proof: the bound does not stop it
             if (
-                !entry.predecessor &&
-                sm.blockQueueManager.isPastBlock(block, strategy)
+                !run.stateProof &&
+                stateProof.isAtMilestoneBound(block.forkId)
             ) {
-                sm.blockQueueManager.settlePastBlock(entry, strategy);
-                return true;
+                // logged by coordinates: block metadata recovers signers
+                this.logger.info(
+                    "onBlockConfirmation - block not accepted: the last milestone is at its block bound",
+                    { forkId: block.forkId, height: block.height }
+                );
+                stateProof.requestBoundDispute(block.forkId);
+                // the entry waits in the queue, a posted block included
+                sm.blockQueueManager.keepAtBound(entry);
+                keepConnection = true;
+                return keepConnection;
             }
 
             let validationResult: BlockValidationResult =
@@ -148,7 +185,7 @@ export default class BlockIngestService {
 
             validationResult =
                 await sm.validationService.normalizeConfirmationSignatures(
-                    entry,
+                    run,
                     strategy
                 );
             if (validationResult !== BlockValidationResult.SUCCESS) {
@@ -157,14 +194,15 @@ export default class BlockIngestService {
                 );
             }
 
-            // replay positions the state machine at the block's predecessor;
-            // live pipelines already hold it (blocks execute in order)
-            if (entry.predecessor)
-                await sm.diamondStateMachine.setState(entry.predecessor.state);
+            // a detached run positions its state machine at the block's
+            // predecessor; live pipelines already hold it (blocks execute
+            // in order)
+            const predecessor = getRunPredecessor(run);
+            if (predecessor) await stateMachine.setState(predecessor.state);
 
             validationResult =
                 await sm.validationService.validateBlockConfirmation(
-                    entry,
+                    run,
                     strategy
                 );
 
@@ -183,7 +221,7 @@ export default class BlockIngestService {
                                 BlockValidationResult[validationResult],
                             block: LoggerUtils.getBlockMetadata(
                                 block,
-                                sm.storage
+                                stateProof
                             )
                         }
                     );
@@ -195,7 +233,7 @@ export default class BlockIngestService {
 
             const coordinates = block.coordinates;
             const previousStateSnapshot =
-                entry.predecessor?.snapshot ??
+                predecessor?.snapshot ??
                 sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                     coordinates
                 );
@@ -209,12 +247,14 @@ export default class BlockIngestService {
 
             if (brokenInboundChainBlock) {
                 validationResult =
-                    await strategy.invalidStateTransitionDetected(block);
+                    await strategy.invalidStateTransitionDetected(run);
                 keepConnection = await this.rejectBlock(
                     strategy,
                     validationResult,
                     "onBlockConfirmation - broken inbound chain",
-                    { block: LoggerUtils.getBlockMetadata(block, sm.storage) }
+                    {
+                        block: LoggerUtils.getBlockMetadata(block, stateProof)
+                    }
                 );
                 return keepConnection;
             }
@@ -234,13 +274,37 @@ export default class BlockIngestService {
                     strategy,
                     validationResult,
                     "onBlockConfirmation - forged inbound message block",
-                    { block: LoggerUtils.getBlockMetadata(block, sm.storage) }
+                    {
+                        block: LoggerUtils.getBlockMetadata(block, stateProof)
+                    }
                 );
                 return keepConnection;
             }
 
-            stateBeforeTransitionValidation =
-                await sm.diamondStateMachine.getState();
+            // only a run the chain establishes enters the shared store. A
+            // run it cannot establish (pruned below a newer snapshot) is
+            // rejected locally: the block is not executed, its messages are
+            // not stored, and pruning gives no verdict on the sender
+            if (
+                !(await sm.validationService.isConsumedInboundRunEstablished(
+                    block,
+                    previousStateSnapshot
+                ))
+            ) {
+                this.logger.warn(
+                    "onBlockConfirmation - block not accepted: the chain cannot establish its inbound run",
+                    {
+                        block: LoggerUtils.getBlockMetadata(block, stateProof)
+                    }
+                );
+                keepConnection = true;
+                return keepConnection;
+            }
+
+            // a detached run sets its predecessor state itself on the
+            // separate state machine: no restore
+            if (!run.stateProof)
+                stateBeforeTransitionValidation = await stateMachine.getState();
 
             const assembled =
                 await sm.snapshotAssemblyService.assembleFromTransaction(
@@ -248,74 +312,79 @@ export default class BlockIngestService {
                     block.tx,
                     previousStateSnapshot,
                     inboundMessageBlocks,
-                    block.timestamp
+                    block.timestamp,
+                    stateMachine
                 );
 
             if (!assembled.success) {
                 restoreReason = "state transition failed";
                 validationResult =
-                    await strategy.invalidStateTransitionDetected(block);
+                    await strategy.invalidStateTransitionDetected(run);
                 keepConnection = await this.rejectBlock(
                     strategy,
                     validationResult,
                     "onBlockConfirmation - state transition failed",
-                    { block: LoggerUtils.getBlockMetadata(block, sm.storage) }
+                    {
+                        block: LoggerUtils.getBlockMetadata(block, stateProof)
+                    }
                 );
                 return keepConnection;
             }
 
-            const {
-                stateSnapshot,
-                stateAfterInbound,
-                successCallback,
-                participantChanges,
-                outboundMessageBlock
-            } = assembled;
+            const { stateSnapshot, union } = assembled;
 
-            if (stateSnapshot.hash !== block.stateSnapshotHash) {
+            // the block's inbound height is its snapshot's, as the replay
+            // check on chain requires
+            if (
+                stateSnapshot.hash !== block.stateSnapshotHash ||
+                block.inboundHeight !==
+                    stateSnapshot.latestInboundMessageBlockHeight
+            ) {
                 restoreReason = "state snapshot hash mismatch";
                 validationResult =
-                    await strategy.invalidStateTransitionDetected(block);
+                    await strategy.invalidStateTransitionDetected(run);
                 keepConnection = await this.rejectBlock(
                     strategy,
                     validationResult,
                     "onBlockConfirmation - state snapshot hash mismatch",
-                    { block: LoggerUtils.getBlockMetadata(block, sm.storage) }
+                    {
+                        block: LoggerUtils.getBlockMetadata(block, stateProof)
+                    }
                 );
                 return keepConnection;
             }
 
-            // Union on the participant set -> check signers
-            const allowedSigners = new Set<Address>(
-                sm.storage.getParticipantsUnionFromSnapshots(
-                    previousStateSnapshot,
-                    stateSnapshot
-                )
-            );
-            const unexpectedSigners = difference(
-                block.allSignerAddresses,
-                allowedSigners
-            );
-
-            if (unexpectedSigners.size > 0) {
-                const blockForSignatureRecovery = block;
-                const unexpectedSignatures = new Set(
-                    Array.from(block.allSignatures).filter((signature) =>
-                        unexpectedSigners.has(
-                            blockForSignatureRecovery.signatureToAddress(
-                                signature
-                            )
-                        )
-                    )
+            // a live copy is relayed only by peers in the block's
+            // participant union (`ValidationService.admitRelays`); a
+            // detached run replays served or disputed history, no relay
+            if (!run.stateProof) {
+                const admitted = await sm.validationService.admitRelays(
+                    entry,
+                    union
                 );
+                if (!admitted) {
+                    restoreReason = "every relay refused";
+                    keepConnection = false;
+                    return keepConnection;
+                }
+                run = { entry: admitted };
+                block = admitted.block;
+            }
+
+            // every signer must be in the block's participant union
+            const unexpectedSignatures =
+                sm.validationService.getSignaturesOutsideUnion(
+                    block,
+                    block.allSignatures,
+                    union
+                );
+            if (unexpectedSignatures.size > 0) {
+                const signedBlock = block;
                 restoreReason = "signers not in participant union";
                 validationResult = await strategy.notAllSingersAreParticipants(
-                    entry,
+                    run,
                     unexpectedSignatures,
-                    {
-                        previous: previousStateSnapshot,
-                        resulting: stateSnapshot
-                    }
+                    stateSnapshot
                 );
                 this.logger.warn(
                     "onBlockConfirmation - signers outside the participant union",
@@ -323,10 +392,13 @@ export default class BlockIngestService {
                         strategy: strategy.name,
                         validationResult:
                             BlockValidationResult[validationResult],
-                        block: LoggerUtils.getBlockMetadata(block, sm.storage),
+                        block: LoggerUtils.getBlockMetadata(block, stateProof),
                         author: block.signerAddress,
-                        unexpectedSigners: Array.from(unexpectedSigners),
-                        allowedSigners: Array.from(allowedSigners)
+                        unexpectedSigners: [...unexpectedSignatures].map(
+                            (signature) =>
+                                signedBlock.signatureToAddress(signature)
+                        ),
+                        allowedSigners: union
                     }
                 );
                 if (validationResult !== BlockValidationResult.SUCCESS) {
@@ -340,33 +412,17 @@ export default class BlockIngestService {
                 // their byzantine senders — continue with the valid ones.
             }
 
-            // TODO - move DisputeValidationStrategy handling in success() behind a strategy hook
             // All validations passed - proceed with success action
-            await sm.blockCommitService.success(
-                block,
-                stateSnapshot,
-                stateAfterInbound,
-                successCallback,
-                participantChanges,
-                {
-                    outboundMessageBlock,
-                    strategy,
-                    onBlockCommitted: () => {
-                        // The VM keeps the advanced state once the block is
-                        // stored - post-commit side-effect failures must not
-                        // rewind it behind storage.
-                        stateBeforeTransitionValidation = undefined;
-                    }
+            await sm.blockCommitService.success(block, assembled, {
+                stateProof,
+                onBlockCommitted: () => {
+                    // The VM keeps the advanced state once the block is
+                    // stored - post-commit side-effect failures must not
+                    // rewind it behind storage.
+                    stateBeforeTransitionValidation = undefined;
                 }
-            );
-            // committed -> the carried inbound blocks are canonical. runs
-            // after success because reject rewinds the VM, never storage
-            sm.storage.inboundMessages.storeVerifiedRun(
-                inboundMessageBlocks,
-                previousStateSnapshot.latestInboundMessageBlockHash
-            );
-
-            const blockMeta = LoggerUtils.getBlockMetadata(block, sm.storage);
+            });
+            const blockMeta = LoggerUtils.getBlockMetadata(block, stateProof);
             this.logger.info(
                 `onBlockConfirmation - success - ${blockMeta.blockHeight}`,
                 {
@@ -396,14 +452,10 @@ export default class BlockIngestService {
                     block
                 );
             }
+            // the queue drains its next height after this entry
+            // (`BlockQueueManager.executeQueuedEntry`)
             sm.mutex.unlock({ scheduleNextAsMacroTask: true });
-            // try signaling blocks in the queue (in case this block enabled them to be validated)
-            sm.timeoutManager.scheduleTask(
-                () => sm.blockQueueManager.tryExecuteFromQueue(sm.forkId),
-                0,
-                "tryExecuteFromQueue"
-            );
-            if (block && keepConnection !== undefined) {
+            if (!run.stateProof && block && keepConnection !== undefined) {
                 P2pEventHooksUtils.notifyBlockConfirmationProcessed({
                     blockHash: block.hash,
                     keepConnection,

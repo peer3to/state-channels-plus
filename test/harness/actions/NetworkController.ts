@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: shared lobby transport actions exercised by owning mapped E2E declarations
 import type { ConnectToChannelOptions } from "@/evm/signer/ConnectToChannelOptions";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
+import { DEFAULT_JOIN_AMOUNT } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { Codec, Logger, Type } from "@/utils";
 import type {
@@ -143,13 +144,17 @@ export class NetworkController<
         );
     }
 
-    async joinLobby(peerIndices: number[], rendezvousTopic: string) {
+    async joinLobby(
+        peerIndices: number[],
+        rendezvousTopic: string,
+        amount = String(DEFAULT_JOIN_AMOUNT)
+    ) {
         const peers = this.harness.getFilteredPeers(peerIndices);
         await Promise.all(
             peers.map((peer) =>
                 this.harness
                     .control(peer)
-                    .network.joinLobby(rendezvousTopic)
+                    .network.joinLobby(rendezvousTopic, amount)
                     .request()
             )
         );

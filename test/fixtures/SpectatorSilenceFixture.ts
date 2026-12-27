@@ -102,7 +102,7 @@ export async function assertSpectatorSilence() {
                 h.activeForkId!,
                 finalized!.height
             )
-            .request();
+            .request({ timeoutMs: h.event.hostExecTimeoutMs() });
         expect(sync).to.equal(true);
         expect(
             await h
@@ -139,6 +139,11 @@ export async function assertSpectatorRejectedWork(
         .query.getLatestBlockBundle(h.activeForkId!)
         .request();
     if (!before) throw new Error("Expected synced spectator state");
+    // a participant's invalid block aborts the spectator: its disposal is held,
+    // so it is still read after the abort
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+        spectator.index
+    );
     await h.control(spectator).stub.observeAdmission().request();
     try {
         const encodedBlockConfirmation = await factory.buildAndEncodeBlock(
@@ -159,7 +164,7 @@ export async function assertSpectatorRejectedWork(
                 spectator.address
             )
             .request();
-        if (kind === "invalid")
+        if (kind === "invalid") {
             await waitFor(
                 async () =>
                     await h
@@ -167,7 +172,8 @@ export async function assertSpectatorRejectedWork(
                         .query.isBlacklisted(source.address)
                         .request()
             );
-        else {
+            await h.event.waitForPeers("onAbort", [spectator.index], 1);
+        } else {
             const confirmation = Codec.decode(
                 encodedBlockConfirmation,
                 Type.BlockConfirmation
@@ -187,7 +193,7 @@ export async function assertSpectatorRejectedWork(
             expect(retained?.sourceCount).to.equal(1);
             expect(retained?.perSource[0].source).to.equal(source.address);
             await h.execOnHost(h.getPeer(spectator.index), (sm) =>
-                sm.blockQueueManager.clearFork(sm.forkId)
+                sm.blockQueueManager["clearFork"](sm.forkId)
             );
         }
         const after = await h
@@ -212,6 +218,7 @@ export async function assertSpectatorRejectedWork(
         ).to.equal(false);
     } finally {
         await h.control(spectator).stub.restoreAdmissionObservation().request();
+        await releaseDisposal();
     }
 }
 

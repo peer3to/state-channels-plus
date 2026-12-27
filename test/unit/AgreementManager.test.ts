@@ -5,7 +5,6 @@ import { Codec, Type } from "@/utils";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { ZeroHash } from "ethers";
 
 describe("Unit: AgreementManager", function () {
     describe("getLatestSignedBlockByParticipant", function () {
@@ -20,8 +19,8 @@ describe("Unit: AgreementManager", function () {
 
         it("a participant signing every block → their latest block, signature recovers to them", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1, latest = 1
-            const latestHeight = 1;
+            await h.lifecycle.start(3, 2); // blocks 1..2, latest = 2
+            const latestHeight = 2;
 
             const r = await h
                 .control(h.getPeer(0))
@@ -38,10 +37,10 @@ describe("Unit: AgreementManager", function () {
         it("a participant who stopped signing → returns their last signed block, not the latest block", async function () {
             const h = TestSession.getHarness();
 
-            await h.lifecycle.start(4, 1); // peer 3 signs block 0, then...
+            await h.lifecycle.start(4, 1); // peer 3 signs block 1, then...
             await h.network.blacklistAndDisconnectPeer(3);
             await h.transition.advanceState({
-                count: 2, // blocks 1..2 land without peer 3's signature
+                count: 2, // blocks 2..3 land without peer 3's signature
                 waitForPeers: [0, 1, 2]
             });
 
@@ -53,9 +52,9 @@ describe("Unit: AgreementManager", function () {
                 )
                 .request();
 
-            // stays at block 0 - the DESC walk skips the later blocks it never
+            // stays at block 1 - the walk skips the later blocks it never
             // signed and returns its real last signature, not the latest block
-            expect(r!.height).to.equal(0);
+            expect(r!.height).to.equal(1);
             expect(r!.signatureRecoversToParticipant).to.equal(true);
         });
 
@@ -111,10 +110,11 @@ describe("Unit: AgreementManager", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
 
-            // block 0 finalized with every participant's signature
+            // block 2, the final point, finalized with every participant's
+            // signature (block 1 below it is pruned)
             const everyoneSigned = await h
                 .control(h.getPeer(0))
-                .query.didEveryoneSignBlockAt(h.activeForkId!, 0)
+                .query.didEveryoneSignBlockAt(h.activeForkId!, 2)
                 .request();
 
             expect(everyoneSigned).to.equal(true);
@@ -125,14 +125,14 @@ describe("Unit: AgreementManager", function () {
             await h.lifecycle.start(4, 1);
             await h.network.blacklistAndDisconnectPeer(3);
             await h.transition.advanceState({
-                count: 1, // block 1 lands without peer 3's signature
+                count: 1, // block 2 lands without peer 3's signature
                 waitForPeers: [0, 1, 2],
                 waitForFinalization: false
             });
 
             const everyoneSigned = await h
                 .control(h.getPeer(0))
-                .query.didEveryoneSignBlockAt(h.activeForkId!, 1)
+                .query.didEveryoneSignBlockAt(h.activeForkId!, 2)
                 .request();
 
             expect(everyoneSigned).to.equal(false);
@@ -187,18 +187,19 @@ describe("Unit: AgreementManager", function () {
                 .request();
 
             expect(everyoneSignedLatest).to.equal(false);
-            // no provable finality -> one run from block 0, linked to genesis
+            // no provable finality -> one run from block zero, derived from genesis
             expect(v!.milestoneCount).to.equal(1);
-            expect(v!.milestoneConfirmationHeights).to.deep.equal([[0, 1]]);
+            expect(v!.milestoneConfirmationHeights).to.deep.equal([[0, 1, 2]]);
             expect(v!.latestProofHeight).to.equal(v!.blockHeight);
-            // the chain walk accepts it; the whole run is the unfinalized tail
+            // the chain walk accepts it; the run above block zero is the
+            // unfinalized tail
             expect(v!.verified).to.equal(true);
-            expect(v!.chainReplayBlockIndex).to.equal(0);
+            expect(v!.chainReplayBlockIndex).to.equal(1);
             // with no final point above it the finalized snapshot stays genesis
             expect(v!.finalizedSnapshotHash).to.equal(v!.genesisSnapshotHash);
         });
 
-        it("unknown fork → buildStateProof throws 'Fork not found', the verification projection → null", async function () {
+        it("unknown fork → the state-proof module holds no proof, the verification projection → null", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
 
@@ -211,282 +212,37 @@ describe("Unit: AgreementManager", function () {
                 .request();
             expect(v).to.be.null;
 
-            // the builder never returns an incomplete proof -> throws
-            const r = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    let thrownMessage = "";
-                    try {
-                        await sm.agreementManager.buildStateProof(
-                            args.bogusForkId,
-                            0
-                        );
-                    } catch (e) {
-                        thrownMessage =
-                            e instanceof Error ? e.message : String(e);
-                    }
-                    return { thrownMessage };
-                },
-                { bogusForkId }
-            );
-            expect(r.thrownMessage).to.match(/Fork not found/);
-        });
-
-        it("proof requested below the on-chain anchor (a leave the exits' snapshot covers) → buildStateProof throws, no proof from history below the anchor", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.setupTwoLeaversAcrossMilestones();
-            await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 3] });
-
-            const forkId = h.activeForkId!;
-            const anchorHeight = Number(
-                (await h.channelManager.getStateSnapshot(h.channelId))
-                    .blockHeight
-            );
-            const changeHeights = await h
-                .control(h.getPeer(0))
-                .query.getParticipantChangeHeights(forkId)
-                .request();
-            // staging sanity: the leaves sit below the posted exit snapshot
-            expect(changeHeights[0]).to.be.lessThan(anchorHeight);
-
-            const r = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    let thrownMessage = "";
-                    try {
-                        await sm.agreementManager.buildStateProof(
-                            args.forkId,
-                            args.requestedHeight
-                        );
-                    } catch (e) {
-                        thrownMessage =
-                            e instanceof Error ? e.message : String(e);
-                    }
-                    return { thrownMessage };
-                },
-                { forkId, requestedHeight: changeHeights[0] }
-            );
-            expect(r.thrownMessage).to.include(
-                `below its anchor at height ${anchorHeight}`
-            );
-        });
-
-        it("proof requested below the on-chain anchor (a leave the exits' snapshot covers) → tryBuildStateProof returns undefined, no proof from history below the anchor", async function () {
-            const h = TestSession.getHarness();
-            await h.scenario.setupTwoLeaversAcrossMilestones();
-            await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 3] });
-
-            const forkId = h.activeForkId!;
-            const anchorHeight = Number(
-                (await h.channelManager.getStateSnapshot(h.channelId))
-                    .blockHeight
-            );
-            const changeHeights = await h
-                .control(h.getPeer(0))
-                .query.getParticipantChangeHeights(forkId)
-                .request();
-            // staging sanity: the leaves sit below the posted exit snapshot
-            expect(changeHeights[0]).to.be.lessThan(anchorHeight);
-
-            // this view is behind the chain at that height -> no proof
+            // the module never returns an incomplete proof -> none
             const r = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) => ({
                     isBuilt:
-                        (await sm.agreementManager.tryBuildStateProof(
-                            args.forkId,
-                            args.requestedHeight
-                        )) !== undefined
+                        sm.stateProof.getProof(args.bogusForkId) !== undefined
                 }),
-                { forkId, requestedHeight: changeHeights[0] }
+                { bogusForkId }
             );
             expect(r.isBuilt).to.equal(false);
         });
 
-        it("proof requested below a participant join → tops out at the requested height", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-
-            // a spectator joins -> the set grows to 3 at block 2
-            const { peer: spectator } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1],
-                minimumBlocks: 2,
-                maximumBlocks: 20
-            });
-            await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 2] });
-
-            await h.join.joinChannelWait({ joiner: spectator });
-            await h.assert.storage.honestPeersObserveInboundMessageWait();
-
-            // block 2 includes the joiner; two more so the join is provably final
-            await h.transition.advanceState({
-                count: 3,
-                waitForPeers: [0, 1, 2]
-            });
-
-            const forkId = h.activeForkId!;
-            const requestedHeight = 1; // below the join at height 2
-
-            const v = await h
-                .control(h.getPeer(0))
-                .query.getStateProofVerification(forkId, requestedHeight)
-                .request();
-
-            expect(v!.blockHeight).to.equal(requestedHeight);
-            expect(v!.latestProofHeight).to.equal(requestedHeight);
-            // latestProofHeight only reads the LAST milestone, so it cannot see
-            // a change-point milestone above the request - the join sits above
-            // this height and must not be proven at all
-            expect(
-                v!.milestoneConfirmationHeights
-                    .flat()
-                    .every((height) => height <= requestedHeight),
-                "no milestone may reach a block above the requested height"
-            ).to.equal(true);
-        });
-
-        it("proof requested at the on-chain anchor height → the anchor block alone, reports that height, verifies", async function () {
+        it("a leave the exits' snapshot covers below the on-chain anchor → the maintained proof starts at that anchor, no proof from history below it", async function () {
             const h = TestSession.getHarness();
             await h.scenario.setupTwoLeaversAcrossMilestones();
             await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 3] });
 
             const forkId = h.activeForkId!;
-            // the exits' snapshot: blocks above it exist from the scenario's
-            // keep-alive authoring
-            const requestedHeight = Number(
+            const anchorHeight = Number(
                 (await h.channelManager.getStateSnapshot(h.channelId))
                     .blockHeight
             );
 
             const v = await h
                 .control(h.getPeer(0))
-                .query.getStateProofVerification(forkId, requestedHeight)
+                .query.getStateProofVerification(forkId)
                 .request();
-
-            expect(v!.blockHeight).to.equal(requestedHeight);
-            expect(v!.latestProofHeight).to.equal(requestedHeight);
-            expect(v!.milestoneConfirmationHeights.flat()).to.deep.equal([
-                requestedHeight
-            ]);
+            expect(v!.startHeight).to.equal(anchorHeight);
             expect(v!.verified).to.equal(true);
-        });
-
-        it("proof requested at the exact join-block height, raised threshold completed only above it → tops out at the requested height", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-
-            const { peer: spectator } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1],
-                minimumBlocks: 2,
-                maximumBlocks: 20
-            });
-            await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 2] });
-
-            await h.byzantine.stubBroadcast(spectator.index);
-
-            await h.join.joinChannelWait({ joiner: spectator });
-            await h.assert.storage.honestPeersObserveInboundMessageWait();
-
-            const forkId = h.activeForkId!;
-            const q0 = h.control(h.getPeer(0)).query;
-
-            const joinerAddress = spectator.address;
-            const signedAt = async (height: number) => {
-                const block = await q0
-                    .getBlockByHeight(forkId, height)
-                    .request();
-                return (
-                    block!.author === joinerAddress ||
-                    block!.confirmationSignerAddresses.some(
-                        (address) => address === joinerAddress
-                    )
-                );
-            };
-
-            // take turn up until the joiner's turn
-            for (
-                let attempt = 0;
-                attempt < h.peers.length &&
-                (await q0.getNextToWrite().request()) !== joinerAddress;
-                attempt++
-            ) {
-                await h.transition.advanceState({
-                    count: 1,
-                    waitForPeers: [0, 1, 2]
-                });
-            }
-            expect(
-                await q0.getNextToWrite().request(),
-                "the joiner must be the next writer"
-            ).to.equal(joinerAddress);
-
-            // the joiner authors the next block itself while muted. that block
-            // lives only in its own storage
-            await h
-                .getPeer(spectator.index)
-                .p2pInstance.p2pContractInstance.add(1);
-            const authoredAbove = await h
-                .control(spectator)
-                .query.getLatestBlockBundle(forkId)
-                .request();
-            expect(authoredAbove!.author).to.equal(joinerAddress);
-
-            await h.transition.ingestBlockConfirmationWait({
-                peerIndex: 0,
-                blockConfirmation: {
-                    signedBlock: Codec.decode(
-                        authoredAbove!.encodedSignedBlock,
-                        Type.SignedBlock
-                    ),
-                    signatures: []
-                },
-                ingestOptions: {
-                    origin: BlockOrigin.NETWORK,
-                    senderAddress: joinerAddress
-                },
-                keepConnection: true
-            });
-
-            const changeHeights = await q0
-                .getParticipantChangeHeights(forkId)
-                .request();
-            const requestedHeight = changeHeights[0]; // the join's own height
-
-            // staging sanity: the joiner signed above the join, and the join
-            // block itself is short its signature - so the raised threshold
-            // is completable only above the requested height
-            const tip = Number(await q0.getLatestBlockHeight(forkId).request());
-            expect(tip).to.be.greaterThan(requestedHeight);
-            expect(
-                await signedAt(tip),
-                "the joiner must have signed a block above the join"
-            ).to.equal(true);
-            expect(
-                await signedAt(requestedHeight),
-                "the join block must NOT carry the joiner's signature"
-            ).to.equal(false);
-            expect(
-                await q0
-                    .didEveryoneSignBlockAt(forkId, requestedHeight)
-                    .request(),
-                "the join block must stay partially confirmed"
-            ).to.equal(false);
-
-            const v = await q0
-                .getStateProofVerification(forkId, requestedHeight)
-                .request();
-
-            expect(v!.blockHeight).to.equal(requestedHeight);
-            expect(v!.latestProofHeight).to.equal(requestedHeight);
-            const allConfirmationHeights =
-                v!.milestoneConfirmationHeights.flat();
-            expect(
-                allConfirmationHeights.every(
-                    (height) => height <= requestedHeight
-                )
-            ).to.equal(true);
-            // and the bounded proof still satisfies the on-chain verifier
-            expect(v!.verified).to.equal(true);
+            for (const heights of v!.milestoneConfirmationHeights)
+                expect(heights.at(-1)!).to.be.at.least(anchorHeight);
         });
 
         it("proofs sampled while 10 blocks are produced → each verifies on-chain at its sampled height", async function () {
@@ -582,20 +338,16 @@ describe("Unit: AgreementManager", function () {
                     waitForPeers: members
                 });
             }
-            expect(
-                await h
-                    .control(h.getPeer(0))
-                    .query.getParticipantChangeHeights(h.activeForkId!)
-                    .request()
-            ).to.have.length(2);
-
             const v = await h
                 .control(h.getPeer(0))
                 .query.getStateProofVerification(h.activeForkId!)
                 .request();
 
-            // 2 joins = 2 change-point milestones + the latest milestone = 3
-            expect(v!.milestoneCount).to.equal(3);
+            // the maintained proof may keep or compact the join milestones
+            // (the farthest-reach compaction elides a hop whose signers later
+            // blocks carry): its shape is not asserted, only what each
+            // milestone and the proof as a whole designate
+            expect(v!.milestoneCount).to.be.at.least(1);
             // getSnapshotFromMilestone reads the milestone's FIRST confirmation,
             // so milestones sharing a first block share a snapshot. the latest
             // milestone reaches back to the last change-point block whenever the
@@ -624,14 +376,14 @@ describe("Unit: AgreementManager", function () {
     });
 
     describe("buildStateProof final point", function () {
-        it("no milestone (empty proof) → genesis", async function () {
+        it("block zero alone (the genesis proof) → genesis", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 0); // no blocks -> no milestone
+            await h.lifecycle.start(3, 0); // no produced block -> block zero alone
 
-            // height -1 is the empty proof: the genesis
+            // height 0 is block zero: the genesis
             const v = await h
                 .control(h.getPeer(0))
-                .query.getStateProofVerification(h.activeForkId!, -1)
+                .query.getStateProofVerification(h.activeForkId!, 0)
                 .request();
 
             expect(v!.finalizedSnapshotHash).to.equal(v!.genesisSnapshotHash);
@@ -644,7 +396,7 @@ describe("Unit: AgreementManager", function () {
             // peer 2 disconnected before any block -> nothing ever finalizes
             await h.network.blacklistAndDisconnectPeer(2);
             await h.transition.advanceState({
-                count: 2, // blocks 0..1 land unfinalized
+                count: 2, // blocks 1..2 land unfinalized
                 waitForPeers: [0, 1]
             });
 
@@ -665,14 +417,14 @@ describe("Unit: AgreementManager", function () {
     });
 
     describe("getLatestSnapshotFromStateProof", function () {
-        it("empty proof → genesis", async function () {
+        it("block zero alone (the genesis proof) → genesis", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
 
-            // height -1 is the empty proof
+            // height 0 is block zero, which commits the genesis
             const v = await h
                 .control(h.getPeer(0))
-                .query.getStateProofVerification(h.activeForkId!, -1)
+                .query.getStateProofVerification(h.activeForkId!, 0)
                 .request();
 
             expect(v!.latestSnapshotHash).to.equal(v!.genesisSnapshotHash);
@@ -680,7 +432,7 @@ describe("Unit: AgreementManager", function () {
 
         it("milestone carrier → the latest block's snapshot, not genesis", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // fully-signed -> milestone proof, latest = 1
+            await h.lifecycle.start(3, 2); // fully-signed -> milestone proof, latest = 2
             const forkId = h.activeForkId!;
 
             const [v, latestBundle] = await Promise.all([
@@ -690,7 +442,7 @@ describe("Unit: AgreementManager", function () {
                     .request(),
                 h
                     .control(h.getPeer(0))
-                    .query.getBlockByHeight(forkId, 1)
+                    .query.getBlockByHeight(forkId, 2)
                     .request()
             ]);
 
@@ -709,7 +461,7 @@ describe("Unit: AgreementManager", function () {
 
             await h.network.blacklistAndDisconnectPeer(2); // no finality -> one unfinalized run
             await h.transition.advanceState({
-                count: 2, // latest = block 1
+                count: 2, // latest = block 2
                 waitForPeers: [0, 1]
             });
             const forkId = h.activeForkId!;
@@ -721,12 +473,14 @@ describe("Unit: AgreementManager", function () {
                     .request(),
                 h
                     .control(h.getPeer(0))
-                    .query.getBlockByHeight(forkId, 1)
+                    .query.getBlockByHeight(forkId, 2)
                     .request()
             ]);
 
+            // one run [0, 1, 2] from block zero: block zero is final, the
+            // replay starts at block one
             expect(v!.milestoneCount).to.equal(1);
-            expect(v!.chainReplayBlockIndex).to.equal(0);
+            expect(v!.chainReplayBlockIndex).to.equal(1);
             expect(v!.latestSnapshotHash).to.equal(
                 latestBundle!.stateSnapshotHash
             );
@@ -745,18 +499,18 @@ describe("Unit: AgreementManager", function () {
     });
 
     describe("getLatestBlockFromStateProof", function () {
-        it("empty proof → null", async function () {
+        it("block zero alone (the genesis proof) → height 0", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
 
-            // height -1 is the empty proof
+            // a proof is never empty: at the genesis it is block zero alone
             const v = await h
                 .control(h.getPeer(0))
-                .query.getStateProofVerification(h.activeForkId!, -1)
+                .query.getStateProofVerification(h.activeForkId!, 0)
                 .request();
 
-            expect(v!.milestoneCount).to.equal(0);
-            expect(v!.latestProofHeight).to.be.null;
+            expect(v!.milestoneCount).to.equal(1);
+            expect(v!.latestProofHeight).to.equal(0);
         });
 
         // no test for non-empty proofs: latestProofHeight pins them in
@@ -766,9 +520,9 @@ describe("Unit: AgreementManager", function () {
     });
 
     describe("tryBuildMilestone (virtual voting)", function () {
-        it("[a] -> [a,b] -> [c] -> [d] → milestone [1..3] final at block 1, block 0 excluded", async function () {
+        it("[a] -> [a,b] -> [c] -> [d] → milestone [2..4] final at block 2, block 1 excluded", async function () {
             const h = TestSession.getHarness();
-            // d disconnected before any block; a,b,c produce blocks 0..2. block 3's
+            // d disconnected before any block; a,b,c produce blocks 1..3. block 4's
             // turn is d's - long chainFallbackTime so the others don't fire a
             // writer-timeout dispute while d reconnects and syncs (verified:
             // default config reduces the fork mid-staging)
@@ -793,7 +547,7 @@ describe("Unit: AgreementManager", function () {
                     (await h
                         .control(h.getPeer(3))
                         .query.getNextBlockHeight(forkId)
-                        .request()) === 3,
+                        .request()) === 4,
                 h.event.protocolEventTimeoutMs()
             );
 
@@ -805,12 +559,12 @@ describe("Unit: AgreementManager", function () {
                 ].sort();
             };
 
-            // deliver a's real block-1 signature to d (partial confirmation
+            // deliver a's real block-2 signature to d (partial confirmation
             // delivery, absorbed by the stored-block merge):
             //   [a] -> [a,b] -> [c]
             const b1 = await h
                 .control(h.getPeer(0))
-                .query.getBlockByHeight(forkId, 1)
+                .query.getBlockByHeight(forkId, 2)
                 .request();
             const aSig =
                 b1!.confirmationSignatures[
@@ -835,7 +589,7 @@ describe("Unit: AgreementManager", function () {
                 waitForProcessed: false
             });
             await waitFor(
-                async () => (await signersAt(1)).includes(h.getPeer(0).address),
+                async () => (await signersAt(2)).includes(h.getPeer(0).address),
                 h.event.protocolEventTimeoutMs()
             );
 
@@ -845,37 +599,37 @@ describe("Unit: AgreementManager", function () {
             await h.getPeer(3).p2pInstance.p2pContractInstance.add(1);
             await waitFor(
                 async () =>
-                    (await qd.getNextBlockHeight(forkId).request()) === 4,
+                    (await qd.getNextBlockHeight(forkId).request()) === 5,
                 h.event.protocolEventTimeoutMs()
             );
 
             const [a, b, c, d] = h.peers.map((peer) => peer.address);
-            const s1 = await signersAt(1);
-            expect(s1).to.include(a);
-            expect(s1).to.include(b);
             const s2 = await signersAt(2);
-            expect(s2).to.include(c);
-            expect(s2).to.not.include(a);
-            expect(s2).to.not.include(b);
-            expect(await signersAt(3)).to.deep.equal([d]);
+            expect(s2).to.include(a);
+            expect(s2).to.include(b);
+            const s3 = await signersAt(3);
+            expect(s3).to.include(c);
+            expect(s3).to.not.include(a);
+            expect(s3).to.not.include(b);
+            expect(await signersAt(4)).to.deep.equal([d]);
 
             const [v, finalizedBundle, latestBundle] = await Promise.all([
                 qd.getStateProofVerification(forkId).request(),
-                qd.getBlockByHeight(forkId, 1).request(),
-                qd.getBlockByHeight(forkId, 3).request()
+                qd.getBlockByHeight(forkId, 2).request(),
+                qd.getBlockByHeight(forkId, 4).request()
             ]);
 
             // walk from the latest block: [d] + [c] + [a,b] covers everyone at
-            // block 1 -> milestone [1..3]. b
+            // block 2 -> milestone [2..4]
             expect(v!.milestoneCount).to.equal(1);
-            expect(v!.milestoneConfirmationHeights).to.deep.equal([[1, 2, 3]]);
-            // block 1 is finalized - final without ever being fully signed
+            expect(v!.milestoneConfirmationHeights).to.deep.equal([[2, 3, 4]]);
+            // block 2 is finalized - final without ever being fully signed
             expect(v!.onChainFinalizedSnapshotHash).to.equal(
                 finalizedBundle!.stateSnapshotHash
             );
             expect(v!.verified).to.equal(true);
             expect(v!.isFinal).to.equal(true);
-            expect(v!.latestProofHeight).to.equal(3);
+            expect(v!.latestProofHeight).to.equal(4);
             expect(v!.latestSnapshotHash).to.equal(
                 latestBundle!.stateSnapshotHash
             );
@@ -976,7 +730,7 @@ describe("Unit: AgreementManager", function () {
                 // a spectator: it does not audit, so it holds the window
                 // while the run stays unavailable. a participant's audit of
                 // the same window throws on that run (fatal)
-                const { forkId, held, spectatorIndex } =
+                const { forkId, spectatorIndex } =
                     await h.scenario.stageSpectatedDisputeOverHeldInboundGap();
 
                 const r = await h.query.reduceData(forkId, spectatorIndex);
@@ -984,7 +738,6 @@ describe("Unit: AgreementManager", function () {
                 expect(r.disputeCount).to.be.greaterThan(0);
                 expect(r.threw).to.equal("");
                 expect(r.blockCount).to.equal(null);
-                await held.release({ replay: false });
             });
 
             it("recoverable reduce run → the full applied run", async function () {
@@ -1019,12 +772,12 @@ describe("Unit: AgreementManager", function () {
         // its stored snapshot) is on the reduce path -> covered by the dispute
         // E2E suite. only the genesis branch below is a scenario that suite
         // never stages, so it's the one pinned here.
-        it("reduce-to-genesis → getReduceData resolves the genesis snapshot", async function () {
+        it("reduce to block zero → getReduceData resolves the genesis snapshot", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(4, 0); // no blocks yet
+            await h.lifecycle.start(4, 0); // no produced block yet
 
-            // an invalid block 0 -> no valid block survives -> the reduce falls
-            // all the way back to genesis
+            // an invalid block one -> no produced block survives -> the reduce
+            // falls back to block zero, the fork's genesis block
             await h.byzantine.submitInvalidStateTransitionBlock(0);
             await h.assert.dispute.initiatedAndCommitedWait();
 
@@ -1052,13 +805,14 @@ describe("Unit: AgreementManager", function () {
                         throw new Error(
                             "expected reduce data for the genesis reduce"
                         );
-                    const genesis =
-                        sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                            sm.forkId
-                        )!;
+                    const genesis = sm.stateProof.getGenesis(sm.forkId)!;
                     return {
                         reducedForkId: String(
                             reducedOutput.latestBlock.transaction.header.forkId
+                        ),
+                        reducedHeight: Number(
+                            reducedOutput.latestBlock.transaction.header
+                                .transactionCnt
                         ),
                         resolvedStateHash: String(
                             reduceData.latestStateSnapshot.snapshotData
@@ -1073,9 +827,10 @@ describe("Unit: AgreementManager", function () {
                 }
             );
 
-            // reduce dropped everything -> latestBlock carries the ZeroHash
-            // genesis marker, so getReduceData takes the genesis branch
-            expect(r.reducedForkId).to.equal(ZeroHash);
+            // the reduce keeps block zero: a real block of this fork at height
+            // zero that commits the genesis snapshot
+            expect(r.reducedForkId).to.equal(r.forkId);
+            expect(r.reducedHeight).to.equal(0);
             expect(r.resolvedStateHash).to.equal(r.genesisStateHash);
             expect(r.reduceForkId).to.equal(r.forkId);
         });

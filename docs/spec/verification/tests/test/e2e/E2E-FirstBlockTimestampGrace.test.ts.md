@@ -4,13 +4,13 @@ Test file: [test/e2e/E2E-FirstBlockTimestampGrace.test.ts](../../../../../../tes
 
 ## Overview
 
-The suite verifies the `firstBlockGrace` rule — height 0 of a fork gets `evidenceTime` added to
+The suite verifies the `firstBlockGrace` rule — block one of a fork gets `evidenceTime` added to
 its windows — end to end on real 2–3 peer sessions. It asserts the exact timeout arithmetic
 (`getTimeoutWaitTimeSeconds` returns `p2pTime + agreementTime + chainFallbackTime` plus
-`evidenceTime` only at height 0), then authors height 0 after the ordinary participant deadline
+`evidenceTime` only at block one), then authors block one after the ordinary participant deadline
 and proves every peer finalizes the same block with all three signatures, a timestamp above the
 normal `genesis + p2pTime` cap but within `genesis + evidenceTime + p2pTime`, and no dispute.
-A companion test proves height 1 gets no grace: authoring past the cap yields a block clamped to
+A companion test proves block two gets no grace: authoring past the cap yields a block clamped to
 exactly `previousBlock.timestamp + p2pTime` (the inclusive boundary), still finalized by all
 peers. The last test drives the timeout side through `lifecycle.timeoutSetup`: one second before
 the grace deadline no peer initiates a dispute, after it the two waiting peers initiate and the
@@ -23,7 +23,7 @@ the dedicated timeouts suite.
 
 ## Tests
 
-- `adds evidenceTime only to the height 0 participant timeout`: REQ-TIME-3-MT1MMF.T1.P1
-- `authors height 0 after the old participant deadline and every peer finalizes it`: none
-- `caps height 1 without evidenceTime grace and every peer finalizes it`: REQ-TIME-3-MT1MMF.T1.P9
-- `does not time out height 0 inside the grace window and times out after it`: REQ-TIME-3-MT1MMF.T1.P2, REQ-TIME-3-MT1MMF.T1.P7
+- `adds evidenceTime only to the participant timeout of block one, the first produced block`: REQ-TIME-3-MT1MMF.T1.P1
+- `authors block one after the old participant deadline and every peer finalizes it`: none
+- `caps block two without evidenceTime grace and every peer finalizes it`: REQ-TIME-3-MT1MMF.T1.P9
+- `does not time out block one inside the grace window and times out after it`: REQ-TIME-3-MT1MMF.T1.P2, REQ-TIME-3-MT1MMF.T1.P7

@@ -2,6 +2,7 @@
 import StateSnapshot from "@/models/StateSnapshot";
 import { Codec, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { id } from "ethers";
 
@@ -40,6 +41,24 @@ export async function moveChainSnapshot(
     if (after === before)
         throw new Error("the snapshot post did not move the chain snapshot");
     return after;
+}
+
+/** Waits until the peer no longer holds the snapshot `snapshotHash`. */
+export async function waitUntilSnapshotPruned(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    snapshotHash: string
+): Promise<void> {
+    await waitFor(
+        () =>
+            h.execOnHost(
+                h.getPeer(peerIndex),
+                async (sm, args) =>
+                    sm.stateProof.getSnapshot(args.snapshotHash) === undefined,
+                { snapshotHash }
+            ),
+        h.event.protocolEventTimeoutMs()
+    );
 }
 
 /** Waits until `count` of the peer's join submissions entered its submission hold. */
@@ -194,6 +213,12 @@ export async function raceJoinPastTwoLandingJoins(
     const first = await addSpectator();
     const second = await addSpectator();
     await h.assert.sync.peersInSyncWait();
+    // nobody authors while a join lands: that idle time must open no
+    // participant timeout
+    await suppressTimeoutChecks(
+        h,
+        h.peers.map(({ index }) => index)
+    );
     const releaseJoiner = await h.rpcStub.holdMembershipSubmission(
         joiner.index,
         "joinChannel"
@@ -217,6 +242,13 @@ export async function raceJoinPastTwoLandingJoins(
     await h.rpcStub.releaseOneMembershipSubmission(joiner.index);
     await waitForHeldJoins(h, joiner.index, 2);
     const secondRound = { byFirst: await secondRoundByFirst() };
+    // both landings together can idle longer than a block may follow its
+    // predecessor; this block moves no chain snapshot
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
 
     const isSecondJoined = await second.p2pInstance.p2pSigner.connectToChannel(
         h.channelId!,

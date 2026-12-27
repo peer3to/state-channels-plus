@@ -1,6 +1,10 @@
 import StateSnapshot from "@/models/StateSnapshot";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, hash, Type } from "@/utils";
+import { latestProofBlock } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
+import { assertHeldWindowOutcome } from "@test/fixtures/HeldWindowReduction";
+import { stageHistoryOverExitAndJoin } from "@test/fixtures/MembershipHistoryStaging";
 import {
     addFreshSpectator,
     assertNewerStateAnswersOlderDispute,
@@ -13,6 +17,10 @@ import {
 } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
+import {
+    captureOwnViewAtFinalPoint,
+    withInboundRunToChainHead
+} from "@test/fixtures/RetainedOlderViewStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -26,6 +34,17 @@ describe("E2E: older dispute after sync to a newer finalized state", function ()
         // the chain anchor stays here while the channel moves on
         const anchor = await h.transition.postSnapshotWait();
         if (!anchor) throw new Error("No finalized snapshot to anchor");
+        // The pending peer never signed blocks before its join, so an
+        // omitted-data dispute is admissible only when its last milestone
+        // holds the chain anchor: the disputer claims the anchor state. Its
+        // maintained proof keeps nothing below its final point, so the older
+        // view is taken now, while the anchor is that final point.
+        const older = await captureOwnViewAtFinalPoint(
+            h,
+            disputer.index,
+            forkId,
+            anchor.blockHeight
+        );
         const fresh = await addFreshSpectator(h, {
             authoringPeerIndices: [0, 1, 2]
         });
@@ -60,20 +79,12 @@ describe("E2E: older dispute after sync to a newer finalized state", function ()
             )
         );
 
-        // The pending peer never signed blocks before its join, so an
-        // omitted-data dispute is admissible only when its last milestone
-        // holds the chain anchor: the disputer claims the anchor state.
-        const { encodedStateProof, encodedAuditingData } = await h
-            .control(disputer)
-            .dispute.buildOwnAuditingData(forkId, anchor.blockHeight)
-            .request();
-        const olderStateProof = Codec.decode(
-            encodedStateProof,
-            Type.StateProof
-        );
-        const olderAuditingData = Codec.decode(
-            encodedAuditingData,
-            Type.DisputeAuditingData
+        // the dispute names the chain's inbound head: its run reaches it
+        const olderStateProof = older.stateProof;
+        const olderAuditingData = await withInboundRunToChainHead(
+            h,
+            disputer.index,
+            older.auditingData
         );
         const { dispute } = await h.tamper.postTamperedDispute(
             disputer.index,
@@ -190,6 +201,39 @@ describe("E2E: older dispute after sync to a newer finalized state", function ()
                 honestPeerIndices: remaining,
                 postOlderDispute: () => disputeOnHost(h, alice.index, forkId)
             });
+        } finally {
+            await releaseExitPost();
+        }
+    });
+
+    it("a departed participant disputes its view at its exit, and a participant that joined after that exit holds the only newer view -> its own dispute proves that view over the exit and the join, lands, and the reduction selects it", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, alice, joiner, seated, releaseExitPost } =
+            await stageHistoryOverExitAndJoin(h);
+        // her parked exit post is released before the test ends
+        try {
+            const { query } = h.control(joiner);
+            const tipHash = await query.getLatestBlockHash(forkId).request();
+            const tipHeight = await query
+                .getLatestBlockHeight(forkId)
+                .request();
+            await disputeOnHost(h, alice.index, forkId);
+
+            const dispute = await waitForCommittedDisputeOf(
+                h,
+                seated[0].index,
+                joiner.address,
+                forkId
+            );
+            expect(latestProofBlock(dispute).hash).to.equal(tipHash);
+            const reduction = await assertHeldWindowOutcome(h, forkId, {
+                seated
+            });
+            expect(reduction.latestBlockHeight).to.equal(tipHeight);
+            expect(reduction.disputers).to.have.members([
+                alice.address,
+                joiner.address
+            ]);
         } finally {
             await releaseExitPost();
         }

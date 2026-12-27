@@ -6,7 +6,8 @@ import type StateManager from "../StateManager";
 import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type { ReduceData } from "@/types";
-import type { Bytes, ForkId, Timestamp } from "@/types/types";
+import { isCommittedParticipantStatus } from "@/types/flags";
+import type { Bytes, ChannelId, ForkId, Hash, Timestamp } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 
@@ -15,6 +16,7 @@ import type {
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ZeroHash } from "ethers";
 
 type ReductionTimeout = {
     handle: ReturnType<typeof setTimeout>;
@@ -31,13 +33,12 @@ export type CompletedReduction = {
     reducedForkId: ForkId;
 };
 
-// `undefined` is the settled outcome of a reduction that was cancelled by
-// disposal or synchronization leaving the fork: this operation installed nothing.
+// `undefined` is the settled outcome of a reduction that was cancelled by an
+// abort or by synchronization leaving the fork: this operation installed nothing.
 type ReductionCompletion = {
     promise: Promise<CompletedReduction | undefined>;
     resolve: (result: CompletedReduction | undefined) => void;
     reject: (error: unknown) => void;
-    result?: CompletedReduction;
     settled: boolean;
 };
 
@@ -46,6 +47,8 @@ export default class ReductionManager {
     // Reduction timers are independent triggers. They do not own completion
     // state and only start another attempt when they fire.
     private readonly timeouts = new Map<ForkId, ReductionTimeout>();
+    /** forks deleted at their on-chain cleanup boundary: the chain keeps its anchor on one until the successor posts */
+    private readonly deletedReducedForks = new Set<ForkId>();
     private readonly reductionComputationService: ReductionComputationService;
     private readonly reductionExecutor: ReductionExecutor;
     private readonly logger: Logger;
@@ -77,6 +80,62 @@ export default class ReductionManager {
         completion.settled = true;
         completion.resolve(undefined);
         this.completions.delete(forkId);
+    }
+
+    /**
+     * The on-chain cleanup boundary of a left fork: its reduction is final on
+     * chain, so its frozen proof with the audit results and its per-fork
+     * state go. The dispute fraud proofs stay: an audit still running when
+     * the fork settled reads its verdict from them. A settled completion of its
+     * reduction is released. Local completion of the reduction is no such
+     * boundary.
+     */
+    public deleteReducedFork(forkId: ForkId): void {
+        const sm = this.stateManager;
+        if (sm.isActiveFork(forkId)) return;
+        this.deletedReducedForks.add(forkId);
+        if (this.completions.get(forkId)?.settled)
+            this.completions.delete(forkId);
+        sm.stateProof.deleteFork(forkId);
+        sm.storage.timeout.removeTimeout(forkId);
+        sm.storage.disputes.deleteFork(forkId);
+        sm.disputeManager.clearCache(forkId);
+    }
+
+    /** Whether `forkId` was deleted at its on-chain cleanup boundary: its reduction is final on chain. */
+    public isDeletedReducedFork(forkId: ForkId): boolean {
+        return this.deletedReducedForks.has(forkId);
+    }
+
+    /** The fork `forkId`'s reduction resolved to once it is final on chain; undefined before. */
+    public async readFinalReducedForkId(
+        channelId: ChannelId,
+        forkId: ForkId
+    ): Promise<Hash | undefined> {
+        const contract = this.stateManager.stateChannelManagerContract;
+        // one call: finality and the result are read at the same block
+        const [encodedFinality, encodedResult] =
+            await contract.multicall.staticCall([
+                contract.interface.encodeFunctionData(
+                    "isReduceChallengePeriodExpired",
+                    [channelId, forkId]
+                ),
+                contract.interface.encodeFunctionData("getReducedResult", [
+                    channelId,
+                    forkId
+                ])
+            ]);
+        const [isFinal] = contract.interface.decodeFunctionResult(
+            "isReduceChallengePeriodExpired",
+            encodedFinality
+        );
+        const [reducedForkId] = contract.interface.decodeFunctionResult(
+            "getReducedResult",
+            encodedResult
+        );
+        return isFinal && reducedForkId !== ZeroHash
+            ? (reducedForkId as Hash)
+            : undefined;
     }
 
     public schedule(
@@ -145,7 +204,12 @@ export default class ReductionManager {
             );
         if (forkId !== this.stateManager.forkId)
             return this.completions.get(forkId)?.promise;
-        if (!isDisputed) return undefined;
+        if (!isDisputed) {
+            // The chain cleared the window: an earlier attempt's completion
+            // settles with nothing installed, as in the executor's attempt.
+            this.settleForkLeft(forkId);
+            return undefined;
+        }
 
         const completion = this.getOrCreateCompletion(forkId);
         // The shared completion is the caller boundary. A fatal attempt
@@ -155,17 +219,6 @@ export default class ReductionManager {
         return completion.promise;
     }
 
-    private driveAttempt(
-        forkId: ForkId,
-        completion: ReductionCompletion
-    ): void {
-        DetachedPromises.collect(
-            this.reductionExecutor.tryReduce(forkId).catch((error) => {
-                this.failCompletion(completion, error);
-            })
-        );
-    }
-
     public computeReduction(
         forkId: ForkId,
         disputes: DisputeStruct[]
@@ -173,10 +226,11 @@ export default class ReductionManager {
         return this.reductionComputationService.compute(forkId, disputes);
     }
 
+    /** The reduced genesis snapshot of `computation`; stores its terminal outbound block first. */
     public prepareReducedGenesis(
         computation: ReductionComputation,
         genesisTimestamp: Timestamp
-    ) {
+    ): StateSnapshot {
         const outboundBlock = computation.reducedOutboundMessageBlock;
         // The fork-update calldata walks the outbound-message chain from
         // the current on-chain snapshot through the newly reduced output.
@@ -187,13 +241,12 @@ export default class ReductionManager {
                 justPersist: true
             });
         }
-        const genesisSnapshot = StateSnapshot.from({
+        return StateSnapshot.from({
             forkId: computation.reducedForkId,
             blockHeight: 0,
             timestamp: genesisTimestamp,
             snapshotData: computation.reducedSnapshotData
         });
-        return { genesisSnapshot, outboundBlock };
     }
 
     public buildReduceAndFinalizeCalldata(
@@ -212,6 +265,7 @@ export default class ReductionManager {
         );
     }
 
+    /** Installs the reduced genesis of `forkId` and settles its reduction. */
     public async completeWithGenesis(
         forkId: ForkId,
         reducedForkId: ForkId,
@@ -240,18 +294,17 @@ export default class ReductionManager {
                         this.settleForkLeft(forkId);
                         return false;
                     }
-
-                    const committed =
-                        await this.stateManager.stateApplicationService.unsafeApplyReductionGenesis(
-                            genesis.genesisSnapshot,
-                            genesis.encodedState,
-                            genesis.outboundMessageBlock
-                        );
-                    if (!committed) return false;
-                    const result = { reducedForkId };
-                    completion.result = result;
+                    await this.stateManager.stateApplicationService.installReductionGenesis(
+                        {
+                            genesis: StateSnapshot.from(
+                                genesis.genesisSnapshot
+                            ),
+                            finalState: genesis.encodedState
+                        },
+                        genesis.outboundMessageBlock
+                    );
                     completion.settled = true;
-                    completion.resolve(result);
+                    completion.resolve({ reducedForkId });
                     return true;
                 },
                 { taskName: `ReductionManager.complete-${forkId}` }
@@ -280,12 +333,6 @@ export default class ReductionManager {
         return installed;
     }
 
-    private getCompletedReduction(
-        forkId: ForkId
-    ): CompletedReduction | undefined {
-        return this.completions.get(forkId)?.result;
-    }
-
     public hasOperation(forkId: ForkId): boolean {
         return this.completions.has(forkId);
     }
@@ -294,6 +341,18 @@ export default class ReductionManager {
         forkId: ForkId
     ): Promise<DisputeStruct[] | undefined> {
         return this.reductionExecutor.getSyncedForkDisputes(forkId);
+    }
+
+    /**
+     * Posts the snapshot of the active fork `forkId` when the chain's is
+     * still on an earlier one. Only a committed participant posts.
+     */
+    public adoptActiveFork(forkId: ForkId): void {
+        if (
+            this.stateManager.isActiveFork(forkId) &&
+            isCommittedParticipantStatus(this.stateManager.status)
+        )
+            this.reductionExecutor.adoptReducedFork(forkId);
     }
 
     public isKillPeriodExpiredCached(forkId: ForkId) {
@@ -324,6 +383,25 @@ export default class ReductionManager {
         };
         this.completions.set(forkId, completion);
         return completion;
+    }
+
+    private driveAttempt(
+        forkId: ForkId,
+        completion: ReductionCompletion
+    ): void {
+        DetachedPromises.collect(
+            this.reductionExecutor.tryReduce(forkId).then(
+                () => {
+                    // an attempt that aborted the runtime (a spectator behind
+                    // the reduced head) ends the reduction with nothing
+                    // installed. A deferred attempt
+                    // stays pending for its scheduled retry
+                    if (this.stateManager.abortFlush !== undefined)
+                        this.settleForkLeft(forkId);
+                },
+                (error) => this.failCompletion(completion, error)
+            )
+        );
     }
 
     private failCompletion(

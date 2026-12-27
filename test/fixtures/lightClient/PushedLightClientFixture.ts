@@ -45,10 +45,9 @@ export function lightClientOverReader(
         hardfork: PEER3_LIGHT_CLIENT_CHAIN.hardfork,
         ethereumPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.ethereumPrecompiles,
         getChainId: async () => CHAIN_ID,
-        pushWaitMs: 0,
         logger
     });
-    lightClient.servingChanged(SERVING_NODE, undefined);
+    lightClient.servingChanged({ node: SERVING_NODE, blockTimeMs: 0 });
     return lightClient;
 }
 

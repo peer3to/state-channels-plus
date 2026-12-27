@@ -5,8 +5,9 @@ Test file: [test/e2e/E2E-ParticipantLifecycle.test.ts](../../../../../../test/e2
 ## Overview
 
 The suite walks both participant-set transitions end to end through the `MathTestSession` harness.
-It also opens several channels, closes one through the normal zero-participant snapshot path, and
-compares the lifecycle-event live set with paged manager enumeration. The participant cases cover
+It also opens several channels, closes one through the normal zero-participant snapshot path,
+compares the lifecycle-event live set with paged manager enumeration and reads the closed channel's balance
+tracker as zero on chain. The participant cases cover
 the exit path (`leaveChannel` → N/N snapshot → on-chain snapshot update demotes the exiter to
 SYNCED while the rest stay PARTICIPATING) and the join path (a synced spectator broadcasts a real
 join confirmation, flips to PENDING_PARTICIPANT before the transaction is mined, and is promoted
@@ -73,7 +74,7 @@ while the two founders author, and a block seats it as `PARTICIPATING`.
 ## Tests
 
 - `slash and removal are idempotent after local leave while the chain snapshot still lists the leaver`: REQ-SM-10-JD8TSF.T1.P3
-- `removes a normally closed channel from registry pages and the event-derived live set`: INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP.P1
+- `removes a normally closed channel from registry pages and the event-derived live set and keeps no balance tracker`: INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP.P1, REQ-LIF-13-0MH9JW.T1.P6
 - `should demote exiting participant to SYNCED when state snapshot is updated on-chain`: UNIT-TEST-STATE-MANAGER-2-WSMPYS.P9
 - `a participant slashed by a dispute, with no leave call, gets onLeftChannel and does not abort`: REQ-LIF-10-QR8NQ9.T1.P20
 - `exiting participant does not sign blocks authored after its leave`: UNIT-TEST-STATE-MANAGER-2-WSMPYS.P7, REQ-BLOCK-PIPE-10-PHAKE2.T1.P3
@@ -81,7 +82,7 @@ while the two founders author, and a block seats it as `PARTICIPATING`.
 - `a late joiner's exit post that runs after its co-leavers' exits closed the channel posts nothing and does not fail, and its runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P26
 - `an exit post prepared against the open fork and still unsent when its co-leavers' exits close the channel is rejected at its estimate with RaceConditionSnapshotForkMismatch, logged as a chain refusal, and the leaver's runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P27
 - `an exit post whose estimate passed before its co-leavers' exits closed the channel and that is mined after the close reverts in its block, its replay recovers RaceConditionSnapshotForkMismatch, it is logged as a chain refusal, and the leaver's runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P28
-- `a leaver whose exit post the node refuses at submission, for want of its fee, stays alive with no host error while the table plays on, and once it can pay a later post lands the exit and it leaves`: REQ-LIF-10-QR8NQ9.T1.P41
+- `a leaver whose exit post the node refuses at submission, for want of its fee, stays alive with no host error while the table plays on, and once it can pay a later post lands the exit and it leaves`: REQ-LIF-10-QR8NQ9.T1.P53
 - `public terminal leave settles before disposal and excludes the former signer`: REQ-LIF-10-QR8NQ9.T1.P5
 - `a lone participant's leave that falls back to its self-removal dispute posts the reduced fork that has no participant: the channel closes and the leaver gets onLeftChannel once`: REQ-LIF-10-QR8NQ9.T1.P29
 - `every participant leaves and a JOIN lands before any exit snapshot is posted: the refused exit posts fall back to the leave watchdogs' self-removal disputes, whose reduction seats the joiner as the only participant and keeps the channel open; each leaver gets onLeftChannel once with no abort, the exits and the deposit are counted once, and the joiner authors the next block`: REQ-LIF-10-QR8NQ9.T1.P35

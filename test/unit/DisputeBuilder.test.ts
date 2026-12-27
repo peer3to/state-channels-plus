@@ -1,59 +1,49 @@
-import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import { stageForcedJoinBeforeHeadFinal } from "@test/fixtures/ConsumedInboundStaging";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
+import {
+    compareWithOwnEvidence,
+    constructOwnDispute
+} from "@test/fixtures/OwnDisputeConstruction";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { ethers, ZeroAddress } from "ethers";
+import { ZeroAddress } from "ethers";
 
 describe("Unit: DisputeBuilder", function () {
-    describe("constructDispute → reuse", function () {
-        it("unchanged inputs → the second construction returns the cached result", async function () {
+    describe("evidence comparison → reuse", function () {
+        it("unchanged inputs → the second comparison reuses the dispute built for the first", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
+            const { dispute } = await h.dispute.fetchConstructedDispute(1);
 
-            const r = await h.execOnHost(
+            const first = await compareWithOwnEvidence(
+                h,
                 h.getPeer(0),
-                async (sm, args) => {
-                    const first = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    const second = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    // a build returns new objects: identity is reuse
-                    return { isSameResult: first === second };
-                },
-                { forkId }
+                forkId,
+                dispute
+            );
+            const second = await compareWithOwnEvidence(
+                h,
+                h.getPeer(0),
+                forkId,
+                dispute
             );
 
-            expect(r.isSameResult).to.equal(true);
+            expect(first.isReused).to.equal(false);
+            expect(second.isReused).to.equal(true);
         });
 
         it("the comparison of a dispute with the evidence already built reduces on the chain, never the local diamond", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
+            const { dispute } = await h.dispute.fetchConstructedDispute(1);
             const reads = await h.chainReads.observe(0, "reduce");
             try {
-                await h.execOnHost(
-                    h.getPeer(0),
-                    async (sm, args) => {
-                        const builder = sm.disputeManager["disputeBuilder"];
-                        const result =
-                            (await sm.disputeManager.constructDispute(
-                                args.forkId
-                            ))!;
-                        await builder["hasMoreEvidence"](
-                            args.forkId,
-                            result.dispute
-                        );
-                    },
-                    { forkId }
-                );
+                await compareWithOwnEvidence(h, h.getPeer(0), forkId, dispute);
                 const { local, chain } = await reads.observation();
                 expect(local.reads).to.equal(0);
                 expect(chain.reads).to.equal(2);
@@ -62,7 +52,7 @@ describe("Unit: DisputeBuilder", function () {
             }
         });
 
-        it("a valid signature merged into the unchanged latest block after a cached construction → the cached result is returned and adds no evidence", async function () {
+        it("a valid signature merged into the unchanged latest block after a comparison → the next comparison builds again from current storage, at the same height, adds no evidence to the dispute built before the signature, and the chain accepts the rebuilt dispute", async function () {
             const h = TestSession.getHarness();
             const {
                 forkId,
@@ -72,39 +62,32 @@ describe("Unit: DisputeBuilder", function () {
                 lateSignatures,
                 missingSignatures
             } = await stageMissingParticipantSignature(h);
+            const storedSignatures = () =>
+                h.execOnHost(
+                    writer,
+                    (sm, args) =>
+                        [
+                            ...sm.stateProof.getBlock(args.forkId, args.height)!
+                                .confirmationSignatures
+                        ].map(String),
+                    { forkId, height }
+                );
 
-            const first = await h.execOnHost(
+            const { dispute: earlier } = await constructOwnDispute(
+                h,
                 writer,
-                async (sm, args) => {
-                    const builder = sm.disputeManager["disputeBuilder"];
-                    const result = (await sm.disputeManager.constructDispute(
-                        args.forkId
-                    ))!;
-                    const stored = sm.storage.blocks.getBlock(
-                        args.forkId,
-                        args.height
-                    );
-                    return {
-                        isCached:
-                            builder["built"].get(args.forkId)?.result ===
-                            result,
-                        storedSignatures: stored
-                            ? Array.from(stored.confirmationSignatures).map(
-                                  String
-                              )
-                            : [],
-                        isEvidenceAdded: await builder["hasMoreEvidence"](
-                            args.forkId,
-                            result.dispute
-                        )
-                    };
-                },
-                { forkId, height }
+                forkId
             );
-            // premise: the cached construction ran without the signature
-            expect(first.isCached).to.equal(true);
+            const first = await compareWithOwnEvidence(
+                h,
+                writer,
+                forkId,
+                earlier
+            );
+            expect(first.isEvidenceAdded).to.equal(false);
+            // premise: the comparison's dispute was built without the signature
             expect(
-                first.storedSignatures.filter((signature) =>
+                (await storedSignatures()).filter((signature) =>
                     missingSignatures.includes(signature)
                 )
             ).to.deep.equal([]);
@@ -118,51 +101,115 @@ describe("Unit: DisputeBuilder", function () {
                 missingSignatures
             );
 
-            const second = await h.execOnHost(
+            const second = await compareWithOwnEvidence(
+                h,
                 writer,
-                async (sm, args) => {
-                    const builder = sm.disputeManager["disputeBuilder"];
-                    const cached = builder["built"].get(args.forkId)!.result;
-                    const result = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    return {
-                        // a build returns new objects: identity is reuse
-                        isSameResult: result === cached,
-                        latestHeight:
-                            sm.storage.blocks.getNextBlockHeight(args.forkId) -
-                            1,
-                        // does our dispute now add to the one built before?
-                        isEvidenceAdded: await builder["hasMoreEvidence"](
-                            args.forkId,
-                            cached.dispute
-                        )
-                    };
-                },
-                { forkId }
+                forkId,
+                earlier
             );
-
-            expect(second.latestHeight).to.equal(height);
-            expect(second.isSameResult).to.equal(true);
-            expect(first.isEvidenceAdded).to.equal(false);
+            expect(
+                (await h
+                    .control(writer)
+                    .query.getNextBlockHeight(forkId)
+                    .request()) - 1
+            ).to.equal(height);
+            // the merged signature changed the maintained proof
+            expect(second.isReused).to.equal(false);
+            expect(second.isSameInputs).to.equal(false);
+            // the same latest state with one more signature ranks the same:
+            // no second dispute goes into the window for it
             expect(second.isEvidenceAdded).to.equal(false);
-            // the reused dispute still passes the chain's full proof check
-            const reused = await h.dispute.fetchConstructedDispute(
+            // the rebuilt dispute passes the chain's full proof check
+            const rebuilt = await h.dispute.fetchConstructedDispute(
                 writer.index,
                 forkId
             );
             expect(
                 await chainAcceptsDisputeProof(
                     h.channelManager,
-                    reused.dispute,
-                    reused.auditingData
+                    rebuilt.dispute,
+                    rebuilt.auditingData
                 )
             ).to.equal(true);
         });
 
-        it("a newer latest block after a cached construction → the next dispute proves the later block", async function () {
+        it("a dispute built for a comparison omits its auditing data, then the chain no longer allows the omission → the next comparison builds again and posts the data", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1
+            // the chain has a join the head milestone waits on
+            await stageForcedJoinBeforeHeadFinal(h);
+            const peer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            const { dispute } = await h.dispute.fetchConstructedDispute(1);
+            const compare = () =>
+                compareWithOwnEvidence(h, peer, forkId, dispute);
+            const read = "isAuditingDataOmissionAllowed";
+            const before = await h.chainReads.observe(peer.index, read);
+            // the first comparison reads the chain from before the join
+            await h.chainReads.serveChainReadsBefore(
+                peer.index,
+                read,
+                "InboundMessagesProcessed"
+            );
+            const first = await compare();
+            expect(first.postedAuditingData).to.equal(false);
+            expect((await before.observation()).chain.answers).to.deep.equal([
+                true
+            ]);
+            // the chain view moves to the join; local inputs stay unchanged
+            await before.restore();
+            const after = await h.chainReads.observe(peer.index, read);
+
+            const second = await compare();
+            const third = await compare();
+            expect(second).to.include({
+                isReused: false,
+                isSameInputs: true,
+                postedAuditingData: true
+            });
+            expect(third).to.include({
+                isReused: true,
+                postedAuditingData: true
+            });
+            // the re-check and the build's confirmation read the chain; the
+            // posted dispute is reused with no read
+            const { local, chain } = await after.observation();
+            expect(chain.answers).to.deep.equal([false, false]);
+            expect(local.reads).to.equal(0);
+        });
+
+        it("the fork's reduced result committed after a comparison → the built dispute is dropped", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const forkId = h.activeForkId!;
+            const auditor = h.getPeer(1);
+            const hasBuilt = () =>
+                h.execOnHost(
+                    auditor,
+                    async (sm, args) =>
+                        sm.disputeManager["disputeBuilder"]["built"].has(
+                            args.forkId
+                        ),
+                    { forkId }
+                );
+            const { dispute } = await h.dispute.fetchConstructedDispute(2);
+            await compareWithOwnEvidence(h, auditor, forkId, dispute);
+            expect(await hasBuilt()).to.equal(true);
+
+            await h.dispute.selfRemoveViaDisputeWait({ leaverIndex: 0 });
+            await h.event.waitForPeers(
+                "onDisputeReducedResultCommitted",
+                [auditor.index],
+                1
+            );
+
+            expect(await hasBuilt()).to.equal(false);
+        });
+    });
+
+    describe("constructDispute → current storage", function () {
+        it("a newer latest block after a construction → the next dispute proves the later block", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2); // blocks 1..2
             const peer = h.getPeer(0);
             const forkId = h.activeForkId!;
 
@@ -170,7 +217,7 @@ describe("Unit: DisputeBuilder", function () {
                 peer.index,
                 forkId
             );
-            await h.transition.advanceState(); // block 2
+            await h.transition.advanceState(); // block 3
             const second = await h.dispute.fetchConstructedDispute(
                 peer.index,
                 forkId
@@ -178,10 +225,10 @@ describe("Unit: DisputeBuilder", function () {
 
             expect(
                 Number(first.auditingData.latestStateSnapshot.blockHeight)
-            ).to.equal(1);
+            ).to.equal(2);
             expect(
                 Number(second.auditingData.latestStateSnapshot.blockHeight)
-            ).to.equal(2);
+            ).to.equal(3);
             expect(second.dispute.input.latestStateSnapshotHash).to.not.equal(
                 first.dispute.input.latestStateSnapshotHash
             );
@@ -195,7 +242,7 @@ describe("Unit: DisputeBuilder", function () {
             ).to.equal(true);
         });
 
-        it("an exit started after a cached construction → the next dispute carries the self-removal", async function () {
+        it("an exit started after a construction → the next dispute carries the self-removal", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const leaver = h.getPeer(0);
@@ -223,9 +270,9 @@ describe("Unit: DisputeBuilder", function () {
             );
         });
 
-        it("a real timeout becoming eligible after a cached construction → the next dispute claims it and an honest auditor accepts it", async function () {
+        it("a real timeout becoming eligible after a construction → the next dispute claims it and an honest auditor accepts it", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.timeoutSetup(3, 2); // blocks 0..1, peer 2 is next
+            await h.lifecycle.timeoutSetup(3, 2); // blocks 1..2, peer 2 is next
             const peer = h.getPeer(0);
             const writer = h.getPeer(2);
             const forkId = h.activeForkId!;
@@ -269,7 +316,7 @@ describe("Unit: DisputeBuilder", function () {
                 );
                 const { timeout } = second.dispute.input;
                 expect(timeout.participant).to.equal(writer.address);
-                expect(Number(timeout.blockHeight)).to.equal(2);
+                expect(Number(timeout.blockHeight)).to.equal(3);
                 expect(timeout.isForced).to.equal(false);
                 expect(second.dispute.input.latestStateSnapshotHash).to.equal(
                     first.dispute.input.latestStateSnapshotHash
@@ -287,28 +334,22 @@ describe("Unit: DisputeBuilder", function () {
             }
         });
 
-        it("real fraud evidence stored after a cached construction → the next dispute applies its proof and lists the slash", async function () {
+        it("real fraud evidence stored after a construction → the next dispute applies its proof and lists the slash", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1, next = 2
+            await h.lifecycle.start(3, 2); // blocks 1..2, next = 3
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
-            const construct = () =>
-                h.execOnHost(
+            const construct = async () => {
+                const { dispute, fraudProofs } = await constructOwnDispute(
+                    h,
                     observer,
-                    async (sm, args) => {
-                        const { dispute, fraudProofsToApply } =
-                            (await sm.disputeManager.constructDispute(
-                                args.forkId
-                            ))!;
-                        return {
-                            onChainSlashes: dispute.input.onChainSlashes.map(
-                                (address) => String(address)
-                            ),
-                            fraudProofCount: fraudProofsToApply.length
-                        };
-                    },
-                    { forkId }
+                    forkId
                 );
+                return {
+                    onChainSlashes: dispute.input.onChainSlashes,
+                    fraudProofCount: fraudProofs.length
+                };
+            };
 
             const first = await construct();
             // the validation pipeline stores the proof, as for a delivered block
@@ -326,107 +367,25 @@ describe("Unit: DisputeBuilder", function () {
                 fraudProofCount: 1
             });
         });
-        it("a cached dispute that omits its auditing data, then the chain no longer allows the omission → the next construction builds again and posts the data", async function () {
-            const h = TestSession.getHarness();
-            // the chain has a join the head milestone waits on
-            await stageForcedJoinBeforeHeadFinal(h);
-            const peer = h.getPeer(0);
-            const forkId = h.activeForkId!;
-            const read = "isAuditingDataOmissionAllowed";
-            const before = await h.chainReads.observe(peer.index, read);
-            // the first construction reads the chain from before the join
-            await h.chainReads.serveChainReadsBefore(
-                peer.index,
-                read,
-                "InboundMessagesProcessed"
-            );
-            const first = await h.execOnHost(
-                peer,
-                async (sm, args) =>
-                    (await sm.disputeManager.constructDispute(args.forkId))!
-                        .dispute.postedAuditingData,
-                { forkId }
-            );
-            expect(first).to.equal(false);
-            expect((await before.observation()).chain.answers).to.deep.equal([
-                true
-            ]);
-            // the chain view moves to the join; local inputs stay unchanged
-            await before.restore();
-            const after = await h.chainReads.observe(peer.index, read);
-
-            const r = await h.execOnHost(
-                peer,
-                async (sm, args) => {
-                    const builder = sm.disputeManager["disputeBuilder"];
-                    const cached = builder["built"].get(args.forkId)!;
-                    const second = (await sm.disputeManager.constructDispute(
-                        args.forkId
-                    ))!;
-                    const third = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    return {
-                        isSameFingerprint:
-                            builder["built"].get(args.forkId)!.fingerprint ===
-                            cached.fingerprint,
-                        // a build returns new objects: identity is reuse
-                        isRebuilt: second !== cached.result,
-                        postedAuditingData: second.dispute.postedAuditingData,
-                        isPostedReused: third === second
-                    };
-                },
-                { forkId }
-            );
-
-            expect(r).to.deep.equal({
-                isSameFingerprint: true,
-                isRebuilt: true,
-                postedAuditingData: true,
-                isPostedReused: true
-            });
-            // the re-check and the build's confirmation read the chain; the
-            // posted dispute is reused with no read
-            const { local, chain } = await after.observation();
-            expect(chain.answers).to.deep.equal([false, false]);
-            expect(local.reads).to.equal(0);
-        });
-
-        it("the fork's reduced result committed after a cached construction → the built dispute is dropped", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
-            const forkId = h.activeForkId!;
-            const auditor = h.getPeer(1);
-            const hasBuilt = () =>
-                h.execOnHost(
-                    auditor,
-                    async (sm, args) =>
-                        sm.disputeManager["disputeBuilder"]["built"].has(
-                            args.forkId
-                        ),
-                    { forkId }
-                );
-            await h.dispute.fetchConstructedDispute(auditor.index, forkId);
-            expect(await hasBuilt()).to.equal(true);
-
-            await h.dispute.selfRemoveViaDisputeWait({ leaverIndex: 0 });
-            await h.event.waitForPeers(
-                "onDisputeReducedResultCommitted",
-                [auditor.index],
-                1
-            );
-
-            expect(await hasBuilt()).to.equal(false);
-        });
     });
 
     describe("constructDispute → restart", function () {
-        it("a newer block committed while construction is held at its state proof → the dispute proves the later block throughout", async function () {
+        it("a newer block committed while construction is held after its one read of the maintained proof and tip → that construction proves the block it read throughout; the next construction proves the newer block", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1
+            await h.lifecycle.start(3, 2); // blocks 1..2
             const peer = h.getPeer(0);
             const forkId = h.activeForkId!;
             const control = h.control(peer);
+            const decode = (built: {
+                encodedDispute: string;
+                encodedAuditingData: string;
+            }) => ({
+                dispute: Codec.decode(built.encodedDispute, Type.Dispute),
+                auditingData: Codec.decode(
+                    built.encodedAuditingData,
+                    Type.DisputeAuditingData
+                )
+            });
 
             const hold = await h.rpcStub.holdConstructDisputeAtStateProof(
                 peer.index,
@@ -436,82 +395,47 @@ describe("Unit: DisputeBuilder", function () {
                 .constructDispute(forkId)
                 .request({ timeoutMs: h.event.hostExecTimeoutMs() });
             try {
-                // the first attempt read height 1 and builds its proof
+                // the construction read the proof and tip at height 2
                 await hold.waitUntilParked();
                 expect(await hold.parkedCount()).to.equal(1);
 
-                await h.transition.advanceState(); // block 2
+                await h.transition.advanceState(); // block 3
                 expect(
                     await control.query.getNextBlockHeight(forkId).request()
-                ).to.equal(3);
+                ).to.equal(4);
             } finally {
                 await hold.release();
             }
-            const { encodedDispute, encodedAuditingData } = await constructing;
-            const dispute = Codec.decode(encodedDispute, Type.Dispute);
-            const auditingData = Codec.decode(
-                encodedAuditingData,
-                Type.DisputeAuditingData
-            );
+            const held = decode(await constructing);
 
-            // the inputs are the later block's
+            // its inputs and its proof are the one view it read
             expect(
-                Number(auditingData.latestStateSnapshot.blockHeight)
+                Number(held.auditingData.latestStateSnapshot.blockHeight)
             ).to.equal(2);
-            // and so is the proof: the chain walks it to that same state
             expect(
                 await chainAcceptsDisputeProof(
                     h.channelManager,
-                    dispute,
-                    auditingData
+                    held.dispute,
+                    held.auditingData
                 )
             ).to.equal(true);
-        });
-    });
 
-    describe("reconstructAuditingData", function () {
-        it("a dispute naming a snapshot absent from storage → rejects naming that snapshot, no auditing data", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2);
-            const forkId = h.activeForkId!;
-            const absentSnapshotHash = ethers.id(
-                "a snapshot this peer never stored"
+            // the maintained proof changed: the next construction rebuilds
+            const next = decode(
+                await control.dispute
+                    .constructDispute(forkId)
+                    .request({ timeoutMs: h.event.hostExecTimeoutMs() })
             );
-
-            const r = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const { dispute } =
-                        (await sm.disputeManager.constructDispute(
-                            args.forkId
-                        ))!;
-                    const isAbsent =
-                        !sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            args.absentSnapshotHash as Hash
-                        );
-                    let threw = "";
-                    let hasAuditingData = false;
-                    try {
-                        const auditingData = await sm.disputeManager[
-                            "disputeBuilder"
-                        ].reconstructAuditingData({
-                            ...dispute.input,
-                            latestStateSnapshotHash: args.absentSnapshotHash
-                        });
-                        hasAuditingData = auditingData !== undefined;
-                    } catch (e) {
-                        threw = e instanceof Error ? e.message : String(e);
-                    }
-                    return { isAbsent, threw, hasAuditingData };
-                },
-                { forkId, absentSnapshotHash }
-            );
-
-            expect(r.isAbsent).to.equal(true);
-            expect(r.threw).to.equal(
-                `reconstructAuditingData - no stored snapshot ${absentSnapshotHash}`
-            );
-            expect(r.hasAuditingData).to.equal(false);
+            expect(
+                Number(next.auditingData.latestStateSnapshot.blockHeight)
+            ).to.equal(3);
+            expect(
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    next.dispute,
+                    next.auditingData
+                )
+            ).to.equal(true);
         });
     });
 });

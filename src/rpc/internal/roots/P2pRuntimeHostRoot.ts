@@ -45,7 +45,10 @@ import { runCleanup } from "@/utils/runCleanup";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import { StepTimer } from "@/utils/StepTimer";
 import { reportRootStartupTiming } from "@platform/rootWorkerRuntime";
-import type { StateChannelManagerInterface } from "@typechain-types";
+import {
+    StateChannelManagerInterface__factory,
+    type StateChannelManagerInterface
+} from "@typechain-types";
 import { ethers, type InterfaceAbi } from "ethers";
 
 /**
@@ -158,6 +161,10 @@ export class P2pRuntimeHostRoot<
     // The deployed contract's participant maximum. The queue's retention bound
     // is sized from it, so the chain stays authoritative for both.
     private maxChannelParticipants!: number;
+    private maxEncodedDisputeBytes!: number;
+    private maxMilestoneBlocks!: number;
+    // The deployed consumer facet's code; its pure genesis hook runs on a local copy.
+    private consumerFacetCode!: string;
     private signerAddress!: string;
     private readonly context: HostContext;
     private readonly payload: SetupPayload;
@@ -264,7 +271,8 @@ export class P2pRuntimeHostRoot<
         );
         this.sdkSetup = new SdkSetupService(
             this.router,
-            (local, diamond) => this.buildRuntime(local, diamond),
+            (local, diamond, dryRun) =>
+                this.buildRuntime(local, diamond, dryRun),
             logger
         );
         this.contractExecutor = await executorCreation;
@@ -480,7 +488,17 @@ export class P2pRuntimeHostRoot<
                 connectedScmContract.getAllTimes(),
                 connectedScmContract.getGasLimit(),
                 connectedScmContract.getStateTransitionReplayGas(),
-                connectedScmContract.getMaxChannelParticipants()
+                connectedScmContract.getMaxChannelParticipants(),
+                connectedScmContract.getMaxEncodedDisputeBytes(),
+                connectedScmContract.getMaxMilestoneBlocks(),
+                // the consumer facet's code, read once: its pure genesis hook runs on a local copy
+                connectedScmContract
+                    .facetAddressForSelector(
+                        StateChannelManagerInterface__factory.createInterface().getFunction(
+                            "openChannelGenesis"
+                        ).selector
+                    )
+                    .then((address) => signer.provider!.getCode(address))
             ])
         ]);
         if (clockSync.status === "rejected") throw clockSync.reason;
@@ -489,8 +507,14 @@ export class P2pRuntimeHostRoot<
             configTimes,
             disputeExecutionGasLimit,
             stateTransitionReplayGas,
-            maxChannelParticipants
+            maxChannelParticipants,
+            maxEncodedDisputeBytes,
+            maxMilestoneBlocks,
+            consumerFacetCode
         ] = reads.value;
+        if (consumerFacetCode === "0x")
+            throw new Error("the deployed consumer facet has no code");
+        this.consumerFacetCode = consumerFacetCode;
         const timeConfig: TimeConfig = (this.timeConfig = {
             p2pTime: Number(configTimes[0]),
             agreementTime: Number(configTimes[1]),
@@ -499,6 +523,8 @@ export class P2pRuntimeHostRoot<
         });
         this.disputeExecutionGasLimit = Number(disputeExecutionGasLimit);
         this.maxChannelParticipants = Number(maxChannelParticipants);
+        this.maxEncodedDisputeBytes = Number(maxEncodedDisputeBytes);
+        this.maxMilestoneBlocks = Number(maxMilestoneBlocks);
         if (
             !Number.isSafeInteger(this.maxChannelParticipants) ||
             this.maxChannelParticipants < 1
@@ -531,7 +557,8 @@ export class P2pRuntimeHostRoot<
 
     private async buildRuntime(
         localStateMachineAddress: string,
-        diamondStateMachineAddress: string
+        diamondStateMachineAddress: string,
+        dryRunStateMachineAddress: string
     ): Promise<void> {
         const payload = this.payload;
         const contractExecutor = this.contractExecutor;
@@ -559,11 +586,16 @@ export class P2pRuntimeHostRoot<
                 contractExecutor!,
                 localStateMachineAddress,
                 diamondStateMachineAddress,
+                this.consumerFacetCode,
                 stateMachineContract.interface,
                 signer,
                 disputeExecutionGasLimit
             );
         steps.mark("stateMachine");
+        const dryRunStateMachine =
+            evmDiamondStateMachine.withStateMachineAddress(
+                dryRunStateMachineAddress
+            );
 
         const storage = new Storage(this.maxChannelParticipants);
 
@@ -575,7 +607,10 @@ export class P2pRuntimeHostRoot<
             signerAddress,
             connectedScmContract,
             evmDiamondStateMachine,
+            dryRunStateMachine,
             timeConfig,
+            this.maxMilestoneBlocks,
+            this.maxEncodedDisputeBytes,
             // The app's hooks live on the main thread; the worker realm
             // publishes through the bus and the bridge tap below forwards
             // every event over the port.
@@ -594,6 +629,9 @@ export class P2pRuntimeHostRoot<
                 this.webRTCConnectionFactory
             );
         evmDiamondStateMachine.setStateManager(stateManager);
+        // a dry run's contract events are published on the same bus, once
+        // its block is merged into the canonical proof
+        dryRunStateMachine.setStateManager(stateManager);
 
         // The single port bridge: every bus emission crosses as one
         // uniform payload. It runs after all local listeners; a clone

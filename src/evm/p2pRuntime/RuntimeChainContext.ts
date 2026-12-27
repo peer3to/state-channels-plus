@@ -9,7 +9,6 @@ import RpcNodeProvider, {
     type ExpectedChain
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
@@ -124,7 +123,6 @@ export async function createRpcNodesProvider(
         );
     }
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
-        passDelayMs: CHAIN_BLOCK_TIME_MS,
         comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
         dedicatedThread: config.LIGHT_CLIENT_DEDICATED_THREAD,
         owner,

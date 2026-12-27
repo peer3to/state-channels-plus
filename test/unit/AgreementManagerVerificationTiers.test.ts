@@ -1,15 +1,12 @@
-import {
-    BELOW_ANCHOR_AUDITOR,
-    stageAuditorBelowChainAnchor
-} from "@test/fixtures/ChallengeBoundaryStaging";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import {
     buildProofView,
     walkAcrossAnchorAdvance,
     craftConflictingAnchorRun,
     localFinalizedView,
     stageFinalBlocks,
-    stageFinalThenUnfinalizedTail,
-    stageJoinHopWithLaterFinalPoint,
+    stageUnfinalizedFromGenesis,
+    storedConfirmations,
     verifyProofView,
     walkAllTiersView
 } from "@test/fixtures/ProofOwnerStaging";
@@ -18,9 +15,16 @@ import { expect } from "chai";
 
 describe("Unit: AgreementManager verification tiers", function () {
     it("RR1: a chain anchor advance during verification returns the checked start and skips malformed old history in persistence", async function () {
-        expect(
-            await walkAcrossAnchorAdvance(TestSession.getHarness())
-        ).to.deep.equal({ valid: true, start: 3, final: 3, persisted: true });
+        const { anchorHeight, ...walk } = await walkAcrossAnchorAdvance(
+            TestSession.getHarness()
+        );
+        // the held post moves the chain anchor to the next final block
+        expect(walk).to.deep.equal({
+            valid: true,
+            start: anchorHeight + 1,
+            final: anchorHeight + 1,
+            persisted: true
+        });
     });
 
     it("U26: the latest local finalized state verifies the proof → accepted there, the chain walk never runs", async function () {
@@ -42,16 +46,15 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(observation.chain.reads).to.equal(0);
     });
 
-    it("U27: no local finalized state above the anchor → the chain's walk alone accepts the proof, the local diamond is never read", async function () {
+    it("U27: no local finalized state above the genesis anchor → the chain's walk alone accepts the proof, the local diamond is never read", async function () {
         const h = TestSession.getHarness();
-        const { anchor, observerIndex } = await stageFinalThenUnfinalizedTail(
-            h,
-            { postAnchor: true }
-        );
+        // a posted anchor is itself a local final point: only the genesis
+        // leaves the local tier without a start
+        const { observerIndex } = await stageUnfinalizedFromGenesis(h);
         const view = await buildProofView(h, observerIndex);
         expect(
             await localFinalizedView(h, observerIndex),
-            "nothing above the anchor is provably final"
+            "nothing above the genesis is provably final"
         ).to.equal(null);
         const tiers = await walkAllTiersView(h, observerIndex, view.stateProof);
         const observed = await h.chainReads.observe(
@@ -70,7 +73,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(tiers.map((walk) => walk.tier)).to.deep.equal(["chain"]);
         expect(verified.walk!.tier).to.equal("chain");
         expect(verified.walk!.valid).to.equal(true);
-        expect(verified.walk!.start!.hash).to.equal(anchor!.hash);
+        expect(verified.walk!.start!.hash).to.equal(view.genesisHash);
         expect(observation.local.reads).to.equal(0);
         expect(observation.chain.reads).to.equal(1);
     });
@@ -79,14 +82,24 @@ describe("Unit: AgreementManager verification tiers", function () {
         const h = TestSession.getHarness();
         const { anchor } = await stageFinalBlocks(h, {
             postAnchor: true,
-            finalBlocks: 1
+            finalBlocks: 0
         });
+        // the anchor block, before the next final point prunes it
+        const [anchorConfirmation] = await storedConfirmations(h, 0, [
+            anchor!.height
+        ]);
+        await h.transition.advanceState({
+            count: 1,
+            waitForFinalization: true
+        });
+        await h.assert.sync.peersInSyncWait();
         const localFinalized = await localFinalizedView(h, 0);
         expect(localFinalized!.height).to.equal(anchor!.height + 1);
         // the author of anchor + 1 also signed a different, linked block there
         const stateProof = await craftConflictingAnchorRun(h, {
             observerIndex: 0,
             anchorHeight: anchor!.height,
+            anchorConfirmation,
             linked: true
         });
 
@@ -102,39 +115,25 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(verified.walk!.start!.hash).to.equal(anchor!.hash);
     });
 
-    it("U28: a requester whose own finalized state does not accept the proof (cut off below the chain anchor) → the chain's anchor walk accepts the proof", async function () {
-        const h = TestSession.getHarness();
-        const cutOff = BELOW_ANCHOR_AUDITOR.belowAnchorIndex;
-        const { anchor } = await stageAuditorBelowChainAnchor(h, {
-            tailBlocks: 0
-        });
-        // the anchor block alone, built by a peer that is current
-        const view = await buildProofView(h, 0, { height: anchor.blockHeight });
-        expect(view.milestoneHeights).to.deep.equal([[anchor.blockHeight]]);
-        expect(
-            (await localFinalizedView(h, cutOff))?.height ?? -1,
-            "the cut-off peer's own finalized state is below the anchor"
-        ).to.be.lessThan(anchor.blockHeight);
-
-        const tiers = await walkAllTiersView(h, cutOff, view.stateProof);
-        const verified = await verifyProofView(h, cutOff, view.stateProof);
-
-        expect(tiers.at(-1)!.tier).to.equal("chain");
-        expect(tiers.at(-1)!.valid).to.equal(true);
-        expect(verified.walk!.tier).to.equal("chain");
-        expect(verified.walk!.valid).to.equal(true);
-        expect(verified.walk!.start!.hash).to.equal(anchor.hash);
-    });
-
     it("U29: a proof every tier rejects (an unlinked block after the anchor) → verification returns the chain's invalid walk", async function () {
         const h = TestSession.getHarness();
         const { anchor } = await stageFinalBlocks(h, {
             postAnchor: true,
-            finalBlocks: 1
+            finalBlocks: 0
         });
+        // the anchor block, before the next final point prunes it
+        const [anchorConfirmation] = await storedConfirmations(h, 0, [
+            anchor!.height
+        ]);
+        await h.transition.advanceState({
+            count: 1,
+            waitForFinalization: true
+        });
+        await h.assert.sync.peersInSyncWait();
         const stateProof = await craftConflictingAnchorRun(h, {
             observerIndex: 0,
             anchorHeight: anchor!.height,
+            anchorConfirmation,
             linked: false
         });
 
@@ -150,45 +149,49 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(verified.walk!.valid).to.equal(false);
     });
 
-    it("U30: the local finalized tier throws (storage lacks a required participant-change block) → verification throws, no later tier runs", async function () {
+    it("U30: the local finalized tier's walk fails on the node RPC connection → verification throws, no later tier runs", async function () {
         const h = TestSession.getHarness();
-        const { forkId, joinHeight, observerIndex } =
-            await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
-        const view = await buildProofView(h, observerIndex);
-        await h
-            .control(h.getPeer(observerIndex))
-            .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
-            .request();
-        const observed = await h.chainReads.observe(
-            observerIndex,
-            "verifyMilestones"
+        await stageFinalBlocks(h, { postAnchor: true, finalBlocks: 1 });
+        const view = await buildProofView(h, 0);
+        expect(
+            await localFinalizedView(h, 0),
+            "the local tier has a start"
+        ).to.not.equal(null);
+        const localTier = await h.chainReads.observe(
+            0,
+            "verifyMilestonesFromTrustedStart"
+        );
+        const chainTier = await h.chainReads.observe(0, "verifyMilestones");
+        await h.chainReads.failNextChainRead(
+            0,
+            "verifyMilestonesFromTrustedStart",
+            "transport"
         );
 
-        const verified = await verifyProofView(
-            h,
-            observerIndex,
-            view.stateProof
-        );
-        const observation = await observed.observation();
-        await observed.restore();
+        const verified = await verifyProofView(h, 0, view.stateProof);
+        const local = await localTier.observation();
+        const chain = await chainTier.observation();
+        await localTier.restore();
+        await chainTier.restore();
 
         expect(verified.walk).to.equal(null);
-        expect(verified.thrown).to.match(
-            /missing the participant-change block/
-        );
-        expect(observation.local.reads).to.equal(0);
-        expect(observation.chain.reads).to.equal(0);
+        expect(verified.thrown).to.contain(CHAIN_READ_FAILED_MESSAGE);
+        expect(local.chain.failures).to.have.length(1);
+        expect(chain.chain.reads).to.equal(0);
+        expect(chain.local.reads).to.equal(0);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 
     it("U30: the chain walk fails on the node RPC connection → verification throws instead of returning an invalid verdict", async function () {
         const h = TestSession.getHarness();
-        const { observerIndex } = await stageFinalThenUnfinalizedTail(h, {
-            postAnchor: true
-        });
+        // only the genesis leaves the local tier without a start
+        const { observerIndex } = await stageUnfinalizedFromGenesis(h);
         const view = await buildProofView(h, observerIndex);
         expect(
             await localFinalizedView(h, observerIndex),
-            "nothing above the anchor is provably final"
+            "nothing above the genesis is provably final"
         ).to.equal(null);
         const observed = await h.chainReads.observe(
             observerIndex,
@@ -209,8 +212,11 @@ describe("Unit: AgreementManager verification tiers", function () {
         await observed.restore();
 
         expect(verified.walk).to.equal(null);
-        expect(verified.thrown).to.match(/ECONNREFUSED/);
+        expect(verified.thrown).to.contain(CHAIN_READ_FAILED_MESSAGE);
         expect(observation.local.reads).to.equal(0);
         expect(observation.chain.failures).to.have.length(1);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 });

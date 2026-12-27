@@ -4,7 +4,6 @@ import type APushedPartition from "./proof/APushedPartition";
 import { PEER3_CHAIN_CONSTANTS } from "./proof/substrate/FrontierChainConstants";
 import FrontierProvenStateReader from "./proof/substrate/FrontierProvenStateReader";
 import FrontierPushedPartition from "./proof/substrate/FrontierPushedPartition";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 
 /**
  * What a chain charges beyond Ethereum's prices, and what its runner
@@ -86,8 +85,6 @@ export type LightClientChain = {
      * zero hash; a number this near is proven.
      */
     blockHashWindow: number;
-    /** How long the chain takes to make a block: the longest a read waits for a push. */
-    blockTimeMs: number;
     /**
      * The messages the chain's nodes answer a call's execution failure with,
      * as prefixes: a local answer carrying one is marked as the node's is.
@@ -162,7 +159,6 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
     blockHashWindow: 4_098,
-    blockTimeMs: CHAIN_BLOCK_TIME_MS,
     executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
 

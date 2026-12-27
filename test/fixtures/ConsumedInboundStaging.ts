@@ -1,5 +1,7 @@
 // @spec-test-coverage-ignore: consumed-inbound and stale-genesis staging shared by mapped chain-read tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import Block from "@/models/Block";
+import { captureEarlierView } from "@test/fixtures/EarlierViewStaging";
 import { expect } from "chai";
 
 /**
@@ -22,8 +24,8 @@ export async function stageForcedJoinBeforeHeadFinal(h: MathPeerTestHarness) {
 }
 
 /**
- * Three peers; peer 0's top-up is force-joined and two finalized blocks
- * consume it. The channel is idle afterwards; `suppressWriterTimeouts` keeps
+ * Three peers; peer 0's view at the setup's tip is captured (`setupView`),
+ * then its top-up is force-joined and two finalized blocks consume it. The channel is idle afterwards; `suppressWriterTimeouts` keeps
  * every peer from disputing the idle next writer, for a workflow that outlives
  * the participant timeout.
  */
@@ -32,6 +34,15 @@ export async function stageConsumedTopUpAfterSetup(
     options: { suppressWriterTimeouts?: boolean } = {}
 ) {
     await h.scenario.preDisputeSetup();
+    // peer 0's view at the setup's tip, captured before finality moves past it
+    const setupView = await captureEarlierView(
+        h,
+        0,
+        (await h
+            .control(h.getPeer(0))
+            .query.getLatestBlockHeight(h.activeForkId!)
+            .request())!
+    );
     if (options.suppressWriterTimeouts)
         for (const peer of h.peers)
             await h.rpcStub.suppressTimeoutCheck(peer.index);
@@ -40,13 +51,14 @@ export async function stageConsumedTopUpAfterSetup(
     await h.assert.sync.peersInSyncWait();
     h.event.resetEventSpies();
     h.contextApi.captureOriginalFork();
+    return { setupView };
 }
 
 /**
- * Three peers; peer 0's dispute constructed at genesis (empty state proof,
- * latest state = the fork's genesis snapshot), then two finalized blocks and
- * a same-fork snapshot post. The dispute is now stale: the chain's current
- * snapshot is no longer the genesis one, so the empty-proof genesis check
+ * Three peers; peer 0's dispute constructed at genesis (a proof of block zero
+ * alone, latest state = the fork's genesis snapshot), then two finalized
+ * blocks and a same-fork snapshot post. The dispute is now stale: the chain's
+ * current snapshot is no longer the genesis one, so the genesis check
  * (`isCorrectLatestState`, also inside the invalid-state-proof counter) answers "incorrect"
  * on the chain. Serving the auditor's chain reads
  * from before the snapshot post then gives a chain view on which the same
@@ -55,7 +67,14 @@ export async function stageConsumedTopUpAfterSetup(
 export async function stageStaleGenesisDispute(h: MathPeerTestHarness) {
     await h.lifecycle.start(3, 0);
     const constructed = await h.dispute.fetchConstructedDispute(0);
-    expect(constructed.dispute.input.stateProof.milestones).to.deep.equal([]);
+    // proofs are never empty: at genesis the proof is block zero alone
+    const [genesisRun, ...laterRuns] =
+        constructed.dispute.input.stateProof.milestones;
+    expect(laterRuns).to.deep.equal([]);
+    expect(genesisRun.blockConfirmations.length).to.equal(1);
+    expect(
+        Block.fromBlockConfirmation(genesisRun.blockConfirmations[0]).isGenesis
+    ).to.equal(true);
     await h.transition.advanceState({ count: 2, waitForFinalization: true });
     const snapshot = await h.transition.postSnapshotWait();
     expect(snapshot, "the same-fork snapshot post must land").to.not.equal(

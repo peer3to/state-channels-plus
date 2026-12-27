@@ -5,6 +5,7 @@ import {StateProofStaging} from "../harness/StateProofStaging.sol";
 import {DisputeInvalidStateProof} from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
+import {_getGenesisBlock} from "../../../contracts/V1/StateChannelDiamondProxy/utils/BlockUtils.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 /// The invalid-state-proof counter judged on one step of the walk (plan "Omitted inbound joiner and the per-hop
@@ -69,10 +70,86 @@ contract InvalidStateProofStepTest is StateProofStaging {
         _assertKilled(dispute);
     }
 
-    function test_U99_genesisBlockZeroNotLinkedToTheGenesisKillsItsStep() public {
-        MilestoneProof memory run = _run(0, 2, keccak256("not the genesis"), _signers(ALICE_KEY, BOB_KEY));
+    function test_U99_genesisBlockOneNotLinkedToBlockZeroKillsItsStep() public {
+        MilestoneProof memory run = _genesisRun(2);
+        _breakLinkAt(run, 1);
         Dispute memory dispute = _dispute(_one(run));
-        _applyStep(dispute, _invalidStep(_entries(_snapshot(0, genesisData.participants)), 0));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    // ---- a block zero other than the one derived from the genesis ----
+
+    /// A's dispute over the genesis run [0, 2] whose block zero commits another snapshot; block one links to it
+    function _disputeFromAnotherBlockZero() private view returns (Dispute memory dispute) {
+        MilestoneProof memory run = _genesisRun(3);
+        Block memory zero = _decode(run, 0);
+        zero.stateSnapshotHash = keccak256("not the genesis");
+        _forgeBlockZero(run, zero);
+        assertEq(
+            _decode(run, 1).previousBlockHash,
+            keccak256(run.blockConfirmations[0].signedBlock.encodedBlock),
+            "premise: block one links to the forged block zero"
+        );
+        dispute = _dispute(_one(run));
+        assertTrue(_diamond().isCorrectLatestState(dispute), "premise: the latest state is the proof's");
+    }
+
+    function test_U99_blockZeroCommittingAnotherSnapshotKillsTheFirstStep() public {
+        Dispute memory dispute = _disputeFromAnotherBlockZero();
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockPointerAtABlockZeroCommittingAnotherSnapshotIsRejected() public {
+        Dispute memory dispute = _disputeFromAnotherBlockZero();
+        // block zero is judged whole by its step, never by the per-block rules
+        _applyStep(dispute, _invalidBlockStep(_entries(genesis), 0, 0));
+        _assertRejected(dispute);
+    }
+
+    function test_U99_blockZeroWithAnotherTimestampKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        Block memory zero = _decode(run, 0);
+        zero.transaction.header.timestamp = GENESIS_TIMESTAMP + 1;
+        _forgeBlockZero(run, zero);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockZeroWithABlockSignatureKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        SignedBlock memory zero = run.blockConfirmations[0].signedBlock;
+        zero.signature = _sign(ALICE_KEY, zero.encodedBlock);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_blockZeroWithAConfirmationSignatureKillsTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(3);
+        BlockConfirmation memory zero = run.blockConfirmations[0];
+        zero.signatures = new bytes[](1);
+        zero.signatures[0] = _sign(BOB_KEY, zero.signedBlock.encodedBlock);
+        Dispute memory dispute = _dispute(_one(run));
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
+        _assertKilled(dispute);
+    }
+
+    function test_U99_timeoutDisputeEndingAtABackdatedBlockZeroIsKilledAtTheFirstStep() public {
+        MilestoneProof memory run = _genesisRun(1);
+        Block memory zero = _decode(run, 0);
+        // an earlier date makes the timeout of block one look due sooner
+        zero.transaction.header.timestamp = GENESIS_TIMESTAMP - 1;
+        _forgeBlockZero(run, zero);
+        Dispute memory dispute = _dispute(_one(run));
+        dispute.input.timeout.participant = bob;
+        dispute.input.timeout.blockHeight = 1;
+        assertEq(
+            dispute.input.latestStateSnapshotHash, keccak256(abi.encode(genesis)), "premise: it claims the genesis"
+        );
+        _applyStep(dispute, _invalidStep(_entries(genesis), 0));
         _assertKilled(dispute);
     }
 
@@ -409,8 +486,18 @@ contract InvalidStateProofStepTest is StateProofStaging {
         successorGenesis.snapshotData = successorData;
         successorGenesis.forkId = successorForkId;
         if (dated) successorGenesis.timestamp = harness.seedExpiredOriginWindow(CHANNEL, forkId);
-        MilestoneProof memory run = _run(0, 2, keccak256("unused"), _signers(ALICE_KEY, BOB_KEY));
-        _onFork(run, successorForkId, keccak256(abi.encode(successorGenesis)), _signers(ALICE_KEY, BOB_KEY));
+        // the successor's block zero, then its block one
+        MilestoneProof memory run;
+        run.blockConfirmations = new BlockConfirmation[](2);
+        run.blockConfirmations[0].signedBlock.encodedBlock = abi.encode(_getGenesisBlock(CHANNEL, successorGenesis));
+        MilestoneProof memory one = _run(1, 1, bytes32(0), _signers(ALICE_KEY, BOB_KEY));
+        _onFork(
+            one,
+            successorForkId,
+            keccak256(run.blockConfirmations[0].signedBlock.encodedBlock),
+            _signers(ALICE_KEY, BOB_KEY)
+        );
+        run.blockConfirmations[1] = one.blockConfirmations[0];
         dispute = _dispute(_one(run));
         dispute.input.forkId = successorForkId;
     }

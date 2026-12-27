@@ -24,8 +24,8 @@ contract DisputeFraudProofTypes {
         DisputeInboundAnchorBehindLatestState memory u,
         DisputeStateProofBelowOnChainAnchor memory v,
         TimeoutSupersededByFinalState memory w,
-        DisputeConflictsWithFinalState memory x,
-        DisputeInvalidOutboundRun memory y
+        DisputeInvalidOutboundRun memory y,
+        DisputeInvalidFinalizedState memory z
     ) {}
 }
 
@@ -59,10 +59,13 @@ struct DisputeInvalidStateProof {
     StateSnapshot resultingStateSnapshot;
 }
 
-/// @dev `latestStateSnapshot` must be the dispute's latest state
+/// @dev `latestStateSnapshot` must be the dispute's latest state. When the chain's outbound head is above its,
+/// `laterOutboundMessageBlocks` are the outbound blocks between the two heads
+/// (`DisputeVerificationFacet.isBalanceInvariantBroken`)
 struct DisputeInvalidBalanceInvariant {
     StateSnapshot latestStateSnapshot;
     bytes latestStateMachineState;
+    MessageBlock[] laterOutboundMessageBlocks;
 }
 
 struct DisputeOnChainSlashesNotSubset {
@@ -88,12 +91,11 @@ struct TimeoutParticipantNotNext {
 }
 
 struct TimeoutTooEarly {
-    SnapshotData genesisStateSnapshotData;
     uint256 previousBlockOnChainTimestamp;
+    SignedBlock previousBlockcalldata;
 }
 
 struct TimeoutCalldataPosted {
-    SnapshotData genesisStateSnapshotData;
     StateSnapshot latestStateSnapshot;
     bytes latestStateStateMachineState;
     SignedBlock postedBlock;
@@ -103,19 +105,10 @@ struct TimeoutCalldataPosted {
 }
 
 // A threshold-final state on the dispute's fork at or above the timeout height: the accused height was produced, so
-// the timeout is false. `finalProof` is walked from the chain's start; its final point must be committed by a block
-// (not the fork genesis). A same-fork chain anchor at or above the timeout height counts without a proof.
+// the timeout is false. `finalProof` is walked from the chain's start. A same-fork chain anchor at or above the timeout
+// height counts without a proof.
 struct TimeoutSupersededByFinalState {
     ProofWalkInput finalProof;
-}
-
-// A threshold-final state F of the dispute's fork (`finalProof`, walked from the chain's start; F is not the fork
-// genesis) and the dispute's block at `blockIndex` of milestone `milestoneIndex`, one the dispute's walk checks, at F's
-// height that commits another snapshot: the dispute's history conflicts with the final history.
-struct DisputeConflictsWithFinalState {
-    ProofWalkInput finalProof;
-    uint256 milestoneIndex;
-    uint256 blockIndex;
 }
 
 // The block-specific wrappers locate the challenged block at `blockIndex` counted from the start of the last
@@ -158,8 +151,7 @@ struct DisputeBlockAuthorNotParticipant {
     StateSnapshot resultingStateSnapshot;
 }
 
-// The dispute's latest state is strictly below the same-fork on-chain anchor, which the chain reads itself. An empty
-// proof claims the fork genesis, which any same-fork non-genesis anchor (also block zero's resulting snapshot) is past.
+// The dispute's latest state is strictly below the same-fork on-chain anchor, which the chain reads itself.
 struct DisputeStateProofBelowOnChainAnchor {
     bool __;
 }
@@ -167,5 +159,11 @@ struct DisputeStateProofBelowOnChainAnchor {
 // `auditingData` is the dispute's committed posted data with its latest state. Its outbound run, cut at the chain
 // anchor's outbound head, does not link that head to the latest state's (StateProofFacet.isDisputeOutboundRunInvalid).
 struct DisputeInvalidOutboundRun {
+    DisputeAuditingData auditingData;
+}
+
+// `auditingData` is the dispute's committed posted data. Its finalized state-machine bytes are not the state of the
+// proof's final block (StateProofFacet.isDisputeFinalizedStateInvalid).
+struct DisputeInvalidFinalizedState {
     DisputeAuditingData auditingData;
 }

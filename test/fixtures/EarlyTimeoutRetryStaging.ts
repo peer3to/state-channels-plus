@@ -3,20 +3,21 @@ import { syncTargetToUnpostedReduction } from "./ReductionForkSwitchStaging";
 import { runtimeIsClosed } from "./RuntimeRootObservation";
 import Clock from "@/Clock";
 import {
-    CHAIN_READ_FAILED_RECHECK_REASON,
     EARLY_TIMEOUT_RECHECK_REASON,
     MISMATCH_TIMEOUT_RECHECK_REASON,
     PREDECESSOR_POSTED_RECHECK_REASON
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
-import { TimeConfig, timeoutWaitTime } from "@/types";
+import { earliestTimeoutTimestamp, TimeConfig, timeoutWaitTime } from "@/types";
 import type { Address, BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type, sleep } from "@/utils";
 import type { CustomErrorArg } from "@test/factory";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import type {
     DisputeSubmissionFailureSpec,
     RecordedDisputeSubmission
 } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { MathTestSession as TestSession } from "@test/harness";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -85,6 +86,25 @@ async function installRetryProbes(
             await tasks.restore();
         }
     };
+}
+
+/**
+ * The refused timeout is deleted and the dispute is rebuilt at once from
+ * storage: with no reason of its own and no known window it uploads nothing,
+ * and its attempt drops the own-upload marker once it ends.
+ */
+async function expectRebuiltAttemptUploadsNothing(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    submissions: () => Promise<unknown[]>,
+    refusals: number
+): Promise<void> {
+    await waitFor(
+        async () => (await didDispute(h, peerIndex, forkId)) === false,
+        h.event.hostExecTimeoutMs()
+    );
+    expect(await submissions()).to.have.length(refusals);
 }
 
 function didDispute(h: MathPeerTestHarness, peerIndex: number, forkId: ForkId) {
@@ -157,8 +177,12 @@ export async function assertEarlyTimeoutRetry(
     );
     try {
         await probes.expectOneHeldRearm(scenario.delayMs);
-        expect(await didDispute(h, scenario.observerIndex, forkId)).to.equal(
-            false
+        await expectRebuiltAttemptUploadsNothing(
+            h,
+            scenario.observerIndex,
+            forkId,
+            probes.recorder.submissions,
+            1
         );
         if (failures > 1) {
             // While the first re-arm is held nothing else may submit (no spin).
@@ -230,7 +254,13 @@ export async function assertConsecutiveMismatchRetry(
     );
     try {
         await first.expectOneHeldRearm(1000);
-        expect(await didDispute(h, observerIndex, forkId)).to.equal(false);
+        await expectRebuiltAttemptUploadsNothing(
+            h,
+            observerIndex,
+            forkId,
+            first.recorder.submissions,
+            1
+        );
         await sleep(1000);
         expect(await first.held.heldCount()).to.equal(1);
         firstEncoded = (await first.recorder.submissions())[0].encodedDispute;
@@ -255,11 +285,19 @@ export async function assertConsecutiveMismatchRetry(
                 );
                 return true;
             },
-            { forkId, height: 1, writer: writer.address },
+            // peer 0 authored block 1 (after the genesis block zero): writer
+            // 1 owes block 2
+            { forkId, height: 2, writer: writer.address },
             { timeoutMs: h.event.hostExecTimeoutMs() }
         );
         await second.expectOneHeldRearm(1000);
-        expect(await didDispute(h, observerIndex, forkId)).to.equal(false);
+        await expectRebuiltAttemptUploadsNothing(
+            h,
+            observerIndex,
+            forkId,
+            second.recorder.submissions,
+            1
+        );
         await second.held.release(true);
         await waitFor(
             async () => (await second.recorder.submissions()).length === 2,
@@ -304,21 +342,26 @@ export async function assertObsoleteEarlyTimeoutRetry(
             ? MISMATCH_TIMEOUT_RECHECK_REASON
             : EARLY_TIMEOUT_RECHECK_REASON;
     const held = await h.rpcStub.holdScheduledTasks(1, retryReason);
-    const state = await h.execOnHost(peer, (sm) => ({
-        timestamp: sm.storage.getPreviousBlockOrSnapshot({
+    // the first produced block is block one, on block zero (the genesis)
+    const state = await h.execOnHost(peer, async (sm) => ({
+        timestamp: sm.stateProof.getPrevious({
             forkId: sm.forkId,
-            height: 0
-        }).stateSnapshot!.timestamp,
+            height: 1
+        }).block!.timestamp,
         timeConfig: sm.timeConfig
     }));
-    const minimum = state.timestamp + timeoutWaitTime(state.timeConfig, 0);
+    const minimum = earliestTimeoutTimestamp(
+        state.timeConfig,
+        1,
+        state.timestamp
+    );
     const recorder = await h.rpcStub.recordDisputeSubmissions(1, {
         failWith:
             refusal === "mismatch"
                 ? {
                       customError: MISMATCH_TIMEOUT_ERROR,
-                      // Height 0 has no predecessor block on this channel.
-                      customErrorArgs: mismatchRefusalArgs(ZeroAddress, 0, {
+                      // Block one's predecessor is block zero, authored by no one.
+                      customErrorArgs: mismatchRefusalArgs(ZeroAddress, 1, {
                           expectedPosted: false,
                           foundPosted: true
                       }),
@@ -340,9 +383,10 @@ export async function assertObsoleteEarlyTimeoutRetry(
             (sm, args) =>
                 sm.participantTimeoutService["createTimeOutDispute"](
                     args.forkId,
-                    0,
+                    1,
                     args.writer,
-                    args.minimum
+                    args.minimum,
+                    false
                 ),
             { forkId, writer: h.getPeer(0).address, minimum }
         );
@@ -410,10 +454,10 @@ export async function assertTimeoutRetryAfterForkSwitch(
     try {
         await h.execOnHost(
             target,
-            (sm, args) => {
+            async (sm, args) => {
                 sm.participantTimeoutService.scheduleCheck(
                     args.forkId,
-                    sm.storage.blocks.getNextBlockHeight(args.forkId),
+                    sm.stateProof.getNextBlockHeight(args.forkId),
                     args.participant,
                     1,
                     args.reason
@@ -468,10 +512,9 @@ export async function assertMismatchRetryAfterForkSwitch(
             beforeDispute: async () => {
                 const target = h.getPeer(0);
                 const forkId = h.activeForkId!;
-                const writer = await h
-                    .control(target)
-                    .query.getNextToWrite()
-                    .request();
+                const { query, stub } = h.control(target);
+                const writer = await query.getNextToWrite().request();
+                const height = await query.getNextBlockHeight(forkId).request();
                 const installed = await installRetryProbes(
                     h,
                     0,
@@ -498,18 +541,12 @@ export async function assertMismatchRetryAfterForkSwitch(
                     }
                 };
                 // the stub refuses the target's own timeout upload; the real
-                // handler queues the held re-arm on the still-current fork
-                await h.execOnHost(
-                    target,
-                    (sm, args) =>
-                        sm.participantTimeoutService["createTimeOutDispute"](
-                            args.forkId,
-                            sm.storage.blocks.getNextBlockHeight(args.forkId),
-                            args.writer,
-                            0
-                        ),
-                    { forkId, writer }
-                );
+                // handler queues the held re-arm on the still-current fork.
+                // The claim is sent before the writer's deadline, so no other
+                // peer times the writer out during the staging
+                await stub
+                    .startTimeoutConstruction(writer, height)
+                    .request({ timeoutMs: h.event.hostExecTimeoutMs() });
                 await installed.expectOneHeldRearm(1000);
             }
         });
@@ -600,6 +637,38 @@ async function expectOldForkCheckIgnored(
     }
 }
 
+/** The previous block's relevant timestamp for `writer` and the time config: a timeout deadline's inputs. */
+type TimeoutDeadlineInputs = {
+    relevantTimestamp: number;
+    timeConfig: TimeConfig;
+};
+
+/** {@link TimeoutDeadlineInputs} of the check for `height`, read on the observer while it holds the previous block. */
+export async function readTimeoutDeadlineInputs(
+    h: MathPeerTestHarness,
+    observerIndex: number,
+    args: { forkId: ForkId; height: BlockHeight; writer: Address }
+): Promise<TimeoutDeadlineInputs> {
+    return await h.execOnHost(
+        h.getPeer(observerIndex),
+        async (sm, args) => {
+            const previous = sm.stateProof.getPrevious({
+                forkId: args.forkId,
+                height: args.height
+            }).block;
+            if (!previous)
+                throw new Error(
+                    `the observer lacks the block before ${args.height}`
+                );
+            return {
+                relevantTimestamp: previous.getRelevantTimestamp(args.writer),
+                timeConfig: sm.timeConfig
+            };
+        },
+        args
+    );
+}
+
 /**
  * Waits past the writer's timeout deadline exactly as the observer's check
  * computes it, then runs that real check once.
@@ -612,22 +681,14 @@ export async function checkTimeoutAfterDeadline(
         height: BlockHeight;
         writer: Address;
         isForced: boolean;
-    }
+    },
+    /** read beforehand when a later final block prunes the previous block */
+    deadlineInputs?: TimeoutDeadlineInputs
 ): Promise<void> {
     const observer = h.getPeer(observerIndex);
-    const { relevantTimestamp, timeConfig } = await h.execOnHost(
-        observer,
-        (sm, args) => ({
-            relevantTimestamp: sm.storage
-                .getPreviousBlockOrSnapshot({
-                    forkId: args.forkId,
-                    height: args.height
-                })
-                .block!.getRelevantTimestamp(args.writer),
-            timeConfig: sm.timeConfig
-        }),
-        args
-    );
+    const { relevantTimestamp, timeConfig } =
+        deadlineInputs ??
+        (await readTimeoutDeadlineInputs(h, observerIndex, args));
     const deadline =
         relevantTimestamp + timeoutWaitTime(timeConfig, args.height);
     await waitFor(
@@ -693,7 +754,8 @@ export async function stageWindowBeforeTimeoutDeadline(h: MathPeerTestHarness) {
         observer,
         writer,
         forkId,
-        height: 2,
+        // blocks one and two are stored: the writer owes height 3
+        height: 3,
         recorder,
         restore: async () => {
             await opening;
@@ -704,9 +766,10 @@ export async function stageWindowBeforeTimeoutDeadline(h: MathPeerTestHarness) {
 }
 
 /**
- * The participants author two blocks from `height`. The observer then holds
- * the later one but not `height`, as after a sync that installed
- * `height + 1` while it missed `height`. Returns the skipped block's author.
+ * The participants author two blocks from `height`, the observer's next
+ * height. Once the later one is final the observer holds a later state but
+ * no block at `height`: blocks under the final point are pruned. Returns the
+ * skipped block's author, the writer owed at `height`.
  */
 export async function skipHeightOnObserver(
     h: MathPeerTestHarness,
@@ -715,32 +778,29 @@ export async function skipHeightOnObserver(
     height: BlockHeight
 ): Promise<Address> {
     const observer = h.getPeer(observerIndex);
-    await h.transition.advanceState({ count: 2 });
-    const skipped = await h
-        .control(observer)
-        .query.getBlockByHeight(forkId, height)
-        .request();
-    await h.execOnHost(
-        observer,
-        (sm, args) =>
-            sm.withMutex(
-                () => sm.storage.blocks.deleteBlock(args.forkId, args.height),
-                { taskName: "skip height" }
-            ),
-        { forkId, height }
-    );
-    expect(
-        await h.execOnHost(
+    const nextHeight = () =>
+        h.execOnHost(
             observer,
-            (sm, args) => sm.storage.blocks.getNextBlockHeight(args.forkId),
+            (sm, args) => sm.stateProof.getNextBlockHeight(args.forkId),
             { forkId }
-        )
-    ).to.equal(height + 2);
-    return skipped!.author;
+        );
+    expect(await nextHeight()).to.equal(height);
+    const writer = await h.control(observer).query.getNextToWrite().request();
+    await h.transition.advanceState({ count: 2 });
+    await waitFor(
+        async () =>
+            (await h
+                .control(observer)
+                .query.getBlockByHeight(forkId, height)
+                .request()) === null,
+        h.event.protocolEventTimeoutMs()
+    );
+    expect(await nextHeight()).to.equal(height + 2);
+    return writer;
 }
 
 /**
- * Peer 0 skips height 2 ({@link skipHeightOnObserver}); its check for that
+ * Peer 0 skips height 3 ({@link skipHeightOnObserver}); its check for that
  * height then runs after the deadline (`isForced` picks the path). Only this
  * check runs: the scheduled ones are recorded or suppressed. Neither a
  * dispute nor a stored timeout follows.
@@ -758,13 +818,28 @@ export async function assertSkippedHeightNotTimedOut(
     });
     const recorder = await h.rpcStub.recordDisputeSubmissions(observer.index);
     try {
-        const writer = await skipHeightOnObserver(h, observer.index, forkId, 2);
-        await checkTimeoutAfterDeadline(h, observer.index, {
-            forkId,
-            height: 2,
-            writer,
-            isForced
-        });
+        // the deadline is read while block 2 is held: the skip's later final
+        // block prunes it
+        const deadlineInputs = await readTimeoutDeadlineInputs(
+            h,
+            observer.index,
+            {
+                forkId,
+                height: 3,
+                writer: await h
+                    .control(observer)
+                    .query.getNextToWrite()
+                    .request()
+            }
+        );
+        // blocks one and two are stored: the next two are 3 and 4
+        const writer = await skipHeightOnObserver(h, observer.index, forkId, 3);
+        await checkTimeoutAfterDeadline(
+            h,
+            observer.index,
+            { forkId, height: 3, writer, isForced },
+            deadlineInputs
+        );
         expect(await recorder.submissions()).to.deep.equal([]);
         expect(
             await h.control(observer).query.getTimeout(forkId).request()
@@ -793,7 +868,8 @@ async function storeUnappliedPost(
     const { applied, writerSigned } = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, args.height)!;
+            const proof = sm.stateProof;
+            const block = proof.getBlock(args.forkId, args.height)!;
             sm.storage.blockCalldata.storeBlockCalldata({
                 signedBlock: block.signedBlock,
                 onChainTimestamp: args.onChainTimestamp
@@ -899,7 +975,7 @@ export async function assertSignedPredecessorPostGrantsNoTime(
         expect(timeout.participant).to.equal(writer);
         expect(timeout.previousBlockProducerPostedCalldata).to.equal(true);
         expect(Number(timeout.minTimeStamp)).to.equal(
-            previous.timestamp + timeoutWaitTime(timeConfig, height)
+            previous.timestamp + timeoutWaitTime(timeConfig, height) + 1
         );
     } finally {
         await recorder.restore();
@@ -932,8 +1008,8 @@ export async function assertUnsignedPredecessorPostDelaysCheck(
         }),
         "the writer signed the predecessor"
     ).to.equal(false);
-    const postedDeadline =
-        onChainTimestamp + timeoutWaitTime(timeConfig, previous.height + 1);
+    const firstValidSecond =
+        onChainTimestamp + timeoutWaitTime(timeConfig, previous.height + 1) + 1;
     const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
     const recorder = await h.rpcStub.recordDisputeSubmissions(observer.index);
     try {
@@ -956,7 +1032,7 @@ export async function assertUnsignedPredecessorPostDelaysCheck(
             Type.Dispute
         ).input;
         expect(timeout.participant).to.equal(author.address);
-        expect(Number(timeout.minTimeStamp)).to.equal(postedDeadline);
+        expect(Number(timeout.minTimeStamp)).to.equal(firstValidSecond);
     } finally {
         await recorder.restore();
         await tasks.restore();
@@ -964,84 +1040,158 @@ export async function assertUnsignedPredecessorPostDelaysCheck(
 }
 
 /**
- * The observer's chain reads of `method` fail until restored: the timeout check re-arms on the failure, and the timeout
- * commits once reads pass again. A commitment read fails at height 0, whose
- * predecessor is the genesis snapshot, so the check's own read of the
- * height's commitment is its first chain read of it.
+ * The writer's block is posted after the deadline of the unposted
+ * predecessor: the observer rejects it as late and requests the forced
+ * timeout. The predecessor's post lands before that forced check runs and
+ * moves the deadline past the writer's post. The check must have the block
+ * judged again, not force.
  */
-export async function assertChainReadFailureRearms(
+export async function assertForcedCheckFollowsMovedDeadline(
     h: MathPeerTestHarness,
-    method: "getBlockCallDataCommitment" | "getDisputeWindowCreationTimestamp"
+    timeConfig: TimeConfig
 ): Promise<void> {
+    const { observer, author, parentAuthor, previous, forkId } =
+        await h.scenario.unpostedParentUnsignedByNextWriter({ timeConfig });
+    const height = previous.height + 1;
+    const wait = timeoutWaitTime(timeConfig, height);
+    const restores = await Promise.all(
+        h.peers.map(({ index }) => h.rpcStub.suppressTimeoutCheck(index))
+    );
+    const forcedCheck = "timeoutParticipantAfterPostedBlockRejected";
+    const scheduled = await h.rpcStub.recordScheduledTasks(observer.index, {
+        suppressPrefix: forcedCheck
+    });
+    const readBlock = (blockHeight: number) =>
+        h
+            .control(observer)
+            .query.getBlockByHeight(forkId, blockHeight)
+            .request();
+    await h.control(observer).stub.restoreCalldataPostedEvents().request();
+
+    // signed in time, kept by its author, posted late
+    await author.p2pInstance.p2pContractInstance.add(1);
+    const writerBlock = (await h
+        .control(author)
+        .query.getBlockByHeight(forkId, height)
+        .request())!;
+    await h.event.waitUntilTimestamp(previous.timestamp + wait + 1);
+    await h.transition.postBlockCalldataOnChainWait(
+        author,
+        writerBlock.encodedSignedBlock
+    );
+    await waitFor(
+        async () =>
+            (await scheduled.tasks()).some(({ taskName }) =>
+                taskName.startsWith(forcedCheck)
+            ),
+        protocolEventTimeoutMs(timeConfig)
+    );
+    await scheduled.restore();
+    expect(await readBlock(height)).to.equal(null);
+
+    await h.transition.postBlockCalldataOnChainWait(
+        parentAuthor,
+        previous.encodedSignedBlock
+    );
+    await waitFor(
+        async () =>
+            (await readBlock(previous.height))!.onChainTimestamp !== null,
+        protocolEventTimeoutMs(timeConfig)
+    );
+
+    const recorder = await h.rpcStub.recordDisputeSubmissions(observer.index);
+    try {
+        await restores[observer.index]();
+        // the request the rejection made
+        await h.execOnHost(
+            observer,
+            (sm, args) => {
+                sm.participantTimeoutService.scheduleCheck(
+                    args.forkId,
+                    args.height,
+                    args.writer,
+                    0,
+                    args.forcedCheck,
+                    true
+                );
+                return true;
+            },
+            { forkId, height, writer: author.address, forcedCheck }
+        );
+        await waitFor(
+            async () =>
+                (await readBlock(height)) !== null ||
+                (await recorder.submissions()).length > 0,
+            protocolEventTimeoutMs(timeConfig)
+        );
+        expect(await recorder.submissions()).to.deep.equal([]);
+        expect((await readBlock(height))?.hash).to.equal(writerBlock.hash);
+    } finally {
+        await recorder.restore();
+    }
+}
+
+/** A chain read of the timeout check that fails. */
+export type TimeoutCheckRead =
+    | "window"
+    | "commitment"
+    | "recovery"
+    | "predecessor";
+
+/** The reads of the failing method the check makes before `read`. */
+const PASSED_READS_BEFORE: Record<TimeoutCheckRead, number> = {
+    window: 0,
+    commitment: 0,
+    // the check's own commitment read
+    recovery: 1,
+    // the predecessor's recovery, the commitment read, the recovery
+    predecessor: 3
+};
+
+/**
+ * The observer's timeout check reads `read`, and that read fails once with
+ * `fault`. "window": the dispute window's creation time; peer 0 authors
+ * height 0 first and observer 2 times out writer 1. "commitment": the
+ * height's calldata commitment at height 0, whose predecessor is the genesis
+ * snapshot, so the check's own read is its first chain read of it.
+ * "recovery": the calldata recovery's read of that commitment, after the
+ * check's own read passed. "predecessor": as "window", the timeout
+ * construction's read of the predecessor's commitment, after the check's
+ * own reads of it passed. Returns once the read failed and a recheck would
+ * have been armed (within its one second delay): the read's failure codes,
+ * the uploads, and the timeout checks scheduled after the failure.
+ */
+async function runTimeoutCheckWithFailingRead(
+    h: MathPeerTestHarness,
+    read: TimeoutCheckRead,
+    fault: "transport" | "revert"
+) {
     await h.lifecycle.timeoutSetup(3);
     const observer = h.getPeer(2);
-    if (method === "getBlockCallDataCommitment") {
+    if (read === "window" || read === "predecessor") {
+        await h.transition.advanceState();
+        await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
+    } else {
         // the writer of height 0 stays silent; only the observer disputes
         await h.dispute.suppressDisputeInitiation([
             h.getPeer(0).index,
             h.getPeer(1).index
         ]);
-    } else {
-        // peer 0 authors height 0; observer 2 will time out writer 1
-        await h.transition.advanceState();
-        await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
     }
     const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
     const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
         forward: true
     });
-    await h
-        .control(observer)
-        .stub.stubFailChainReads(method, Number.MAX_SAFE_INTEGER)
-        .request();
-    try {
-        await waitFor(
-            async () =>
-                (await tasks.tasks()).some((task) =>
-                    task.taskName.startsWith(CHAIN_READ_FAILED_RECHECK_REASON)
-                ),
-            h.event.hostExecTimeoutMs()
-        );
-        expect(await uploads.submissions()).to.deep.equal([]);
-        await h.control(observer).stub.restoreChainReadFailures().request();
-        await h.assert.dispute.committedWait({
-            peersIndices: [observer.index],
-            expectedCount: 1,
-            mode: "atLeast"
-        });
-    } finally {
-        await h.control(observer).stub.restoreChainReadFailures().request();
-        await uploads.restore();
-        await tasks.restore();
-    }
-}
-
-/**
- * The observer's read of the dispute window's creation time reverts once: the
- * revert is an answer, so the timeout check fails and arms no recheck, and
- * nothing is uploaded. Returns whether a recheck was armed, the uploads and
- * the failures the read saw.
- */
-export async function runTimeoutCheckWithRevertingWindowRead(
-    h: MathPeerTestHarness
-) {
-    await h.lifecycle.timeoutSetup(3);
-    const observer = h.getPeer(2);
-    // peer 0 authors height 0; observer 2 will time out writer 1
-    await h.transition.advanceState();
-    await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
-    const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
-    const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
-        forward: true
-    });
-    const observed = await h.chainReads.observe(
-        observer.index,
-        "getDisputeWindowCreationTimestamp"
-    );
+    const method =
+        read === "window"
+            ? "getDisputeWindowCreationTimestamp"
+            : "getBlockCallDataCommitment";
+    const observed = await h.chainReads.observe(observer.index, method);
     await h.chainReads.failNextChainRead(
         observer.index,
-        "getDisputeWindowCreationTimestamp",
-        "revert"
+        method,
+        fault,
+        PASSED_READS_BEFORE[read]
     );
     try {
         await waitFor(
@@ -1049,12 +1199,13 @@ export async function runTimeoutCheckWithRevertingWindowRead(
                 (await observed.observation()).chain.failures.length > 0,
             h.event.hostExecTimeoutMs()
         );
-        // a recheck would be armed within its one second delay
+        const tasksAtFailure = (await tasks.tasks()).length;
         await sleep(3000);
         return {
-            isRecheckArmed: (await tasks.tasks()).some((task) =>
-                task.taskName.startsWith(CHAIN_READ_FAILED_RECHECK_REASON)
-            ),
+            checksAfterFailure: (await tasks.tasks())
+                .slice(tasksAtFailure)
+                .map(({ taskName }) => taskName)
+                .filter((taskName) => taskName.includes(" - participant ")),
             submissions: await uploads.submissions(),
             failureCodes: (await observed.observation()).chain.failureCodes
         };
@@ -1066,73 +1217,24 @@ export async function runTimeoutCheckWithRevertingWindowRead(
 }
 
 /**
- * The timeout check's own read of the height's commitment finds no calldata;
- * the calldata recovery that follows reads the commitment again, and that
- * read fails once with `fault`. Returns whether a recheck was armed, the
- * uploads (after the timeout committed when the failure was a transport
- * failure) and the failures the read saw.
+ * A timeout check whose chain read fails (`runTimeoutCheckWithFailingRead`)
+ * uploads nothing and arms no recheck. No answer from any RPC provider is
+ * fatal through the runtime's error funnel; a revert is an answer and only
+ * fails the check.
  */
-export async function runTimeoutCheckWithFailingRecoveryRead(
+export async function assertFailingTimeoutCheckRead(
     h: MathPeerTestHarness,
+    read: TimeoutCheckRead,
     fault: "transport" | "revert"
-) {
-    await h.lifecycle.timeoutSetup(3);
-    const observer = h.getPeer(2);
-    // the writer of height 0 stays silent; only the observer disputes
-    await h.dispute.suppressDisputeInitiation([
-        h.getPeer(0).index,
-        h.getPeer(1).index
-    ]);
-    const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
-    const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
-        forward: true
+): Promise<void> {
+    const r = await runTimeoutCheckWithFailingRead(h, read, fault);
+    await TestSession.settleDetached({
+        expectedErrorIncludes:
+            fault === "transport" ? CHAIN_READ_FAILED_MESSAGE : undefined
     });
-    const observed = await h.chainReads.observe(
-        observer.index,
-        "getBlockCallDataCommitment"
-    );
-    // the check's own read passes, the recovery's fails
-    await h.chainReads.failNextChainRead(
-        observer.index,
-        "getBlockCallDataCommitment",
-        fault,
-        1
-    );
-    try {
-        await waitFor(
-            async () =>
-                (await observed.observation()).chain.failures.length > 0,
-            h.event.hostExecTimeoutMs()
-        );
-        if (fault === "transport") {
-            await waitFor(
-                async () =>
-                    (await tasks.tasks()).some((task) =>
-                        task.taskName.startsWith(
-                            CHAIN_READ_FAILED_RECHECK_REASON
-                        )
-                    ),
-                h.event.hostExecTimeoutMs()
-            );
-            await h.assert.dispute.committedWait({
-                peersIndices: [observer.index],
-                expectedCount: 1,
-                mode: "atLeast"
-            });
-        } else {
-            // a recheck would be armed within its one second delay
-            await sleep(3000);
-        }
-        return {
-            isRecheckArmed: (await tasks.tasks()).some((task) =>
-                task.taskName.startsWith(CHAIN_READ_FAILED_RECHECK_REASON)
-            ),
-            submissions: await uploads.submissions(),
-            failureCodes: (await observed.observation()).chain.failureCodes
-        };
-    } finally {
-        await observed.restore();
-        await uploads.restore();
-        await tasks.restore();
-    }
+    expect(r.failureCodes).to.deep.equal([
+        fault === "transport" ? "ECONNREFUSED" : "CALL_EXCEPTION"
+    ]);
+    expect(r.checksAfterFailure).to.deep.equal([]);
+    expect(r.submissions).to.deep.equal([]);
 }

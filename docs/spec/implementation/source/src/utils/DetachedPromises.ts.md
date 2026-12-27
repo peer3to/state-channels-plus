@@ -15,3 +15,5 @@ Observable operation outcomes
 
 - [x] `UNIT-TEST-DETACHED-OBSERVE-1-VS9S55.P1` — collects fulfilled work without calling the error route
 - [x] `UNIT-TEST-DETACHED-OBSERVE-1-VS9S55.P2` — routes the original rejection once and preserves it in the drain
+- [x] `UNIT-TEST-DETACHED-OBSERVE-1-VS9S55.P3` — a failure of fatal detached work is an unhandled rejection
+- [x] `UNIT-TEST-DETACHED-OBSERVE-1-VS9S55.P4` — a failure of fatal detached work that a disposing root adopted before goes to the disposal only

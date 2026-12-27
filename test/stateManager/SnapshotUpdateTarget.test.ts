@@ -15,10 +15,15 @@ import { expect } from "chai";
 describe("SnapshotUpdateService target selection", function () {
     it("U65: the last milestone's first block is final with an unfinalized tail after it → the update targets that first block's snapshot", async function () {
         const h = TestSession.getHarness();
-        const { observerIndex } = await stageFinalThenUnfinalizedTail(h, {
-            postAnchor: false
-        });
-        const finalPoint = await blockSnapshotHashAt(h, observerIndex, 1);
+        const { observerIndex, finalHeight } =
+            await stageFinalThenUnfinalizedTail(h, {
+                postAnchor: false
+            });
+        const finalPoint = await blockSnapshotHashAt(
+            h,
+            observerIndex,
+            finalHeight
+        );
 
         const prepared = await prepareSameForkView(h, observerIndex);
         // records every multicall the peer sends; fails none
@@ -29,7 +34,7 @@ describe("SnapshotUpdateService target selection", function () {
         expect(prepared.callDataCount).to.equal(1);
         expect(prepared.expectedSnapshotHash).to.equal(finalPoint);
         // the finalized-only proof carries no tail
-        expect(prepared.milestoneHeights).to.deep.equal([[1]]);
+        expect(prepared.milestoneHeights).to.deep.equal([[finalHeight]]);
         expect(posted).to.equal("posted");
         // the recorder sees the update transaction
         expect(sent).to.deep.equal([["updateStateSnapshotSameFork"]]);
@@ -38,15 +43,16 @@ describe("SnapshotUpdateService target selection", function () {
 
     it("U66: the last milestone's first block has sufficient finality → the update proves it and targets its snapshot", async function () {
         const h = TestSession.getHarness();
+        // produced blocks 1..3 above the genesis block zero
         await h.lifecycle.start(3, 3);
-        const latest = await blockSnapshotHashAt(h, 0, 2);
+        const latest = await blockSnapshotHashAt(h, 0, 3);
 
         const prepared = await prepareSameForkView(h, 0);
         const posted = await postSnapshotFrom(h, 0);
 
         expect(prepared.callDataCount).to.equal(1);
         expect(prepared.expectedSnapshotHash).to.equal(latest);
-        expect(prepared.milestoneHeights.at(-1)![0]).to.equal(2);
+        expect(prepared.milestoneHeights.at(-1)![0]).to.equal(3);
         expect(posted).to.equal("posted");
         expect((await chainSnapshot(h)).hash).to.equal(latest);
     });
@@ -62,21 +68,15 @@ describe("SnapshotUpdateService target selection", function () {
             waitForFinalization: false
         });
         const before = await chainSnapshot(h);
-        const finalizedOnly = await buildProofView(h, 0, {
-            finalizedOnly: true
-        });
 
+        // nothing is final above the genesis block zero: there is no
+        // finalized-only proof (a proof is never empty), so no target
         const prepared = await prepareSameForkView(h, 0);
         // records every multicall the peer sends; fails none
         const sends = await h.rpcStub.failFirstAdoptionPost(0, 0);
         const posted = await postSnapshotFrom(h, 0);
         const sent = await sends.restore();
 
-        // nothing is final: the finalized-only proof is the empty genesis proof
-        expect(finalizedOnly.milestoneHeights).to.deep.equal([]);
-        expect(finalizedOnly.finalized.hash).to.equal(
-            finalizedOnly.genesisHash
-        );
         expect(prepared.callDataCount).to.equal(0);
         expect(prepared.expectedSnapshotHash).to.equal(null);
         expect(posted).to.equal("posted");
@@ -84,24 +84,24 @@ describe("SnapshotUpdateService target selection", function () {
         expect((await chainSnapshot(h)).hash).to.equal(before.hash);
     });
 
-    it("U67: a threshold-final block zero → its resulting snapshot is the update target", async function () {
+    it("U67: a threshold-final first produced block (block one, on the genesis block zero) → its resulting snapshot is the update target", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
-        const blockZero = await blockSnapshotHashAt(h, 0, 0);
+        const blockOne = await blockSnapshotHashAt(h, 0, 1);
         const before = await chainSnapshot(h);
 
         const prepared = await prepareSameForkView(h, 0);
         const posted = await postSnapshotFrom(h, 0);
 
         expect(prepared.callDataCount).to.equal(1);
-        expect(prepared.expectedSnapshotHash).to.equal(blockZero);
-        expect(prepared.milestoneHeights).to.deep.equal([[0]]);
+        expect(prepared.expectedSnapshotHash).to.equal(blockOne);
+        expect(prepared.milestoneHeights).to.deep.equal([[1]]);
         expect(posted).to.equal("posted");
         const after = await chainSnapshot(h);
-        // block zero's snapshot, not the genesis, though both have height 0
-        expect(after.hash).to.equal(blockZero);
+        // block one's snapshot replaces the genesis
+        expect(after.hash).to.equal(blockOne);
         expect(after.hash).to.not.equal(before.hash);
-        expect(after.blockHeight).to.equal(0);
+        expect(after.blockHeight).to.equal(1);
     });
 
     it("U67: an unfinalized block zero → no update calldata, no transaction, the chain keeps the genesis", async function () {
@@ -135,9 +135,6 @@ describe("SnapshotUpdateService target selection", function () {
             h,
             { postAnchor: true }
         );
-        const finalizedOnly = await buildProofView(h, observerIndex, {
-            finalizedOnly: true
-        });
 
         const prepared = await prepareSameForkView(h, observerIndex);
         // records every multicall the peer sends; fails none
@@ -145,9 +142,8 @@ describe("SnapshotUpdateService target selection", function () {
         const posted = await postSnapshotFrom(h, observerIndex);
         const sent = await sends.restore();
 
-        // nothing above the anchor is final: the finalized-only proof has no
-        // milestone, so no tail block can become the target
-        expect(finalizedOnly.milestoneHeights).to.deep.equal([]);
+        // nothing above the anchor is final: there is no finalized-only proof
+        // (no milestone above the start), so no tail block can become the target
         expect(prepared.callDataCount).to.equal(0);
         expect(prepared.expectedSnapshotHash).to.equal(null);
         // nothing was sent: the wait resolves without a transaction
@@ -160,10 +156,10 @@ describe("SnapshotUpdateService target selection", function () {
         const h = TestSession.getHarness();
         const {
             joinHeight: j,
+            joinSnapshotHash: joinSnapshot,
             observerIndex,
             latestHeight: t
         } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: false });
-        const joinSnapshot = await blockSnapshotHashAt(h, observerIndex, j);
         const finalPoint = await blockSnapshotHashAt(h, observerIndex, t - 1);
 
         const finalizedOnly = await buildProofView(h, observerIndex, {

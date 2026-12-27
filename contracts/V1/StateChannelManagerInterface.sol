@@ -19,14 +19,10 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function postBlockCalldata(SignedBlock memory signedBlock, uint256 maxTimestamp) public virtual;
 
-    function depositAssetsComposable(JoinChannel[] memory joinChannels, bool isAtomic)
+    function depositAssetsComposable(JoinChannel[] memory joinChannels)
         public
         virtual
-        returns (
-            MessageBlock memory messageBlock,
-            Balance memory newTotalDeposits,
-            JoinChannel[] memory successfulJoins
-        );
+        returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits);
 
     function withdrawAssetsComposable(ExitChannel memory exitChannel) public virtual returns (bool);
 
@@ -37,7 +33,7 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function multicall(bytes[] calldata calls) external virtual returns (bytes[] memory results);
 
-    function multicallBestEffortLast(bytes[] calldata calls) external virtual returns (bytes[] memory results);
+    function multicallIndependent(bytes[] calldata calls) external virtual;
 
     function facetAddressForSelector(bytes4 sig) public view virtual returns (address);
 
@@ -73,7 +69,15 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function isChannelOpen(bytes32 channelId) public view virtual returns (bool, StateSnapshot memory);
 
+    function getBlockTimestamp() public view virtual returns (uint256);
+
     function isForkDisputed(bytes32 channelId, bytes32 forkId) public view virtual returns (bool);
+
+    function getStateSnapshotAndForkDispute(bytes32 channelId)
+        public
+        view
+        virtual
+        returns (StateSnapshot memory snapshot, bool isDisputed);
 
     function getP2pTime() public view virtual returns (uint256);
 
@@ -90,6 +94,10 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
     function getAllTimes() public view virtual returns (uint256, uint256, uint256, uint256);
 
     function getMaxChannelParticipants() public view virtual returns (uint256);
+
+    function getMaxEncodedDisputeBytes() public pure virtual returns (uint256);
+
+    function getMaxMilestoneBlocks() public pure virtual returns (uint256);
 
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
         public
@@ -206,6 +214,13 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         bytes memory encodedStateMachineState
     ) public virtual returns (bool);
 
+    function isBalanceInvariantBroken(
+        bytes32 channelId,
+        SnapshotData memory snapshotData,
+        bytes memory encodedStateMachineState,
+        MessageBlock[] memory laterOutboundMessageBlocks
+    ) public virtual returns (bool);
+
     // ********** routed to FraudProofFacet **********
 
     function applyFraudProofs(
@@ -214,6 +229,12 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
     ) public virtual;
 
     function hasInvalidTimestamp(InvalidTimestampProof memory proof) public view virtual returns (bool);
+
+    function getConflictingHistoriesSigners(ConflictingHistoriesProof memory proof)
+        public
+        view
+        virtual
+        returns (address[] memory signers);
 
     // ********** routed to DisputeFraudProofFacet **********
 
@@ -261,11 +282,7 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     // ********** routed to StateProofFacet **********
 
-    function isCorrectLatestState(Dispute memory dispute, SnapshotData memory genesisStateSnapshotData)
-        public
-        view
-        virtual
-        returns (bool);
+    function isCorrectLatestState(Dispute memory dispute) public view virtual returns (bool);
 
     function getAnchorSnapshot(bytes32 channelId, bytes32 forkId)
         public
@@ -283,13 +300,13 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         virtual
         returns (bool);
 
-    function isDisputeConflictingWithFinalState(Dispute memory dispute, DisputeConflictsWithFinalState memory proof)
+    function isDisputeOutboundRunInvalid(Dispute memory dispute, DisputeInvalidOutboundRun memory proof)
         public
         view
         virtual
         returns (bool);
 
-    function isDisputeOutboundRunInvalid(Dispute memory dispute, DisputeInvalidOutboundRun memory proof)
+    function isDisputeFinalizedStateInvalid(Dispute memory dispute, DisputeInvalidFinalizedState memory proof)
         public
         view
         virtual
@@ -320,4 +337,12 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         SnapshotData memory thresholdSnapshotData,
         MilestoneProof memory milestone
     ) public virtual returns (bool isFinal, bytes32 finalizedSnapshotHash);
+
+    // ********** reached through the fallback on the consumer facet **********
+
+    function openChannelGenesis(JoinChannel[] memory joinChannels, bytes memory optionalOpeningData)
+        external
+        pure
+        virtual
+        returns (bytes memory encodedGenesisState);
 }

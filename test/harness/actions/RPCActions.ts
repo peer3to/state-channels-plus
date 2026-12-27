@@ -144,38 +144,6 @@ export class RPCActions<
         return fakeForkId;
     }
 
-    async simulateBuildOnDisputedFork(options: {
-        buildingPeer: number;
-        observingPeer: number;
-        forkId?: ForkId;
-    }): Promise<void> {
-        const { buildingPeer, observingPeer, forkId } = options;
-        const activeForkId = forkId ?? this.harness.activeForkId;
-        if (!activeForkId) {
-            throw new Error("No active fork ID");
-        }
-
-        const buildingPeerObj = this.harness.getPeer(buildingPeer);
-        const observingPeerObj = this.harness.getPeer(observingPeer);
-
-        const blockConfirmation = await this.harness
-            .control(buildingPeerObj)
-            .query.getLatestBlockConfirmation(activeForkId)
-            .request();
-
-        if (!blockConfirmation) {
-            throw new Error(`No latest block found for fork ${activeForkId}`);
-        }
-
-        await this.harness
-            .control(observingPeerObj)
-            .handshake.simulateBlockForkIsDisputed(
-                blockConfirmation.encodedBlockConfirmation,
-                buildingPeerObj.address
-            )
-            .request();
-    }
-
     /**
      * The channel id of the pairing `higherIndex` recovers with
      * `partnerIndex`. The pairing shows up either as the in-flight

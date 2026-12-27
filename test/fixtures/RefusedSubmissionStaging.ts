@@ -1,4 +1,5 @@
-// @spec-test-coverage-ignore: info-log probe of a peer component, and the resend delay of a submission the node refuses
+// @spec-test-coverage-ignore: info-log probe of a peer component, the resend delay of a submission the node refuses, and a kill resend in the kill period's last block
+import type { ForkId } from "@/types/types";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 
 type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
@@ -112,6 +113,49 @@ export function hostBlockSpanMs(
 ): Promise<number> {
     return h.execOnHost(peer, (_sm, _args, { Clock }) =>
         Clock.getBlockSpanMs(1)
+    );
+}
+
+/**
+ * Once the latest block is within one block span of the end of the kill
+ * period of `forkId`, the peer sends the kill of its first stored dispute
+ * fraud proof as the resend of one the node refused, right after that read.
+ * Returns the read.
+ */
+export function resendKillInLastBlock(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer,
+    forkId: ForkId
+) {
+    return h.execOnHost(
+        peer,
+        async (sm, args, { Clock }) => {
+            const spanS = BigInt(Math.ceil(Clock.getBlockSpanMs(1) / 1000));
+            for (;;) {
+                const { windowExists, killPeriodEnd, blockTimestamp } =
+                    await sm.stateChannelManagerContract.isKillPeriodExpired(
+                        sm.channelId,
+                        args.forkId
+                    );
+                if (blockTimestamp + spanS >= killPeriodEnd) {
+                    const [proof] =
+                        sm.storage.disputeFraudProofs.getDisputeFraudProofs();
+                    await sm.disputeManager["sendKill"](
+                        args.forkId,
+                        { dispute: proof.dispute, evidencePeriodEnd: 0 },
+                        { isResend: true }
+                    );
+                    return {
+                        windowExists,
+                        killPeriodEnd: Number(killPeriodEnd),
+                        blockTimestamp: Number(blockTimestamp)
+                    };
+                }
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+        },
+        { forkId },
+        { timeoutMs: h.event.hostExecTimeoutMs() }
     );
 }
 

@@ -18,7 +18,7 @@
  * Not checked under local estimates: the dispute race test (honest peers racing
  * on one invalid block) sends uploads that replay a transition, and their limit
  * is the estimate plus the replay requirement, not this headroom
- * (DisputeManager.fraudProofGasLimit). Uploads that replay nothing rely on this
+ * (DisputeBundleSender.gasLimitFor). Uploads that replay nothing rely on this
  * headroom alone: UploadRaceHeadroom.test.ts races 31 of them behind each other
  * on one window, against the node's estimates. The last to land used 1.170
  * times its estimate on hardhat and 1.019 on the peer3 chain (6 Dec 2026).

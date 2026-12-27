@@ -9,7 +9,8 @@ import { RpcNodeProxy } from "./node/RpcNodeProxy";
 import {
     prepareRuntimeSetup,
     startRuntimeTransportModesFixture,
-    stopRuntimeTransportModesFixture
+    stopRuntimeTransportModesFixture,
+    type RuntimeSetup
 } from "./RuntimeTransportModesFixture";
 import { EvmStateMachine } from "@/evm";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
@@ -22,8 +23,6 @@ import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 import path from "node:path";
-
-type RuntimeSetup = Awaited<ReturnType<typeof prepareRuntimeSetup>>;
 
 const HELD_BUILD_HOST_ROOT: HostRootManifest<HeldBuildHostRoot> = {
     module: path.resolve(__dirname, "hostRoot/HeldBuildHostRoot.ts"),

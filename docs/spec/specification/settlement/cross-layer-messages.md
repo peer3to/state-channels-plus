@@ -187,8 +187,8 @@ defense in depth?
   `totalWithdrawals ≤ totalDeposits` (`CantWithdrawMoreThanDeposits`).
 - **[`INV-MSG-5-YC48R5`](cross-layer-messages.md#inv-msg-5-yc48r5) (marker monotonicity).** Processed tips only advance to descendants of the current
   tip; snapshot advance requires strictly newer snapshots (`isSnapshotNewer` /
-  `RaceConditionBlockHeightTooOld`). A height-0 snapshot replaces the genesis only when it no longer passes
-  the genesis test.
+  `RaceConditionBlockHeightTooOld`). The genesis stands for block zero, so a posted
+  snapshot has at least height one.
 
 ### 1.7 Verification
 
@@ -211,6 +211,7 @@ Two snapshot-advance paths exist:
    threshold context, the new snapshot must be strictly newer, and its inbound tip must equal the
    chain's inbound head: a same-fork advance is blocked until the channel has consumed every
    pending inbound message.
+   A post on a fork that has a dispute is refused, so the anchor of a disputed fork cannot move.
 2. **Successor-fork update.** After a dispute reduces and its
    reduction challenge period expires, adopt the successor fork's genesis snapshot: the contract
    walks the reduced-result chain from the current on-chain fork, requiring each hop's challenge
@@ -263,22 +264,23 @@ history proof, verifies it against the on-chain source of truth, verifies intern
 replicates state — all without committing funds or incurring any channel obligation.
 
 Spectating is **fail-closed**: there is exactly one successful synchronization outcome, and _any_
-data-availability, validation, finality, transport, or peer-behavior failure lets the
-spectator abort with nothing at risk. Aborting is a safe, expected outcome — it is not evidence
-that a dispute is needed. No step of the sync sends an on-chain transaction: all contract
+data-availability, validation, finality, or peer-behavior failure lets the
+spectator abort with nothing at risk. An exhausted chain read is fatal
+([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../runtime/chain-observation.md#req-chainobs-8-rd871g)). Aborting is a safe, expected outcome — it is not evidence
+that a dispute is needed. No step of a spectator's sync sends an on-chain transaction: all contract
 verification is read-only against the spectator's execution environment and chain provider.
 
 **Early cooperation check.** Spectating doubles as a zero-commitment probe of the participant
 set: it confirms the participants are cooperating _before_ the prospective joiner commits any
 funds. That purpose fixes the consequence split for misbehavior observed while spectating:
 
-- **Misbehavior attributable to a channel participant** (provable fraud, or junk carrying a
-  participant's signature) → **abort the spectate entirely**. The participant set has already
+- **Misbehavior of a participant or pending participant** (provable fraud, or junk carrying its
+  signature or sent by it) → **abort the spectate entirely**. The participant set has already
   demonstrated non-cooperation while walking away is still free; the prospective joiner aborts
   early and goes to interact with someone else instead of committing funds to a channel that
   would misbehave after they were bonded to it.
-- **Junk from a non-participant** (nothing attributable to any participant, nobody to slash) →
-  **drop the sender and keep spectating**. A non-participant must never be able to force an
+- **Misbehavior of anyone else**, another spectator included →
+  **drop the sender and keep spectating**. With several sources, each source is judged separately. A non-participant must never be able to force an
   abort — otherwise any outsider could deny channels new joiners.
 
 The per-verdict consequences are specified in the spectating validation context
@@ -290,10 +292,13 @@ snapshot's fork to the tip fork (with the disputes, latest states, and inbound b
 re-run each reduction), the tip fork's genesis snapshot + encoded state, a `StateProof`
 (milestones with the tail inside the last one), milestone snapshots, the latest finalized encoded state,
 and the outbound message-block ranges covering on-chain tip → fork genesis → latest finalized
-snapshot. The requester verifies the lineage, state proof and message ranges through the
-[synchronization procedure](../peer-communication/synchronization.md#requester-algorithm-verification-before-effect), persists
-the verified material, and replays unfinalized blocks through ordinary validation. It does not
-simulate snapshot adoption.
+snapshot. The state proof is the responder's maintained proof
+([`REQ-SP-8-FBJVPV`](../disputes/state-proofs.md#req-sp-8-fbjvpv)). The requester verifies the lineage, state proof and message ranges through the
+[synchronization procedure](../peer-communication/synchronization.md#requester-algorithm-verification-before-effect) and replays
+the unfinalized blocks through ordinary validation, all on a detached copy. Only a completely verified result is
+merged into its canonical view. It does not simulate snapshot adoption.
+
+**Races with the chain.** The proof is verified against the chain's snapshot at verification time. When a spectator can no longer follow the chain, it aborts and penalizes nobody ([`REQ-SYNC-9-NGJ447` (Spectator that cannot follow the chain)](../peer-communication/synchronization.md#req-sync-9-ngj447)).
 
 ### 3.3 Verification
 
@@ -302,10 +307,10 @@ trusted starts, replay-state selection and failure consequences. Proof verificat
 local-final and chain tiers. Lineage and channel balances remain anchored to chain
 facts; successful sync creates no on-chain obligation for the requester.
 
-Verified material is persisted before the unfinalized tail is replayed in order. If a later replay
-block fails, earlier verified progress may remain; retained verified data is not a channel
-commitment, and no rollback of all local storage is promised. Sync itself submits no transaction and
-creates no deposit or signing obligation, which is what makes it fail-closed
+Verification and tail replay run detached from the canonical view. A failure installs nothing of the proof.
+Inbound messages verified against the chain are the exception: they are canonical and stay stored
+([`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../storage/message-blocks.md#req-msgstore-1-6me9d7)). A spectator's
+sync submits no transaction and creates no deposit or signing obligation, which is what makes it fail-closed
 ([`REQ-MSG-9-BFN9P5`](cross-layer-messages.md#req-msg-9-bfn9p5)).
 
 ---
@@ -331,8 +336,8 @@ able to block later admissions. The flow:
    (`channelId`, `participant`, `deadlineTimestamp`, `balance`), and requests a signature from
    every threshold participant. Peers validate in `signJoinRequest`: requester's transport
    identity == joiner == signer of the join, channel matches, deadline not passed, and the local
-   signer is in the threshold set. A countersigner does not check the joiner's snapshot/fork pins:
-   its signature covers only the encoded join, and the adjudicator checks the pins at submission
+   signer is in the threshold set. Its signature covers the encoded join together with the hash of the
+   snapshot the peer reads on the chain, and the adjudicator counts it only for that snapshot
    ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)). The per-request
    timeout is `min(agreementTime, deadline − chainTime)`.
 3. **Submit + deposit (on-chain).** The joiner submits
@@ -344,13 +349,13 @@ able to block later admissions. The flow:
    acknowledgment on the base layer _is_ the production of the inbound message.
 4. **Off-chain inclusion.** A block author packages the pending inbound block(s) into its next
    channel block; applying them runs `_joinChannel` on the state machine, which admits the member
-   and credits the balance. From that block's snapshot on, the joiner is a snapshot participant.
+   and credits the balance. From that block's snapshot on, the joiner is a snapshot participant. The joiner takes its seat when it accepts that
+   block, before the block is final
+   ([`REQ-LIF-18-RXK98D` (Membership follows accepted blocks)](lifecycle.md#req-lif-18-rxk98d)).
 5. **Forced inclusion (fallback).** If prompt inclusion fails, the joiner forces it through the
    dispute game — forced inbound-message inclusion is one of the four dispute inputs
-   (cross-ref [protocol/disputes.md](../disputes/disputes.md)). **For this protocol version:** both bounds start
-   once the joiner observes its own JOIN on chain. If `N = |participants| + 1` further committed blocks
-   pass without the joiner becoming a participant, or `N` full author-timeout windows pass with no
-   such block, the joiner starts a dispute. A join the chain never shows before its authorization
+   (cross-ref [protocol/disputes.md](../disputes/disputes.md)). [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
+   defines when the joiner starts it. A join the chain never shows before its authorization
    expires ends, and the joiner returns to `SYNCED`. Reduction selects as the successor fork's inbound tip the
    chain's inbound head as of the dispute-window expiry (walking back past newer blocks) and
    applies the pending inbound blocks — including the join — to the output state
@@ -474,7 +479,7 @@ across concurrent inbound/outbound activity.
 
 The join-authorization service constructs and signs a full-balance join request; the membership service alone
 submits the first-join transaction and classifies its receipt. A successful receipt establishes
-`PENDING_PARTICIPANT` and satisfies requested membership. Block commit later owns cooperative promotion to
+`PENDING_PARTICIPANT` and satisfies requested membership. Block acceptance later owns cooperative promotion to
 `PARTICIPATING`; dispute and forced-inclusion owners remain available if cooperation stops. A pending or
 participating top-up remains a membership-service transaction and cannot detach the committed runtime on
 failure.
@@ -561,7 +566,7 @@ _Non-normative._
   types symmetrically with the custom inbound-message boundary.
 - **Per-message failure isolation.** Explore skip/quarantine semantics so one wedged consumer
   `withdraw` cannot block the whole outbound stream (§1.5).
-- **Admission policy.** The configurable admission filter and snapshot-scoped consent for
+- **Admission policy.** The configurable admission filter for
   `signJoinRequest`; possibly protocol-visible declines (§4.1).
 - **Refund path for stranded deposits.** A first-class refund for acknowledged-but-never-included
   joins, instead of relying on force-join disputes (§4.1).

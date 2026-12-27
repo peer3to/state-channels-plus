@@ -1,36 +1,29 @@
-import AValidationStrategy, {
-    ParticipantSnapshots
-} from "./AValidationStrategy";
+import AValidationStrategy from "./AValidationStrategy";
 import type BlockValidationStrategy from "./BlockValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
 import { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
-import Storage from "@/storage";
 import {
     getSourcePeersAndAuthor,
-    getSourcePeers,
-    type QueuedBlockEntry
+    getSourcePeers
 } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
+import type { BlockRun } from "@/types/blockRun";
 import { isCommittedParticipantStatus } from "@/types/flags";
-import { Logger } from "@/utils";
-import { readChain } from "@/utils/chainRead";
+import { Address } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import { ConflictingHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export default class SpectatingValidationStrategy extends AValidationStrategy {
-    private readonly logger: Logger;
     constructor(
         private readonly blockValidationStrategy: BlockValidationStrategy,
-        private readonly storage: Storage,
         private readonly p2pManager: P2PManager,
-        private readonly blockQueueManager: BlockQueueManager,
-        logger: Logger
+        private readonly blockQueueManager: BlockQueueManager
     ) {
         super();
-        this.logger = logger.child({ component: "SpectatingValidation" });
     }
     public get enforcesLiveForkAndOrderingGates(): boolean {
         return true;
@@ -38,35 +31,16 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
     public async interpretFinalValidationResult(
         blockValidationResult: BlockValidationResult
     ): Promise<boolean> {
-        switch (blockValidationResult) {
-            case BlockValidationResult.SUCCESS:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.NOT_READY:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.DUPLICATE:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.NOT_ENOUGH_TIME:
-                // do nothing, do not disconnect
-                return true;
-            case BlockValidationResult.DISCONNECT:
-                // disconnect
-                return false;
-            case BlockValidationResult.BROADCAST:
-                return true;
-            case BlockValidationResult.DISPUTE:
-                return false;
-            default:
-                return true;
-        }
+        return this.blockValidationStrategy.interpretFinalValidationResult(
+            blockValidationResult
+        );
     }
     // Committed peers delegate provable faults to the live strategy. For observers:
-    // Deviations split by whether the fault is provable, not by who caused it.
-    // No fraud proof possible (junk, outsider author, wrong channel, stray
-    // signatures, malformed linkage, missing genesis) -> drop the sender and keep
-    // spectating. Provable fraud by a participant -> abort() and stop following.
+    // No fraud proof possible (junk, outsider author, stray signatures,
+    // malformed linkage, missing genesis) -> blacklist the offenders; the
+    // spectator aborts only when one of them is a participant or pending
+    // participant (`MembershipService.punishOffenders`), so an outsider never makes it abort.
+    // Provable fraud by a participant -> abort() and stop following.
     public async authenticateBlockFailed(
         _block: BlockConfirmationStruct
     ): Promise<BlockValidationResult> {
@@ -76,47 +50,42 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DISCONNECT;
     }
     public async channelNotOpened(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // not ready
-        this.blockQueueManager.restoreQueuedEntry(entry, this);
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async malformedConfirmationSignatures(
-        entry: QueuedBlockEntry,
+        run: BlockRun,
         signatures: Set<Signature>
     ): Promise<BlockValidationResult> {
-        this.blockQueueManager.disconnectPeersForSignatures(entry, signatures);
-        entry.block.removeConfirmationSignatures(signatures);
-        return BlockValidationResult.SUCCESS;
+        return this.removeStraySignatures(run, signatures);
     }
 
     public async notAllSingersAreParticipants(
-        entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
-        _participantSnapshots?: ParticipantSnapshots
+        run: BlockRun,
+        unexpectedSignatures: Set<Signature>
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
-        // The peers that supplied stray signatures are byzantine — cut them,
-        // resolved from the entry's signature -> source map.
-        this.blockQueueManager.disconnectPeersForSignatures(
-            entry,
-            unexpectedSignatures
-        );
+        const block = run.entry.block;
         if (unexpectedSignatures.has(block.originalSignature)) {
-            // Garbage author outside the participant union - not a channel
-            // member, so nobody to slash and no dispute. Blacklist the signers
-            // of the junk block and drop it; keep spectating.
-            for (const signature of unexpectedSignatures) {
-                this.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
+            // The peers that supplied the junk block's signatures are
+            // byzantine. Garbage author outside the participant union -
+            // nobody to slash and no dispute. Punish the signers of the junk
+            // block too and drop it.
+            await this.blockQueueManager.disconnectPeersForSignatures(
+                run.entry,
+                unexpectedSignatures
+            );
+            return this.punish(
+                [...unexpectedSignatures].map((signature) =>
                     block.signatureToAddress(signature)
-                );
-            }
-            return BlockValidationResult.DISCONNECT;
+                ),
+                "signed a block outside its participant union"
+            );
         }
         // Stray confirmation signatures don't invalidate an otherwise valid block.
-        block.removeConfirmationSignatures(unexpectedSignatures);
-        return BlockValidationResult.SUCCESS;
+        return this.removeStraySignatures(run, unexpectedSignatures);
     }
     public async noNewSignaturesOnExistingBlock(
         _block: Block
@@ -124,27 +93,25 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DUPLICATE;
     }
     public async goodNewSignaturesOnExistingBlock(
-        block: Block
+        block: Block,
+        union: readonly Address[]
     ): Promise<BlockValidationResult> {
-        // Participants replaying sync still gossip; spectators only persist.
-        if (isCommittedParticipantStatus(this.p2pManager.stateManager.status)) {
-            return this.blockValidationStrategy.goodNewSignaturesOnExistingBlock(
-                block
-            );
-        }
-        this.storage.blocks.storeBlock(block);
-        return BlockValidationResult.SUCCESS;
+        // stored for everyone; only a participant in the union relays
+        return this.blockValidationStrategy.goodNewSignaturesOnExistingBlock(
+            block,
+            union
+        );
     }
     public async blockAuthorIsNotParticipant(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // Non-participant author: authentication passed (they signed with their
-        // own key) but they are not in the channel. Drop + blacklist the sender,
-        // keep spectating - this is the DoS vector, never an abort.
-        this.p2pManager.disconnectAndBlacklistPeers(
-            getSourcePeersAndAuthor(entry)
+        // own key) but they are not in the channel. Drop the block and
+        // punish its senders and author.
+        return this.punish(
+            getSourcePeersAndAuthor(run.entry),
+            "sent a block whose author is not a participant"
         );
-        return BlockValidationResult.DISCONNECT;
     }
     public async doubleSignDetected(
         _conflictingBlock: Block,
@@ -156,57 +123,59 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 _block
             );
         // Provable fraud by a channel participant - stop following this channel.
-        this.abort();
-        return BlockValidationResult.DISPUTE;
+        return this.abortOnFraud();
+    }
+    public async conflictingHistoriesDetected(
+        block: Block,
+        historiesProof: ConflictingHistoriesProofStruct,
+        slashes: Address[]
+    ): Promise<BlockValidationResult> {
+        if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
+            return this.blockValidationStrategy.conflictingHistoriesDetected(
+                block,
+                historiesProof,
+                slashes
+            );
+        // Provable fraud by channel participants - stop following this channel.
+        return this.abortOnFraud();
     }
     public async invalidStateTransitionDetected(
-        _block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
             return this.blockValidationStrategy.invalidStateTransitionDetected(
-                _block
+                run
             );
-        this.abort();
-        return BlockValidationResult.DISPUTE;
+        return this.abortOnFraud();
     }
     public async wrongGenesisDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        const block = entry.block;
-        if (
-            !this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                block.forkId
-            )
-        ) {
-            // No genesis snapshot means no fraud proof to build - nothing is
-            // proven against a participant, so cut the suppliers and the author
-            // and keep spectating rather than abort.
-            this.p2pManager.disconnectAndBlacklistPeers(
-                getSourcePeersAndAuthor(entry)
-            );
-            return BlockValidationResult.DISCONNECT;
-        }
+        const block = run.entry.block;
         const stateManager = this.p2pManager.stateManager;
+        if (!stateManager.getStateProof(run).getGenesis(block.forkId)) {
+            // No genesis snapshot means no fraud proof to build: punish the
+            // suppliers and the author.
+            return this.punish(
+                getSourcePeersAndAuthor(run.entry),
+                "sent a block one of a fork without a held genesis"
+            );
+        }
         // a participant proves it; past genesis on chain nobody can, so the live handling cuts or drops it and a
         // spectator keeps spectating
         if (isCommittedParticipantStatus(stateManager.status))
-            return this.blockValidationStrategy.wrongGenesisDetected(entry);
+            return this.blockValidationStrategy.wrongGenesisDetected(run);
         // one chain read decides: a second one could disagree and reach the proof and dispute code
         if (
             await stateManager.diamondStateMachine.isForkPastGenesis(
-                await readChain(() =>
-                    stateManager.stateChannelManagerContract.getStateSnapshot(
-                        block.channelId
-                    )
+                await stateManager.stateChannelManagerContract.getStateSnapshot(
+                    block.channelId
                 ),
                 block.forkId
             )
         )
-            return this.blockValidationStrategy.handlePastGenesisBlockZero(
-                entry
-            );
-        this.abort();
-        return BlockValidationResult.DISPUTE;
+            return this.blockValidationStrategy.handlePastGenesisBlockOne(run);
+        return this.abortOnFraud();
     }
     public async forgedInboundMessageBlockDetected(
         _block: Block,
@@ -217,48 +186,64 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 _block,
                 _messageBlock
             );
-        this.abort();
-        return BlockValidationResult.DISPUTE;
+        return this.abortOnFraud();
     }
     public async conflictingButNotLinkedBlockDetected(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        // Malformed linkage, not a provable fraud proof - drop the sender
-        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(entry));
-        return BlockValidationResult.DISCONNECT;
+        // Malformed linkage, not a provable fraud proof - punish the senders
+        return this.punish(
+            getSourcePeers(run.entry),
+            "sent a conflicting block that does not link"
+        );
     }
     public async blockForkIsDisputed(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
-            return this.blockValidationStrategy.blockForkIsDisputed(entry);
-        // Discard the entry without aborting an observer or retrying the fork.
+            return this.blockValidationStrategy.blockForkIsDisputed(run);
+        // the entry waits in the paused queue for the reduction or the
+        // unfreeze; the dispute event decides the spectator's fate
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async blockIsNotNextAndIsInTheFuture(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         // Not ready: put it back and let the queue timeout be the sole sync
         // probe (no arrival-time sync from strategy hooks).
-        this.blockQueueManager.restoreQueuedEntry(entry, this);
+        this.blockQueueManager.restoreQueuedEntry(run, this);
         return BlockValidationResult.NOT_READY;
     }
     public async blockIsNotLinkedAndIsNotFirstBlock(
-        entry: QueuedBlockEntry
+        run: BlockRun
     ): Promise<BlockValidationResult> {
-        // Malformed linkage, not a provable fraud proof - drop the sender
-        this.p2pManager.disconnectAndBlacklistPeers(getSourcePeers(entry));
-        return BlockValidationResult.DISCONNECT;
+        // Malformed linkage, not a provable fraud proof - punish the senders
+        return this.punish(
+            getSourcePeers(run.entry),
+            "sent a block that does not link"
+        );
     }
     public async objectiveInvalidTimestampDetected(
-        _block: Block
+        run: BlockRun
     ): Promise<BlockValidationResult> {
         if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
             return this.blockValidationStrategy.objectiveInvalidTimestampDetected(
-                _block
+                run
             );
-        this.abort();
-        return BlockValidationResult.DISPUTE;
+        return this.abortOnFraud();
+    }
+    public async latePostDetected(
+        run: BlockRun
+    ): Promise<BlockValidationResult> {
+        if (
+            isCommittedParticipantStatus(this.p2pManager.stateManager.status) ||
+            this.isSeatedBelow(run)
+        )
+            return this.blockValidationStrategy.latePostDetected(run);
+        // no fraud, and a spectator neither signs nor times out: it follows
+        // the block like any other late arrival
+        return BlockValidationResult.SUCCESS;
     }
     public async subjectiveInvalidTimestampDetected(
         _block: Block
@@ -267,7 +252,59 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.SUCCESS;
     }
 
-    private abort() {
+    /**
+     * Whether the state the block builds on seats this signer: the install
+     * of a sync that accepts the block makes this node a participant, which
+     * then signs it.
+     */
+    private isSeatedBelow(run: BlockRun): boolean {
+        const { stateManager } = this.p2pManager;
+        const { snapshot } = stateManager
+            .getStateProof(run)
+            .getPrevious(run.entry.block.coordinates);
+        return (
+            snapshot !== undefined &&
+            stateManager.membershipService.includesSigner(
+                snapshot.snapshotData.participants as Address[]
+            )
+        );
+    }
+
+    /**
+     * The peers that supplied `signatures` are byzantine: punished
+     * (`MembershipService.punishOffenders`), resolved from the entry's signature -> source map.
+     * The block goes on without the signatures, unless that punishment
+     * aborted the spectator: then its validation stops.
+     */
+    private async removeStraySignatures(
+        run: BlockRun,
+        signatures: Set<Signature>
+    ): Promise<BlockValidationResult> {
+        await this.blockQueueManager.disconnectPeersForSignatures(
+            run.entry,
+            signatures
+        );
+        if (this.p2pManager.stateManager.abortFlush !== undefined)
+            return BlockValidationResult.DISCONNECT;
+        run.entry.block.removeConfirmationSignatures(signatures);
+        return BlockValidationResult.SUCCESS;
+    }
+
+    /** Unprovable misconduct: the offenders are punished (`MembershipService.punishOffenders`) and the block dropped. */
+    private async punish(
+        offenders: Iterable<Address>,
+        reason: string
+    ): Promise<BlockValidationResult> {
+        await this.p2pManager.stateManager.membershipService.punishOffenders(
+            new Set(offenders),
+            reason
+        );
+        return BlockValidationResult.DISCONNECT;
+    }
+
+    /** Provable fraud by a participant: a spectator stops following the channel. */
+    private abortOnFraud(): BlockValidationResult {
         this.p2pManager.stateManager.abort();
+        return BlockValidationResult.DISPUTE;
     }
 }

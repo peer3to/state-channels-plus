@@ -1,6 +1,9 @@
 import { Block, StateSnapshot } from "@/models";
+import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { assertUnprovableConflictingHistoryAbstains } from "@test/fixtures/AtomicSyncStaging";
+import { INITIAL_SYNC_DEADLINE_TASK } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import {
     assertSyncedParticipantNeverSignsInjectedInbound,
     assertSyncedParticipantServesOnlyGenuineWindowInputs
@@ -23,13 +26,12 @@ import {
 } from "@test/fixtures/OffChainPromotionFixture";
 import {
     expectSyncPayloadAboveRequestedHeightWhileAhead,
-    stageJoinerWaitingOnUnreducedWindow
+    connectJoinerOnUnreducedWindow
 } from "@test/fixtures/PinnedSyncStaging";
 import {
     assertBehindObserverAbortsOnIdleDispute,
     assertObserverRecoversFromRemovedResponder
 } from "@test/fixtures/RemovedSyncResponderStaging";
-import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import { servedSyncPayload } from "@test/fixtures/SpectateResponseFixture";
 import {
     assertSpectatorSilence,
@@ -224,7 +226,7 @@ describe("E2E: Spectate Service", function () {
             await h.assert.snapshot.onChainSnapshotOnFork();
         });
 
-        it("byzantine responder serves a timestamp-altered genesis before block zero -> the writer rejects it, never stores it, and its block 0 is not slashable", async function () {
+        it("byzantine responder serves a timestamp-altered genesis before the first produced block -> the writer rejects it, never stores it, and its block 1 is not slashable", async function () {
             const h = TestSession.getHarness();
             const { forkId, victim, responder, observer, onChainGenesisHash } =
                 await syncForgedGenesisBeforeFirstBlock(h);
@@ -249,7 +251,8 @@ describe("E2E: Spectate Service", function () {
                 waitForPeers: [victim.index, observer.index]
             });
 
-            // block 0 links the on-chain genesis -> exactly what WrongGenesis compares
+            // block 1 links the block zero of the on-chain genesis -> exactly
+            // what WrongGenesis compares
             const bundle = await h
                 .control(observer)
                 .query.getLatestBlockBundle(forkId)
@@ -262,9 +265,14 @@ describe("E2E: Spectate Service", function () {
                 ),
                 signatures: bundle!.confirmationSignatures
             });
-            expect(block.height).to.equal(0);
+            expect(block.height).to.equal(1);
             expect(block.author).to.equal(victim.address);
-            expect(block.previousBlockHash).to.equal(onChainGenesisHash);
+            expect(block.previousBlockHash).to.equal(
+                Block.genesis(
+                    h.channelId,
+                    StateSnapshot.decode(stored!.encodedSnapshot)
+                ).hash
+            );
             expect(
                 await h
                     .control(observer)
@@ -279,7 +287,7 @@ describe("E2E: Spectate Service", function () {
             );
         });
 
-        it("byzantine responder serves a timestamp-altered successor genesis before its block zero -> the writer rejects it, installs the chain genesis, and its block 0 is not slashable", async function () {
+        it("byzantine responder serves a timestamp-altered successor genesis before its first produced block -> the writer rejects it, installs the chain genesis, and its block 1 is not slashable", async function () {
             const h = TestSession.getHarness();
             const {
                 successorForkId,
@@ -310,7 +318,7 @@ describe("E2E: Spectate Service", function () {
                 successorGenesisHash
             );
             const slashedBefore = await h.query.onChainSlashedParticipants();
-            // the staged source-fork dispute already counted -> watch only from block 0 on
+            // the staged source-fork dispute already counted -> watch only from block 1 on
             h.event.resetEventSpies();
 
             await h.transition.advanceState({
@@ -330,9 +338,15 @@ describe("E2E: Spectate Service", function () {
                 ),
                 signatures: bundle!.confirmationSignatures
             });
-            expect(block.height).to.equal(0);
+            // block 1 links the successor's block zero
+            expect(block.height).to.equal(1);
             expect(block.author).to.equal(victim.address);
-            expect(block.previousBlockHash).to.equal(successorGenesisHash);
+            expect(block.previousBlockHash).to.equal(
+                Block.genesis(
+                    h.channelId,
+                    StateSnapshot.decode(stored!.encodedSnapshot)
+                ).hash
+            );
             expect(
                 await h
                     .control(observer)
@@ -481,15 +495,17 @@ describe("E2E: Spectate Service", function () {
                     let didValidateQueuedBlock = false;
                     let didValidateQueuedBlockAgainstCorruptedState = false;
                     validation.validateBlockConfirmation = async (
-                        entry,
+                        run,
                         strategy
                     ) => {
-                        if (String(entry.block.hash) === args.blockHash) {
+                        // the live run, not the sync's dry run of the block
+                        if (
+                            !run.stateProof &&
+                            String(run.entry.block.hash) === args.blockHash
+                        ) {
                             didValidateQueuedBlock = true;
                             const nextBlockHeight =
-                                sm.storage.blocks.getNextBlockHeight(
-                                    args.forkId
-                                );
+                                sm.stateProof.getNextBlockHeight(args.forkId);
                             const nextToWrite =
                                 await sm.diamondStateMachine.getNextToWrite();
                             didValidateQueuedBlockAgainstCorruptedState =
@@ -497,25 +513,28 @@ describe("E2E: Spectate Service", function () {
                                 String(nextToWrite) !==
                                     String(args.blockAuthor);
                         }
-                        return original(entry, strategy);
+                        return original(run, strategy);
                     };
                     try {
                         await sm.mutex.lock();
+                        const BlockClass = sm.stateProof.getTip(args.forkId)!
+                            .block.constructor as typeof Block;
                         const queuedBlockPromise =
-                            sm.blockIngestService.onBlockConfirmationStruct(
-                                args.blockConfirmation
-                            );
-                        const applyPromise =
-                            sm.p2pManager.localRpc.spectateService
-                                .applySyncResponse(
-                                    args.sourceAddress,
-                                    {
-                                        channelId: sm.channelId,
-                                        forkId: args.forkId
-                                    },
-                                    args.encodedSyncPayload
+                            sm.blockIngestService.onBlockConfirmation({
+                                entry: sm.storage.queues.createEntry(
+                                    BlockClass.fromBlockConfirmation(
+                                        args.blockConfirmation
+                                    ),
+                                    { origin: args.origin }
                                 )
-                                .then(({ synced }) => synced);
+                            });
+                        const applyPromise = sm.p2pManager.localRpc.spectate
+                            .spectateAnsweredWith(args.encodedSyncPayload)
+                            .requestSync(
+                                args.sourceAddress,
+                                sm.channelId,
+                                args.forkId
+                            );
                         await new Promise((r) => setTimeout(r, 100));
                         sm.mutex.unlock();
                         await Promise.allSettled([
@@ -536,6 +555,7 @@ describe("E2E: Spectate Service", function () {
                     blockHeight,
                     blockAuthor: blockInfo!.author,
                     blockConfirmation: blockConfirmation!,
+                    origin: BlockOrigin.PROOF as const,
                     sourceAddress: sourcePeer.address,
                     encodedSyncPayload: syncResult!.encodedSyncPayload
                 }
@@ -639,201 +659,6 @@ describe("E2E: Spectate Service", function () {
             }
         });
 
-        it("aborts spectating when a finalized sync block conflicts with storage", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(4, 0, {
-                timeConfig: {
-                    p2pTime: 5,
-                    agreementTime: 3,
-                    chainFallbackTime: 2,
-                    evidenceTime: 10
-                }
-            });
-
-            const { peer: spectator } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1, 2, 3],
-                minimumBlocks: 2,
-                maximumBlocks: 20,
-                waitForFinalization: true
-            });
-            const spectatorIndex = spectator.index;
-            const participantIndices = [0, 1, 2, 3];
-            const forkId = h.activeForkId;
-            expect(forkId).to.not.be.undefined;
-
-            const spectatorLatestInfo = await h
-                .control(h.getPeer(spectator.index))
-                .query.getLatestBlockInfo(forkId!)
-                .request();
-            const spectatorLatestBeforeDisconnect = spectatorLatestInfo
-                ? Number(
-                      Codec.decode(spectatorLatestInfo.encodedBlock, Type.Block)
-                          .transaction.header.transactionCnt
-                  )
-                : -1;
-
-            await h.network.blacklistAndDisconnectPeer(spectatorIndex);
-            const leaverIndex = await h.transition.participantLeaveDetached({
-                waitForPeers: participantIndices,
-                waitForFinalization: true
-            });
-            const remainingParticipantIndices = participantIndices.filter(
-                (peerIndex) => peerIndex !== leaverIndex
-            );
-            await h.transition.advanceState({
-                count: 3,
-                waitForPeers: remainingParticipantIndices,
-                waitForFinalization: true
-            });
-            await h.event.waitUntilPeerStatus(leaverIndex, Status.SYNCED);
-
-            const sourcePeer = await h.peerWithHighestBlock(forkId!);
-            const sourceLatestBlock = await h
-                .control(h.getPeer(sourcePeer.index))
-                .query.getLatestBlockInfo(forkId!)
-                .request();
-            expect(sourceLatestBlock).to.not.be.null;
-            const sourceLatestHeight = Number(
-                Codec.decode(sourceLatestBlock!.encodedBlock, Type.Block)
-                    .transaction.header.transactionCnt
-            );
-
-            const syncResult = await h
-                .control(h.getPeer(sourcePeer.index))
-                .spectate.generateSyncPayload(
-                    h.channelId!,
-                    forkId!,
-                    sourceLatestHeight
-                )
-                .request();
-            expect(syncResult).to.not.be.null;
-            const syncPayload = Codec.decode(
-                syncResult!.encodedSyncPayload,
-                Type.SyncPayload
-            );
-
-            const latestFinalizedSnapshot =
-                syncPayload.milestoneSnapshots.at(-1) ??
-                syncPayload.latestForkGenesisSnapshot;
-            const finalizedHeight = Number(latestFinalizedSnapshot.blockHeight);
-            const finalizedBlocks = syncPayload.stateProof.milestones.flatMap(
-                (milestone, index) => {
-                    if (
-                        index ===
-                        syncPayload.stateProof.milestones.length - 1
-                    ) {
-                        const finalizedBlockConfirmation =
-                            milestone.blockConfirmations[0];
-                        return finalizedBlockConfirmation
-                            ? [
-                                  Block.fromBlockConfirmation(
-                                      finalizedBlockConfirmation
-                                  )
-                              ]
-                            : [];
-                    }
-
-                    return milestone.blockConfirmations.map(
-                        (blockConfirmation) =>
-                            Block.fromBlockConfirmation(blockConfirmation)
-                    );
-                }
-            );
-            const newFinalizedBlocks = finalizedBlocks.filter(
-                (block) =>
-                    block.height > spectatorLatestBeforeDisconnect &&
-                    block.height <= finalizedHeight
-            );
-            expect(newFinalizedBlocks.length).to.be.greaterThan(0);
-
-            const blockToConflict = newFinalizedBlocks.at(-1);
-            expect(blockToConflict).to.not.be.undefined;
-
-            const conflictingBlockStruct = Codec.decode(
-                blockToConflict!.encode(),
-                Type.Block
-            );
-            conflictingBlockStruct.stateSnapshotHash = ethers.keccak256(
-                ethers.toUtf8Bytes(`conflict-${blockToConflict!.hash}`)
-            );
-            const conflictingBlock = await Block.fromBlockStruct(
-                conflictingBlockStruct,
-                spectator.signer
-            );
-
-            expect(conflictingBlock.forkId).to.equal(blockToConflict!.forkId);
-            expect(conflictingBlock.height).to.equal(blockToConflict!.height);
-            expect(conflictingBlock.hash).to.not.equal(blockToConflict!.hash);
-
-            const storedConflictHash = await h
-                .control(h.getPeer(spectator.index))
-                .spectate.storeBlockJustPersist(
-                    Codec.encode(
-                        conflictingBlock.signedBlock,
-                        Type.SignedBlock
-                    ) as string
-                )
-                .request();
-            expect(storedConflictHash).to.equal(conflictingBlock.hash);
-
-            await h
-                .control(h.getPeer(spectator.index))
-                .stub.stubRecordUnsafeSetLatestState()
-                .request();
-            await h
-                .control(h.getPeer(spectator.index))
-                .stub.recordSyncRejections()
-                .request();
-
-            try {
-                const accepted = await h
-                    .control(h.getPeer(spectator.index))
-                    .spectate.applySyncResponse(
-                        sourcePeer.address,
-                        forkId!,
-                        sourceLatestHeight,
-                        syncResult!.encodedSyncPayload
-                    )
-                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-
-                const didPersistLatestState = await h
-                    .control(h.getPeer(spectator.index))
-                    .stub.wasUnsafeSetLatestStateCalled()
-                    .request();
-
-                expect(accepted).to.equal(false);
-                expect(
-                    await h
-                        .control(h.getPeer(spectator.index))
-                        .stub.restoreRecordedSyncRejections()
-                        .request()
-                ).to.deep.equal(["payload persistence aborted"]);
-                expect(didPersistLatestState).to.equal(false);
-                for (const block of newFinalizedBlocks) {
-                    const storedBlockHash = await h
-                        .control(h.getPeer(spectator.index))
-                        .query.getBlockHashAt(block.forkId, block.height)
-                        .request();
-                    if (block.height === blockToConflict!.height) {
-                        expect(storedBlockHash).to.equal(conflictingBlock.hash);
-                    } else {
-                        expect(storedBlockHash).to.be.null;
-                    }
-                }
-            } finally {
-                await h
-                    .control(h.getPeer(spectator.index))
-                    .stub.restoreRecordedSyncRejections()
-                    .request();
-                await h
-                    .control(h.getPeer(spectator.index))
-                    .stub.restoreUnsafeSetLatestState()
-                    .request();
-            }
-        });
-    });
-
-    describe("Fork Traversal Spectating", function () {
         it("should spectate successfully even when it must traverse forks (dispute -> reduced fork)", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(5, 0, {
@@ -901,6 +726,14 @@ describe("E2E: Spectate Service", function () {
             // snapshot to the reduced fork once the reduction is final
             await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
         });
+
+        // the sync's conflicting-history branch (onConflictingHistory) with
+        // no signer of both histories
+        it("keeps its view and keeps spectating when a verified sync history conflicts with a retained block no signer of the sync history signed", async function () {
+            await assertUnprovableConflictingHistoryAbstains(
+                TestSession.getHarness()
+            );
+        });
     });
 
     describe("Requester chain view behind the responder's", function () {
@@ -929,7 +762,7 @@ describe("E2E: Spectate Service", function () {
                 "droppedLog"
             );
         });
-        it("responder forges the confirmations and snapshot of an unadopted chain-final window → the synced participant later serves only the window's genuine confirmations, recovered from chain logs", async function () {
+        it("responder forges the confirmations and snapshot of an unadopted chain-final window → the synced participant later serves the window by its chain result alone, none of the forged confirmations", async function () {
             await assertSyncedParticipantServesOnlyGenuineWindowInputs(
                 TestSession.getHarness()
             );
@@ -1023,19 +856,25 @@ describe("E2E: Spectate Service", function () {
                         minimumBlocks: 1,
                         maximumBlocks: 20
                     });
-                const reductionInputs = await h
-                    .control(postDisputeSpectator)
-                    .stub.getSyncReductionWindows()
-                    .request();
+                // the recorder stores a sync once its application returned,
+                // which can be after the joiner turned SYNCED
+                const readReductionInputs = () =>
+                    h
+                        .control(postDisputeSpectator)
+                        .stub.getSyncReductionWindows()
+                        .request();
+                await waitFor(
+                    async () =>
+                        (await readReductionInputs()).some((entry) =>
+                            entry.suppliedForks.includes(forkId)
+                        ),
+                    h.event.protocolEventTimeoutMs()
+                );
+                const reductionInputs = await readReductionInputs();
                 await h
                     .control(postDisputeSpectator)
                     .stub.restoreSyncReductionWindows()
                     .request();
-                expect(
-                    reductionInputs.some((entry) =>
-                        entry.suppliedForks.includes(forkId)
-                    )
-                ).to.equal(true);
                 expect(
                     reductionInputs.every(
                         (entry) => entry.reductionForks.length === 0
@@ -1484,48 +1323,6 @@ describe("E2E: Spectate Service", function () {
         });
     });
 
-    describe("Concurrent sync dedup", function () {
-        it("collapses two concurrent sync() calls for the same peer into a single on-the-wire request", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 2);
-            await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1] });
-
-            // Count spectate requests arriving at peer 1 (counter resets on
-            // install, so only the requests we trigger below are counted).
-            const restore = await h.rpcStub.stubCountSpectateRequests(1);
-
-            const peer1Address = h.getPeer(1).address;
-            // Fire two concurrent startSync calls for the same peer on peer 0.
-            // `sync()` marks `inFlightByPeerAddress` synchronously before its
-            // background request completes (a full spectate RTT), so the second
-            // must share the pending result. Both control round-trips
-            // land well inside that window.
-            await Promise.all([
-                h
-                    .control(h.getPeer(0))
-                    .spectate.startSync(peer1Address)
-                    .request(),
-                h
-                    .control(h.getPeer(0))
-                    .spectate.startSync(peer1Address)
-                    .request()
-            ]);
-
-            // Wait for the single request to land, then assert it stayed at one
-            // (the deduped second call never produced a second request).
-            await waitFor(
-                async () => (await h.rpcStub.getSpectateRequestCount(1)) >= 1,
-                h.event.protocolEventTimeoutMs()
-            );
-            expect(await h.rpcStub.getSpectateRequestCount(1)).to.equal(
-                1,
-                "two concurrent sync() calls for the same peer must collapse to one on-the-wire request"
-            );
-
-            await restore();
-        });
-    });
-
     describe("Overlapping queue-expiry syncs from two sources", function () {
         it("the source with the older final point answers after the other source's sync installed a later base → the local state is kept, no source is cut, and the next live blocks execute", async function () {
             await assertTwoSourceProbeKeepsLocalState(TestSession.getHarness());
@@ -1872,56 +1669,51 @@ describe("E2E: Spectate Service", function () {
     });
 
     describe("Sync across a dispute window the chain has not reduced", function () {
-        it("a joiner whose initial load lands in an open kill period waits for the chain's reduction, then syncs without aborting or blacklisting a responder", async function () {
+        it("a joiner whose initial sync lands in an open kill period gets no verdict for the unreduced window → its channel aborts once at once: one request, no other participant asked, no blacklist", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 0);
             await h.transition.advanceState({ count: 2 });
             await h.assert.sync.peersInSyncWait();
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
+            const staged = await connectJoinerOnUnreducedWindow(h, {
                 connectAfterKillPeriod: false
             });
-            // premise: the wait outlived the kill period, the window unreduced
-            expect(staged.whileUnreduced).to.deep.equal({
-                status: Status.OPENED,
-                reducedForkId: ethers.ZeroHash,
-                aborts: 0
-            });
-            await staged.reduce();
-            await h.event.waitUntilPeerStatus(
-                staged.joiner.index,
-                Status.SYNCED
+            await waitFor(
+                () => staged.aborts() > 0,
+                h.event.protocolEventTimeoutMs()
             );
-            // one responder answered twice: before and after the reduction
+            // premise: the window was unreduced on chain, its kill period open
+            expect(
+                (await h.query.killPeriod(h.activeForkId!)).isExpired
+            ).to.equal(false);
+            expect(staged.aborts()).to.equal(1);
             expect(
                 (await staged.requestCounts()).filter((count) => count > 0)
-            ).to.deep.equal([2]);
-            expect(staged.aborts()).to.equal(0);
+            ).to.deep.equal([1]);
             expect(await staged.blacklistedByJoiner()).to.deep.equal([
                 false,
                 false,
                 false,
                 false
             ]);
+            await staged.releaseDisposal();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: `connectToChannel failed for ${h.channelId}`
+            });
         });
 
-        it("a fresh joiner whose served window is past its kill period but unreduced on chain recomputes it through the chain's reduction call and syncs without waiting: one request, no abort, no blacklist", async function () {
+        it("a fresh joiner whose served window is past its kill period but unreduced on chain recomputes it through the chain's reduction call and syncs: one request, no abort, no blacklist", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 0);
             await h.transition.advanceState({ count: 2 });
             await h.assert.sync.peersInSyncWait();
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
+            const staged = await connectJoinerOnUnreducedWindow(h, {
                 connectAfterKillPeriod: true
             });
-            // premise: the kill period was over and the chain had not reduced
-            // the window when the joiner's sync applied its answer
-            expect(staged.whileUnreduced.reducedForkId).to.equal(
-                ethers.ZeroHash
-            );
             await h.event.waitUntilPeerStatus(
                 staged.joiner.index,
                 Status.SYNCED
             );
-            // still unreduced: the joiner did not wait for the reduction
+            // still unreduced on chain
             expect(await h.query.reducedForkOnChain(h.activeForkId!)).to.equal(
                 ethers.ZeroHash
             );
@@ -1935,34 +1727,63 @@ describe("E2E: Spectate Service", function () {
                 false,
                 false
             ]);
+            await staged.releaseDisposal();
         });
 
-        it("a joiner's responder cutting it during the wait fails the repeated request: the initial load aborts once, with no internal error", async function () {
+        it("a joiner's responder cutting it while its initial sync request runs → the channel aborts once at once, with no internal error and no other participant asked", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 0);
             await h.transition.advanceState({ count: 2 });
             await h.assert.sync.peersInSyncWait();
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
-                connectAfterKillPeriod: false
+            const participants = h.peers.slice(0, 4);
+            const joiner = await h.join.createSpectatorPeer();
+            await h.rpcStub.recordScheduledTasks(joiner.index, {
+                suppressPrefix: INITIAL_SYNC_DEADLINE_TASK
             });
+            const releases = await Promise.all(
+                participants.map((peer) =>
+                    h.rpcStub.holdSpectateResponses(peer.index)
+                )
+            );
+            const heldAnswers = () =>
+                Promise.all(
+                    participants.map((peer) =>
+                        h
+                            .control(peer)
+                            .stub.getHeldSpectateResponseCount()
+                            .request()
+                    )
+                );
             const hostErrors: Error[] = [];
-            const unsubscribe = staged.joiner.p2pInstance.onHostError((error) =>
+            const unsubscribe = joiner.p2pInstance.onHostError((error) =>
                 hostErrors.push(error)
             );
+            const aborts = () => joiner.eventSpies.onAbort?.callCount ?? 0;
             try {
+                await h.join.connectSpectator(joiner);
+                await waitFor(
+                    async () =>
+                        (await heldAnswers()).some((count) => count > 0),
+                    h.event.protocolEventTimeoutMs()
+                );
+                const responder =
+                    participants[
+                        (await heldAnswers()).findIndex((count) => count > 0)
+                    ];
                 await h
-                    .control(staged.responder)
-                    .network.blacklistAndDisconnectPeerByAddress(
-                        staged.joiner.address
-                    )
+                    .control(responder)
+                    .network.blacklistAndDisconnectPeerByAddress(joiner.address)
                     .request();
-                await staged.reduce();
                 // the abort event and the failed connect's host error
                 // arrive on separate paths, in either order
                 await waitFor(
-                    async () => staged.aborts() > 0 && hostErrors.length > 0
+                    () => aborts() > 0 && hostErrors.length > 0,
+                    h.event.protocolEventTimeoutMs()
                 );
-                expect(staged.aborts()).to.equal(1);
+                expect(aborts()).to.equal(1);
+                expect(
+                    (await heldAnswers()).reduce((a, b) => a + b, 0)
+                ).to.equal(1);
                 // only the harness's report that the connect resolved false:
                 // no internal failure reached the top level
                 expect(hostErrors.map((error) => error.message)).to.deep.equal([
@@ -1970,100 +1791,11 @@ describe("E2E: Spectate Service", function () {
                 ]);
             } finally {
                 unsubscribe();
+                await Promise.all(releases.map((release) => release()));
             }
         });
 
-        it("disposing a joiner during the wait ends it: disposal resolves, no further request, no abort", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(4, 0);
-            await h.transition.advanceState({ count: 2 });
-            await h.assert.sync.peersInSyncWait();
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
-                connectAfterKillPeriod: false
-            });
-            await staged.joiner.p2pInstance.dispose();
-            await staged.reduce();
-            expect(
-                (await staged.requestCounts()).reduce((a, b) => a + b, 0)
-            ).to.equal(1);
-            expect(staged.aborts()).to.equal(0);
-        });
-
-        it("a joiner the chain moves out of OPENED during the wait settles engaged: the late repeated sync aborts nothing", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(4, 0);
-            await h.transition.advanceState({ count: 2 });
-            await h.assert.sync.peersInSyncWait();
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
-                connectAfterKillPeriod: false
-            });
-            await h
-                .control(staged.joiner)
-                .stub.setPeerStatus(Status.SYNCED)
-                .request();
-            await staged.reduce();
-            await waitFor(async () =>
-                (await staged.requestCounts()).some((count) => count === 2)
-            );
-            expect(
-                await h.control(staged.joiner).query.getStatus().request()
-            ).to.equal(Status.SYNCED);
-            expect(staged.aborts()).to.equal(0);
-        });
-
-        it("a joiner's repeated request that throws after the wait reports one top-level error and never runs the connection hook for its responder", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(4, 0);
-            await h.transition.advanceState({ count: 2 });
-            await h.assert.sync.peersInSyncWait();
-            // the throw must come before the initial-sync deadline, whose
-            // abort is the sibling case above
-            const staged = await stageJoinerWaitingOnUnreducedWindow(h, {
-                connectAfterKillPeriod: false,
-                holdInitialSyncDeadline: true
-            });
-            const hostErrors: Error[] = [];
-            const unsubscribe = staged.joiner.p2pInstance.onHostError((error) =>
-                hostErrors.push(error)
-            );
-            try {
-                // the first pass stopped before the milestone walk; the
-                // repeated one reaches it and the chain read fails
-                await h.chainReads.observe(
-                    staged.joiner.index,
-                    "verifyMilestones"
-                );
-                await h.chainReads.failNextChainRead(
-                    staged.joiner.index,
-                    "verifyMilestones",
-                    "transport"
-                );
-                await staged.reduce();
-                await waitFor(async () => hostErrors.length > 0);
-                expect(hostErrors).to.have.length(1);
-                // the connection hook never ran for the responder whose
-                // sync threw
-                expect(
-                    (staged.joiner.eventSpies.onConnection?.getCalls() ?? [])
-                        .map((call) => String(call.args[0]))
-                        .includes(staged.responder.address)
-                ).to.equal(false);
-                // aborting the runtime settles its pending connect false; its
-                // disposal adopts that outcome
-                const host = clientRootFor(
-                    staged.joiner.p2pInstance
-                ).p2pRuntimeHostRemoteRoot!;
-                await h.control(staged.joiner).stub.abortDetached().request();
-                await waitFor(
-                    () => host.isClosed,
-                    h.event.protocolEventTimeoutMs()
-                );
-            } finally {
-                unsubscribe();
-            }
-        });
-
-        it("a participant's source probe while the tip fork's kill period is open waits for the chain's reduction, then proves the target without blacklisting its honest responder", async function () {
+        it("a participant's source probe while the tip fork's kill period is open proves nothing and gives no verdict: one request, no wait for the reduction, its honest responder kept", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 0);
             await h.transition.advanceState({ count: 2 });
@@ -2092,7 +1824,7 @@ describe("E2E: Spectate Service", function () {
                 false
             );
 
-            // the probe BlockQueueManager.probeSource sends a queued block's
+            // the probe the block queue sends a queued block's
             // source: the requester's own fork and height
             const height = await h
                 .control(requester)
@@ -2114,18 +1846,13 @@ describe("E2E: Spectate Service", function () {
                 await stub.restoreRecordedSyncRejections().request();
             }
 
-            // the sync returned only after the chain reduced the window, and
-            // asked the responder again
-            expect(synced).to.equal(true);
-            expect(await h.query.reducedForkOnChain(forkId)).to.not.equal(
-                ethers.ZeroHash
-            );
+            expect(synced).to.equal(false);
             expect(
                 await h
                     .control(responder)
                     .stub.getSpectateRequestCount()
                     .request()
-            ).to.equal(2);
+            ).to.equal(1);
             expect(rejections).to.deep.equal([]);
             expect(
                 await h

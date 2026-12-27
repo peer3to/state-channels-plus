@@ -54,13 +54,12 @@ export default class ReductionComputationService {
         forkId: ForkId,
         reducedOutput: ReduceData["reducedOutput"]
     ): Promise<ReductionComputation | undefined> {
-        // Use getReduceData to properly handle genesis case (when latestBlock is undefined)
         const reduceData =
             await this.stateManager.agreementManager.getReduceData(
                 forkId,
                 reducedOutput
             );
-        // this node cannot back the chain's reduced head yet: its state or inbound run is not held
+        // this node cannot back the chain's reduced head: its state or inbound run is not held
         if (!reduceData) return undefined;
         const [
             reducedSnapshotData,

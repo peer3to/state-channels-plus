@@ -92,7 +92,8 @@ describe("E2E: dispute validation / stateProof / structural rules", function () 
         });
 
         // preDisputeSetupDisconnectedPeer: peer 2 never signs, so the proof is
-        // one unfinalized genesis block-0 milestone; every block is eligible.
+        // one unfinalized genesis block-0 milestone; every block is eligible,
+        // and the implicitly final genesis lets the dispute omit auditing data.
         it("genesis block-0 milestone blockConfirmations[1].previousBlockHash = random → DisputeInvalidBlockStructure", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetupDisconnectedPeer();
@@ -128,7 +129,7 @@ describe("E2E: dispute validation / stateProof / structural rules", function () 
             await h.byzantine.submitDoubleSignBlock(1);
             await h.assert.dispute.initiatedWait({
                 peersIndices: [3],
-                initiatedWithAuditingData: true
+                initiatedWithAuditingData: false
             });
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {

@@ -2,7 +2,6 @@
 import { holdReductions } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
-import type { ForkId } from "@/types/types";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -119,9 +118,7 @@ export async function readForceJoinBounds(
             countingStartsAt: join?.countingStartsAt ?? null,
             countingFromHeight: join?.countingFromHeight ?? null,
             disputeStarted: join?.isDisputeStarted ?? false,
-            latestBlockHeight: sm.storage.blocks.getLatestBlockHeight(
-                sm.forkId
-            ),
+            latestBlockHeight: sm.stateProof.getNextBlockHeight(sm.forkId) - 1,
             timeConfig: { ...sm.timeConfig },
             participantCount: (await sm.diamondStateMachine.getParticipants())
                 .length
@@ -140,9 +137,8 @@ export async function checkForceJoinOnLatestBlock(
 ) {
     return await h.execOnHost(joiner, async (sm) => {
         const service = sm.channelJoinService;
-        service.onBlockCommitted(
-            sm.storage.blocks.getLatestBlock(sm.forkId)!.height
-        );
+        const { height } = sm.stateProof.getTip(sm.forkId)!.block;
+        service.onBlocksCommitted(height, height);
         await Reflect.get(service, "checks");
         const join = sm.storage.forceJoin.getJoin();
         return {
@@ -249,6 +245,8 @@ export async function runForceJoinBlockBound(
             async () => (await submissions()) > 0,
             h.event.protocolEventTimeoutMs()
         );
+        // the join counts as disputed once the check saw the dispute accepted
+        await waitForJoinChecks(h, joiner);
         const atBound = await readForceJoinBounds(h, joiner);
         const submissionsAtBound = await submissions();
         await checkForceJoinOnLatestBlock(h, joiner);
@@ -409,7 +407,10 @@ export async function holdForceJoinMembershipRead(
     };
 }
 
-/** Observe the real dispute request boundary without changing its behavior. */
+/**
+ * Observe the forks of every dispute attempt this peer starts, awaited or in
+ * the background, without changing its behavior.
+ */
 export async function observeDisputeRequests(
     h: MathPeerTestHarness,
     peerIndex: number
@@ -417,16 +418,16 @@ export async function observeDisputeRequests(
     const peer = h.getPeer(peerIndex);
     await h.execOnHost(peer, (sm) => {
         const owner = sm.disputeManager;
-        if (Object.getOwnPropertyDescriptor(owner, "requestDispute"))
+        if (Object.getOwnPropertyDescriptor(owner, "dispute"))
             throw new Error("A dispute request observer is already installed");
-        const original = owner.requestDispute.bind(owner);
+        const original = owner.dispute.bind(owner);
         const requests: string[] = [];
         Reflect.set(owner, "observedDisputeRequests", requests);
-        Object.defineProperty(owner, "requestDispute", {
+        Object.defineProperty(owner, "dispute", {
             configurable: true,
-            value: (forkId: ForkId) => {
-                requests.push(String(forkId));
-                original(forkId);
+            value: (...args: Parameters<typeof original>) => {
+                requests.push(String(args[0]));
+                return original(...args);
             }
         });
         return true;
@@ -445,7 +446,7 @@ export async function observeDisputeRequests(
             ),
         restore: () =>
             h.execOnHost(peer, (sm) => {
-                Reflect.deleteProperty(sm.disputeManager, "requestDispute");
+                Reflect.deleteProperty(sm.disputeManager, "dispute");
                 Reflect.deleteProperty(
                     sm.disputeManager,
                     "observedDisputeRequests"

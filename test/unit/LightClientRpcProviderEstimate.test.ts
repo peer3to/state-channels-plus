@@ -42,7 +42,7 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: 20, dedicatedThread: false }
+            { dedicatedThread: false }
         );
     });
 

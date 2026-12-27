@@ -5,8 +5,9 @@ export class DetachedPromises {
         id: number;
         promise: Promise<any>;
         collectedAtStack?: string;
-        adopted?: boolean;
     }> = [];
+    /** Work a disposing root adopted (adoptPending), as collected and as tracked since. */
+    private static readonly adopted = new WeakSet<Promise<unknown>>();
     private static collectUntilTimestamp?: number;
 
     private constructor() {}
@@ -27,14 +28,25 @@ export class DetachedPromises {
     }
 
     // Track the original promise for draining and also route failure to its owner.
-    // A throwing onError creates an untracked unhandled rejection. requestDispute
-    // uses this to reach the runtime error funnel; other callers must handle or route it.
+    // onError must handle or route the failure: a throw in it is an untracked
+    // unhandled rejection. Work whose failure is fatal uses observeFatal.
     public static observe<T>(
         promise: Promise<T>,
         onError: (error: unknown) => void
     ): void {
         DetachedPromises.collect(promise);
         void promise.catch(onError);
+    }
+
+    /**
+     * Track detached work whose failure is fatal: the failure reaches the
+     * runtime's error funnel as an unhandled rejection. Once a disposing root
+     * adopted the work (adoptPending), its failure is that disposal's outcome.
+     */
+    public static observeFatal(promise: Promise<unknown>): void {
+        DetachedPromises.observe(promise, (error) => {
+            if (!DetachedPromises.adopted.has(promise)) throw error;
+        });
     }
 
     /**
@@ -49,13 +61,14 @@ export class DetachedPromises {
         onRejection: (error: unknown, collectedAtStack?: string) => void
     ): Array<string | undefined> {
         return DetachedPromises.pending
-            .filter((entry) => !entry.adopted)
+            .filter(({ promise }) => !DetachedPromises.adopted.has(promise))
             .map((entry) => {
                 const { collectedAtStack } = entry;
-                entry.adopted = true;
+                DetachedPromises.adopted.add(entry.promise);
                 entry.promise = entry.promise.catch((error) =>
                     onRejection(error, collectedAtStack)
                 );
+                DetachedPromises.adopted.add(entry.promise);
                 return collectedAtStack;
             });
     }

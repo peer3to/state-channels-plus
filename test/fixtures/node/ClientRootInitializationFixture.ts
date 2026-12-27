@@ -212,8 +212,8 @@ export async function assertClientInitialization(
         } else {
             const instance = await creation;
             try {
-                expect(deployments).to.equal(2);
-                expect(addresses[0]).not.to.equal(addresses[1]);
+                expect(deployments).to.equal(3);
+                expect(new Set(addresses).size).to.equal(3);
                 expect("signer" in client!).to.equal(false);
                 expect("contract" in client!).to.equal(false);
                 expect("hostRpc" in client!).to.equal(false);

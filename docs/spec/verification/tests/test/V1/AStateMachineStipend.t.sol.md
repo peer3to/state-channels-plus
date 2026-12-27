@@ -148,8 +148,8 @@ run, while the 32-run guarded fuzzes still pass. The sweeps assign no test IDs o
 - `test_applyDisputeFraudProofs_rejectsTimeoutRefutationWhoseInboundBlockSkipsAHeight`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P211
 - `test_applyDisputeFraudProofs_timeoutRefutationWithAnInboundMessageTheMachineRejectsReverts`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P212
 - `test_applyDisputeFraudProofs_timeoutRefutationAdmittingAJoinerKillsTimeoutDispute`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P213
-- `test_getStateTransitionReplayGas_fundsTimeoutCalldataReplayInsideMulticall`: UNIT-TEST-UTILITY-FACET-3-VYANPT.P1
 - `test_getStateTransitionReplayGas_fundsTimeoutCalldataReplayOnTopOfItsCost`: REQ-ENFSM-1-DKJCY2.T1.P20
+- `test_getStateTransitionReplayGas_fundsTimeoutCalldataReplayInsideMulticall`: UNIT-TEST-UTILITY-FACET-3-VYANPT.P1
 - `testFuzz_applyDisputeFraudProofs_attachedGasNeverFlipsHonestPostedCalldata`: REQ-ENFSM-1-DKJCY2.T1.P21
 - `testFuzz_applyDisputeFraudProofs_attachedGasNeverFlipsOverBudgetPostedCalldata`: REQ-ENFSM-1-DKJCY2.T1.P22
 - `test_applyFraudProofs_sweepAcrossRequirementKeepsGuardedHonestAuthor`: none

@@ -7,7 +7,7 @@ export async function incrementThenSet() {
     const storage = await factory.deploy();
     await storage.waitForDeployment();
     const increment = await storage.increment();
-    const receipt = await increment.wait();
+    await increment.wait();
     await (await storage.setValue(10)).wait();
-    return { increment, receipt: receipt! };
+    return { increment };
 }

@@ -1,5 +1,10 @@
 import { Status } from "@/types";
+import type {
+    ChainTimeAtOpeningDeadline,
+    DeadlineObservationFailingRead
+} from "@test/fixtures/customRpc/p2pManagerProbe/P2PManagerProbeService";
 import { P2PManagerFixture } from "@test/fixtures/P2PManagerFixture";
+import { MathTestSession as TestSession } from "@test/harness";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -312,7 +317,10 @@ describe("OpenChannelNegotiationService", function () {
         const result = await fixture
             .control()
             .p2pManagerProbe.probeNegotiationFailure("already-open")
-            .request();
+            // opens the channel on chain, then reads it
+            .request({
+                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
+            });
 
         // A stale view of the chain is not a fault, so the peer keeps its
         // standing: no verdict and no strike.
@@ -466,6 +474,94 @@ describe("OpenChannelNegotiationService", function () {
 
         expect(result.higherSubmittedBothSignatures).to.equal(true);
         expect(result.submissionStayedPendingUntilObservation).to.equal(true);
+    });
+
+    describe("an unopened channel against the chain's time", function () {
+        const observeDeadline = (chainTime: ChainTimeAtOpeningDeadline) =>
+            fixture
+                .control()
+                .p2pManagerProbe.probeOpeningDeadlineAgainstChainTime(chainTime)
+                .request();
+
+        it("the latest chain block is before the opening deadline → the attempt stays and the opening is read again", async function () {
+            expect(await observeDeadline("before")).to.deep.equal({
+                attemptRetained: true,
+                isReadAgain: true
+            });
+        });
+
+        it("the latest chain block is exactly at the opening deadline → an opening can still land there: the attempt stays and the opening is read again", async function () {
+            expect(await observeDeadline("at")).to.deep.equal({
+                attemptRetained: true,
+                isReadAgain: true
+            });
+        });
+
+        it("the latest chain block is one second past the opening deadline → the attempt ends at once, with no further read", async function () {
+            expect(await observeDeadline("after")).to.deep.equal({
+                attemptRetained: false,
+                isReadAgain: false
+            });
+        });
+    });
+
+    describe("opening payload expiry observation chain reads", function () {
+        const observeWithFailingRead = (
+            read: DeadlineObservationFailingRead,
+            isLocalFailure: boolean
+        ) =>
+            fixture
+                .control()
+                .p2pManagerProbe.probeDeadlineObservationReadFailure(
+                    read,
+                    isLocalFailure
+                )
+                .request();
+
+        it("an isChannelOpen read that no RPC provider answers → fatal through the runtime's error funnel: the scheduled task does not swallow it", async function () {
+            const result = await observeWithFailingRead("isChannelOpen", false);
+
+            expect(result).to.deep.equal({
+                failedReads: 1,
+                attemptRetained: true
+            });
+            await TestSession.expectFirstDetachedError({
+                includes: "stubbed chain read failure: isChannelOpen",
+                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
+            });
+        });
+
+        it("classifying an observed opening: a getParticipants read that no RPC provider answers → fatal through the runtime's error funnel", async function () {
+            const result = await observeWithFailingRead(
+                "getParticipants",
+                false
+            );
+
+            expect(result).to.deep.equal({
+                failedReads: 1,
+                attemptRetained: true
+            });
+            await TestSession.expectFirstDetachedError({
+                includes: "stubbed chain read failure: getParticipants",
+                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
+            });
+        });
+
+        it("classifying an observed opening: an internal getParticipants failure → fatal through the runtime's error funnel, the attempt is kept", async function () {
+            const result = await observeWithFailingRead(
+                "getParticipants",
+                true
+            );
+
+            expect(result).to.deep.equal({
+                failedReads: 1,
+                attemptRetained: true
+            });
+            await TestSession.expectFirstDetachedError({
+                includes: "stubbed local read failure: getParticipants",
+                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
+            });
+        });
     });
 
     it("ordinary joinLobby forwards supplied and default balances with an internal deadline", async function () {

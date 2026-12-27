@@ -9,6 +9,7 @@ import { expect } from "chai";
 describe("E2E: dispute validation / stateProof / block injection with incorrect channelId/forkId", function () {
     // preDisputeSetupDisconnectedPeer: peer 2 never signs, so the proof is one
     // unfinalized genesis block-0 milestone; every block of it is eligible.
+    // Genesis is implicitly final, so that milestone omits auditing data.
     describe("genesis block-0 milestone (unfinalized)", function () {
         it("stateProof.milestones[0].blockConfirmations[-1].header.channelId = random → DisputeStateProofHeaderMismatch", async function () {
             const h = TestSession.getHarness();
@@ -34,7 +35,7 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
 
             await h.assert.dispute.initiatedWait({
                 peersIndices: [3],
-                initiatedWithAuditingData: true
+                initiatedWithAuditingData: false
             });
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {
@@ -71,7 +72,7 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
 
             await h.assert.dispute.initiatedWait({
                 peersIndices: [3],
-                initiatedWithAuditingData: true
+                initiatedWithAuditingData: false
             });
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {
@@ -84,11 +85,12 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
             await h.dispute.resolveDisputeWait({ forkId });
         });
 
-        it("stateProof.milestones[0].blockConfirmations[0].header.forkId = random → DisputeStateProofHeaderMismatch", async function () {
-            // The FIRST block (height 0) on a wrong fork must be caught by
-            // the Solidity header-mismatch check and kill the dispute BEFORE the
-            // pipeline runs - so the dispute-strategy wrong-genesis path is only
-            // ever reached for a block[0] that is genuinely on the disputed fork.
+        it("stateProof.milestones[0].blockConfirmations[1].header.forkId = random (block one) → DisputeStateProofHeaderMismatch", async function () {
+            // Block one, the first peer-produced block after the genesis
+            // block zero, on a wrong fork must be caught by the Solidity
+            // header-mismatch check and kill the dispute BEFORE the pipeline
+            // runs - so the dispute-strategy wrong-genesis path is only ever
+            // reached for a block one that is genuinely on the disputed fork.
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetupDisconnectedPeer();
             const forkId = h.activeForkId!;
@@ -102,7 +104,7 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
                 await d.rewriteMilestoneSignedBlockAtIndex(
                     dispute,
                     0,
-                    0,
+                    1,
                     (bs) =>
                         d.blockStructWithTransactionHeader(bs, {
                             forkId: d.randomHash()
@@ -114,7 +116,7 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
 
             await h.assert.dispute.initiatedWait({
                 peersIndices: [3],
-                initiatedWithAuditingData: true
+                initiatedWithAuditingData: false
             });
 
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {
@@ -255,7 +257,7 @@ describe("E2E: dispute validation / stateProof / block injection with incorrect 
 
                 await h.assert.dispute.initiatedWait({
                     peersIndices: [3],
-                    initiatedWithAuditingData: true
+                    initiatedWithAuditingData: false
                 });
 
                 await h.assert.dispute.committedWait({

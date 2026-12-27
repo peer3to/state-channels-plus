@@ -6,13 +6,16 @@ import { addressesEqual, Codec } from "@/utils";
 import { hash as randomHash } from "@test/factory";
 import { applyChallenges } from "@test/fixtures/ChallengeBoundaryStaging";
 import {
+    holdWindowReductions,
+    readHeldWindowReduction
+} from "@test/fixtures/HeldWindowReduction";
+import {
     addFreshSpectator,
     buildFinalStateCounter,
     joinAsPendingParticipant,
     postDepartedTimeoutDispute,
     readAccusedBlock,
     readLocalFinalizedHeight,
-    readWindowReduction,
     stageDepartedEligibleLeaver,
     suppressTimeoutChecks,
     waitForChainInboundHead
@@ -24,7 +27,7 @@ import { expect } from "chai";
 import { ZeroAddress } from "ethers";
 
 describe("E2E: departed submitter's old timeout", function () {
-    it("E45: a departed chain-eligible submitter's false timeout of the next author is killed by the accused block's direct threshold signatures; the reduction slashes her and keeps the accused", async function () {
+    it("E45: a departed chain-eligible submitter's false timeout of the next author, whose everyone-signed block the next final block pruned, is killed by the final state that supersedes it; the reduction slashes her and keeps the accused", async function () {
         const h = TestSession.getHarness();
         const {
             forkId,
@@ -39,9 +42,10 @@ describe("E2E: departed submitter's old timeout", function () {
             const bob = await h.query.getNextPeerToWrite();
             const accusedHeight = departureHeight + 1;
 
-            // Bob authors the accused block and everyone still in the channel signs it
+            // Bob authors the accused block and everyone still in the channel
+            // signs it; it is read while it is the tip (a later final block
+            // prunes it), then one more block follows
             await h.transition.advanceState({
-                count: 2,
                 waitForPeers: remaining,
                 waitForFinalization: true
             });
@@ -52,6 +56,10 @@ describe("E2E: departed submitter's old timeout", function () {
                 accusedHeight,
                 alice.address
             );
+            await h.transition.advanceState({
+                waitForPeers: remaining,
+                waitForFinalization: true
+            });
             expect(addressesEqual(accused.author, bob.address)).to.equal(true);
             expect(accused.everyoneSigned).to.equal(true);
             // Alice is outside the applicable set: her signature is not needed
@@ -63,6 +71,8 @@ describe("E2E: departed submitter's old timeout", function () {
             expect(accused.signedByDeparted).to.equal(false);
 
             await confirmExitParked();
+            // the reduction is read while it is held (see readHeldWindowReduction)
+            await holdWindowReductions(h);
             await postDepartedTimeoutDispute(h, {
                 aliceIndex: alice.index,
                 accused: bob.address,
@@ -70,21 +80,29 @@ describe("E2E: departed submitter's old timeout", function () {
                 markMalicious: true
             });
 
+            // the accused block is pruned below the final point: its direct
+            // signatures are no evidence any more, the final state is
             await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
-                disputeFraudProofType: DisputeFraudProofType.TimeoutThreshold,
+                disputeFraudProofType:
+                    DisputeFraudProofType.TimeoutSupersededByFinalState,
                 peerIndices: [bob.index]
             });
             await h.event.waitForPeers("onDisputeKilled", remaining, 1, {
                 mode: "atLeast"
             });
-            await h.dispute.resolveDisputeWait({
+            const reduction = await readHeldWindowReduction(
+                h,
+                bob.index,
                 forkId,
-                honestPeerIndices: remaining
-            });
+                () =>
+                    h.dispute.resolveDisputeWait({
+                        forkId,
+                        honestPeerIndices: remaining
+                    })
+            );
             await h.assert.dispute.slashedOnChainExactly([alice.address]);
 
             // the newer disputes alone reduce: Alice slashed, no timeout, Bob kept
-            const reduction = await readWindowReduction(h, bob.index, forkId);
             expect(
                 reduction.disputers.some((disputer) =>
                     addressesEqual(disputer, alice.address)
@@ -192,6 +210,8 @@ describe("E2E: departed submitter's old timeout", function () {
             ).to.not.equal(null);
 
             await confirmExitParked();
+            // the reduction is read while it is held (see readHeldWindowReduction)
+            await holdWindowReductions(h);
             await postDepartedTimeoutDispute(h, {
                 aliceIndex: alice.index,
                 accused: bob.address,
@@ -213,14 +233,19 @@ describe("E2E: departed submitter's old timeout", function () {
                     mode: "atLeast"
                 }
             );
-            await h.dispute.resolveDisputeWait({
+            const reduction = await readHeldWindowReduction(
+                h,
+                bob.index,
                 forkId,
-                honestPeerIndices: [bob.index, dave]
-            });
+                () =>
+                    h.dispute.resolveDisputeWait({
+                        forkId,
+                        honestPeerIndices: [bob.index, dave]
+                    })
+            );
             await h.assert.dispute.slashedOnChainExactly([alice.address]);
 
             // the false timeout reaches no reduction: Alice slashed, Bob kept
-            const reduction = await readWindowReduction(h, bob.index, forkId);
             expect(
                 reduction.disputers.some((disputer) =>
                     addressesEqual(disputer, alice.address)
@@ -276,6 +301,8 @@ describe("E2E: departed submitter's old timeout", function () {
             h.contextApi.markAfkPeer({ afkPeerIndex: bob.index });
 
             await confirmExitParked();
+            // the reduction is read while it is held (see readHeldWindowReduction)
+            await holdWindowReductions(h);
             await postDepartedTimeoutDispute(h, {
                 aliceIndex: alice.index,
                 accused: bob.address,
@@ -283,11 +310,17 @@ describe("E2E: departed submitter's old timeout", function () {
                 markMalicious: false
             });
 
-            await h.dispute.resolveDisputeWait({
+            const reduction = await readHeldWindowReduction(
+                h,
+                others[0]!,
                 forkId,
-                honestPeerIndices: others,
-                assertMaliciousRemoved: false
-            });
+                () =>
+                    h.dispute.resolveDisputeWait({
+                        forkId,
+                        honestPeerIndices: others,
+                        assertMaliciousRemoved: false
+                    })
+            );
             for (const peerIndex of remaining) {
                 expect(
                     h.event.getEventCallCount(peerIndex, "onDisputeKilled")
@@ -301,7 +334,6 @@ describe("E2E: departed submitter's old timeout", function () {
             }
             await h.assert.dispute.slashedOnChainExactly([]);
 
-            const reduction = await readWindowReduction(h, others[0]!, forkId);
             expect(
                 reduction.disputers.some((disputer) =>
                     addressesEqual(disputer, alice.address)
@@ -349,7 +381,24 @@ describe("E2E: departed submitter's old timeout", function () {
             if (departureStateHash === null)
                 throw new Error("Alice holds no departure state");
 
-            // Carol authors the accused height while the auditor syncs past it
+            // Carol authors the accused height; it is read while it is the
+            // tip (a later final block prunes it)
+            await h.transition.advanceState({
+                waitForPeers: remaining,
+                waitForFinalization: true
+            });
+            const accused = await readAccusedBlock(
+                h,
+                carol.index,
+                forkId,
+                accusedHeight,
+                alice.address
+            );
+            expect(addressesEqual(accused.author, carol.address)).to.equal(
+                true
+            );
+
+            // the auditor syncs past the accused height
             const auditorIndex = await addFreshSpectator(h, {
                 authoringPeerIndices: remaining,
                 isolateFromIndices: [alice.index]
@@ -369,16 +418,6 @@ describe("E2E: departed submitter's old timeout", function () {
                 alice.index,
                 auditorIndex
             ]);
-            const accused = await readAccusedBlock(
-                h,
-                carol.index,
-                forkId,
-                accusedHeight,
-                alice.address
-            );
-            expect(addressesEqual(accused.author, carol.address)).to.equal(
-                true
-            );
 
             // the auditor trusts a final state at or above the accused height,
             // never held the departure state and holds no Bob calldata there
@@ -410,6 +449,8 @@ describe("E2E: departed submitter's old timeout", function () {
                 )
             );
 
+            // the reduction is read while it is held (see readHeldWindowReduction)
+            await holdWindowReductions(h);
             await postDepartedTimeoutDispute(h, {
                 aliceIndex: alice.index,
                 accused: bob.address,
@@ -443,14 +484,19 @@ describe("E2E: departed submitter's old timeout", function () {
                 DisputeFraudProofType.TimeoutSupersededByFinalState
             ]);
             // the reduction seats the fresh pending auditor (its JOIN is consumed)
-            await h.dispute.resolveDisputeWait({
+            const reduction = await readHeldWindowReduction(
+                h,
+                carol.index,
                 forkId,
-                honestPeerIndices: [...remaining, auditorIndex]
-            });
+                () =>
+                    h.dispute.resolveDisputeWait({
+                        forkId,
+                        honestPeerIndices: [...remaining, auditorIndex]
+                    })
+            );
             await h.assert.dispute.slashedOnChainExactly([alice.address]);
 
             // the false timeout reaches no reduction: Alice slashed, Bob kept
-            const reduction = await readWindowReduction(h, carol.index, forkId);
             expect(
                 reduction.disputers.some((disputer) =>
                     addressesEqual(disputer, alice.address)
@@ -510,9 +556,15 @@ describe("E2E: departed submitter's old timeout", function () {
             const proofType =
                 DisputeFraudProofType.TimeoutSupersededByFinalState;
 
-            // Carol authors the accused height and everyone left signs past it
+            // Carol's real final proof below the accused height, taken before
+            // it is authored: the module keeps only the latest final point
+            const below = await buildFinalStateCounter(h, carol.index, forkId);
+            expect(below.finalHeight).to.be.below(accusedHeight);
+
+            // Carol authors the accused height and everyone left signs past
+            // it; it is read while it is the tip (a later final block prunes
+            // it)
             await h.transition.advanceState({
-                count: 2,
                 waitForPeers: remaining,
                 waitForFinalization: true
             });
@@ -526,17 +578,14 @@ describe("E2E: departed submitter's old timeout", function () {
             expect(addressesEqual(accused.author, carol.address)).to.equal(
                 true
             );
+            await h.transition.advanceState({
+                waitForPeers: remaining,
+                waitForFinalization: true
+            });
 
-            // Carol's real final proofs, at or above the accused height and below it
+            // Carol's real final proof at or above the accused height
             const final = await buildFinalStateCounter(h, carol.index, forkId);
             expect(final.finalHeight).to.be.at.least(accusedHeight);
-            const below = await buildFinalStateCounter(
-                h,
-                carol.index,
-                forkId,
-                departureHeight
-            );
-            expect(below.finalHeight).to.be.below(accusedHeight);
             const { finalProof } = Codec.decode(final.encodedProof, proofType);
             const counter = (proof: ProofWalkInputStruct) => ({
                 proofType,

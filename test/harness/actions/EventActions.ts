@@ -71,15 +71,18 @@ export class EventActions<
         await this.harness
             .control(this.harness.getPeer(peerIndex))
             .validation.drainScheduledEvents()
-            .request();
+            .request({ timeoutMs: this.protocolEventTimeoutMs() });
         // time is the input: the forwarding delay of the spied handler calls
         await sleep(SPY_FORWARD_WINDOW_MS);
     }
 
     /**
      * Wait until every listed peer's event pipeline has processed the chain's
-     * latest StateSnapshotUpdated log: its processed-block watermark reaches
-     * the block of that log.
+     * latest StateSnapshotUpdated log. The watermark alone does not say so:
+     * a log of the same block that completes before this one is streamed
+     * (the post's ChannelStorageCleared) publishes the block while this log
+     * is still unscheduled. The log is handled once the watermark passed its
+     * block, or the pipeline scheduled it and its block holds no open work.
      */
     async waitForSnapshotLogHandled(
         peerIndices: number[],
@@ -93,19 +96,43 @@ export class EventActions<
         );
         const latest = logs.at(-1);
         if (!latest) return;
+        const log = {
+            blockNumber: latest.blockNumber,
+            // the pipeline's dedup key of the log
+            eventKey: `${String(latest.address).toLowerCase()}:${latest.blockHash}:${latest.transactionHash}:${latest.index}`
+        };
         const watermarks: Record<number, number | null> = {};
         await this.harness.eventCountsBarrier.waitFor(
             async () => {
                 for (const index of peerIndices) {
-                    watermarks[index] = await this.harness.execOnHost(
-                        this.harness.getPeer(index),
-                        (sm) =>
-                            sm.storage.eventSync.getLatestProcessedBlock(
-                                sm.channelId
-                            ) ?? null
-                    );
-                    if ((watermarks[index] ?? -1) < latest.blockNumber)
-                        return false;
+                    const { watermark, isHandled } =
+                        await this.harness.execOnHost(
+                            this.harness.getPeer(index),
+                            (sm, { blockNumber, eventKey }) => {
+                                const eventSync = sm.eventSyncService;
+                                const watermark =
+                                    sm.storage.eventSync.getLatestProcessedBlock(
+                                        sm.channelId
+                                    ) ?? null;
+                                const openBlocks = eventSync["blockStates"].get(
+                                    String(sm.channelId).toLowerCase()
+                                );
+                                return {
+                                    watermark,
+                                    isHandled:
+                                        watermark !== null &&
+                                        (watermark > blockNumber ||
+                                            (watermark === blockNumber &&
+                                                eventSync["eventPromises"].has(
+                                                    eventKey
+                                                ) &&
+                                                !openBlocks?.has(blockNumber)))
+                                };
+                            },
+                            log
+                        );
+                    watermarks[index] = watermark;
+                    if (!isHandled) return false;
                 }
                 return true;
             },

@@ -6,9 +6,10 @@ import type {
     NegotiationRawMethod,
     RawRequestOutcome
 } from "./ByzantineService";
-import { __doubleSignatureListenerCount } from "@/cache";
+import { onDoubleSignature } from "@/cache";
 import Clock from "@/Clock";
 import Block from "@/models/Block";
+import StateSnapshot from "@/models/StateSnapshot";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type RpcHandler from "@/rpc/network/RpcHandler";
 import type Rpc from "@/rpc/Rpc";
@@ -56,17 +57,30 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
      * Start disposing this peer's P2PManager without awaiting it, recover each
      * signature over the encoded message through the SDK's signer recovery in
      * the same synchronous step, read the blacklist, then finish disposal.
+     * `managerReports` counts the double signatures this manager's own
+     * listener heard, `otherListenerReports` those a listener registered next
+     * to it heard: disposal removes the manager's listener alone.
      */
     public async recoverDuringDisposal(
         encodedMessage: string,
         signatures: string[]
     ) {
         const p2pManager = this.p2pManager;
-        const listenersBefore = __doubleSignatureListenerCount();
+        const handleReport = p2pManager["onDoubleSignature"].bind(p2pManager);
+        let managerReports = 0;
+        p2pManager["onDoubleSignature"] = (report) => {
+            managerReports += 1;
+            handleReport(report);
+        };
+        let otherListenerReports = 0;
+        const unsubscribe = onDoubleSignature(() => {
+            otherListenerReports += 1;
+        });
         const disposal = p2pManager.dispose();
         const recovered = signatures.map((signature) =>
             String(SignatureUtils.getSignerAddress(encodedMessage, signature))
         );
+        unsubscribe();
         const blacklisted = recovered.map((address) =>
             p2pManager.isBlacklisted(address)
         );
@@ -74,7 +88,8 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
         return {
             recovered,
             blacklisted,
-            removedListeners: listenersBefore - __doubleSignatureListenerCount()
+            managerReports,
+            otherListenerReports
         };
     }
 
@@ -124,11 +139,33 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
     public async applyTransactionStateHash(
         encodedTransaction: string
     ): Promise<{ success: boolean; stateSnapshotHash: string }> {
-        const { success, encodedState } =
-            await this.service.sm.snapshotAssemblyService["applyTransaction"](
-                Codec.decode(encodedTransaction, Type.Transaction)
-            );
-        return { success, stateSnapshotHash: String(hash(encodedState)) };
+        const stateMachine = this.service.sm.diamondStateMachine;
+        const { success } = await stateMachine.stateTransition(
+            Codec.decode(encodedTransaction, Type.Transaction)
+        );
+        return {
+            success,
+            stateSnapshotHash: String(hash(await stateMachine.getState()))
+        };
+    }
+
+    /**
+     * The snapshot hash of a next block on `forkId` at `timestamp` that
+     * leaves the state as it is and consumes no inbound message.
+     */
+    public unchangedStateSnapshotHash(forkId: ForkId, timestamp: number): Hash {
+        const sm = this.service.sm;
+        const height = sm.stateProof.getNextBlockHeight(forkId);
+        const previous =
+            sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
+                forkId,
+                height
+            });
+        return StateSnapshot.from({
+            ...previous.toStruct(),
+            blockHeight: height,
+            timestamp
+        }).hash;
     }
 
     /**
@@ -142,9 +179,7 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
         originalBlockHeight: BlockHeight;
     }> {
         const forkId = (options?.forkId ?? this.service.sm.forkId) as ForkId;
-        const originalBlock = Array.from(
-            this.service.storage.blocks.getIterator(forkId)
-        ).find((block) => block.author === this.service.sm.signerAddress);
+        const originalBlock = this.service.findLatestAuthoredBlock(forkId);
         if (!originalBlock) {
             throw new Error(
                 `No block authored by ${this.service.sm.signerAddress} found for fork ${forkId}`
@@ -221,6 +256,7 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
             transaction,
             stateSnapshotHash,
             previousBlockHash,
+            inboundHeight: this.service.inboundHeight(forkId),
             messageBlocks: []
         };
 

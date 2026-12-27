@@ -75,11 +75,14 @@ struct Timeout {
     uint256 blockHeight;
     /// @dev minimum timestamp where this timeout is valid
     uint256 minTimeStamp;
-    /// @dev True if timeout checks should ignore race condition checks on-chain - useful when the participant being timed out committed to a wrong block (is not linked to the latestState), but we can't prove deviation - explained more in the docs
+    /// @dev True when the timed-out participant posted a block that is not accepted (late, or not linked to the latest
+    /// state). The upload then ignores that post; the minimum timestamp and the window's age still apply.
     bool isForced;
-    // ================== optional ==================
+    /// @dev the author of the block before `blockHeight` (zero for block zero) and whether that block was posted. The
+    /// upload verifies the status; for another producer it does not count as "not posted"
     address previousBlockProducer;
     bool previousBlockProducerPostedCalldata;
+    /// @dev optional: the timed-out participant's signature on that block, which gives up the extra time of its post
     bytes participantSignatureOnPreviousBlock;
 }
 
@@ -93,6 +96,9 @@ struct DisputeWindowEvidence {
     uint256 creationTimestamp;
     uint256 lastEvidenceSubmissionTimestamp;
     bytes32[] disputeCommitments;
+    /// @dev parallel to `disputeCommitments`: a killed commitment is kept and marked. The final cleanup deletes both
+    /// arrays
+    bool[] isKilled;
     address[] hasPosted; // inefficient, occupies a whole storage slot for a single bit - ideally we do a bitmask later as a f(participants) -> makes it also easy to delete the entire bitmask later. For now this is ok.
 }
 
@@ -123,7 +129,10 @@ struct OnChainSlash {
 struct DisputeAuditingData {
     SnapshotData genesisStateSnapshotData;
     StateSnapshot latestStateSnapshot;
-    StateSnapshot[] milestoneSnapshots; //for K milestones there will be K-1 snapshots, since the first milestone is the genesisSnapshot
+    StateSnapshot[] milestoneSnapshots; // one per milestone: the snapshot its first block commits to (block zero: the genesis)
+    /// @notice The state-machine bytes of the last milestone's first block, the proof's final block
+    /// @dev A chain anchor inside that milestone is a final block too: its state is also accepted. Other bytes:
+    /// DisputeInvalidFinalizedState kills the dispute
     bytes latestFinalizedStateStateMachineState;
     MessageBlock[] inboundMessageBlocks;
     /// @notice The outbound message blocks above the on-chain snapshot's outbound head, up to the latest state's

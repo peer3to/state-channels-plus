@@ -2,14 +2,14 @@ import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
-import { Address } from "@/types/types";
-import { difference, getChecksumAddress, isSubset, Logger } from "@/utils";
+import type { BlockRun } from "@/types/blockRun";
+import { difference, Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
-import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
 
 /**
- * Merges an incoming confirmation into a block we already store: accumulates
- * new signatures, cuts signers outside the participant union, and re-gossips.
+ * Merges an incoming confirmation into a block we already store: admits
+ * its relays (`ValidationService.admitRelays`), accumulates new signatures,
+ * cuts signers outside the participant union, and re-gossips.
  * Scheduled by `BlockQueueManager` when ingest finds the block already stored.
  */
 export default class StoredBlockMergeService {
@@ -22,17 +22,47 @@ export default class StoredBlockMergeService {
         this.logger = logger.child({ component: "StoredBlockMerge" });
     }
 
+    /**
+     * The verdict on the entry; undefined when there is none: the block is
+     * not held any more, or the entry waits in the paused queue until our
+     * dispute's freeze ends and merges then.
+     */
     public async tryMergeStoredBlockConfirmation(
-        entry: QueuedBlockEntry,
+        queuedEntry: QueuedBlockEntry,
         strategy: AValidationStrategy
     ): Promise<BlockValidationResult | undefined> {
         const sm = this.stateManager;
-        const block = entry.block;
-        const existingBlock = sm.storage.blocks.getBlock(block.hash);
+        const existingBlock = sm.stateProof.getBlock(queuedEntry.block.hash);
         if (!existingBlock) return undefined;
 
+        // at or below the final point a late signature can still shorten a
+        // finalized run: the proof keeps the eligible ones (the block's
+        // union or a required hop set) and compacts at once. The proof no
+        // longer holds every snapshot a union check here would need, and
+        // the relay and stray-signature verdicts stay with blocks above it
+        const finalHeight = sm.stateProof.getFinalPoint(
+            queuedEntry.block.forkId
+        )?.block.height;
+        const isAtOrBelowFinalPoint =
+            finalHeight !== undefined &&
+            queuedEntry.block.height <= finalHeight;
+        const union = isAtOrBelowFinalPoint
+            ? undefined
+            : sm.stateProof.getParticipantsUnion(
+                  existingBlock.coordinates,
+                  existingBlock.stateSnapshotHash
+              );
+        const entry =
+            union === undefined
+                ? queuedEntry
+                : await sm.validationService.admitRelays(queuedEntry, union);
+        if (!entry) return BlockValidationResult.DISCONNECT;
+        // a canonical run: the stored block is the canonical proof's
+        const run: BlockRun = { entry };
+        const block = entry.block;
+
         if (block.onChainTimestamp !== undefined) {
-            sm.storage.blocks.setOnChainTimestamp(
+            sm.stateProof.setOnChainTimestamp(
                 block.hash,
                 block.onChainTimestamp
             );
@@ -40,7 +70,7 @@ export default class StoredBlockMergeService {
 
         const normalization =
             await sm.validationService.normalizeConfirmationSignatures(
-                entry,
+                run,
                 strategy
             );
         if (normalization !== BlockValidationResult.SUCCESS)
@@ -53,61 +83,39 @@ export default class StoredBlockMergeService {
             existingSignatures
         );
 
-        if (newSignatures.size === 0) {
+        if (newSignatures.size === 0)
+            return strategy.noNewSignaturesOnExistingBlock(block);
+        if (union === undefined) {
+            if (sm.blockQueueManager.isHeldWhileFrozen(entry)) return undefined;
+            // the proof reports an advance
+            sm.stateProof.mergeSignatures(block);
             return strategy.noNewSignaturesOnExistingBlock(block);
         }
 
-        const participants = new Set<Address>(
-            sm.storage
-                .getParticipantsUnion(
-                    existingBlock.coordinates,
-                    existingBlock.stateSnapshotHash
-                )
-                .map((participant) => getChecksumAddress(participant))
-        );
-
-        const newSignerAddresses = new Set<Address>(
-            Array.from(newSignatures).map((signature) =>
-                getChecksumAddress(block.signatureToAddress(signature))
-            )
-        );
-
-        if (!isSubset(newSignerAddresses, participants)) {
-            const unexpectedSigners = difference(
-                newSignerAddresses,
-                participants
+        const unexpectedSignatures =
+            sm.validationService.getSignaturesOutsideUnion(
+                block,
+                newSignatures,
+                union
             );
-            const unexpectedSignatures = new Set(
-                Array.from(newSignatures).filter((signature) =>
-                    unexpectedSigners.has(
-                        getChecksumAddress(
-                            block.signatureToAddress(signature)
-                        ) as Address
-                    )
-                )
-            );
+        if (unexpectedSignatures.size > 0) {
             this.logger.warn(
                 "maybeMergeStoredBlockConfirmation - signers outside the participant union",
                 {
                     strategy: strategy.name,
-                    block: LoggerUtils.getBlockMetadata(block, sm.storage),
-                    unexpectedSigners: Array.from(unexpectedSigners),
-                    participants: Array.from(participants)
+                    block: LoggerUtils.getBlockMetadata(block, sm.stateProof),
+                    unexpectedSigners: [...unexpectedSignatures].map(
+                        (signature) => block.signatureToAddress(signature)
+                    ),
+                    participants: union
                 }
             );
-            const previous = sm.storage.getPreviousStateSnapshot(
-                block.coordinates
-            );
-            const resulting = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                block.stateSnapshotHash
-            );
-            const participantSnapshots =
-                previous && resulting ? { previous, resulting } : undefined;
+            // a stored block's author is in its union: only confirmation
+            // signatures are unexpected here
             const validationResult =
                 await strategy.notAllSingersAreParticipants(
-                    entry,
-                    unexpectedSignatures,
-                    participantSnapshots
+                    run,
+                    unexpectedSignatures
                 );
             if (validationResult !== BlockValidationResult.SUCCESS) {
                 return validationResult;
@@ -122,19 +130,20 @@ export default class StoredBlockMergeService {
             }
         }
 
-        const validationResult =
-            await strategy.goodNewSignaturesOnExistingBlock(block);
+        if (sm.blockQueueManager.isHeldWhileFrozen(entry)) return undefined;
 
-        const persisted = sm.storage.blocks.getBlock(block.hash);
-        if (persisted) {
-            P2pEventHooksUtils.maybeNotifyBlockFinalized({
-                block: persisted,
-                storage: sm.storage,
-                p2pEventHooks: sm.p2pEventHooks,
-                logger: this.logger
-            });
-        }
-
-        return validationResult;
+        // what is merged and relayed is what the proof admits: the stored
+        // block's author and confirmation signatures, then only the
+        // incoming signatures of signers it lacks (another signature of an
+        // admitted signer is double-signing evidence only). A copy, so it
+        // stays relayable when the merge compacts the stored block away
+        const merged = existingBlock
+            .authorSignedCopy()
+            .expandSignatures(existingBlock.confirmationSignatures)
+            .expandSignatures(block.confirmationSignatures);
+        // the proof reports the finality advance of the merge itself; the
+        // union is the one read before the merge, which can compact the
+        // block's predecessor away
+        return strategy.goodNewSignaturesOnExistingBlock(merged, union);
     }
 }

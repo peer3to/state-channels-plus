@@ -44,6 +44,10 @@ setup rejects with an error naming the requirement and the cap, and every runtim
 started is closed; equal to it, the runtime starts
 and is disposed.
 
+One test starts the same real host against a manager whose consumer facet was deployed with an
+initcode that leaves no code: readiness rejects with the error "the deployed consumer facet has no
+code" and every runtime root the start created is closed.
+
 ## Tests
 
 - `defaults to the EVM's call gas`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P1
@@ -57,3 +61,4 @@ and is disposed.
 - `a rejected startup replay requirement read rejects readiness, ends the dedicated executor thread it started, and closes the runtime`: UNIT-TEST-P2P-RUNTIME-HOST-33-W7YA4J.P4
 - `a replay requirement one gas above MAX_TRANSACTION_GAS rejects readiness naming both figures and closes the runtime`: UNIT-TEST-P2P-RUNTIME-HOST-35-YY8P9R.P1, REQ-ENFSM-1-DKJCY2.T1.P23
 - `a replay requirement equal to MAX_TRANSACTION_GAS starts the runtime`: UNIT-TEST-P2P-RUNTIME-HOST-35-YY8P9R.P2, REQ-ENFSM-1-DKJCY2.T1.P24
+- `a consumer facet without code rejects readiness and closes the runtime`: UNIT-TEST-P2P-RUNTIME-HOST-37-367TNY.P1

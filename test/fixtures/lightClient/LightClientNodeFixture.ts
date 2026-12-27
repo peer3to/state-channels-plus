@@ -3,7 +3,8 @@ import { JsonRpcSocket } from "./node/JsonRpcSocket";
 import {
     LIGHT_CLIENT_METHODS,
     type LightClientStorageBlock,
-    type LightClientSubscription
+    type LightClientSubscription,
+    type SubstrateHeaderJson
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import type { ProvenBlock } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
@@ -345,6 +346,15 @@ export class LightClientNodeFixture {
      */
     async firstBlockSealed(): Promise<void> {
         await waitFor(async () => (await this.provider.getBlockNumber()) > 0);
+    }
+
+    /** The number of the node's newest block, from the header a light client reads at. */
+    async headNumber(): Promise<number> {
+        const { number } = (await this.provider.send(
+            "chain_getHeader",
+            []
+        )) as SubstrateHeaderJson;
+        return Number(number);
     }
 
     /** Seals `count` more blocks at once, as the node does when asked (`engine_createBlock`). */

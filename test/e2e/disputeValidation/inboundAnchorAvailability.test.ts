@@ -37,12 +37,11 @@ describe("E2E: dispute validation / inbound anchor availability", function () {
         const removed = await h.execOnHost(
             h.getPeer(1),
             (sm, args) => {
-                const snapshots = sm.storage.stateSnapshots as unknown as {
-                    snapshotsByHash: Map<string, unknown>;
-                };
-                return snapshots.snapshotsByHash.delete(
-                    String(args.snapshotHash)
-                );
+                const snapshots = sm.storage.stateSnapshots;
+                const hash = String(args.snapshotHash);
+                const wasHeld = !!snapshots.getStateSnapshotByHash(hash);
+                snapshots.deleteStateSnapshot(hash);
+                return wasHeld && !snapshots.getStateSnapshotByHash(hash);
             },
             { snapshotHash: dispute.input.latestStateSnapshotHash }
         );
@@ -55,7 +54,7 @@ describe("E2E: dispute validation / inbound anchor availability", function () {
         // that is fatal, never an abstention or an accusation
         expect(run.outcome).to.equal("threw");
         expect(run.outcome === "threw" ? run.threwMessage : "").to.contain(
-            "Milestone built but corresponding snapshot not found"
+            `StateProofModule - snapshot ${String(dispute.input.latestStateSnapshotHash)} is not held`
         );
         expect(run.storedProof).to.equal(undefined);
         expect(run.disputeFraudProofCount).to.equal(0);

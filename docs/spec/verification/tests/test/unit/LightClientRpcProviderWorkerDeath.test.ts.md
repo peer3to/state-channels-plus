@@ -10,6 +10,6 @@ The suite builds the SDK's `LightClientRpcProvider` with the light client root i
 ## Tests
 
 - `answers a read in flight from the node, counts it failed and logs the loss of the root, then starts a new root for the next read`: REQ-LC-15-X13XBD.T1.P1
-- `has the nodes sync a followed channel again when a new root starts after the worker of the light client died`: REQ-LC-15-X13XBD.T1.P2
+- `has the nodes sync a followed channel again when a new root starts after the worker of the light client died`: none
 - `starts a new root at the next read when the worker dies before the provider has recorded the root`: REQ-LC-15-X13XBD.T1.P4
 - `starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next`: REQ-LC-15-X13XBD.T1.P5

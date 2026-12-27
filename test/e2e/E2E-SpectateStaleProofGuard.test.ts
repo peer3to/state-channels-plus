@@ -1,7 +1,13 @@
 import { Status } from "@/types";
-import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
+import {
+    latestHeight,
+    syncFromResponder
+} from "@test/fixtures/MilestoneSyncStaging";
+import {
+    spectatorAbortsWithoutSyncWait,
+    stageStaleResponder
+} from "@test/fixtures/SpectateStaleProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 describe("E2E: Spectate stale-proof guard", function () {
@@ -21,7 +27,8 @@ describe("E2E: Spectate stale-proof guard", function () {
             count: 2,
             waitForFinalization: true
         });
-        const staleBlockHeight = 1;
+        // the head: a node keeps no proof of a height below its final point
+        const staleBlockHeight = 2;
 
         // Stub both participants to respond with a stale proof regardless of what
         // was actually requested by the spectator.
@@ -32,31 +39,8 @@ describe("E2E: Spectate stale-proof guard", function () {
         });
         await h.transition.postSnapshotWait();
 
-        // addPeerWait throws if the spectator doesn't reach SYNCED within the timeout.
         // With stale proofs, the guard aborts every sync attempt, so SYNCED is never reached.
-        let threwTimeout = false;
-        try {
-            // Spawn-only, classified (plan 30 item 5): the sync is meant to fail and no
-            // transition is scheduled while it runs, so the idle fork is by design.
-            await h.join.addSpectatorWait({ statusTimeoutMs: 5000 });
-        } catch (e: any) {
-            threwTimeout = true;
-        }
-
-        expect(threwTimeout).to.equal(
-            true,
-            "Spectator should not have reached SYNCED with stale proofs"
-        );
-        await TestSession.settleDetached({
-            expectedErrorIncludes: "connectToChannel failed"
-        });
-
-        const spectator = h.getPeer(2);
-        expect(runtimeIsClosed(spectator.p2pInstance)).to.equal(true);
-        await h.assert.sync.spectatorNoTransportToPeersWait({
-            spectatorPeerIndex: spectator.index,
-            peerIndices: [0, 1]
-        });
+        await spectatorAbortsWithoutSyncWait(h, [0, 1]);
     });
 
     it("aborts sync when a peer answers with undecodable junk bytes", async function () {
@@ -76,84 +60,98 @@ describe("E2E: Spectate stale-proof guard", function () {
         // it must abort every sync attempt instead of crashing/hanging.
         await h.rpcStub.stubSpectateJunkPayload([0, 1]);
 
-        let threwTimeout = false;
-        try {
-            // Spawn-only, classified (plan 30 item 5): the sync is meant to fail and no
-            // transition is scheduled while it runs, so the idle fork is by design.
-            await h.join.addSpectatorWait({ statusTimeoutMs: 5000 });
-        } catch {
-            threwTimeout = true;
-        }
-
-        expect(threwTimeout).to.equal(
-            true,
-            "Spectator should not have reached SYNCED with junk payloads"
-        );
-        await TestSession.settleDetached({
-            expectedErrorIncludes: "connectToChannel failed"
-        });
-
-        const spectator = h.getPeer(2);
-        expect(runtimeIsClosed(spectator.p2pInstance)).to.equal(true);
-        await h.assert.sync.spectatorNoTransportToPeersWait({
-            spectatorPeerIndex: spectator.index,
-            peerIndices: [0, 1]
-        });
+        await spectatorAbortsWithoutSyncWait(h, [0, 1]);
     });
 
-    // A participant must blacklist a responder that supplies a real but stale proof.
-    it("blacklists the responder when a participant receives a proof behind the on-chain snapshot", async function () {
+    // a proof that ends below the chain's anchor is no
+    // fault by itself; only a missed explicit request target is judged.
+    it("a participant served a valid proof behind the on-chain snapshot for the height it asked → no verdict: the responder is not blacklisted and the participant keeps its view", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(2, 0, {
-            timeConfig: {
-                p2pTime: 5,
-                agreementTime: 3,
-                chainFallbackTime: 2,
-                evidenceTime: 10
-            }
-        });
+        const { requester, responder, forkId, staleHeight } =
+            await stageStaleResponder(h);
+        const head = await latestHeight(h, requester, forkId);
+        const stateBefore = await h
+            .control(requester)
+            .query.getLatestStateMachineStateHash(forkId)
+            .request();
+        const query = h.control(requester).query;
+        expect(
+            await query.isConnectedTo(responder.address).request(),
+            "premise: the requester is connected to the responder"
+        ).to.equal(true);
+        expect(
+            await query.getStrikes(responder.address).request(),
+            "premise: no strike before the sync"
+        ).to.equal(0);
+        await h.control(requester).stub.recordSyncReductionWindows().request();
 
-        await h.transition.advanceState({
-            count: 2,
-            waitForFinalization: true
+        expect(
+            await syncFromResponder(
+                h,
+                requester,
+                responder,
+                forkId,
+                staleHeight
+            )
+        ).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: head
         });
-        const requester = h.getPeer(1);
-        const responder = h.getPeer(0);
-        const forkId = h.activeForkId!;
-        const staleHeight = 1;
-        await h.rpcStub.stubSpectateStaleProof([responder.index], staleHeight);
-        await h.transition.advanceState({
-            count: 2,
-            waitForFinalization: true
-        });
-        await h.transition.postSnapshotWait();
-
-        // The requester is an active participant, so a verification abort
-        // blacklists the responder (rather than aborting the node).
-        expect(await h.control(requester).query.getStatus().request()).to.equal(
+        const applied = await h
+            .control(requester)
+            .stub.getSyncReductionWindows()
+            .request();
+        await h.control(requester).stub.restoreSyncReductionWindows().request();
+        expect(
+            applied.map((sync) => ({
+                responder: sync.responder,
+                synced: sync.synced
+            })),
+            "the stale payload was delivered and applied once: no timeout"
+        ).to.deep.equal([{ responder: responder.address, synced: false }]);
+        expect(
+            await query.getStrikes(responder.address).request(),
+            "no strike against the responder"
+        ).to.equal(0);
+        expect(
+            await query.isConnectedTo(responder.address).request(),
+            "the connection to the responder is kept"
+        ).to.equal(true);
+        expect(
+            await query.getLatestStateMachineStateHash(forkId).request()
+        ).to.equal(stateBefore);
+        expect(await query.getStatus().request()).to.equal(
             Status.PARTICIPATING
         );
+    });
 
-        await h
+    it("a participant served a valid proof behind the on-chain snapshot for a higher explicit target → proved height is below request: the responder is blacklisted and the participant keeps its view", async function () {
+        const h = TestSession.getHarness();
+        const { requester, responder, forkId } = await stageStaleResponder(h);
+        const head = await latestHeight(h, requester, forkId);
+        const stateBefore = await h
             .control(requester)
-            .spectate.startSync(responder.address, forkId, staleHeight)
+            .query.getLatestStateMachineStateHash(forkId)
             .request();
 
-        // The stale-proof bound aborts the sync and the participant blacklists
-        // the responder.
-        await waitFor(
-            async () =>
-                await h
-                    .control(requester)
-                    .query.isBlacklisted(responder.address)
-                    .request(),
-            h.event.protocolEventTimeoutMs()
-        );
+        expect(
+            await syncFromResponder(h, requester, responder, forkId, head)
+        ).to.deep.equal({
+            synced: false,
+            rejections: ["proved height is below request"],
+            blacklisted: true,
+            latestHeight: head
+        });
         expect(
             await h
                 .control(requester)
-                .query.isBlacklisted(responder.address)
+                .query.getLatestStateMachineStateHash(forkId)
                 .request()
-        ).to.equal(true, "participant should blacklist the responder");
+        ).to.equal(stateBefore);
+        expect(await h.control(requester).query.getStatus().request()).to.equal(
+            Status.PARTICIPATING
+        );
     });
 });

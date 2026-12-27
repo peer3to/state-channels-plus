@@ -29,6 +29,7 @@ export async function latestBlockCopy(
     const signatures = signaturesFor(block!.hash);
     return {
         hash: block!.hash,
+        height: block!.height,
         signedBlock,
         signatures,
         encodedBlockConfirmation: String(

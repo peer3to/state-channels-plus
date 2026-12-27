@@ -67,7 +67,7 @@ const ADDRESS_HEX = 40;
 const SLOT_HEX = 64;
 const ZERO_ADDRESS = `0x${"0".repeat(40)}`;
 
-/** The manager's value slots: config 0-5, state machine and facet addresses 6-15. */
+/** The manager's value slots: config 0-5, state machine and facet addresses 6-14. */
 const LAST_CONFIG_SLOT = BigInt(FLOW_BENCH_FIRST_ADDRESS_SLOT - 1);
 const LAST_ADDRESS_SLOT = BigInt(FLOW_BENCH_LAST_ADDRESS_SLOT);
 /** Elements of a dynamic array, and words of a long `bytes`, whose slots are named. */
@@ -121,12 +121,12 @@ const KEY_CLASS_NAMES: Record<KeyClass, string> = {
     inPartition: "held by the peer's partition at the read block (unexpected)",
     environment: "block environment (Ethereum.CurrentBlock)",
     managerConfig: "manager config, slots 0-5",
-    managerAddressSlots: "manager state machine + facet addresses, slots 6-15",
+    managerAddressSlots: "manager state machine + facet addresses, slots 6-14",
     managerRoutes: "manager selectorRoutes entries",
     managerFollowedChannel: "manager mappings of a channel the peer follows",
     managerOtherChannelOrKey:
         "manager mappings of another channel or another first key",
-    managerOpenChannelList: "manager openChannelIds",
+    managerOpenChannelList: "manager open-channel list",
     managerUnresolved: "manager slot not resolved",
     managerCodeAccount: "manager code + account",
     facetOrStateMachineCodeAccount: "facet / state machine code + account",
@@ -674,7 +674,10 @@ function classify(
                     detail: classifier.selectors.get(selector) ?? selector
                 };
             }
-            if (named.variable === "openChannelIds")
+            if (
+                named.variable === "openChannelIds" ||
+                named.variable === "openChannelCount"
+            )
                 return {
                     keyClass: "managerOpenChannelList",
                     detail: named.path

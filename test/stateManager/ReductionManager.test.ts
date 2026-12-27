@@ -8,6 +8,7 @@ import {
 } from "@test/fixtures/ReductionDisposalStaging";
 import { assertDirectCompletionLosesForkInMutex } from "@test/fixtures/ReductionForkSwitchStaging";
 import { assertLiveForkSwitch } from "@test/fixtures/ReductionForkSwitchStaging";
+import { assertWindowClearedDuringAttempt } from "@test/fixtures/ReductionForkSwitchStaging";
 import { assertSyncedLeaverSkipsSubmission } from "@test/fixtures/SyncedLeaverReductionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import type { SubmittedFinalDispute } from "@test/harness/actions/DisputeOrchestrator";
@@ -52,6 +53,19 @@ describe("ReductionManager", function () {
         );
     });
 
+    it("a snapshot post on the adopted successor clears the window while the removed peer's attempt is held before its first kill period read → the attempt finds no window: its completion resolves with nothing installed, no retry, no dispute and no abort", async function () {
+        await assertWindowClearedDuringAttempt(
+            TestSession.getHarness(),
+            "attempt"
+        );
+    });
+    it("a snapshot post on the adopted successor clears the window while the removed peer's attempt is held at its dispute read → the fresh kill period read finds no window: its completion resolves with nothing installed, no retry, no dispute and no abort", async function () {
+        await assertWindowClearedDuringAttempt(
+            TestSession.getHarness(),
+            "disputes"
+        );
+    });
+
     it("returns undefined without retaining an operation for a non-disputed fork", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(4, 0);
@@ -93,6 +107,11 @@ describe("ReductionManager", function () {
             peerCount: 4,
             timeConfig: { evidenceTime: 3 }
         });
+        // the fork's final cleanup releases the outcome: its event is held
+        await h
+            .control(h.getPeer(0))
+            .stub.stubHoldReducedCommitEvents()
+            .request();
         const staged = await h.dispute.submitFinalDispute({
             maliciousPeerIndex: 1
         });
@@ -328,7 +347,7 @@ describe("ReductionManager", function () {
             try {
                 staged = await h.dispute.submitFinalDispute({
                     maliciousPeerIndex: 1,
-                    withoutAuditingData: true
+                    isAuditingDataPosted: false
                 });
                 const timeoutMs = h.event.protocolEventTimeoutMs({
                     withFirstBlockGrace: true

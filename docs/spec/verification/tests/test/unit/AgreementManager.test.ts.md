@@ -4,15 +4,9 @@ Test file: [test/unit/AgreementManager.test.ts](../../../../../../test/unit/Agre
 
 ## Overview
 
-The suite drives AgreementManager through harness queries and its public methods on live channels.
-It checks latest signer evidence, everyone-signed predicates, milestone-only `buildStateProof`,
-final and latest snapshot selection, and reduction inputs. Built proofs are checked by the chain
-verifier. The genesis case keeps an unfinalized block-zero run in one milestone and checks the
-replay index and genesis final snapshot. Other cases cover membership changes, missing signatures,
-unknown forks, a height below the anchor (`buildStateProof` throws, `tryBuildStateProof` returns no proof), concurrent construction, and inbound recovery for reduction. Skipped declarations
-record inputs unavailable through the public surface; they are not passing evidence.
+The suite drives AgreementManager through harness queries and its public methods on live channels. It checks latest signer evidence, everyone-signed predicates, the maintained state proof, final and latest snapshot selection, and reduction inputs. The chain verifier checks the maintained proofs, also while blocks are produced. The genesis cases check that the genesis proof is block zero alone, and that an unfinalized run stays in one genesis-linked milestone. Other cases cover membership changes, missing signatures, unknown forks, an anchor above older history, and inbound recovery for a reduction.
 
-The reduced-head case reads reduce data on a spectator that never received the window's reduced head: it returns unavailable, not a throw. The snapshot-without-state variant is skipped: only a verified proof hop is stored without its state, and no staging makes such a hop the window's reduced head.
+Reduce data that the node cannot supply (a reduced head it never received, an unrecoverable inbound run) is returned as `undefined`, not thrown. Skipped declarations record inputs that the public surface cannot supply; they are not passing evidence.
 
 ## Tests
 
@@ -25,29 +19,25 @@ The reduced-head case reads reduce data on a spectator that never received the w
 - `a fully-signed block → true`: none
 - `a block missing a participant's signature → false`: none
 - `out-of-range blockHeight from a sync request`: none
-- `fully-signed latest block → milestones-only proof, verifyMilestones passes`: none
-- `U22 (genesis): latest block missing a signature → one unfinalized genesis-linked milestone, the chain walk accepts it`: REQ-SP-8-FBJVPV.T6.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P58
-- `unknown fork → buildStateProof throws 'Fork not found', the verification projection → null`: none
-- `proof requested below the on-chain anchor (a leave the exits' snapshot covers) → buildStateProof throws, no proof from history below the anchor`: none
-- `proof requested below the on-chain anchor (a leave the exits' snapshot covers) → tryBuildStateProof returns undefined, no proof from history below the anchor`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66
-- `proof requested below a participant join → tops out at the requested height`: none
-- `proof requested at the on-chain anchor height → the anchor block alone, reports that height, verifies`: none
-- `proof requested at the exact join-block height, raised threshold completed only above it → tops out at the requested height`: none
+- `fully-signed latest block → milestones-only proof, verifyMilestones passes`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P5
+- `U22 (genesis): latest block missing a signature → one unfinalized genesis-linked milestone, the chain walk accepts it`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P58
+- `unknown fork → the state-proof module holds no proof, the verification projection → null`: none
+- `a leave the exits' snapshot covers below the on-chain anchor → the maintained proof starts at that anchor, no proof from history below it`: none
 - `proofs sampled while 10 blocks are produced → each verifies on-chain at its sampled height`: none
 - `empty milestone throws`: none
-- `multi-milestone proof → snapshot per milestone tracks its first block; finalized + latest select the LAST`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P1
-- `no milestone (empty proof) → genesis`: none
+- `multi-milestone proof → snapshot per milestone tracks its first block; finalized + latest select the LAST`: none
+- `Unit: AgreementManager > buildStateProof final point > block zero alone (the genesis proof) → genesis`: none
 - `unfinalized genesis-linked milestone (no provable finality) → stays genesis`: none
-- `empty proof → genesis`: none
+- `Unit: AgreementManager > getLatestSnapshotFromStateProof > block zero alone (the genesis proof) → genesis`: none
 - `milestone carrier → the latest block's snapshot, not genesis`: none
 - `unfinalized genesis-linked milestone → still the latest block's snapshot`: none
 - `empty milestone → undefined`: none
-- `empty proof → null`: none
-- `[a] -> [a,b] -> [c] -> [d] → milestone [1..3] final at block 1, block 0 excluded`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P2
+- `block zero alone (the genesis proof) → height 0`: none
+- `[a] -> [a,b] -> [c] -> [d] → milestone [2..4] final at block 2, block 1 excluded`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P2
 - `hostile reducedOutput / dispute commitment`: none
 - `getForkDisputes / getForkDisputeConfirmations on a fork with no dispute window → empty, not a throw`: none
-- `unrecoverable reduce run → undefined, not a throw`: none
-- `recoverable reduce run → the full applied run`: none
-- `reduce-to-genesis → getReduceData resolves the genesis snapshot`: none
 - `reduced head the node never received → undefined, not a throw`: UNIT-TEST-AGREEMENT-MANAGER-2-FY9GCX.P4
 - `reduced head snapshot held without its state → undefined, not a throw (needs a synced proof hop that is the reduced head)`: none
+- `unrecoverable reduce run → undefined, not a throw`: UNIT-TEST-AGREEMENT-MANAGER-2-FY9GCX.P3
+- `recoverable reduce run → the full applied run`: UNIT-TEST-AGREEMENT-MANAGER-2-FY9GCX.P2
+- `reduce to block zero → getReduceData resolves the genesis snapshot`: none

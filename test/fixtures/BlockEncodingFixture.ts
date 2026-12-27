@@ -1,7 +1,10 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import * as factory from "../factory";
+import Clock from "@/Clock";
+import { firstBlockGrace } from "@/types/time";
 import type { Address, Bytes, ForkId } from "@/types/types";
+import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers } from "ethers";
 
@@ -29,6 +32,7 @@ export async function encodeLinkedNextBlock(
     messageBlocks?: MessageBlockStruct[],
     transactionData?: string
 ) {
+    const timeConfig = resolveTestTimeConfig(h.options.timeConfig);
     const writer = h.getPeer(writerIndex);
     const observer = h.getPeer(observerIndex);
     const bundle = await h
@@ -53,9 +57,14 @@ export async function encodeLinkedNextBlock(
             forkId,
             transactionCnt: height,
             participant: writer.address as Address,
-            // inside the previous block's p2pTime window regardless of how
-            // long the test staging took
-            timestamp: bundle!.timestamp + 1
+            // written now, as a real writer does, inside the window the
+            // previous block leaves
+            timestamp: Math.min(
+                Math.max(Clock.getTimeInSeconds(), bundle!.timestamp + 1),
+                bundle!.timestamp +
+                    timeConfig.p2pTime +
+                    firstBlockGrace(timeConfig, height)
+            )
         },
         transaction: factory.transaction({
             body: {

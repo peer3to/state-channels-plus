@@ -119,16 +119,18 @@ contract StateSnapshotFacet is StateChannelCommon {
         if (newSnapshot.snapshotData.participants.length == 0) {
             _removeOpenChannel(channelId);
             // Clear storage when channel is closed (0 participants)
-            _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, true);
-            // Clear the state snapshot
+            _clearStorage(channelId, newSnapshot.snapshotData, true);
+            // Clear the state snapshot and the balance tracker -> a same-fork close keeps only fallback commitments;
+            // a fork-adoption close also keeps the unconsumed inbound blocks above the snapshot's inbound head
             delete stateSnapshots[channelId];
+            delete channelBalances[channelId];
             // TODO! send all remaining funds to the treasury
         } else if (
             disputeData[channelId].disputeWindowMap[newSnapshot.forkId].evidence.creationTimestamp == 0
                 && shouldClearStorage
         ) {
             // last fork of an open channel -> clear its storage (the close above already did)
-            _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, false);
+            _clearStorage(channelId, newSnapshot.snapshotData, false);
         }
         emit StateSnapshotUpdated(channelId, newSnapshot);
     }
@@ -160,7 +162,7 @@ contract StateSnapshotFacet is StateChannelCommon {
         MessageBlock[] memory outboundMessageBlocks,
         SnapshotData memory newSnapshotData
     ) internal {
-        ChannelBalance storage cb = channelBalances[channelId];
+        StoredChannelBalance storage cb = channelBalances[channelId];
         Balance memory totalDeposits = _resolveTotalDeposits(channelId, newSnapshotData.latestInboundMessageBlockHash);
         Balance memory totalWithdrawals = cb.totalWithdrawals;
         for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {
@@ -184,10 +186,10 @@ contract StateSnapshotFacet is StateChannelCommon {
         emit WithdrawalsUpdated(channelId, totalWithdrawals);
     }
 
-    function _clearStorage(bytes32 channelId, bytes32 snapshotLatestInboundMessageBlockHash, bool isChannelClosed)
-        internal
-    {
-        _clearDisputeData(channelId);
+    /// Clears the storage the installed snapshot `snapshotData` no longer needs.
+    function _clearStorage(bytes32 channelId, SnapshotData memory snapshotData, bool isChannelClosed) internal {
+        _clearDisputeData(channelId, snapshotData.participants);
+        bytes32 snapshotLatestInboundMessageBlockHash = snapshotData.latestInboundMessageBlockHash;
         // an open channel keeps the snapshot's inbound head: a reduction reads its height and the next inbound block
         // links to it. A closed channel prunes it too
         bytes32 firstPrunedInboundMessageBlockHash = isChannelClosed

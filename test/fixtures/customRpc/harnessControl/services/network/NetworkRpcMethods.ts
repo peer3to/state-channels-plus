@@ -3,6 +3,7 @@ import type { NetworkService } from "./NetworkService";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import type { ConnectToChannelOptions } from "@/evm/signer/ConnectToChannelOptions";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
+import { DEFAULT_JOIN_AMOUNT } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { Address, ChannelId } from "@/types/types";
 import { DetachedPromises } from "@/utils";
@@ -50,9 +51,14 @@ export class NetworkRpcMethods extends ANetworkRpcMethods<NetworkService> {
         return true;
     }
 
-    public async joinLobby(rendezvousTopic: string): Promise<boolean> {
+    public async joinLobby(
+        rendezvousTopic: string,
+        amount = String(DEFAULT_JOIN_AMOUNT)
+    ): Promise<boolean> {
         DetachedPromises.collect(
-            this.p2pManager.p2pSigner.joinLobby(rendezvousTopic)
+            this.p2pManager.p2pSigner.joinLobby(rendezvousTopic, {
+                balance: { amount, data: "0x" }
+            })
         );
         return true;
     }

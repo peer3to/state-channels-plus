@@ -6,6 +6,7 @@
 
 - [`REQ-BLOCK-PIPE-3-WW2SB7` (Strategy-complete deviations)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-3-ww2sb7)
 - [`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2)
+- [`REQ-BLOCK-PIPE-15-KAKJ4K` (Late calldata post)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-15-kakj4k)
 
 ## UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ
 
@@ -36,3 +37,5 @@ Consequence profile
 - [x] `UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P21` — failed author authentication on posted calldata requests exactly one forced check for that author and height, with no delay
 - [x] `UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P22` — a posted block not linked to the latest proved state requests a forced check and still applies the live linkage consequence
 - [x] `UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P23` — a merged copy carrying a genuine new signature is stored and re-gossiped, as the live context does
+- [ ] `UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P25` — latePostDetected delegates the live consequence
+- [ ] `UNIT-TEST-CALLDATACOMMITTED-STRATEGY-1-24K7DZ.P26` — conflictingHistoriesDetected delegates the live consequence

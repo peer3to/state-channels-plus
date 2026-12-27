@@ -24,6 +24,7 @@ type ParsedCliArgs = {
     executionProfile: Record<string, number>;
     slots?: number;
     useSlot?: string;
+    parachain: boolean;
 };
 const argParser: {
     getHelpText: () => string;
@@ -189,6 +190,13 @@ describe("e2e-parallel argParser - logDir validation", function () {
         }
     });
 
+    it("uses Peer3 by default and accepts an explicit legacy Hardhat slot", function () {
+        expect(parseCliArgs(argv()).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--distributed")).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--parachain")).parachain).to.equal(true);
+        expect(parseCliArgs(argv("--hardhat")).parachain).to.equal(false);
+    });
+
     it("supports standard help flags and documents every option", function () {
         expect(parseCliArgs(["node", "script", "--help"]).help).to.equal(true);
         expect(parseCliArgs(["node", "script", "-h"]).help).to.equal(true);
@@ -223,7 +231,8 @@ describe("e2e-parallel argParser - logDir validation", function () {
             "--forge-only",
             "--no-forge",
             "--forge-threads",
-            "--parachain"
+            "--parachain",
+            "--hardhat"
         ]) {
             expect(help).to.include(option);
         }
@@ -300,7 +309,10 @@ describe("e2e-parallel argParser - logDir validation", function () {
                 ],
                 { cwd: consumer, encoding: "utf8" }
             );
-            expect(runner.status, runner.stderr || runner.stdout).to.equal(0);
+            expect(
+                runner.status,
+                `signal=${runner.signal} error=${runner.error?.message}\n${runner.stdout}\n${runner.stderr}`
+            ).to.equal(0);
             expect(runner.stdout).to.include("Usage:");
 
             const server = spawnSync(

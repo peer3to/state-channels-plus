@@ -523,9 +523,10 @@ export class TransitionActions<
     }
 
     /**
-     * White-box: run `StateApplicationService.unsafeSetLatestState` with the
-     * peer's own latest stored snapshot/state, optionally shifting the
-     * snapshot timestamp, and return the recomputed status.
+     * White-box: run `StateApplicationService.unsafeSetLatestState` on the
+     * peer's own latest final point and its state, optionally shifting the
+     * snapshot timestamp (only at the fork genesis: a shifted later point
+     * matches no block), and return the recomputed status.
      */
     async runSetLatestState(options: {
         peerIndex: number;
@@ -535,36 +536,13 @@ export class TransitionActions<
     }): Promise<Status> {
         const { peerIndex, forkId, timestampOverride, timestampOffsetSeconds } =
             options;
-        return await this.harness.execOnHost(
-            this.harness.getPeer(peerIndex),
-            async (sm, args) => {
-                const next = sm.storage.blocks.getNextBlockHeight(args.forkId);
-                const model =
-                    sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
-                        forkId: args.forkId,
-                        height: next
-                    });
-                const encodedState =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        model.stateMachineStateHash
-                    );
-                if (!encodedState) throw new Error("no stored machine state");
-                await sm.stateApplicationService.unsafeSetLatestState(
-                    {
-                        forkId: model.forkID,
-                        blockHeight: model.blockHeight,
-                        timestamp:
-                            args.timestampOverride ??
-                            Number(model.timestamp) +
-                                (args.timestampOffsetSeconds ?? 0),
-                        snapshotData: model.snapshotData
-                    },
-                    encodedState
-                );
-                return sm.status;
-            },
-            { forkId, timestampOverride, timestampOffsetSeconds }
-        );
+        return await this.harness
+            .control(this.harness.getPeer(peerIndex))
+            .transition.applyFinalPointAgain(forkId, {
+                timestampOverride,
+                timestampOffsetSeconds
+            })
+            .request();
     }
 
     /** Waits until `waitForPeers` reach the writer's latest height, or `until` holds. */

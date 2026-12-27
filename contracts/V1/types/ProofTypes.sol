@@ -7,16 +7,16 @@ contract ProofTypes {
     constructor(MilestoneProof memory a, StateProof memory b, FraudProof memory c, DisputeFraudProof memory d) {}
 }
 
-/// @notice A linked run of blocks. Its first block is proven final by the union threshold of the previous final
-/// point, or the run holds the anchor block (final without a threshold), or it is a genesis-linked block-0 run.
-/// Blocks after the proven point are the unfinalized tail.
+/// @notice A linked run of blocks that starts with a final block. Its first block is proven final by the union
+/// threshold of the previous final point, or the run holds the start block (final without a threshold): the anchor
+/// block, or block zero of the fork genesis. Blocks after the final point are the unfinalized tail.
 struct MilestoneProof {
     BlockConfirmation[] blockConfirmations;
 }
 
 /// @notice FraudProof of state finality within a fork
 struct StateProof {
-    /// @dev milestones only; the latest state is the last block of the last milestone; empty = the fork genesis
+    /// @dev never empty; the latest state is the last block of the last milestone (at the fork genesis, block zero)
     MilestoneProof[] milestones;
 }
 
@@ -37,8 +37,7 @@ struct ProofWalkResult {
     bool valid;
     /// @dev the walk failed because a supplied milestone snapshot is not the one its first block commits to
     bool snapshotMismatch;
-    /// @dev the actual same-fork non-genesis start selected by this walk
-    bool usedNonGenesisStart;
+    /// @dev the start this walk used: the same-fork anchor, else the fork genesis
     StateSnapshot startSnapshot;
     /// @dev the start snapshot, or the last threshold-proven snapshot
     StateSnapshot finalizedSnapshot;
@@ -56,7 +55,8 @@ struct ProofWalkResult {
 
 struct FraudProof {
     FraudProofType proofType;
-    address participant; // The participant that is being slashed - encoded proof returns the same address when run.
+    /// @dev the addresses the proof slashes; running the proof returns the same set, else the sender is slashed
+    address[] slashes;
     bytes encodedProof;
 }
 
@@ -66,12 +66,14 @@ enum FraudProofType {
     BlockInvalidStateTransition,
     WrongGenesis,
     InvalidTimestamp,
-    ForgedInboundMessageBlock
+    ForgedInboundMessageBlock,
+    ConflictingHistories
 }
 
 struct DisputeFraudProof {
     DisputeFraudProofType proofType;
-    address participant; // The participant that is being slashed - encoded proof returns the same address when run.
+    /// @dev the addresses the proof is expected to slash; a hint used only to skip already-satisfied work
+    address[] slashes;
     Dispute dispute;
     bytes encodedProof;
 }
@@ -97,6 +99,6 @@ enum DisputeFraudProofType {
     DisputeInboundAnchorBehindLatestState,
     DisputeStateProofBelowOnChainAnchor,
     TimeoutSupersededByFinalState,
-    DisputeConflictsWithFinalState,
-    DisputeInvalidOutboundRun
+    DisputeInvalidOutboundRun,
+    DisputeInvalidFinalizedState
 }

@@ -113,6 +113,28 @@ describe("local dispute executor binding", function () {
                 input: {
                     latestStateSnapshotHash: snapshot.hash,
                     forkId: snapshot.snapshotDataHash,
+                    // the proof's latest block commits the snapshot (an empty proof is invalid)
+                    stateProof: {
+                        milestones: [
+                            {
+                                blockConfirmations: [
+                                    factory.blockConfirmation({
+                                        signedBlock: factory.signedBlock({
+                                            encodedBlock: factory
+                                                .block({
+                                                    header: {
+                                                        transactionCnt: 1
+                                                    },
+                                                    stateSnapshotHash:
+                                                        snapshot.hash
+                                                })
+                                                .encode()
+                                        })
+                                    })
+                                ]
+                            }
+                        ]
+                    },
                     lastInboundMessageBlockHeight: 4
                 }
             });
@@ -134,6 +156,28 @@ describe("local dispute executor binding", function () {
                 input: {
                     latestStateSnapshotHash: snapshot.hash,
                     forkId: snapshot.snapshotDataHash,
+                    // the proof's latest block commits the snapshot (an empty proof is invalid)
+                    stateProof: {
+                        milestones: [
+                            {
+                                blockConfirmations: [
+                                    factory.blockConfirmation({
+                                        signedBlock: factory.signedBlock({
+                                            encodedBlock: factory
+                                                .block({
+                                                    header: {
+                                                        transactionCnt: 1
+                                                    },
+                                                    stateSnapshotHash:
+                                                        snapshot.hash
+                                                })
+                                                .encode()
+                                        })
+                                    })
+                                ]
+                            }
+                        ]
+                    },
                     lastInboundMessageBlockHeight: 5,
                     latestInboundMessageBlockHash:
                         snapshot.toStruct().snapshotData

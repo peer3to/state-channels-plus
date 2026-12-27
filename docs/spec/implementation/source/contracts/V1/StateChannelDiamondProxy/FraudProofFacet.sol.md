@@ -16,22 +16,25 @@
   Partial: On-chain invalid-state-transition replay does not perform the generic leader check, so wrong-turn slashing still depends on an in-contract guard ([`OQ-26-XH59SP` (On-chain wrong-turn enforceability)](../../../../../specification/open-questions.md#oq-26-xh59sp)).
 - [`INV-FIN-2-MK27J6` (Signing a block is a binding, non-equivocating vote for that block and the…)](../../../../../specification/protocol-model/finality.md#inv-fin-2-mk27j6)
 - [`REQ-FP-1-9PD823` (Fraud-proof enforcement is separate from the dispute game)](../../../../../specification/disputes/fraud-proofs.md#req-fp-1-9pd823)
+- [`REQ-SM-13-GMM7D1` (A block that leaves the serialized state unchanged MUST be an invalid state…)](../../../../../specification/protocol-model/state-machines.md#req-sm-13-gmm7d1)
 - [`REQ-FP-2-CH4DA1` (Every block fraud-proof handler is sound)](../../../../../specification/disputes/fraud-proofs.md#req-fp-2-ch4da1)
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
 - [`REQ-FP-6-TS1QAV` (An invalid fraud-proof submission slashes its submitter when the submitter is…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-6-ts1qav)
-- [`INV-FP-8-BFNRSY` (Proof application is idempotent per offender)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
+- [`INV-FP-8-BFNRSY` (Proof application is idempotent)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
 - [`REQ-TIME-1-FM4651` (Chain time is authoritative)](../../../../../specification/protocol-model/time.md#req-time-1-fm4651)
 - [`REQ-TIME-4-83V27Z` (Timeouts/fraud proofs/slashing use only objectively validated timestamps)](../../../../../specification/protocol-model/time.md#req-time-4-83v27z)
 - [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../../../../../specification/security/data-availability.md#req-da-2-kyz70m)
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
+- [`REQ-FP-10-Z3V0SY` (A conflicting-histories proof slashes exactly the participants who support both…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-z3v0sy)
+- [`INV-HIST-5-B4A6E3` (A block's inboundHeight equals the inbound height of the snapshot it commits to)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-5-b4a6e3)
 
 ## UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG
 
 Proof application
 
 - Setup: Apply each type valid/invalid/mismatched from eligible and ineligible submitters, incl. replay-heavy transitions
-- Oracle: Valid slashes offender once; invalid/mismatch slashes eligible submitter; replay matches client-side execution
+- Oracle: A valid proof slashes exactly the named offenders once; an invalid proof or another offender set slashes the eligible submitter; replay matches client-side execution
 
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P1` — BlockDoubleSign valid
 - [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P2` — BlockDoubleSign invalid→self-slash
@@ -65,24 +68,34 @@ Proof application
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P30` — ForgedInboundMessageBlock citing a fabricated inbound block one above the snapshot's inbound head slashes the author
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P31` — a fabricated inbound block at any height from an outsider or an eligible submitter: at or below the snapshot's inbound head the proof reverts and nobody is slashed; above it the author is slashed and the submitter is not
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P32` — any pruned genuine inbound block from an outsider or an eligible submitter reverts; nobody is slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P33` — WrongGenesis citing a block 0 that does not link to the fork's on-chain genesis while that snapshot is still the genesis: the author is slashed, the prover kept
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P34` — WrongGenesis citing a block 0 that links to the on-chain genesis while the snapshot is still the genesis: the handler goes on to the origin window, which the opened genesis has none of, and reverts `RaceConditionDisputeWindowNotOpen`; nobody is slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P35` — WrongGenesis citing an unlinked block 0 after a same-fork adoption moved the snapshot past genesis reverts `RaceConditionBlockHeightTooOld(snapshotHeight, 0)`; nobody is slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P36` — the same past-genesis WrongGenesis with a linked block 0 from an outsider reverts the same way; nobody is slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P37` — past genesis, a block 0 with any previous-block hash from an eligible submitter or an outsider: always refused, nobody slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P38` — WrongGenesis citing an unlinked block 0 after block 0's own height-0 snapshot (other data than the genesis) was adopted reverts `RaceConditionBlockHeightTooOld(0, 0)`; nobody is slashed
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P39` — WrongGenesis citing another channel's block 0 is invalid in the context channel: the author is not slashed there, the eligible prover is
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P40` — after a genesis look-alike block-0 snapshot was refused, WrongGenesis citing the honest linked block 0 is still judged at genesis and reverts `RaceConditionDisputeWindowNotOpen`; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P33` — WrongGenesis citing a block one that does not link to the fork's block zero while the on-chain snapshot is still the genesis: the author is slashed, the prover kept
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P34` — WrongGenesis citing a block one that links to block zero while the snapshot is still the genesis: the handler goes on to the origin window, which the opened genesis has none of, and reverts `RaceConditionDisputeWindowNotOpen`; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P35` — WrongGenesis citing an unlinked block one after a same-fork adoption moved the snapshot past genesis reverts `RaceConditionBlockHeightTooOld`; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P36` — the same past-genesis WrongGenesis with a linked block one from an outsider reverts the same way; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P37` — past genesis, a block one with any previous-block hash from an eligible submitter or an outsider: always refused, nobody slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P39` — WrongGenesis citing another channel's block one is invalid in the context channel: the author is not slashed there, the eligible prover is
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P40` — after a height-0 snapshot was refused, WrongGenesis citing the honest linked block one is still judged at genesis and reverts `RaceConditionDisputeWindowNotOpen`; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P41` — BlockInvalidStateTransition against a block at the inbound height of its snapshot is invalid
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P42` — BlockInvalidStateTransition against a block that claims another inbound height than its snapshot: the author is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P43` — the supporters of both conflicting histories are found, with a signer of a later linked block counted for the earlier blocks
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P44` — ConflictingHistories without any dispute slashes exactly the signers of both histories
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P45` — ConflictingHistories whose runs start at their common block is invalid: only the sender is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P46` — ConflictingHistories whose slash set misses a signer of both histories: only the sender is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P47` — ConflictingHistories whose slash set names an address that did not sign both histories: only the sender is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P48` — ConflictingHistories with an empty slash set: the sender is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P49` — ConflictingHistories of another channel: only the sender is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P50` — ConflictingHistories whose named addresses are all slashed is skipped: the sender is not slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P51` — a block fraud proof slashes the disputer of an expired window, and its dispute stays
 
 ## UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04
 
 Timestamp-fraud predicate
 
-- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for the genesis branch (previous state snapshot) and the non-genesis branch (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures
+- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for block one (previous block: the unsigned block zero) and for a later block (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures
 - Oracle: A boolean verdict only: never reverts on any input, never flags an honestly-skewed block, flips exactly at each branch’s deadline, is a single contiguous valid interval, ignores channel/fork identity, and is inert for an unauthentic block; no state is written and no participant is slashed by the predicate
 
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P1` — genesis branch never reverts on arbitrary timestamps
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P2` — non-genesis branch never reverts on arbitrary timestamps
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P1` — block-one branch never reverts on arbitrary timestamps
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P2` — later-block branch never reverts on arbitrary timestamps
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P3` — the valid region is one contiguous interval (no valid/invalid/valid hole)
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P4` — the verdict is insensitive to channel id and fork id
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P5` — honest skew up to `evidenceTime + p2pTime` is never flagged

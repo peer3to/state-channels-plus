@@ -10,6 +10,7 @@ import {
     postAnchorAndServePayload
 } from "@test/fixtures/HistoricSyncStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { proofHeights } from "@test/fixtures/MilestoneSyncStaging";
 import {
     applyServedSyncPayload,
     applySyncPayload,
@@ -22,9 +23,10 @@ import type { MathStateMachine } from "@typechain-types";
 import { expect } from "chai";
 
 /**
- * Channel open with no block on chain or in storage; peer 0 serves a
- * genesis-only payload altered by `mutate` and peer 2 applies it. Returns the
- * verdict, rejection reasons and peer 2's stored genesis hash for the fork.
+ * Channel open with no produced block on chain or in storage (only the
+ * genesis block zero); peer 0 serves a genesis-only payload altered by
+ * `mutate` and peer 2 applies it. Returns the verdict, rejection reasons and
+ * peer 2's stored genesis hash for the fork.
  */
 export async function applyGenesisOnlySyncPayload(
     h: MathPeerTestHarness,
@@ -46,8 +48,9 @@ export async function applyGenesisOnlySyncPayload(
         responder,
         forkId
     );
-    // empty milestone proof before block zero
-    expect(payload.milestoneSnapshots.length).to.equal(0);
+    // the genesis proof: block zero alone, the genesis snapshot its one entry
+    expect(proofHeights(payload)).to.deep.equal([[0]]);
+    expect(payload.milestoneSnapshots.length).to.equal(1);
     expect(payload.disputeWindows.length).to.equal(0);
     mutate(payload);
     const servedGenesisHash = StateSnapshot.from(
@@ -81,11 +84,12 @@ export async function applyGenesisOnlySyncPayload(
 }
 
 /**
- * Block 0's snapshot is on chain: height 0 like the genesis, but not a
- * genesis. Peer 0 serves peer 2 its unaltered latest-state payload. Returns
- * the verdict, rejection reasons and whether peer 2 blacklisted peer 0.
+ * The first produced block's snapshot is on chain: block one, right above
+ * the genesis block zero, not a genesis. Peer 0 serves peer 2 its unaltered
+ * latest-state payload. Returns the verdict, rejection reasons and whether
+ * peer 2 blacklisted peer 0.
  */
-export async function applySyncPayloadOverBlockZeroSnapshot(
+export async function applySyncPayloadOverFirstBlockSnapshot(
     h: MathPeerTestHarness
 ) {
     await h.lifecycle.start(3, 0);
@@ -101,14 +105,14 @@ export async function applySyncPayloadOverBlockZeroSnapshot(
         await h.channelManager.getStateSnapshot(h.channelId)
     );
     expect(onChainSnapshot.forkID).to.equal(forkId);
-    expect(onChainSnapshot.blockHeight).to.equal(0);
+    expect(onChainSnapshot.blockHeight).to.equal(1);
     expect(onChainSnapshot.isGenesis).to.equal(false);
     return applySyncPayload(h, { forkId });
 }
 
 /**
- * Channel open with no block yet; a byzantine peer answers sync with the real
- * genesis one second later and the height-0 writer syncs from it. Returns the
+ * Channel open with no produced block yet; a byzantine peer answers sync
+ * with the real genesis one second later and the block-1 writer syncs from it. Returns the
  * peers and the on-chain genesis hash once the sync settled.
  */
 export async function syncForgedGenesisBeforeFirstBlock(
@@ -127,13 +131,16 @@ export async function syncForgedGenesisBeforeFirstBlock(
         .query.getNextToWrite()
         .request();
     const victim = h.peers.find((peer) => peer.address === writer)!;
-    expect(victim, "height-0 writer is a channel peer").to.not.equal(undefined);
+    expect(victim, "the block-1 writer is a channel peer").to.not.equal(
+        undefined
+    );
     const [responder, observer] = h.peers.filter(
         (peer) => peer.address !== victim.address
     );
 
     const payload = await fetchServedSyncPayload(h, victim, responder, forkId);
-    expect(payload.milestoneSnapshots.length).to.equal(0);
+    // the genesis proof: block zero alone, the genesis snapshot its one entry
+    expect(payload.milestoneSnapshots.length).to.equal(1);
     payload.latestForkGenesisSnapshot.timestamp =
         BigInt(payload.latestForkGenesisSnapshot.timestamp) + 1n;
     const forgedGenesisHash = StateSnapshot.from(
@@ -155,7 +162,7 @@ export async function syncForgedGenesisBeforeFirstBlock(
 
 /**
  * A reducible disputed fork with the chain still on it; a byzantine peer
- * serves the successor genesis one second later to the successor's height-0
+ * serves the successor genesis one second later to the successor's block-1
  * writer, which syncs from it; then another peer reduces and the chain adopts. Returns
  * the peers and the honest successor genesis hash once every peer installed it.
  */
@@ -175,8 +182,9 @@ export async function syncForgedSuccessorGenesisBeforeFirstBlock(
     const successorGenesisHash = StateSnapshot.from(
         served.latestForkGenesisSnapshot
     ).hash;
+    // nothing is final on the successor yet: its final state is the genesis state
     const successorState = decodeMathState(
-        String(served.latestForkGenesisEncodedState)
+        String(served.latestFinalizedEncodedState)
     );
     const writer =
         successorState.participants[
@@ -184,7 +192,7 @@ export async function syncForgedSuccessorGenesisBeforeFirstBlock(
                 successorState.participants.length
         ];
     const victim = honest.find((peer) => peer.address === writer)!;
-    expect(victim, "successor height-0 writer is honest").to.not.equal(
+    expect(victim, "successor block-1 writer is honest").to.not.equal(
         undefined
     );
     const [responder, observer] = honest.filter(
@@ -391,7 +399,7 @@ export async function applyGenesisCaseWindowSyncPayload(
     );
     expect(payload.disputeWindows.length).to.equal(1);
     const windowSnapshot = StateSnapshot.from(
-        payload.disputeWindows[0].latestStateSnapshot
+        payload.disputeWindows[0].reduction[0].latestStateSnapshot
     );
     // the disputes carry no block -> the window's latest state is the fork genesis
     expect(windowSnapshot.isGenesis).to.equal(true);
@@ -428,7 +436,7 @@ export async function applyGenesisCaseWindowSyncPayload(
 
 /** One second later on the served genesis-case window snapshot only: same data, other hash. */
 export function forgeWindowGenesisTimestamp(payload: SyncPayload): void {
-    const snapshot = payload.disputeWindows[0].latestStateSnapshot;
+    const snapshot = payload.disputeWindows[0].reduction[0].latestStateSnapshot;
     snapshot.timestamp = BigInt(snapshot.timestamp) + 1n;
 }
 
@@ -461,7 +469,8 @@ export async function syncForgedGenesisCaseWindow(h: MathPeerTestHarness) {
     );
     expect(payload.disputeWindows.length).to.equal(1);
     forgeWindowGenesisTimestamp(payload);
-    const forgedWindowSnapshot = payload.disputeWindows[0].latestStateSnapshot;
+    const forgedWindowSnapshot =
+        payload.disputeWindows[0].reduction[0].latestStateSnapshot;
     expect(StateSnapshot.from(forgedWindowSnapshot).hash).to.not.equal(
         genuineGenesisHash
     );

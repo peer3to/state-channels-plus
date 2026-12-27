@@ -33,7 +33,7 @@ const MAX_PEERS = 10;
  * to `utilityFacetAddress` (StateChannelManagerStorage).
  */
 export const FLOW_BENCH_FIRST_ADDRESS_SLOT = 6;
-export const FLOW_BENCH_LAST_ADDRESS_SLOT = 15;
+export const FLOW_BENCH_LAST_ADDRESS_SLOT = 14;
 
 /** A proof the peer's light client asked the node for. */
 type ProofRequest = {

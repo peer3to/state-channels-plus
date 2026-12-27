@@ -36,7 +36,8 @@ set (P15), and `isAuthentic` false for every contract-rejected author-signature 
 of the signature rule against the contract is the signer-recovery cache suite's. Block decoding is
 `Codec` only, so this particular file supplies no differential block-decoding evidence: the
 decoding failure policy itself is proved by the Codec suite's wrapper declaration
-(`UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`), not here.
+(`UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`), not here. A bounded copy is decoded from a confirmation with more
+values than its bound; the kept values and the recorded recoveries are the oracle (P31).
 Unassigned: P24 — no test puts a rejected encoding in a confirmation signature — and with it
 `INV-MIRROR-1-VAF778.T1.P9` (confirmation signatures follow the author rule), which is covered by ValidationService.test.ts (normalization of a contract-rejected confirmation encoding).
 The malformed-signature case (`0x1234`) is one wrong-length input, narrower than P21, and stays
@@ -92,7 +93,8 @@ unassigned.
 - `should not affect encoding when onChainTimestamp is set`: none
 - `should not change hash when onChainTimestamp is set`: none
 - `should consider blocks equal regardless of onChainTimestamp`: none
-- `equivalent byte representations share one recovery-cache entry`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P7
+- `equivalent byte representations share one signer recovery`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P7
+- `a bounded copy keeps and recovers only its first distinct confirmation signatures`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P31
 - `merge uses canonical equality and keeps its original author envelope`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P8
 - `struct construction and author re-signing normalize real signer output`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P9
 - `constructors deduplicate hex casing and byte-array confirmations`: UNIT-TEST-BLOCK-MODEL-1-037DM6.P10

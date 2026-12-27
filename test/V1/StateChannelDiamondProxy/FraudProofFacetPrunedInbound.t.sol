@@ -39,8 +39,8 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         _openChannel(CHANNEL, _pks());
 
         // step 1 - genuine inbound A then B land on chain
-        inboundA = _deposit(ALICE_PK, 5);
-        inboundB = _deposit(BOB_PK, 7);
+        inboundA = _deposit(CHANNEL, ALICE_PK, 5);
+        inboundB = _deposit(CHANNEL, BOB_PK, 7);
         assertEq(inboundB.previousBlockHash, keccak256(abi.encode(inboundA)), "B links to A");
 
         // step 2 - same-fork adoption consumes B, keeps B and prunes A and its ancestors
@@ -80,7 +80,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
     }
 
     function test_applyFraudProofs_genuineInboundAtHeightSPlusOne_slashesSubmitterNotAuthor() public {
-        MessageBlock memory inboundC = _deposit(ALICE_PK, 3);
+        MessageBlock memory inboundC = _deposit(CHANNEL, ALICE_PK, 3);
         assertEq(inboundC.blockHeight, snapshotHeight + 1, "C sits at S + 1");
 
         _applyForgedInbound(bob, ALICE_PK, inboundC);
@@ -148,7 +148,11 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
 
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL, bob), "disputer carrying the forgery killed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL, alice), "killer kept");
-        assertEq(diamond.getWindowCommitments(CHANNEL, dispute.input.forkId).length, 0, "dispute removed");
+        bytes32[] memory forkIds = new bytes32[](1);
+        forkIds[0] = dispute.input.forkId;
+        DisputeWindowEvidence memory evidence = diamond.getDisputeWindows(CHANNEL, forkIds)[0].evidence;
+        assertEq(evidence.disputeCommitments.length, 1, "the killed commitment is kept");
+        assertTrue(evidence.isKilled[0], "dispute killed");
     }
 
     // the walk ends on the kept snapshot head -> the output carries the snapshot's inbound height
@@ -166,7 +170,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
 
     // the routed view answers the forged-inbound question for each side of S
     function test_isUncommittedInboundMessageBlock_judgesOnlyAbsentBlocksAboveSnapshotHead() public {
-        MessageBlock memory inboundC = _deposit(ALICE_PK, 3);
+        MessageBlock memory inboundC = _deposit(CHANNEL, ALICE_PK, 3);
         MessageBlock memory fabricated = _fabricatedInbound(snapshotHeight + 1, keccak256(abi.encode(inboundB)), 1, 99);
 
         assertFalse(diamond.isUncommittedInboundMessageBlock(CHANNEL, inboundA), "pruned A below S");
@@ -177,7 +181,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
 
     // the walk stops on a stored block above S -> its own height
     function test_reduce_storedInboundAboveSnapshotHead_keepsItsHeight() public {
-        MessageBlock memory inboundC = _deposit(ALICE_PK, 3);
+        MessageBlock memory inboundC = _deposit(CHANNEL, ALICE_PK, 3);
         vm.warp(block.timestamp + 5);
         Dispute[] memory disputes = new Dispute[](1);
         disputes[0] = _uploadDisputeCarrying(BOB_PK, ALICE_PK, inboundA);
@@ -194,7 +198,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         Dispute[] memory disputes = new Dispute[](1);
         disputes[0] = _uploadDisputeCarrying(BOB_PK, ALICE_PK, inboundA);
         vm.warp(block.timestamp + diamond.getEvidenceTime() + 1);
-        MessageBlock memory inboundC = _deposit(ALICE_PK, 3);
+        MessageBlock memory inboundC = _deposit(CHANNEL, ALICE_PK, 3);
         assertEq(diamond.getChannelBalance(CHANNEL).latestInboundMessageBlockHash, keccak256(abi.encode(inboundC)));
 
         ReduceOutput memory output = diamond.reduce(disputes);
@@ -229,7 +233,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
-            participant: dispute.input.disputer,
+            slashes: _addressSet(dispute.input.disputer),
             dispute: dispute,
             encodedProof: abi.encode(
                 DisputeInvalidBlockInStateProofApplyFraudProof({
@@ -248,7 +252,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
     {
         return FraudProof({
             proofType: FraudProofType.ForgedInboundMessageBlock,
-            participant: vm.addr(authorPk),
+            slashes: _addressSet(vm.addr(authorPk)),
             encodedProof: abi.encode(
                 ForgedInboundMessageBlockProof({
                     invalidBlock: _blockCarrying(authorPk, inbound), forgedInboundMessageBlock: inbound
@@ -302,18 +306,6 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         assertEq(diamond.getWindowCommitments(CHANNEL, dispute.input.forkId).length, 1, "dispute committed");
     }
 
-    function _deposit(uint256 pk, uint256 amount) internal returns (MessageBlock memory messageBlock) {
-        JoinChannel[] memory joins = new JoinChannel[](1);
-        joins[0] = JoinChannel({
-            channelId: CHANNEL,
-            participant: vm.addr(pk),
-            deadlineTimestamp: block.timestamp + 1 days,
-            balance: Balance({amount: amount, data: ""})
-        });
-        vm.prank(address(diamond));
-        (messageBlock,,) = diamond.depositAssetsComposable(joins, true);
-    }
-
     function _fabricatedInbound(uint256 height, bytes32 previousBlockHash, uint256 timestamp, uint256 amount)
         internal
         view
@@ -326,6 +318,11 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         forged.messages[0].participant = alice;
         forged.messages[0].balance = Balance({amount: amount, data: ""});
         forged.totalBalance = Balance({amount: amount, data: ""});
+    }
+
+    function _addressSet(address participant) internal pure returns (address[] memory set) {
+        set = new address[](1);
+        set[0] = participant;
     }
 
     function _pks() internal pure returns (uint256[] memory pks) {

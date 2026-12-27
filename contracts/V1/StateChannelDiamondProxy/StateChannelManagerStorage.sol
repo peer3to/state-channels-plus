@@ -13,6 +13,17 @@ struct StoredInboundBlock {
     address[] joiners; // participants of the block's JOIN messages, in message order
 }
 
+/// what the chain keeps of a channel's balance tracker; `getChannelBalance` returns it as `ChannelBalance`
+struct StoredChannelBalance {
+    bytes32 latestInboundMessageBlockHash;
+    uint128 latestInboundMessageBlockHeight;
+    /// position + 1 in `openChannelIds` (0 = not listed); shares the slot the open's first inbound block writes anyway
+    uint128 openChannelPositionPlusOne;
+    uint256 latestOutboundMessageBlockHeight;
+    Balance totalDeposits;
+    Balance totalWithdrawals;
+}
+
 contract StateChannelManagerStorage {
     struct SelectorRoute {
         address facet;
@@ -44,12 +55,11 @@ contract StateChannelManagerStorage {
     address stateSnapshotFacetAddress;
     address joinChannelFacetAddress;
     address stateProofFacetAddress;
-    address consumerFacetAddress;
     address utilityFacetAddress;
 
     // =================== State on chain storage ==================
     /// @dev Channel balance tracker
-    mapping(bytes32 channelId => ChannelBalance) channelBalances;
+    mapping(bytes32 channelId => StoredChannelBalance) channelBalances;
 
     /// @dev Inbound message blockchain per channel (hash -> StoredInboundBlock)
     mapping(bytes32 channelId => mapping(bytes32 blockHash => StoredInboundBlock)) inboundMessageBlockMap;
@@ -57,9 +67,10 @@ contract StateChannelManagerStorage {
     /// @dev stateSnapshot Data
     mapping(bytes32 channelId => StateSnapshot) stateSnapshots;
 
-    /// @dev Enumerable set of channels whose snapshot currently exists on-chain.
-    bytes32[] openChannelIds;
-    mapping(bytes32 channelId => uint256 indexPlusOne) openChannelIndexPlusOne;
+    /// @dev Open channels at positions 0 .. openChannelCount - 1. A close moves the last entry into the freed
+    /// position and leaves the old value above the count, so the next open overwrites a used slot.
+    mapping(uint256 position => bytes32 channelId) openChannelIds;
+    uint256 openChannelCount;
 
     // =================== Block on chain storage ==================
 

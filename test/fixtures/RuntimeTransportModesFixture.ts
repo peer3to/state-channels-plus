@@ -22,6 +22,7 @@ import {
     uploadsInclude,
     threadStream
 } from "@test/fixtures/logging/LogUploader.fixture";
+import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { startProxyWithoutLightClient } from "@test/fixtures/node/RpcNodeWithoutLightClient";
 import { RootCreationControl } from "@test/fixtures/runtimeRpc/RootCreationControl";
 import { MathTestSession } from "@test/harness";
@@ -33,7 +34,11 @@ import {
 } from "@test/harness/core/slotAccounts";
 import { slotNodeOrOwn } from "@test/utils/nodeInfra";
 import { waitFor } from "@test/utils/waitFor";
-import { MathStateMachine, MathStateMachine__factory } from "@typechain-types";
+import {
+    MathStateMachine,
+    MathStateMachine__factory,
+    type StateChannelManagerInterface
+} from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "ethers";
 import { ContractFactory } from "ethers";
@@ -45,6 +50,15 @@ import path from "node:path";
 const UPLOAD_WAIT_MS = 20_000;
 
 let hardhatNodeUrl = process.env.HARDHAT_NODE_URL;
+
+/** What `setupP2pRuntime` needs for one runtime instance. */
+export type RuntimeSetup = {
+    scm: StateChannelManagerInterface;
+    deployedStateMachine: MathStateMachine;
+    deployStateMachine: (signer: ethers.Signer) => Promise<string>;
+    setupOptions: P2pSetupOptions;
+    rpcNodeProxy?: RpcNodeProxy;
+};
 
 /**
  * Deploy the manager stack for one runtime instance and return what
@@ -60,13 +74,15 @@ export async function prepareRuntimeSetup(options: {
     crashLogUploadEndpoint?: string;
     /** The contract the manager is deployed over, instead of the Math machine. */
     managerStateMachine?: { artifact: Artifact; args: unknown[] };
+    /** The manager's consumer facet, instead of the Math one. */
+    managerConsumerFacet?: Artifact;
     /**
      * The runtime reaches the node through a proxy that lists no light client
      * method, so it runs without a light client; the caller closes the
      * returned `rpcNodeProxy`.
      */
     withoutLightClient?: boolean;
-}) {
+}): Promise<RuntimeSetup> {
     const {
         runSdkInThread,
         vmDedicatedThread,
@@ -74,6 +90,7 @@ export async function prepareRuntimeSetup(options: {
         readyOptions,
         crashLogUploadEndpoint,
         managerStateMachine,
+        managerConsumerFacet,
         withoutLightClient
     } = options;
     if (!hardhatNodeUrl) throw new Error("Hardhat node URL is not initialized");
@@ -86,7 +103,8 @@ export async function prepareRuntimeSetup(options: {
     const scmDeployment = await deployFullStack(deployerSigner, {
         stateMachineArtifact:
             managerStateMachine?.artifact ?? (MathStateMachineArtifact as any),
-        consumerFacetArtifact: MathConsumerFacetArtifact as any,
+        consumerFacetArtifact:
+            managerConsumerFacet ?? (MathConsumerFacetArtifact as any),
         stateMachineArgs: managerStateMachine?.args ?? [
             5_000_000,
             DEFAULT_MAX_CHANNEL_PARTICIPANTS

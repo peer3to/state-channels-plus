@@ -135,6 +135,10 @@ export async function applySyncFromChainAheadResponder(
                     .control(requester)
                     .query.isBlacklisted(responder.address)
                     .request(),
+                responderStrikes: await h
+                    .control(requester)
+                    .query.getStrikes(responder.address)
+                    .request(),
                 connected: await h
                     .control(requester)
                     .query.isConnectedTo(responder.address)

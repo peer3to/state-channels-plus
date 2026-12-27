@@ -22,4 +22,4 @@ an inbound request never reaches the service's `runRPC` and the router has no pe
 - `drops network frames on a closed transport before dispatch or logging`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P4, REQ-RPC-6-E60S4J.T1.P12
 - `ignores internal messages after close at both receive entry points`: UNIT-TEST-RUNTIME-RPC-ROUTER-1-C1MH7M.P18
 - `closes registered unauthenticated transports when its manager is disposed`: UNIT-TEST-PROFILE-DISPOSAL-1-HPXAWA.P1
-- `a disposed manager closes a late transport at registration and drops its inbound frames`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
+- `a disposed manager closes a late transport at registration and drops its inbound frames`: none

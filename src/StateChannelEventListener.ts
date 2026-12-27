@@ -88,9 +88,16 @@ class StateChannelEventListener {
         this.unwatchNodes = provider.nodes.map((node) =>
             node.watchSockets((socket, reopened) => {
                 if (generation !== this.generation) return;
+                // told before the log is handled: this node must not serve a
+                // read its handling makes at a block older than the log
+                const noteDelivered = (log: Log) =>
+                    provider.noteDeliveredLog(node, log.blockNumber);
                 if (!reopened) {
                     subscriptions.push(
-                        this.subscribedSockets.add(socket, filter, listener)
+                        this.subscribedSockets.add(socket, filter, (log) => {
+                            noteDelivered(log);
+                            listener(log);
+                        })
                     );
                     return;
                 }
@@ -110,6 +117,7 @@ class StateChannelEventListener {
                     subscribedAtBlock
                 );
                 const socketListener = (log: Log) => {
+                    noteDelivered(log);
                     if (catchingUp) held.push(log);
                     else listener(log);
                 };
@@ -196,7 +204,9 @@ class StateChannelEventListener {
      * stays open and the subscription is current. The first read goes
      * through the reopened node; after a failed read the remaining windows
      * are read through the runtime's provider, i.e. the first connected
-     * node, so one endpoint that keeps failing cannot hold the watermark.
+     * node, so one endpoint that keeps failing cannot hold the watermark. A
+     * read no node answered is fatal: the runtime's provider reports it, and
+     * the runtime's end stops the catch-up.
      * Those reads still have to reach the reopened node's head, asked on
      * its socket before the switch: a head request answered with an error
      * is asked again on that socket after the backoff, and a first

@@ -56,37 +56,41 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         diamond = deployDiamond();
     }
 
-    function _genesisProof(uint256 fraudTimestamp, uint256 prevSnapshotTimestamp, bytes32 channelId, bytes32 forkId)
+    /// the invalid-timestamp proof of block one dated `fraudTimestamp` after the unsigned block zero of a genesis
+    /// dated `prevSnapshotTimestamp`
+    function _firstBlockProof(uint256 fraudTimestamp, uint256 prevSnapshotTimestamp, bytes32 channelId, bytes32 forkId)
         internal
         pure
         returns (InvalidTimestampProof memory proof)
     {
         StateSnapshot memory prevSnapshot;
+        prevSnapshot.forkId = forkId;
         prevSnapshot.timestamp = prevSnapshotTimestamp;
-        bytes32 prevHash = keccak256(abi.encode(prevSnapshot));
-        proof.invalidBlock = _makeSignedGenesisBlock(AUTHOR_PK, channelId, forkId, fraudTimestamp, prevHash);
-        proof.previousStateSnapshot = prevSnapshot;
+        bytes memory encodedGenesisBlock = _encodedGenesisBlock(channelId, prevSnapshot);
+        proof.invalidBlock =
+            _makeSignedFirstBlock(AUTHOR_PK, channelId, forkId, fraudTimestamp, keccak256(encodedGenesisBlock));
+        proof.previousBlock.encodedBlock = encodedGenesisBlock;
     }
 
     function _isFraud(uint256 fraudTimestamp, uint256 prevSnapshotTimestamp) internal returns (bool) {
-        return diamond.hasInvalidTimestamp(_genesisProof(fraudTimestamp, prevSnapshotTimestamp, CHANNEL_ID, FORK_ID));
+        return diamond.hasInvalidTimestamp(_firstBlockProof(fraudTimestamp, prevSnapshotTimestamp, CHANNEL_ID, FORK_ID));
     }
 
-    // genesis branch must never revert on attacker-influenceable input
+    // block-zero branch (block one after the genesis's block zero) must never revert on attacker-influenceable input
     function testFuzz_hasInvalidTimestamp_genesisNeverReverts(uint256 fraudTimestamp, uint256 prevSnapshotTimestamp)
         public
     {
-        diamond.hasInvalidTimestamp(_genesisProof(fraudTimestamp, prevSnapshotTimestamp, CHANNEL_ID, FORK_ID));
+        diamond.hasInvalidTimestamp(_firstBlockProof(fraudTimestamp, prevSnapshotTimestamp, CHANNEL_ID, FORK_ID));
     }
 
-    // non-genesis branch (txCnt > 0) must never revert
+    // non-genesis branch (a previous block after block zero) must never revert
     function testFuzz_hasInvalidTimestamp_nonGenesisNeverReverts(uint256 fraudTimestamp, uint256 prevBlockTimestamp)
         public
     {
         SignedBlock memory prevBlock =
-            _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 0, prevBlockTimestamp, bytes32(0));
+            _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, prevBlockTimestamp, bytes32(0));
         bytes32 prevHash = keccak256(prevBlock.encodedBlock);
-        SignedBlock memory fraudBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, fraudTimestamp, prevHash);
+        SignedBlock memory fraudBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 2, fraudTimestamp, prevHash);
 
         InvalidTimestampProof memory proof;
         proof.invalidBlock = fraudBlock;
@@ -119,8 +123,8 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         prev = bound(prev, 1e6, 1e30);
         fraudTimestamp = bound(fraudTimestamp, prev - 1e6, prev + 1e6);
 
-        bool v1 = diamond.hasInvalidTimestamp(_genesisProof(fraudTimestamp, prev, channelId1, forkId1));
-        bool v2 = diamond.hasInvalidTimestamp(_genesisProof(fraudTimestamp, prev, channelId2, forkId2));
+        bool v1 = diamond.hasInvalidTimestamp(_firstBlockProof(fraudTimestamp, prev, channelId1, forkId1));
+        bool v2 = diamond.hasInvalidTimestamp(_firstBlockProof(fraudTimestamp, prev, channelId2, forkId2));
         assertEq(v1, v2, "verdict leaked onto channelId/forkId");
     }
 
@@ -141,17 +145,18 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
 
     function test_hasInvalidTimestamp_laterBlockHasNoFirstBlockGrace() public {
         uint256 prev = 1e6;
-        SignedBlock memory previousBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 0, prev, bytes32(0));
+        // block one is signed: only a block after block zero gets the first-block grace
+        SignedBlock memory previousBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, prev, bytes32(0));
         bytes32 previousHash = keccak256(previousBlock.encodedBlock);
 
         InvalidTimestampProof memory boundaryProof;
-        boundaryProof.invalidBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, prev + P2P_TIME, previousHash);
+        boundaryProof.invalidBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 2, prev + P2P_TIME, previousHash);
         boundaryProof.previousBlock = previousBlock;
         assertFalse(diamond.hasInvalidTimestamp(boundaryProof), "later-block p2p boundary flagged as fraud");
 
         InvalidTimestampProof memory beyondProof;
         beyondProof.invalidBlock =
-            _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, prev + P2P_TIME + 1, previousHash);
+            _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 2, prev + P2P_TIME + 1, previousHash);
         beyondProof.previousBlock = previousBlock;
         assertTrue(diamond.hasInvalidTimestamp(beyondProof), "later block incorrectly received first-block grace");
     }
@@ -160,7 +165,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     function testFuzz_hasInvalidTimestamp_forgedSignatureInert(uint256 fraudTimestamp, uint256 prev) public {
         prev = bound(prev, 0, 1e30);
         fraudTimestamp = bound(fraudTimestamp, 0, 2e30);
-        InvalidTimestampProof memory proof = _genesisProof(fraudTimestamp, prev, CHANNEL_ID, FORK_ID);
+        InvalidTimestampProof memory proof = _firstBlockProof(fraudTimestamp, prev, CHANNEL_ID, FORK_ID);
         proof.invalidBlock.signature = abi.encodePacked(keccak256("bad-r"), keccak256("bad-s"), uint8(27));
         assertFalse(diamond.hasInvalidTimestamp(proof), "forged-signature block treated as authentic");
     }
@@ -179,11 +184,11 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         forkId = keccak256(abi.encode(genesisSnapshotData));
 
         WrongGenesisProof memory proof;
-        proof.invalidBlock = _makeSignedGenesisBlock(AUTHOR_PK, channelId, forkId, 1, bytes32(0));
+        proof.invalidBlock = _makeSignedFirstBlock(AUTHOR_PK, channelId, forkId, 1, bytes32(0));
         proof.genesisSnapshot.snapshotData = genesisSnapshotData;
 
         fraudProof = FraudProof({
-            proofType: FraudProofType.WrongGenesis, participant: vm.addr(AUTHOR_PK), encodedProof: abi.encode(proof)
+            proofType: FraudProofType.WrongGenesis, slashes: _toSet(vm.addr(AUTHOR_PK)), encodedProof: abi.encode(proof)
         });
     }
 
@@ -250,7 +255,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // ---- invalid-transition proofs must bind the previous snapshot before judging it ----
 
     /// An open channel of AUTHOR_PK, PEER_PK and CHALLENGER_PK, and the base its first block
-    /// builds on: the genesis snapshot, its state and the snapshot's hash.
+    /// builds on: the genesis snapshot, its state and the hash of the fork's block zero.
     function _openHonestChannel() internal returns (PostedBlockBase memory genesisBase) {
         uint256[] memory pks = new uint256[](3);
         pks[0] = AUTHOR_PK;
@@ -266,7 +271,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         }
         StateSnapshot memory genesis = diamond.getStateSnapshot(HONEST_CHANNEL_ID);
         assertEq(genesis.snapshotData.stateMachineStateHash, keccak256(abi.encode(state)), "staged genesis state");
-        genesisBase = PostedBlockBase(genesis, abi.encode(state), keccak256(abi.encode(genesis)));
+        genesisBase = _genesisBase(HONEST_CHANNEL_ID, genesis, abi.encode(state));
     }
 
     /// `add(1)` by `pk` on `base` at `transactionCnt`, with the snapshot hash the handler recomputes,
@@ -291,13 +296,19 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
             base.latestStateSnapshot.snapshotData.originForkId,
             "replay keeps the parent fork as origin"
         );
-        // clients number a block's snapshot by the block's height, so a first block keeps height 0
+        // clients number a block's snapshot by the block's height
         next.blockHeight = transactionCnt;
         honestBlock.stateSnapshotHash = keccak256(abi.encode(next));
+        honestBlock.inboundHeight = next.snapshotData.latestInboundMessageBlockHeight;
 
         bytes memory encodedBlock = abi.encode(honestBlock);
         signedBlock = SignedBlock({encodedBlock: encodedBlock, signature: _sign(pk, encodedBlock)});
         nextBase = PostedBlockBase(next, nextState, keccak256(encodedBlock));
+    }
+
+    /// the encoded block zero of the genesis `genesisBase` builds on
+    function _blockZero(PostedBlockBase memory genesisBase) internal pure returns (bytes memory) {
+        return _encodedGenesisBlock(HONEST_CHANNEL_ID, genesisBase.latestStateSnapshot);
     }
 
     function _invalidTransitionProof(
@@ -313,7 +324,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         proof.previousStateStateMachineState = previousState;
         return FraudProof({
             proofType: FraudProofType.BlockInvalidStateTransition,
-            participant: abi.decode(invalidBlock.encodedBlock, (Block)).transaction.header.participant,
+            slashes: _toSet(abi.decode(invalidBlock.encodedBlock, (Block)).transaction.header.participant),
             encodedProof: abi.encode(proof)
         });
     }
@@ -343,13 +354,15 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // the staged blocks are honest: their genuine predecessors slash nobody
     function test_applyFraudProofs_linkedHonestBlocksKeepSigner() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 1);
+        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 2);
 
         assertTrue(
             _applyAs(
                 vm.addr(CHALLENGER_PK),
-                _invalidTransitionProof(firstBlock, "", genesisBase.latestStateSnapshot, genesisBase.encodedLatestState)
+                _invalidTransitionProof(
+                    firstBlock, _blockZero(genesisBase), genesisBase.latestStateSnapshot, genesisBase.encodedLatestState
+                )
             )
         );
         FraudProof memory laterProof = _invalidTransitionProof(
@@ -367,9 +380,13 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         bytes memory forgedState
     ) public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 0);
+        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 1);
 
-        assertTrue(_applyAs(OUTSIDER, _invalidTransitionProof(firstBlock, "", forgedSnapshot, forgedState)));
+        assertTrue(
+            _applyAs(
+                OUTSIDER, _invalidTransitionProof(firstBlock, _blockZero(genesisBase), forgedSnapshot, forgedState)
+            )
+        );
         _assertNobodySlashed();
     }
 
@@ -390,8 +407,8 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         forgedPreviousBlock.stateSnapshotHash = forgedStateSnapshotHash;
         forgedPreviousBlock.previousBlockHash = forgedPreviousBlockHash;
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 1);
+        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 2);
 
         bytes memory previousBlock = keepRealPreviousBlock ? firstBlock.encodedBlock : abi.encode(forgedPreviousBlock);
         assertTrue(_applyAs(OUTSIDER, _invalidTransitionProof(laterBlock, previousBlock, forgedSnapshot, forgedState)));
@@ -401,8 +418,8 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // a decodable predecessor that is not the later block's real one -> a participant submitter pays for it
     function test_applyFraudProofs_wrongPredecessorSlashesParticipantSubmitter() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 1);
+        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 2);
         Block memory wrongPredecessor = abi.decode(firstBlock.encodedBlock, (Block));
         wrongPredecessor.transaction.header.timestamp += 1;
 
@@ -424,8 +441,8 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // predecessor bytes that do not decode as a block revert the whole call -> nobody is slashed
     function test_applyFraudProofs_undecodablePredecessorRevertsWithoutSlashing() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 1);
+        (, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        (SignedBlock memory laterBlock,) = _honestBlock(PEER_PK, firstBase, 2);
 
         assertFalse(
             _applyAs(
@@ -441,14 +458,16 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // a participant submitting the unlinked proof pays for it, the honest signer does not
     function test_applyFraudProofs_unlinkedOtherForkSnapshotSlashesParticipantSubmitter() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 0);
+        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 1);
         StateSnapshot memory otherForkSnapshot = genesisBase.latestStateSnapshot;
         otherForkSnapshot.forkId = keccak256("other-fork");
 
         assertTrue(
             _applyAs(
                 vm.addr(CHALLENGER_PK),
-                _invalidTransitionProof(firstBlock, "", otherForkSnapshot, genesisBase.encodedLatestState)
+                _invalidTransitionProof(
+                    firstBlock, _blockZero(genesisBase), otherForkSnapshot, genesisBase.encodedLatestState
+                )
             )
         );
         assertFalse(_isSlashed(AUTHOR_PK), "honest signer slashed");
@@ -462,6 +481,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         fraudBlock.transaction.header.channelId = HONEST_CHANNEL_ID;
         fraudBlock.transaction.header.forkId = genesisBase.latestStateSnapshot.forkId;
         fraudBlock.transaction.header.participant = vm.addr(AUTHOR_PK);
+        fraudBlock.transaction.header.transactionCnt = 1;
         fraudBlock.transaction.header.timestamp = block.timestamp;
         fraudBlock.transaction.body.data = abi.encodeCall(MathStateMachine.add, (1));
         fraudBlock.previousBlockHash = genesisBase.previousBlockHash;
@@ -474,7 +494,10 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
             _applyAs(
                 OUTSIDER,
                 _invalidTransitionProof(
-                    signedBlock, "", genesisBase.latestStateSnapshot, genesisBase.encodedLatestState
+                    signedBlock,
+                    _blockZero(genesisBase),
+                    genesisBase.latestStateSnapshot,
+                    genesisBase.encodedLatestState
                 )
             )
         );
@@ -484,7 +507,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // a signer that links its block to a snapshot of another fork is still slashed
     function test_applyFraudProofs_linkedOtherForkSnapshotSlashesSigner() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory honestFirstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 0);
+        (SignedBlock memory honestFirstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 1);
         Block memory crossForkBlock = abi.decode(honestFirstBlock.encodedBlock, (Block));
         crossForkBlock.transaction.header.forkId = keccak256("other-fork");
         bytes memory encodedBlock = abi.encode(crossForkBlock);
@@ -495,7 +518,10 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
             _applyAs(
                 OUTSIDER,
                 _invalidTransitionProof(
-                    signedBlock, "", genesisBase.latestStateSnapshot, genesisBase.encodedLatestState
+                    signedBlock,
+                    _blockZero(genesisBase),
+                    genesisBase.latestStateSnapshot,
+                    genesisBase.encodedLatestState
                 )
             )
         );
@@ -505,8 +531,8 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
     // a later block whose real predecessor links to a snapshot of another fork is still slashed
     function test_applyFraudProofs_linkedOtherForkLaterBlockSlashesSigner() public {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        (SignedBlock memory honestLaterBlock,) = _honestBlock(PEER_PK, firstBase, 1);
+        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        (SignedBlock memory honestLaterBlock,) = _honestBlock(PEER_PK, firstBase, 2);
         Block memory crossForkBlock = abi.decode(honestLaterBlock.encodedBlock, (Block));
         crossForkBlock.transaction.header.forkId = keccak256("other-fork");
         bytes memory encodedBlock = abi.encode(crossForkBlock);
@@ -524,29 +550,31 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         assertTrue(_isSlashed(PEER_PK), "cross-fork link not slashed");
     }
 
-    /// A committed timeout dispute by PEER_PK whose state proof holds the honest first block, and
-    /// the dispute proof that wraps an invalid-transition proof of that block on `forgedSnapshot`.
+    /// A committed timeout dispute by PEER_PK whose state proof holds block zero and the honest first
+    /// block, and the dispute proof that wraps an invalid-transition proof of that block on
+    /// `forgedSnapshot`.
     function _nestedUnlinkedProof(StateSnapshot memory forgedSnapshot, bytes memory forgedState)
         internal
         returns (Dispute memory dispute, DisputeFraudProof[] memory proofs)
     {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 0);
-        StateProof memory stateProof;
-        stateProof.milestones = new MilestoneProof[](1);
-        stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
-        stateProof.milestones[0].blockConfirmations[0].signedBlock = firstBlock;
+        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 1);
+        StateProof memory stateProof = _genesisProof(HONEST_CHANNEL_ID, genesisBase.latestStateSnapshot);
+        BlockConfirmation[] memory run = new BlockConfirmation[](2);
+        run[0] = stateProof.milestones[0].blockConfirmations[0];
+        run[1].signedBlock = firstBlock;
+        stateProof.milestones[0].blockConfirmations = run;
         dispute = _uploadTimeoutDispute(
             diamond, HONEST_CHANNEL_ID, genesisBase.latestStateSnapshot.forkId, stateProof, vm.addr(PEER_PK), PEER_PK
         );
 
         DisputeInvalidBlockInStateProofApplyFraudProof memory nested;
-        nested.fraudProof = _invalidTransitionProof(firstBlock, "", forgedSnapshot, forgedState);
-        nested.blockIndex = 0;
+        nested.fraudProof = _invalidTransitionProof(firstBlock, _blockZero(genesisBase), forgedSnapshot, forgedState);
+        nested.blockIndex = 1;
         proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
-            participant: vm.addr(PEER_PK),
+            slashes: _toSet(vm.addr(PEER_PK)),
             dispute: dispute,
             encodedProof: abi.encode(nested)
         });
@@ -562,7 +590,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         vm.prank(OUTSIDER);
         (bool ok,) = address(diamond).call(abi.encodeCall(diamond.applyDisputeFraudProofs, (proofs)));
         assertTrue(ok, "an outsider's false proof is a no-op, not a revert");
-        assertTrue(_isDisputeCommitted(diamond, dispute), "honest dispute killed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "honest dispute killed");
         _assertNobodySlashed();
     }
 
@@ -574,7 +602,7 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
 
         vm.prank(vm.addr(CHALLENGER_PK));
         diamond.applyDisputeFraudProofs(proofs);
-        assertTrue(_isDisputeCommitted(diamond, dispute), "honest dispute killed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "honest dispute killed");
         assertFalse(_isSlashed(PEER_PK), "honest disputer slashed");
         assertFalse(_isSlashed(AUTHOR_PK), "honest signer slashed");
         assertTrue(_isSlashed(CHALLENGER_PK), "participant submitter slashed");

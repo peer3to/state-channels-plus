@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: private nodes behind cuttable proxies for the RPC node provider cases; declarations live in RpcNodes.test.ts
+import { exhaustedReadFailureOf } from "./ExhaustedReadFixture";
 import {
     mineBlocks,
     NEW_ACCOUNT_VALUE,
@@ -6,6 +7,7 @@ import {
     withIsolatedHardhatNode
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     isCannotAnswerNow
@@ -15,12 +17,12 @@ import HostNonceManager from "@/evm/signer/HostNonceManager";
 import { createRpcNodesProvider } from "@/index";
 import { readLogPages } from "@/stateManager/eventSync/EventSyncService";
 import { sleep } from "@/utils";
-import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import { config } from "@/utils/config";
 import { createLogger } from "@/utils/logging";
 import type { LogEntry, Logger } from "@/utils/logging/Logger";
 import { LogStore } from "@/utils/logging/logStore";
 import { NodeLogger } from "@/utils/logging/node/NodeLogger";
+import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -46,17 +48,8 @@ import {
  */
 const ABSENCE_WINDOW_MS = 1_000;
 
-/** The pause between a read's passes over the nodes; short, as the cases wait for every pass. */
-const TEST_PASS_DELAY_MS = 50;
-
-/** A provider over `nodes` with the test pass delay. */
-export function newProvider(
-    nodes: RpcNodeProvider[],
-    logger: Logger,
-    passDelayMs = TEST_PASS_DELAY_MS
-): MultiRpcProvider {
-    return new MultiRpcProvider(nodes, logger, { passDelayMs });
-}
+/** The block time the Clock measures: a read pauses that long between its passes over the nodes; short, as the cases wait for every pass. */
+const TEST_BLOCK_TIME_MS = 50;
 
 /** A node's internal error without data, as Besu sends it. */
 const INTERNAL_ERROR = { code: -32603, message: "Internal error" };
@@ -117,11 +110,13 @@ export async function withProxiedNodes(
             );
             try {
                 await Promise.all(nodes.map((rpcNode) => rpcNode.firstAttempt));
+                await stageBlockTime(TEST_BLOCK_TIME_MS);
                 await use({ node, proxies, nodes, logger });
             } finally {
                 for (const rpcNode of nodes) rpcNode.destroy();
                 await Promise.all(proxies.map((proxy) => proxy.close()));
                 logger.dispose();
+                await restoreClock();
             }
         },
         { seal: options.seal }
@@ -277,7 +272,7 @@ export async function assertDestroyFailsHeldRequest(): Promise<void> {
 
 export async function assertTransactionSentToFirstNodeOnly(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const wallet = (await fundedWallet(node)).connect(provider);
 
         const sent = await wallet.sendTransaction({
@@ -298,7 +293,7 @@ export async function assertTransactionSentToFirstNodeOnly(): Promise<void> {
 
 export async function assertTransactionFailsOverToNextNode(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const wallet = (await fundedWallet(node)).connect(provider);
         await cutAndWaitForDrop(proxies[0], nodes[0]);
 
@@ -320,7 +315,7 @@ export async function assertTransactionFailsOverToNextNode(): Promise<void> {
 
 export async function assertTransactionHeldUntilANodeReconnects(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const wallet = await fundedWallet(node);
         const encodedTransaction = await wallet.signTransaction({
             to: Wallet.createRandom().address,
@@ -361,7 +356,7 @@ export async function assertTransactionHeldUntilANodeReconnects(): Promise<void>
 
 export async function assertReadsFailOverToNextNode(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await cutAndWaitForDrop(proxies[0], nodes[0]);
 
@@ -430,7 +425,7 @@ export async function assertGasEstimateSeesPendingBlock(): Promise<void> {
     await withProxiedNodes(
         1,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const call = await deploySealed(
                 node,
                 RUNS_AFTER_CREATION_INIT_CODE
@@ -455,7 +450,7 @@ export async function assertPendingOnlyRevertFallsBackToLatest(): Promise<void> 
     await withProxiedNodes(
         1,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const call = await deploySealed(node, RUNS_AT_CREATION_INIT_CODE);
             // premise - the call reverts at the pending block only
             expect(
@@ -482,7 +477,7 @@ export async function assertManagedNonceEstimateFallsBackToLatest(): Promise<voi
     await withProxiedNodes(
         1,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const call = await deploySealed(node, RUNS_AT_CREATION_INIT_CODE);
             // the sender's own transfer stays unsealed, so its managed nonce
             // runs one past the latest block's
@@ -525,7 +520,7 @@ export async function assertRevertAtBothBlocksRejects(): Promise<void> {
     await withProxiedNodes(
         1,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const call = await deploySealed(
                 node,
                 REVERTS_WITH_LATENESS_INIT_CODE
@@ -551,7 +546,7 @@ export async function assertPendingNodeFaultReportsLatestRevert(): Promise<void>
     await withProxiedNodes(
         1,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const call = await deploySealed(
                 node,
                 REVERTS_WITH_LATENESS_INIT_CODE
@@ -584,7 +579,7 @@ export async function assertPendingNodeFaultReportsLatestRevert(): Promise<void>
 
 export async function assertReadFailsOverWhenNodeDropsMidRequest(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         // the first node takes the read and never answers it
         proxies[0].swallowRequests("eth_getBalance");
@@ -602,7 +597,7 @@ export async function assertReadFailsOverWhenNodeDropsMidRequest(): Promise<void
 
 export async function assertBlockEventsComeFromNodeSockets(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funder = await testAccount(node, 0);
         const received: number[] = [];
         await provider.on("block", (blockNumber: number) =>
@@ -669,7 +664,7 @@ async function untilHeadSubscribed(proxies: RpcNodeProxy[]): Promise<void> {
 export async function assertServingNodeHeadIsItsOwnPushedHead(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
         const held = proxies[0].holdNotifications("eth_subscription");
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
         const block = await mineTransferBlock(node);
         // blocks exist, but its socket pushed none
@@ -682,7 +677,7 @@ export async function assertServingNodeHeadIsItsOwnPushedHead(): Promise<void> {
 
 export async function assertServingNodeHeadClearedWhenItsSocketEnds(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
         const first = await mineTransferBlock(node);
         await waitFor(() => (provider.servingNodeHead() ?? -1) >= first);
@@ -705,7 +700,7 @@ export async function assertServingNodeHeadIgnoresOtherNodesPushes(): Promise<vo
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         // the serving node's pushes stay at its proxy; the other node's pass
         proxies[0].holdNotifications("eth_subscription");
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const received: number[] = [];
         await provider.on("block", (blockNumber: number) =>
             received.push(blockNumber)
@@ -722,7 +717,7 @@ export async function assertServingNodeHeadNotKeptAcrossAServingNodeSwitch(): Pr
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         // the next node's pushes stay at its proxy
         proxies[1].holdNotifications("eth_subscription");
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
         const block = await mineTransferBlock(node);
         await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
@@ -808,7 +803,7 @@ function recordSocketLogs(
 
 export async function assertLogsComeOnceFromNodeSockets(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             const emitter = await deployLogEmitter(node);
             const { logs, received } = await recordLogs(
@@ -856,7 +851,7 @@ export async function assertLogsComeOnceFromNodeSockets(): Promise<void> {
 
 export async function assertLogsFailOverToNextNodeSocket(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             // the second node never made a filter of the first one
             proxies[1].failRequests("eth_getFilterChanges");
@@ -886,7 +881,7 @@ export async function assertLogsFailOverToNextNodeSocket(): Promise<void> {
 export async function assertDestroyAfterLogSubscriptionStaysQuiet(): Promise<void> {
     await withProxiedNodes(2, async ({ node, nodes, logger }) => {
         const emitter = await deployLogEmitter(node);
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const rejections = await recordUnhandledRejections(async () => {
             await provider.on(emitter.filter, () => undefined);
             provider.destroy();
@@ -898,7 +893,7 @@ export async function assertDestroyAfterLogSubscriptionStaysQuiet(): Promise<voi
 
 export async function assertLogUnsubscribeLeavesNoRequest(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             const emitter = await deployLogEmitter(node);
             const { received, listener } = await recordLogs(
@@ -931,7 +926,7 @@ export async function assertLogUnsubscribeLeavesNoRequest(): Promise<void> {
 
 export async function assertLogsResubscribedOnReconnectedNodeSocket(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             const emitter = await deployLogEmitter(node);
             const { received } = await recordLogs(provider, emitter.filter);
@@ -972,7 +967,7 @@ export async function assertLogsBelowRememberedBlocksNotDelivered(): Promise<voi
     await withProxiedNodes(
         1,
         async ({ node, proxies: [proxy], nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             try {
                 const emitter = await deployLogEmitter(node);
                 const { received } = await recordLogs(provider, emitter.filter);
@@ -1191,7 +1186,7 @@ export async function assertStartupDoesNotWaitForASilentNode(): Promise<void> {
 
 export async function assertSilentNodeMarkedDeadAndReadFailsOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         // the path dies without a close: no socket event reports it
         proxies[0].blackhole();
@@ -1248,7 +1243,7 @@ export async function assertNodeOnAnotherChainRefused(): Promise<void> {
 
 export async function assertDestroyRejectsInFlightRead(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].swallowRequests("eth_getBalance");
         const read = provider.getBalance(funded).then(
@@ -1267,7 +1262,7 @@ export async function assertDestroyRejectsInFlightRead(): Promise<void> {
 
 export async function assertDestroyRejectsWaitingRead(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await cutAndWaitForDrop(proxies[0], nodes[0]);
         await cutAndWaitForDrop(proxies[1], nodes[1]);
@@ -1284,24 +1279,23 @@ export async function assertDestroyRejectsWaitingRead(): Promise<void> {
 
 export async function assertStopReconnectingRejectsWaitingRead(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await cutAndWaitForDrop(proxies[0], nodes[0]);
         await cutAndWaitForDrop(proxies[1], nodes[1]);
-        const read = provider.getBalance(funded).then(
-            () => undefined,
-            (failure: unknown) => failure
-        );
+        const read = exhaustedReadFailureOf(() => provider.getBalance(funded));
 
         provider.stopReconnecting();
 
-        expect(isError(await read, "NETWORK_ERROR")).to.equal(true);
+        expect(String((await read).cause)).to.include(
+            "no RPC node is connected and none reconnects"
+        );
     });
 }
 
 export async function assertTransactionFailsOverAfterFirstNodeForwardedIt(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const wallet = (await fundedWallet(node)).connect(provider);
         const manager = new HostNonceManager(wallet);
         // the first node takes the transaction but its answer never returns
@@ -1334,14 +1328,14 @@ export async function assertTransactionWaitResolvesAfterReconnect(): Promise<voi
     await withProxiedNodes(
         2,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const funder = await testAccount(node, 0);
             const wallet = (await fundedWallet(node)).connect(provider);
             const sent = await wallet.sendTransaction({
                 to: Wallet.createRandom().address,
                 value: NEW_ACCOUNT_VALUE
             });
-            await minedReceiptOf(node, sent.hash);
+            const mined = await minedReceiptOf(node, sent.hash);
             // block events start on the sockets the cut below replaces
             const received: number[] = [];
             await provider.on("block", (blockNumber: number) =>
@@ -1352,8 +1346,10 @@ export async function assertTransactionWaitResolvesAfterReconnect(): Promise<voi
             proxies[0].restore();
             proxies[1].restore();
             await waitFor(() => nodes.every((rpcNode) => rpcNode.isConnected));
-            // two confirmations: only a later block's event can end this wait
-            const waited = sent.wait(2);
+            // one confirmation more than the chain has now (the seal can add an
+            // empty block): only a later block's event can end this wait
+            const head = await node.getBlockNumber();
+            const waited = sent.wait(head - mined.blockNumber + 2);
             await waitFor(
                 async () => (await provider.listenerCount("block")) > 1
             );
@@ -1442,7 +1438,7 @@ export async function assertDestroyDuringPendingAttemptStaysQuiet(): Promise<voi
 
 export async function assertUnsubscribeAnsweredAfterDestroyStaysQuiet(): Promise<void> {
     await withProxiedNodes(1, async ({ proxies: [proxy], nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const listener = () => undefined;
         // a log subscription: the provider's own head subscription on the
         // socket stays open for its lifetime, so only this one is unsubscribed
@@ -1466,7 +1462,7 @@ export async function assertUnsubscribeAnsweredAfterDestroyStaysQuiet(): Promise
 
 export async function assertUnsubscribeErrorAnswerStaysQuiet(): Promise<void> {
     await withProxiedNodes(1, async ({ proxies: [proxy], nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             const listener = () => undefined;
             // a log subscription: the provider's own head subscription on the
@@ -1538,7 +1534,7 @@ export async function assertChainIdAskedOncePerConnection(): Promise<void> {
 
 export async function assertChainIdAskedOnlyByNodeSockets(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             const { chainId } = await node.getNetwork();
             expect((await provider.getNetwork()).chainId).to.equal(chainId);
@@ -1555,7 +1551,7 @@ export async function assertChainIdAskedOnlyByNodeSockets(): Promise<void> {
 
 export async function assertFirstNodeUnlistedErrorFailsReadOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].failNextRequest("eth_getBalance");
 
@@ -1570,7 +1566,7 @@ export async function assertFirstNodeUnlistedErrorFailsReadOver(): Promise<void>
 
 export async function assertNodeInternalErrorFailsCallOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].failNextRequestInternally("eth_call");
 
@@ -1584,20 +1580,16 @@ export async function assertNodeInternalErrorFailsCallOver(): Promise<void> {
 
 export async function assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         for (const proxy of proxies)
             proxy.rejectRequests("eth_call", INTERNAL_ERROR);
 
-        const error = await provider.call({ to: funded, data: "0x" }).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.call({ to: funded, data: "0x" })
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(
-            isError((error as ChainReadFailedError).cause, "CALL_EXCEPTION")
-        ).to.equal(true);
+        expect(isError(error.cause, "CALL_EXCEPTION")).to.equal(true);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_call"))
         ).to.deep.equal([3, 3]);
@@ -1606,7 +1598,7 @@ export async function assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses(): 
 
 export async function assertNodeInternalErrorAnsweredOnSecondPass(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         for (const proxy of proxies)
             proxy.failNextRequestInternally("eth_call");
@@ -1623,17 +1615,15 @@ export async function assertNodeInternalErrorAnsweredOnSecondPass(): Promise<voi
 
 export async function assertPrunedStateOfEveryNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         for (const proxy of proxies)
             proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
 
-        const error = await provider.getBalance(funded, 1).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, 1)
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([3, 3]);
@@ -1644,13 +1634,11 @@ export async function assertOutOfGasIsFinal(): Promise<void> {
     await withProxiedNodes(
         2,
         async ({ node, proxies, nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const funded = (await testAccount(node, 0)).address;
             proxies[0].rejectRequests("eth_call", OUT_OF_GAS_ERROR);
 
-            const error = await readChain(() =>
-                provider.call({ to: funded, data: "0x" })
-            ).then(
+            const error = await provider.call({ to: funded, data: "0x" }).then(
                 () => undefined,
                 (failure: unknown) => failure
             );
@@ -1667,7 +1655,7 @@ export async function assertOutOfGasIsFinal(): Promise<void> {
 
 export async function assertOutOfGasUnlistedIsNoAnswer(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].rejectRequests("eth_call", OUT_OF_GAS_ERROR);
 
@@ -1681,7 +1669,7 @@ export async function assertOutOfGasUnlistedIsNoAnswer(): Promise<void> {
 
 export async function assertHeaderNotFoundFailsReadOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].rejectRequests("eth_getBalance", {
             code: -32000,
@@ -1702,7 +1690,7 @@ export async function assertTryLaterFailsReadOver(
     message: string
 ): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].rejectRequests("eth_getBalance", { code, message });
 
@@ -1716,7 +1704,7 @@ export async function assertTryLaterFailsReadOver(
 
 export async function assertOtherServerErrorOfEveryNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         for (const proxy of proxies)
             proxy.rejectRequests("eth_getBalance", {
@@ -1742,7 +1730,7 @@ export async function assertOtherServerErrorOfEveryNodeEndsAfterThreePasses(): P
 
 export async function assertTransactionServerErrorIsFinal(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const encodedTransaction = await Wallet.createRandom().signTransaction({
             to: Wallet.createRandom().address,
             value: NEW_ACCOUNT_VALUE,
@@ -1778,7 +1766,7 @@ export async function assertTransactionServerErrorIsFinal(): Promise<void> {
 
 export async function assertUnknownBlockFailsReadOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].rejectRequests("eth_getBalance", {
             code: 4003,
@@ -1794,7 +1782,7 @@ export async function assertUnknownBlockFailsReadOver(): Promise<void> {
 
 export async function assertNumberedBlockMissingBelowHeadFailsOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
         const block = await mineTransferBlock(node);
         await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
@@ -1810,7 +1798,7 @@ export async function assertNumberedBlockMissingBelowHeadFailsOver(): Promise<vo
 
 export async function assertTransactionInternalErrorIsFinal(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const encodedTransaction = await Wallet.createRandom().signTransaction({
             to: Wallet.createRandom().address,
             value: NEW_ACCOUNT_VALUE,
@@ -1847,7 +1835,7 @@ export async function assertTransactionInternalErrorIsFinal(): Promise<void> {
 
 export async function assertInternalErrorWithRevertDataIsFinal(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].revertNextRequestInternally("eth_call");
 
@@ -1864,20 +1852,18 @@ export async function assertInternalErrorWithRevertDataIsFinal(): Promise<void> 
 
 export async function assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await cutAndWaitForDrop(proxies[1], nodes[1]);
         proxies[0].rejectRequests("eth_call", INTERNAL_ERROR);
         const startedAt = Date.now();
 
-        const error = await provider.call({ to: funded, data: "0x" }).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.call({ to: funded, data: "0x" })
         );
 
         // time is the oracle: no wait for the cut node to reconnect
         expect(Date.now() - startedAt).to.be.below(ABSENCE_WINDOW_MS);
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(proxies[0].forwardedCount("eth_call")).to.equal(3);
         expect(proxies[1].forwardedMethods).not.to.include("eth_call");
     });
@@ -1885,7 +1871,7 @@ export async function assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterTh
 
 export async function assertMissingLatestBlockFailsOver(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         proxies[0].answerRequests("eth_getBlockByNumber", null);
 
         const block = await provider.getBlock("latest");
@@ -1898,19 +1884,15 @@ export async function assertMissingLatestBlockFailsOver(): Promise<void> {
 
 export async function assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         for (const proxy of proxies)
             proxy.answerRequests("eth_getBlockByNumber", null);
 
-        const error = await provider.getBlock("latest").then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBlock("latest")
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(
-            isError((error as ChainReadFailedError).cause, "UNKNOWN_ERROR")
-        ).to.equal(true);
+        expect(isError(error.cause, "UNKNOWN_ERROR")).to.equal(true);
         // three passes, then the failure is final
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
@@ -1920,7 +1902,7 @@ export async function assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses():
 
 export async function assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         for (const proxy of proxies)
             proxy.answerNextRequest("eth_getBlockByNumber", null);
 
@@ -1935,20 +1917,16 @@ export async function assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass():
 
 export async function assertInternalErrorIsTheCauseOverMissingLatestBlock(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         proxies[0].answerRequests("eth_getBlockByNumber", null);
         proxies[1].rejectRequests("eth_getBlockByNumber", INTERNAL_ERROR);
 
-        const error = await provider.getBlock("latest").then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBlock("latest")
         );
 
         // both faults end the read after three passes; the internal error is its cause
-        expect(error).to.be.instanceOf(ChainReadFailedError);
-        expect(String((error as ChainReadFailedError).cause)).to.include(
-            "Internal error"
-        );
+        expect(String(error.cause)).to.include("Internal error");
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
         ).to.deep.equal([3, 3]);
@@ -1960,7 +1938,7 @@ export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
         // no node's socket pushed a head: a node with no head known is asked
         proxies[0].holdNotifications("eth_subscription");
         proxies[1].holdNotifications("eth_subscription");
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
 
         const block = await provider.getBlock(1_000_000);
 
@@ -2006,7 +1984,7 @@ async function mineBlockBehindHeldHeads(
 
 export async function assertReadSkipsNodeBehindItsBlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         // the first node's head stays behind the next block
@@ -2027,7 +2005,8 @@ export async function assertReadWaitsForANodeToReachItsBlock(): Promise<void> {
     const { logger, entries } = recordingLogger("warn");
     await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
         // a wait of four block times: long enough to release the heads in it
-        const provider = newProvider(nodes, logger, 1_000);
+        await stageBlockTime(1_000);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { block, release } = await mineBlockBehindHeldHeads(
@@ -2065,7 +2044,8 @@ export async function assertReadWaitsForANodeToReachItsBlock(): Promise<void> {
 export async function assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning(): Promise<void> {
     const { logger, entries } = recordingLogger("warn");
     await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
-        const provider = newProvider(nodes, logger, 1_000);
+        await stageBlockTime(1_000);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         const heads = await showHeadsUpTo(node, proxies, provider);
         // two blocks no head shows; the read is pinned to the second
@@ -2136,23 +2116,22 @@ function waitWarnings(logEntries: LogEntry[]): number {
 export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         // a cap of 2 s: a head below the block pushed half way must not restart it
-        const provider = newProvider(nodes, logger, 500);
+        await stageBlockTime(500);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         const heads = await showHeadsUpTo(node, proxies, provider);
         // two blocks no head shows; the read is pinned to the second
         await mineTransferBlock(node);
         const pinned = await mineTransferBlock(node);
         const startedAt = Date.now();
-        const read = provider.getBalance(funded, pinned).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const read = exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, pinned)
         );
         await sleep(1_000);
         await heads.show(pinned - 1);
 
         const error = await read;
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         // counted from the first wait: 2 s, not 3 s from the push
         expect(Date.now() - startedAt).to.be.below(2_600);
     });
@@ -2160,7 +2139,7 @@ export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
 
 export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { block, release } = await mineBlockBehindHeldHeads(
@@ -2168,12 +2147,10 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
             proxies
         );
 
-        const error = await provider.getBalance(funded, block).then(
-            () => undefined,
-            (failure: unknown) => failure
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getBalance(funded, block)
         );
 
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([0, 0]);
@@ -2183,7 +2160,8 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
 
 export async function assertDestroyRejectsReadWaitingForABlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger, 10_000);
+        await stageBlockTime(10_000);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { block } = await mineBlockBehindHeldHeads(node, proxies);
@@ -2201,22 +2179,18 @@ export async function assertDestroyRejectsReadWaitingForABlock(): Promise<void> 
 
 export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { block, release } = await mineBlockBehindHeldHeads(
             node,
             proxies
         );
 
-        const error = await provider
-            .getLogs({ fromBlock: block, toBlock: block })
-            .then(
-                () => undefined,
-                (failure: unknown) => failure
-            );
+        const error = await exhaustedReadFailureOf(() =>
+            provider.getLogs({ fromBlock: block, toBlock: block })
+        );
 
         // not an empty answer: no node was asked, and the read ended
-        expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getLogs"))
         ).to.deep.equal([0, 0]);
@@ -2226,7 +2200,7 @@ export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> 
 
 export async function assertReadPinnedByBlockNumberObjectSkipsNodeBehind(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { block, release } = await mineBlockBehindHeldHeads(node, [
@@ -2248,7 +2222,8 @@ export async function assertConnectingNodeWakesAWaitingRead(): Promise<void> {
     const { logger, entries } = recordingLogger("warn");
     await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
         // a cap of 40 s: only a wake can answer the read within the case
-        const provider = newProvider(nodes, logger, 10_000);
+        await stageBlockTime(10_000);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         // the second node is down, the first node's head stays behind the next block
@@ -2287,7 +2262,7 @@ export async function assertConnectingNodeWakesAWaitingRead(): Promise<void> {
 
 export async function assertReadAtLatestIsNotWaitedFor(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
         const { release } = await mineBlockBehindHeldHeads(node, proxies);
@@ -2311,7 +2286,7 @@ export async function assertOneWarningPerOutageOfEveryNode(): Promise<void> {
         const nodes = proxies.map(
             (proxy) => new RpcNodeProvider(proxy.url, logger)
         );
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         const outageWarnings = () =>
             entries().filter((entry) =>
                 entry.message.startsWith("Every RPC node is disconnected")
@@ -2579,7 +2554,7 @@ export async function assertEveryLogWindowChecksItsFirstBlockState(): Promise<vo
 
 export async function assertLogReadFailsOverToNodeHoldingTheState(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
-        const provider = newProvider(nodes, logger);
+        const provider = new MultiRpcProvider(nodes, logger);
         proxies[0].rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
 
         const logs = await provider.getLogs({ fromBlock: 0, toBlock: 0 });
@@ -2601,20 +2576,17 @@ export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Prom
         const nodes = proxies.map(
             (proxy) => new RpcNodeProvider(proxy.url, logger)
         );
-        const provider = newProvider(nodes, logger);
+        await stageBlockTime(TEST_BLOCK_TIME_MS);
+        const provider = new MultiRpcProvider(nodes, logger);
         try {
             await Promise.all(nodes.map((rpcNode) => rpcNode.firstAttempt));
             for (const proxy of proxies)
                 proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
 
-            const error = await provider
-                .getLogs({ fromBlock: 0, toBlock: 0 })
-                .then(
-                    () => undefined,
-                    (failure: unknown) => failure
-                );
+            const error = await exhaustedReadFailureOf(() =>
+                provider.getLogs({ fromBlock: 0, toBlock: 0 })
+            );
 
-            expect(error).to.be.instanceOf(ChainReadFailedError);
             expect(String(error)).to.include("holds no state for block 0");
             expect(String(error)).to.include("keep archive state");
             expect(
@@ -2632,6 +2604,7 @@ export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Prom
             provider.destroy();
             await Promise.all(proxies.map((proxy) => proxy.close()));
             logger.dispose();
+            await restoreClock();
         }
     });
 }
@@ -2720,7 +2693,7 @@ export async function assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead(): P
     await withProxiedNodes(
         1,
         async ({ node, proxies: [proxy], nodes, logger }) => {
-            const provider = newProvider(nodes, logger);
+            const provider = new MultiRpcProvider(nodes, logger);
             const emitter = await deployLogEmitter(node);
             const { blockHash } = await minedReceiptOf(
                 node,

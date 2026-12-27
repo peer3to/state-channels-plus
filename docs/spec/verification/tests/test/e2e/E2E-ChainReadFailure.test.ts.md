@@ -4,17 +4,17 @@ Test file: [test/e2e/E2E-ChainReadFailure.test.ts](../../../../../../test/e2e/E2
 
 ## Overview
 
-Real sessions show that a chain read that gets no answer costs no work. In the first case two peers run; the
-receiving peer's next timestamp check is refused at the transport. The next writer's block reaches it, its
-validation puts the dequeued block back under its queue timeout, and the block is applied from that queue:
-both peers store it, no calldata is posted as a fallback, and a further block is applied too. With two peers
-no third peer can relay a second copy, so the queue is the only way the block is applied.
+Real sessions show that a chain read no RPC provider answers is fatal at its peer. In the first case two
+peers run and the receiver's next timestamp check is refused at the transport. The writer's block
+reaches it. The oracles are the reported `ChainReadFailedError`, one refused read that is not made
+again, and the receiver's next block height, which stays below the block. With two peers no third peer
+can relay a second copy.
 
-In the second case a peer's read of the posted snapshot, pinned at the update's block, fails once. The
-handler waits and reads again, membership receives the snapshot the chain holds, and the peer's completed-block
-marker passes the update's block and a later update's block, so later events are handled.
+In the second case one peer's next read of the chain's snapshot fails when a snapshot update arrives.
+The oracles are the reported failure, one failed read with no later one, and the peer's last published
+snapshot, which does not change.
 
 ## Tests
 
-- `a block whose timestamp read fails once at its only receiver is still applied from the queue and the channel progresses`: REQ-MIRROR-7-W4ADP7.T1.P9
-- `a snapshot update whose read fails once at a peer is still published there and the peer handles the later snapshot update`: REQ-MIRROR-7-W4ADP7.T1.P13
+- `a block whose timestamp read no RPC provider answers at its only receiver is fatal there through the runtime's error funnel: the receiver does not apply it`: REQ-MIRROR-7-W4ADP7.T1.P9
+- `a snapshot update whose read no RPC provider answers at a peer fails its event there, which is fatal through the runtime's error funnel: the snapshot is not published`: REQ-MIRROR-7-W4ADP7.T1.P13

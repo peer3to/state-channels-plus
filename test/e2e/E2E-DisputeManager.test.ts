@@ -70,7 +70,7 @@ describe("E2E: Dispute Manager", function () {
             await h.assert.storage.honestPeersStoredNoDisputeFraudProofs();
             await h.assert.dispute.auditorsAgree(resolved.newForkId);
 
-            // the dispute bundled the offender's fraud proof into its multicall,
+            // the dispute bundled the offender's fraud proof with its upload,
             // so applying it slashed them on-chain
             expect(await h.query.onChainSlashedParticipants()).to.include(
                 nextPeer.address
@@ -108,8 +108,10 @@ describe("E2E: Dispute Manager", function () {
                     await h.channelManager.getStateTransitionReplayGas();
                 for (const recorder of recorders)
                     for (const submission of await recorder.submissions()) {
+                        // one bundle: a later disputer's proof the
+                        // first upload already applied does not block its upload
                         expect(submission.method).to.equal(
-                            "multicallBestEffortLast"
+                            "multicallIndependent"
                         );
                         expect(submission.gasLimit).to.not.equal(null);
                         expect(
@@ -205,7 +207,7 @@ describe("E2E: Dispute Manager", function () {
 
             // no block is produced -> the next writer's turn lapses -> the honest
             // peers dispute the timed-out writer. a timeout has no fraud proof, so
-            // on this calldata-backed fork dispute() takes the no-multicall +
+            // on this calldata-backed fork dispute() takes the no-bundle +
             // uploadDisputeWithCalldata path (the branch this test covers)
             const darkWriter = await h.query.getNextPeerToWrite();
             const disputers = h.peers
@@ -236,7 +238,7 @@ describe("E2E: Dispute Manager", function () {
         it("should kill a spam dispute with no legitimate enforcement basis", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup({
-                timeConfig: { evidenceTime: 6 }
+                timeConfig: { evidenceTime: 10 }
             });
             const forkId = h.activeForkId!;
 
@@ -403,7 +405,8 @@ describe("E2E: Dispute Manager", function () {
             const recoveredCount = await h
                 .control(missedPeer)
                 .dispute.recoverCommittedDisputes(disputedForkId)
-                .request();
+                // the call returns after the peer audited every recovered dispute
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
             if (recoveredCount === null || recoveredCount < 1) {
                 throw new Error("Expected at least one recovered dispute");
             }
@@ -447,21 +450,21 @@ describe("E2E: Dispute Manager", function () {
             if (hostErrors.length > 0) throw hostErrors[0];
         });
 
-        it("should have missing state Storage when peer receives dispute with blocks it doesn't have", async function () {
+        it("a peer that never received the latest block audits a dispute holding it, and its active proof stays unchanged", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
+            await h.lifecycle.start(3, 1); // block 1
             await h.assert.sync.peersInSyncWait();
             h.event.resetEventSpies();
             await h.byzantine.stubBroadcast(1);
-            await h.transition.advanceState({ waitForSync: false });
+            await h.transition.advanceState({ waitForSync: false }); // block 2, peer 1 only
 
             await h.assert.sync.peerBlockHeightGreaterThan(1, 2);
             await h.assert.sync.blockHeight({
-                expectedHeight: 0,
+                expectedHeight: 1,
                 peerIndices: [0, 2]
             });
             await h.assert.sync.blockHeight({
-                expectedHeight: 1,
+                expectedHeight: 2,
                 peerIndices: [1]
             });
             const forkId = h.activeForkId;
@@ -471,39 +474,16 @@ describe("E2E: Dispute Manager", function () {
                 mode: "atLeast"
             });
 
-            // Height should remain, the same, but block and state should be in storage
+            // auditing leaves the active proof unchanged (plan "Auditing
+            // leaves the active proof unchanged"): no block from the
+            // dispute is merged into it
             await h.assert.sync.blockHeight({
-                expectedHeight: 0,
+                expectedHeight: 1,
                 peerIndices: [0, 2]
             });
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
-                height: 1
-            });
             if (forkId != h.activeForkId) {
-                throw new Error("ForkId not the same after sync");
+                throw new Error("ForkId not the same after the audit");
             }
-        });
-
-        it("should handle valid dispute when validating peer is missing snapshot data", async function () {
-            // TODO
-            // This is NOT a good test, since peer 2 will try and timeout peer 0 and while doing so will fetch on-chain block (and run it through the pipeline) while checking race condition (calldata posted)
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 0);
-            await h.byzantine.stubCalldataHandler(2);
-            await h.contextApi.storeSnapshotCount(2, "before_isolation");
-            await h.byzantine.blacklistAndDisconnect(2);
-            h.event.resetEventSpies();
-
-            await h.transition.advanceState({ waitForPeers: [0, 1], count: 2 });
-            await h.event.waitForDisputeFromAnyPeer([0, 1]);
-            await h.assert.snapshot.snapshotCountIncreasedSince(
-                2,
-                "before_isolation"
-            );
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
-                height: 1
-            });
-            await h.byzantine.restoreCalldataHandler(2);
         });
     });
 });

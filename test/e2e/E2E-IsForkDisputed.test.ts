@@ -1,3 +1,6 @@
+import { Block } from "@/models";
+import { BlockOrigin } from "@/storage/QueueStorage";
+import { Codec, Type } from "@/utils";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -98,7 +101,7 @@ describe("E2E: Is Fork Disputed", function () {
     });
 
     describe("Byzantine Peer Detection", function () {
-        it("should disconnect peer building on acknowledged disputed fork", async function () {
+        it("a block a peer builds on an acknowledged disputed fork waits in the paused queue: the peer stays connected, no blacklist", async function () {
             const h = TestSession.getHarness();
             await h.scenario.activeChannelWithDispute({
                 numPeers: 3,
@@ -110,14 +113,31 @@ describe("E2E: Is Fork Disputed", function () {
                 requestingPeer: 0,
                 excludePeers: [1]
             });
-            await h.rpc.simulateBuildOnDisputedFork({
-                buildingPeer: 2,
-                observingPeer: 0
-            });
-            await h.assert.rpc.peerDisconnectedFrom({
-                peerIndex: 0,
-                expectedFinalCount: 0
-            });
+            const builder = h.getPeer(2);
+            const { encodedBlock } =
+                await h.byzantine.craftInvalidTransitionBlock(0, {
+                    offenderIndex: builder.index
+                });
+            const observer = h.control(h.getPeer(0)).query;
+            await h
+                .control(h.getPeer(0))
+                .transition.ingestBlockConfirmation(encodedBlock, {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: builder.address
+                })
+                .request();
+            const { hash: blockHash } = Block.fromBlockConfirmation(
+                Codec.decode(encodedBlock, Type.BlockConfirmation)
+            );
+            expect(await observer.isBlockQueued(blockHash).request()).to.equal(
+                true
+            );
+            expect(
+                await observer.isConnectedTo(builder.address).request()
+            ).to.equal(true);
+            expect(
+                await observer.isBlacklisted(builder.address).request()
+            ).to.equal(false);
         });
 
         it("a request for a fork the responder does not yet see as disputed closes with a counted retry, not a blacklist", async function () {

@@ -2,17 +2,23 @@
 import type { ScenarioService } from "./ScenarioService";
 import Clock from "@/Clock";
 import * as eventBusModule from "@/events/EventBus";
+import { Block } from "@/models";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import { Codec } from "@/utils/Codec";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { ethers } from "ethers";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 /**
  * Modules handed to an exec body: `new Function` rebuilds the body without
  * module scope, so imports a test body needs must be injected explicitly.
  */
 export type HostExecModules = {
+    AsyncLocalStorage: typeof AsyncLocalStorage;
+    Block: typeof Block;
     Clock: typeof Clock;
+    Codec: typeof Codec;
     ethers: typeof ethers;
     eventBus: typeof eventBusModule;
     tryDecodeCustomError: typeof tryDecodeCustomError;
@@ -41,7 +47,10 @@ export class ScenarioRpcMethods extends ANetworkRpcMethods<ScenarioService> {
             modules: HostExecModules
         ) => unknown;
         return await fn(this.service.sm, args, {
+            AsyncLocalStorage,
+            Block,
             Clock,
+            Codec,
             ethers,
             eventBus: eventBusModule,
             tryDecodeCustomError

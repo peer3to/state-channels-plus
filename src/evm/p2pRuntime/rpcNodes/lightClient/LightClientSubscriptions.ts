@@ -8,6 +8,7 @@ import type RpcNodeProvider from "../RpcNodeProvider";
 import { isMethodNotServed, type NodeSocket } from "../RpcNodeProvider";
 import type { ProvenBlock } from "./proof/AProvenStateReader";
 import StorageProofError from "./proof/StorageProofError";
+import Clock from "@/Clock";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 
@@ -142,8 +143,6 @@ type SubscribedSocket = {
  */
 export class LightClientSubscriptions {
     private readonly logger: Logger;
-    /** How long a failed subscription change waits before it is tried again: a block time. */
-    private readonly retryDelayMs: number;
     private readonly listener: LightClientSubscriptionListener;
     /** What is followed: each contract and the log topics that concern its follower. */
     private readonly followed = new Map<ContractAddress, Set<LogTopic>>();
@@ -162,11 +161,9 @@ export class LightClientSubscriptions {
     constructor(
         nodes: readonly RpcNodeProvider[],
         logger: Logger,
-        retryDelayMs: number,
         listener: LightClientSubscriptionListener
     ) {
         this.logger = logger;
-        this.retryDelayMs = retryDelayMs;
         this.listener = listener;
         for (const node of nodes)
             this.unwatchNodes.push(
@@ -534,7 +531,7 @@ export class LightClientSubscriptions {
             subscribed.retry = undefined;
             if (this.sockets.get(socket) === subscribed)
                 this.subscribeSocket(socket, subscribed);
-        }, this.retryDelayMs);
+        }, Clock.getBlockSpanMs(1));
     }
 
     private async subscribe(
