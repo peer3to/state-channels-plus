@@ -9,9 +9,9 @@ Each dated section describes the code at its date. The [file reports](../impleme
 ## Close-out of a channel's residual — 2026-12-06
 
 [StateSnapshotFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)
-conforms to [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p): `_updateStateSnapshot` applies the closing outbound range first, deletes the channel's records, then withdraws deposits at the
-snapshot's inbound head minus `totalWithdrawals` once to the zero address,
-emits a second `WithdrawalsUpdated` with the full total, and reverts `ErrorResidualWithdrawalFailed` if the consumer refuses.
+conforms to [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p): `_updateStateSnapshot` counts the closing outbound range, stores the snapshot, records the residual (deposits at the
+snapshot's inbound head minus `totalWithdrawals`) with a second `WithdrawalsUpdated` of the full total, and deletes the
+channel's records. It then pays the exits, and last the residual once to the zero address, and reverts `ErrorResidualWithdrawalFailed` if the consumer refuses.
 Both the same-fork and the successor-fork path reach it. The destination is integrator-owned:
 [AConsumerFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol.md)
 cannot enforce it, and its report says so. Unit cases cover a close with and without a last exit, after an
@@ -1674,9 +1674,12 @@ failure the same check on a new simulation blacklists it
 [`REQ-NEG-4-ZQ0985.T1.P22`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p22)).
 A failed opening receipt is never rethrown from the detached receipt observer, so a mined revert no
 longer ends the runtime. It is always logged; an ordinary attempt closes the peer with no strike and
-rematches, a targeted attempt whose target stays unopened carries the original error to its
-`connectToChannel` call, which rejects with it, and a receipt that fails after its attempt ended is logged
-only ([`REQ-NEG-4-ZQ0985.T1.P18`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p18), [`REQ-NEG-4-ZQ0985.T1.P21`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21)).
+rematches once `ChannelOpened` or the deadline read ended it, because the sent terms can land until then; an
+opening whose simulation names this node's own deposit waits the same way, a targeted attempt whose target stays unopened carries the original error to its
+`connectToChannel` call, which rejects with it, and a receipt that fails after its attempt ended is only logged,
+unless the new simulation names the peer's deposit: then the peer is blacklisted. When the new simulation finds the
+channel already open, another account landed the same opening first: an ordinary attempt goes on, and `ChannelOpened`
+or the deadline read decides it ([`REQ-NEG-4-ZQ0985.T1.P35`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p35)) ([`REQ-NEG-4-ZQ0985.T1.P18`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p18), [`REQ-NEG-4-ZQ0985.T1.P21`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21)).
 Only a proven receipt failure (`isProvenSubmissionFailure`: a mined failed receipt or a decoded revert)
 takes that path. A receipt wait that fails without proof, such as a `ChainReadFailedError`, and
 a simulation that fails without an answer of the chain are internal failures and fatal

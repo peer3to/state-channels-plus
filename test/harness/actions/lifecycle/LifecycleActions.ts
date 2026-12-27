@@ -14,7 +14,11 @@ import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { HarnessOptions } from "@test/harness/core/types";
 import { createOpenChannelTestObject } from "@test/test_utils/testHelpers";
 import { OpenChannelStruct } from "@typechain-types/contracts/V1/types/DataTypes";
-import { BytesLike, TransactionReceipt } from "ethers";
+import {
+    BytesLike,
+    ContractTransactionResponse,
+    TransactionReceipt
+} from "ethers";
 
 /**
  * Handles channel-related operations: open channel and bootstrap.
@@ -139,10 +143,7 @@ export class LifecycleActions<
             peerIndices
         );
         await this.harness.setChannelId(openChannel.channelId);
-        const tx = await this.harness.channelManager.open({
-            encodedOpenChannel: Codec.encode(openChannel, Type.OpenChannel),
-            signatures
-        });
+        const tx = await this.sendOpening(openChannel, signatures);
         return tx.wait();
     }
 
@@ -186,6 +187,20 @@ export class LifecycleActions<
         return signatures;
     }
 
+    /** Sends the opening as its first participant: the chain refuses a sender that is no participant. */
+    private sendOpening(
+        openChannel: OpenChannelStruct,
+        signatures: BytesLike[]
+    ): Promise<ContractTransactionResponse> {
+        const opener = this.harness.peers.find(
+            (peer) => peer.address === openChannel.participants[0]
+        )!;
+        return this.harness.channelManager.connect(opener.signer).open({
+            encodedOpenChannel: Codec.encode(openChannel, Type.OpenChannel),
+            signatures
+        });
+    }
+
     private async submitOpenChannel(
         openChannel: OpenChannelStruct,
         signatures: BytesLike[],
@@ -200,10 +215,7 @@ export class LifecycleActions<
         this.logger.debug(
             "Submitting channel open transaction to blockchain..."
         );
-        const tx = await this.harness.channelManager.open({
-            encodedOpenChannel: Codec.encode(openChannel, Type.OpenChannel),
-            signatures
-        });
+        const tx = await this.sendOpening(openChannel, signatures);
 
         await Promise.all([tx.wait(), sleep(100)]);
 

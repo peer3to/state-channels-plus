@@ -76,7 +76,7 @@ diamond, and the result equals the Math consumer facet's own answer for the same
 - `declares nothing the proxy neither implements nor routes`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P26
 - `declares the implementing function's state mutability for every interface function`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P27
 - `declares the implementing function's full signature for every interface function`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P28
-- `refuses every consumer hook that is not pure to an outside caller`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49
+- `refuses every consumer hook that can change state to an outside caller`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49
 - `resolves an unknown selector to the consumer facet`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P22
 - `routes the genesis hook through the fallback to the consumer facet`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P10
 - `keeps the proxy's own selectors out of the routing table`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P23

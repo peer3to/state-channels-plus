@@ -12,7 +12,7 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
 import {
     compareAddresses,
-    deriveNegotiatedChannelId,
+    deriveNegotiatedChannel,
     type Address
 } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import OpenChannelNegotiationService from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationService";
@@ -24,7 +24,13 @@ import type Rpc from "@/rpc/Rpc";
 import NetworkTransport from "@/transport/NetworkTransport";
 import { TransportType } from "@/transport/TransportType";
 import { Status } from "@/types";
-import { Codec, SignatureUtils, Type, getChecksumAddress } from "@/utils";
+import {
+    Codec,
+    SignatureUtils,
+    Type,
+    getChecksumAddress,
+    tryDecodeCustomError
+} from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
 import { interceptLocalGenesisHook } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
@@ -118,6 +124,14 @@ export type ForeignOpenProbe = {
     genesisInstalled: boolean;
 };
 
+export type ForeignMatchOpenProbe = {
+    foreignError: string | undefined;
+    outcomeStatus: string;
+    peerBlacklisted: boolean;
+    participants: string[];
+    expectedParticipants: string[];
+};
+
 export type DerivationFailureProbe = {
     error: string;
     outcomeStatus: string;
@@ -169,6 +183,7 @@ type StagedAttempt = {
     profile: PeerProfile;
     match: LobbyMatch;
     channelId: string;
+    salt: string;
     localBalance: BalanceStruct;
     peerBalance: BalanceStruct;
     outcome: Promise<NegotiationOutcome>;
@@ -487,22 +502,16 @@ export class OpeningDataProbeService extends ANetworkRpcService<
     }
 
     /**
-     * The higher peer opens this runtime's channel first (the derived ID, or
-     * in targeted mode the selected ID) with a key of its own and a hash no
-     * genesis derives from.
+     * Another pair opens this runtime's selected target channel first, with a
+     * hash no genesis derives from.
      */
-    public async probeForeignGenesisOpen(
-        mode: NegotiationMode
-    ): Promise<ForeignOpenProbe> {
+    public async probeForeignTargetOpen(): Promise<ForeignOpenProbe> {
         await this.resetLifecycle();
         const service = new OpenChannelNegotiationService(this.p2pManager);
-        let targetChannelId: string | undefined;
-        if (mode === "targeted") {
-            // a targeted attempt negotiates for the channel already selected
-            targetChannelId = ethers.hexlify(ethers.randomBytes(32));
-            await this.sm.setChannelId(targetChannelId);
-            this.sm.setStatus(Status.NOT_OPENED);
-        }
+        // a targeted attempt negotiates for the channel already selected
+        const targetChannelId = ethers.hexlify(ethers.randomBytes(32));
+        await this.sm.setChannelId(targetChannelId);
+        this.sm.setStatus(Status.NOT_OPENED);
         const staged = await this.stageAttempt(
             service,
             "lower",
@@ -510,32 +519,17 @@ export class OpeningDataProbeService extends ANetworkRpcService<
             targetChannelId
         );
         await this.answerTerms(staged);
-        const wallets = [staged.wallet, ethers.Wallet.createRandom()].sort(
-            (a, b) => compareAddresses(a.address, b.address)
-        );
-        const foreignOpen: OpenChannelStruct = {
-            channelId: staged.channelId,
-            participants: wallets.map((wallet) => wallet.address),
-            balances: [staged.peerBalance, staged.peerBalance],
-            deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-            data: "0x",
-            genesisStateHash: JUNK_GENESIS_HASH
-        };
-        const signed = await Promise.all(
-            wallets.map((wallet) =>
-                SignatureUtils.signOpenChannel(foreignOpen, wallet)
-            )
-        );
+        const { confirmation, opener } = await this.signForeignOpening(staged);
         await (
-            await this.sm.stateChannelManagerContract.open(
-                {
-                    encodedOpenChannel: signed[0].encoded.toString(),
-                    signatures: signed.map(({ signature }) =>
-                        signature.toString()
-                    )
-                },
-                { gasLimit: 3_000_000 }
-            )
+            await this.sm.signer.sendTransaction({
+                to: opener.address,
+                value: ethers.parseEther("1")
+            })
+        ).wait();
+        await (
+            await this.sm.stateChannelManagerContract
+                .connect(opener)
+                .open(confirmation, { gasLimit: 3_000_000 })
         ).wait();
         const outcome = await staged.outcome;
         const snapshot =
@@ -548,6 +542,67 @@ export class OpeningDataProbeService extends ANetworkRpcService<
             peerBlacklisted: staged.profile.isBlackListed,
             runtimeDisposed: this.sm.isDisposed,
             genesisInstalled: this.sm.isActiveFork(String(snapshot.forkId))
+        };
+    }
+
+    /**
+     * Another pair tries to open the channel ID of this runtime's lobby match
+     * first; the matched pair then opens it.
+     */
+    public async probeForeignMatchOpen(): Promise<ForeignMatchOpenProbe> {
+        await this.resetLifecycle();
+        const service = this.rootService;
+        const staged = await this.stageAttempt(service, "lower");
+        await this.answerTerms(staged);
+        const { confirmation, opener } = await this.signForeignOpening(staged);
+        const manager = this.sm.stateChannelManagerContract;
+        let foreignError: string | undefined;
+        try {
+            await manager
+                .connect(opener.provider)
+                .open.staticCall(confirmation, { from: opener.address });
+        } catch (error) {
+            foreignError = tryDecodeCustomError(error)?.name;
+        }
+        await this.completeLowerOpening(staged);
+        const outcome = await staged.outcome;
+        return {
+            foreignError,
+            outcomeStatus: outcome.status,
+            peerBlacklisted: staged.profile.isBlackListed,
+            participants: (await manager.getParticipants(staged.channelId)).map(
+                String
+            ),
+            expectedParticipants:
+                this.expectedTerms(staged).participants.map(String)
+        };
+    }
+
+    /** The peer and a new key sign an opening of the attempt's channel ID. */
+    private async signForeignOpening(staged: StagedAttempt) {
+        const wallets = [staged.wallet, ethers.Wallet.createRandom()].sort(
+            (a, b) => compareAddresses(a.address, b.address)
+        );
+        const foreignOpen: OpenChannelStruct = {
+            channelId: staged.channelId,
+            salt: staged.salt,
+            participants: wallets.map((wallet) => wallet.address),
+            balances: [staged.peerBalance, staged.peerBalance],
+            deadlineTimestamp: Clock.getTimeInSeconds() + 60,
+            data: "0x",
+            genesisStateHash: JUNK_GENESIS_HASH
+        };
+        const signed = await Promise.all(
+            wallets.map((wallet) =>
+                SignatureUtils.signOpenChannel(foreignOpen, wallet)
+            )
+        );
+        return {
+            confirmation: {
+                encodedOpenChannel: signed[0].encoded.toString(),
+                signatures: signed.map(({ signature }) => signature.toString())
+            },
+            opener: wallets[0].connect(this.sm.signer.provider)
         };
     }
 
@@ -761,7 +816,9 @@ export class OpeningDataProbeService extends ANetworkRpcService<
             transport,
             profile,
             match,
-            channelId: targetChannelId ?? deriveNegotiatedChannelId(match),
+            ...(targetChannelId
+                ? { channelId: targetChannelId, salt: ethers.ZeroHash }
+                : deriveNegotiatedChannel(match)),
             localBalance,
             peerBalance,
             outcome,
@@ -769,11 +826,14 @@ export class OpeningDataProbeService extends ANetworkRpcService<
         };
     }
 
-    private expectedTerms(staged: StagedAttempt): OpeningTerms {
+    private expectedTerms(
+        staged: StagedAttempt
+    ): OpeningTerms & { salt: string } {
         const localIsLower =
             compareAddresses(this.localAddress, staged.peerAddress) < 0;
         return {
             channelId: staged.channelId,
+            salt: staged.salt,
             participants: localIsLower
                 ? [this.localAddress, staged.peerAddress]
                 : [staged.peerAddress, this.localAddress],

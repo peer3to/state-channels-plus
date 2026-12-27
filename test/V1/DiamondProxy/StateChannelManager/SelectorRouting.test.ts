@@ -208,7 +208,7 @@ describe("StateChannelManagerProxy selector routing", function () {
         expect(mismatches).to.deep.equal([]);
     });
 
-    it("refuses every consumer hook that is not pure to an outside caller", async function () {
+    it("refuses every consumer hook that can change state to an outside caller", async function () {
         // Walks the hook ABI, so a custody hook added to AConsumerFacet without the
         // fallback refusing it fails here. The guard runs before any argument
         // decoding, so the bare selector is the whole call.
@@ -216,7 +216,7 @@ describe("StateChannelManagerProxy selector routing", function () {
         const hooks = AConsumerFacet__factory.createInterface();
         const functions = hooks.fragments
             .filter(ethers.FunctionFragment.isFragment)
-            .filter((hook) => hook.stateMutability !== "pure");
+            .filter((hook) => !hook.constant);
         expect(functions.map((hook) => hook.name)).to.have.members([
             "deposit",
             "withdraw"

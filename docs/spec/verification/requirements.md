@@ -494,6 +494,9 @@ Specification cases tested: 4/4.
 [`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
 Specification cases tested: 6/6.
 
+[`REQ-ENFADM-6-3XP7ZE` (Who can open a channel ID)](../specification/enforcement/admission-and-funds.md#req-enfadm-6-3xp7ze)
+Specification cases tested: 6/6.
+
 [`REQ-ENFDIS-1-8CSA6B` (Window bookkeeping integrity)](../specification/enforcement/dispute-window.md#req-enfdis-1-8csa6b)
 Specification cases tested: 8/11. Untested: T1.P1, T1.P2, T1.P7.
 
@@ -894,10 +897,10 @@ Specification cases tested: 8/9. Untested: T1.P6.
 Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 
 [`REQ-NEG-2-ED48TZ` (Chain-observed completion)](../specification/peer-communication/channel-negotiation.md#req-neg-2-ed48tz)
-Specification cases tested: 7/12. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
+Specification cases tested: 6/11. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
 
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
-Specification cases tested: 32/33. Untested: T1.P6.
+Specification cases tested: 36/37. Untested: T1.P6.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.
@@ -1203,7 +1206,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 6/6.
 
 [`REQ-TJOIN-1-5VGR1F` (Independent public options)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-1-5vgr1f)
-Specification cases tested: 8/8.
+Specification cases tested: 9/9.
 
 [`REQ-TJOIN-2-MFWADG` (Separated matching and handoff)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-2-mfwadg)
 Specification cases tested: 8/8.

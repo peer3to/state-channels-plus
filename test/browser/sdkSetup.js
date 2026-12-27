@@ -83,6 +83,7 @@ export async function deployStack(providerUrl, openExistingChannel) {
         );
         const terms = {
             channelId,
+            salt: ethers.ZeroHash,
             participants: [deployerWallet.address, genesisPeerWallet.address],
             balances: [
                 { amount: 500n, data: "0x1234" },

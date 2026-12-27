@@ -443,7 +443,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
     /**
      * Creates a standalone EVM state machine
      * @param deployStateMachine A deployer that creates the replicated state machine locally
-     * @param consumerFacetCode The deployed consumer facet's code: its pure genesis hook runs on a local copy
+     * @param consumerFacetCode The deployed consumer facet's code: its genesis hook runs on a local copy
      * @param contractInterface The interface of the state machine contract
      * @returns A new EvmStateMachine instance
      */

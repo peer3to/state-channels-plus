@@ -144,9 +144,10 @@ match through the lobby and open one channel, and peer 0 has not suspended the l
 - `ends a lobby join left during the negotiation handoff instead of rematching`: REQ-LOBBY-9-N894C0.T1.P26
 - `keeps a signed attempt observing the chain after a remote abort and opens on the observed submission`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P16
 - `rejects retained opening signatures submitted on chain after the SDK expired the opening terms`: REQ-ENFADM-4-2NN96F.T1.P4
-- `closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline`: REQ-NEG-4-ZQ0985.T1.P19
+- `closes the peer without a strike and rematches after the expiry check when a live attempt's own opening is mined after the deadline`: REQ-NEG-4-ZQ0985.T1.P19
 - `sends no opening whose simulation reverts, closes the peer without a strike, and rematches`: REQ-NEG-4-ZQ0985.T1.P22
 - `sends no opening after the peer spent its deposit, and rejects that peer for the session`: REQ-NEG-4-ZQ0985.T1.P32
 - `blacklists a peer that spent its deposit after the simulation, once the opening fails on chain`: REQ-NEG-4-ZQ0985.T1.P33
+- `completes on the opening that a blacklisted peer funds and sends again after it failed`: REQ-NEG-4-ZQ0985.T1.P36
 - `excludes a proposer whose opening deadline leaves less than the minimum window, without submitting`: INV-NEG-1-6FW90P.T1.P11
 - `retries a targeted connect on the same runtime after a remote abort`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P17

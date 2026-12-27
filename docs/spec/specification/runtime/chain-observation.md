@@ -76,8 +76,8 @@ on an open connection then still gets its answer, and fails only if that connect
 **Decision (2026-12-06, engineer decision by Luke):** a block read by an announced number answered
 with no block moves to the next endpoint, as the latest block read does. Rejected: retrying the same
 read a few times on the first endpoint, which polls and still fails on an endpoint that stays behind.
-Affected layers: the [MultiRpcProvider](../../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md) report and the RPC nodes unit suite.
-Since the per-endpoint heads of [`REQ-CHAINOBS-5-CKK3ZN`](chain-observation.md#req-chainobs-5-ckk3zn) (PR #600), the announced height is the head the
+Affected layers: the chain access and its tests.
+Since the per-endpoint heads of [`REQ-CHAINOBS-5-CKK3ZN`](chain-observation.md#req-chainobs-5-ckk3zn), the announced height is the head the
 endpoint's own subscription pushed, or, while it pushed none, the highest head any endpoint pushed.
 
 **<a id="req-chainobs-3-n137zp"></a>`REQ-CHAINOBS-3-N137ZP` — Per-endpoint observation with reconnect and catch-up.** The

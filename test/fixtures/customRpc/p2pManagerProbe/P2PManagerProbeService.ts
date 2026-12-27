@@ -11,10 +11,7 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import InitHandshakeService from "@/rpc/network/services/initHandshake/InitHandshakeService";
 import LobbyMatchingService from "@/rpc/network/services/lobbyMatching/LobbyMatchingService";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
-import {
-    compareAddresses,
-    deriveNegotiatedChannelId
-} from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
+import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import OpenChannelNegotiationService from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationService";
 import type {
     MatchedNegotiationOptions,
@@ -34,8 +31,7 @@ import { HolepunchTransport, WebRTCTransport } from "@/transport";
 import NetworkTransport from "@/transport/NetworkTransport";
 import { TransportType, type OpenConnection } from "@/transport/TransportType";
 import { Status } from "@/types";
-import type { Address, ChannelId } from "@/types/types";
-import type { Bytes } from "@/types/types";
+import type { Address, ChannelId, Timestamp } from "@/types/types";
 import {
     Codec,
     DetachedPromises,
@@ -54,7 +50,6 @@ import {
     RecordingSwarm,
     RecordingWebRTCDataChannel
 } from "@test/fixtures/P2PTransportFixture";
-import { createOpenChannelTestObject } from "@test/test_utils/testHelpers";
 import { waitForPlain } from "@test/utils/waitForPlain";
 import { Buffer } from "buffer";
 import { ethers } from "ethers";
@@ -421,10 +416,6 @@ export type NegotiationFailureProbe = {
     conflictingTermsBlacklisted: boolean;
     malformedProposalBlacklisted: boolean;
     malformedProposalCleared: boolean;
-    alreadyOpenRejected: boolean;
-    alreadyOpenBlacklisted: boolean;
-    alreadyOpenKeptZeroId: boolean;
-    alreadyOpenStrikes: number;
     initiatorTimeoutStrikes: number;
 };
 
@@ -433,8 +424,7 @@ export type NegotiationFailureScenario =
     | "wrong-peer"
     | "wrong-attempt"
     | "terms"
-    | "malformed-proposal"
-    | "already-open";
+    | "malformed-proposal";
 
 export type SignedAttemptObservationProbe = {
     submissionFailureThrew: boolean;
@@ -506,6 +496,9 @@ export type TargetedNegotiationRaceProbe = {
     ordinaryReceiptPeerAddress: string;
     ordinaryReceiptPeerBlacklisted: boolean;
     ordinaryReceiptStrikes: number;
+    /** After the mined failure, before the expiry check. */
+    ordinaryReceiptAttemptRetained: boolean;
+    ordinaryReceiptTransportClosed: boolean;
     ordinaryReceiptChannelCleared: boolean;
     /** Outcome of an attempt its payload expiry ended before its receipt failed. */
     staleReceiptExpiryOutcome: string;
@@ -557,18 +550,30 @@ export type OpeningDepositFailure = {
     mode: NegotiationMode;
     /** Before the send, or mined after a passing simulation. */
     step: "simulated" | "mined";
-    /** Whom the failure names; "none" once the failure no longer holds. */
-    named: "peer" | "own" | "none";
+    /**
+     * Whom the failure names; "none" once the failure no longer holds, and
+     * "alreadyOpen" when another account landed the same opening first.
+     */
+    named: "peer" | "own" | "none" | "alreadyOpen";
     /** The attempt ends before its failure is known. */
     attemptEnds?: "duringSimulation" | "duringSend" | "afterSend";
 };
 
 export type OpeningDepositFailureProbe = {
     sent: number;
+    /** "pending" while the attempt goes on with its channel ID selected. */
     outcome: string;
+    /** What the expiry check makes of a pending attempt. */
+    outcomeAtDeadline?: string;
     standing: "blacklisted" | "suspended" | "struck" | "clean";
     transportClosed: boolean;
     detachedErrors: number;
+};
+
+export type OverlappingNegotiationProbe = {
+    openingsSent: number;
+    peerBlacklisted: boolean;
+    deadlineReadStaysArmed: boolean;
 };
 
 export type ForeignResponseProbe = {
@@ -981,6 +986,27 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const attempt = service.state.attempt;
         if (attempt)
             await service["clearAttempt"](attempt, "probe ended", "retry");
+    }
+
+    /**
+     * Runs the attempt's scheduled expiry check now. The chain answers it with
+     * the channel unopened in a block past the deadline of its terms.
+     */
+    private async expireOpening(
+        service: OpenChannelNegotiationService,
+        scheduled: ScheduledTaskCapture[]
+    ): Promise<void> {
+        const expiry = scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!expiry || service.state.attempt?.timeoutHandle !== expiry.handle)
+            throw new Error("no armed opening payload expiry observation");
+        this.p2pManager.stateManager.timeoutManager.cancelTask(expiry.handle);
+        service["readOpening"] = async () => ({
+            isOpen: false,
+            blockTimestamp: Clock.getTimeInSeconds() + 3_600
+        });
+        await expiry.task();
     }
 
     private makeMatch(
@@ -5617,77 +5643,6 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             };
         }
 
-        if (scenario === "already-open") {
-            await resetLifecycle();
-            const collisionWallet = ethers.Wallet.createRandom();
-            const collisionPeer = getChecksumAddress(collisionWallet.address);
-            const collisionTransport = this.transport(collisionPeer);
-            const collisionProfile = this.registerProfile(
-                collisionTransport,
-                collisionPeer
-            );
-            const collisionService = new OpenChannelNegotiationService(
-                this.p2pManager
-            );
-            const collisionMatch = this.makeMatch(
-                collisionPeer,
-                "77",
-                localAddress,
-                "a1",
-                "b1"
-            );
-            const collisionChannelId =
-                deriveNegotiatedChannelId(collisionMatch);
-            const participants =
-                compareAddresses(localAddress, collisionPeer) < 0
-                    ? [localAddress, collisionPeer]
-                    : [collisionPeer, localAddress];
-            const collisionTerms = {
-                ...(await createOpenChannelTestObject(
-                    this.p2pManager.stateManager.stateChannelManagerContract,
-                    participants
-                )),
-                channelId: collisionChannelId
-            };
-            const openChannel = await buildOpenChannel(
-                this.p2pManager.stateManager.stateChannelManagerContract,
-                collisionTerms
-            );
-            const localOpening = await SignatureUtils.signOpenChannel(
-                openChannel,
-                this.p2pManager.stateManager.signer
-            );
-            const peerOpening = await SignatureUtils.signOpenChannel(
-                openChannel,
-                collisionWallet
-            );
-            await (
-                await this.p2pManager.stateManager.stateChannelManagerContract.open(
-                    {
-                        encodedOpenChannel: localOpening.encoded,
-                        signatures: [
-                            localOpening.signature as Bytes,
-                            peerOpening.signature as Bytes
-                        ]
-                    }
-                )
-            ).wait();
-            let alreadyOpenRejected = false;
-            const collisionOutcome =
-                await collisionService.initMatchedNegotiation(collisionMatch);
-            alreadyOpenRejected = collisionOutcome.status === "retry";
-            const alreadyOpenBlacklisted = collisionProfile.isBlackListed;
-            const alreadyOpenKeptZeroId =
-                String(this.p2pManager.stateManager.channelId) ===
-                `0x${"00".repeat(32)}`;
-            return {
-                alreadyOpenRejected,
-                alreadyOpenBlacklisted,
-                alreadyOpenKeptZeroId,
-                alreadyOpenStrikes: this.strikesOf(collisionProfile)
-            };
-        }
-
         throw new Error(`Unknown negotiation failure scenario: ${scenario}`);
     }
 
@@ -5782,8 +5737,9 @@ export class P2PManagerProbeService extends ANetworkRpcService<
      * Runs a lower-address attempt's opening payload expiry observation at
      * once, through the real task runner, while its `read` fails once:
      * with a chain read no provider answered, or with `isLocalFailure`, a
-     * plain local error. For `getParticipants` the chain reports the channel
-     * open, so the observation classifies the opening. Returns after the
+     * plain local error. For `getParticipants` the attempt is targeted and the
+     * chain reports its channel open, so the observation reads who opened it.
+     * Returns after the
      * task ended, with whether the attempt is still in place.
      */
     public async probeDeadlineObservationReadFailure(
@@ -5803,9 +5759,13 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const peerAddress = getChecksumAddress(wallet.address);
         this.registerProfile(this.transport(peerAddress), peerAddress);
         const service = new OpenChannelNegotiationService(this.p2pManager);
+        const isTargeted = read === "getParticipants";
+        const channelId = `0x${"8a".repeat(32)}`;
+        if (isTargeted) await stateManager.setChannelId(channelId);
         const { outcome } = await this.startNegotiation(
             service,
-            this.makeMatch(peerAddress, "87", localAddress, "c1", "d1")
+            this.makeMatch(peerAddress, "87", localAddress, "c1", "d1"),
+            isTargeted ? { mode: "targeted", channelId } : {}
         );
         const attempt = service.state.attempt!;
         const timeoutManager = stateManager.timeoutManager;
@@ -5833,7 +5793,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                       delayMs,
                       taskName
                   )) as typeof timeoutManager.scheduleTask;
-        if (read === "getParticipants")
+        if (isTargeted)
             service["readOpening"] = async () => ({
                 isOpen: true,
                 blockTimestamp: Clock.getTimeInSeconds()
@@ -5980,6 +5940,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const channelId = service.state.attempt!.channelId;
         const proposalTerms = {
             channelId,
+            salt: service.state.attempt!.salt,
             participants: [peerAddress, localAddress],
             balances: [
                 { amount: 500, data: "0x" },
@@ -6142,6 +6103,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const openChannelId = openService.state.attempt!.channelId;
         const openProposalTerms = {
             channelId: openChannelId,
+            salt: openService.state.attempt!.salt,
             participants: [openPeer, localAddress],
             balances: [
                 { amount: 500, data: "0x" },
@@ -6259,6 +6221,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             );
             const proposalTerms = {
                 channelId,
+                salt: service.state.attempt!.salt,
                 participants: [peerAddress, localAddress],
                 balances: [
                     { amount: 500n, data: "0x5678" },
@@ -6463,6 +6426,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             );
             const proposal = await buildOpenChannel(manager, {
                 channelId: service.state.attempt!.channelId,
+                salt: service.state.attempt!.salt,
                 participants: [peer, localAddress],
                 balances: [
                     { amount: 500n, data: "0x5678" },
@@ -6512,16 +6476,6 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             warn.args
                 .filter(([message]) => message === "Our opening reverted")
                 .map(([, metadata]) => metadata as Record<string, unknown>);
-        // The chain answers the expiry check with the channel unopened in a
-        // block past the deadline of its terms.
-        const pastOpeningDeadline = (
-            service: OpenChannelNegotiationService
-        ) => {
-            service["readOpening"] = async () => ({
-                isOpen: false,
-                blockTimestamp: Clock.getTimeInSeconds() + 3_600
-            });
-        };
         const firstRejection = (settled: PromiseSettledResult<unknown>[]) => {
             const rejected = settled.find(
                 (entry): entry is PromiseRejectedResult =>
@@ -6530,10 +6484,18 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             return rejected ? String(rejected.reason) : "";
         };
 
+        // The sent terms can land until their deadline, so the attempt goes
+        // on after the mined failure and ends at its expiry check.
+        const ordinaryCapture = this.captureScheduledTasks();
         const ordinary = await submitOrdinary("96", async () => {
             throw minedFailure("ordinary receipt failure");
-        });
+        }).finally(() => ordinaryCapture.restore());
         const ordinarySettled = await DetachedPromises.awaitAllAndClear();
+        const ordinaryReceiptAttemptRetained = Boolean(
+            ordinary.service.state.attempt
+        );
+        const ordinaryReceiptTransportClosed = ordinary.transport.isClosed;
+        await this.expireOpening(ordinary.service, ordinaryCapture.scheduled);
         const ordinaryReceiptOutcome = (await ordinary.outcome).status;
         const ordinaryReceiptChannelCleared =
             String(stateManager.channelId) === ethers.ZeroHash;
@@ -6550,13 +6512,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             await staleWait;
             throw minedFailure("stale receipt failure");
         }).finally(() => capture.restore());
-        const expiry = capture.scheduled.find(
-            ({ taskName }) => taskName === "opening payload expiry observation"
-        );
-        if (!expiry) throw new Error("no opening payload expiry observation");
-        this.p2pManager.stateManager.timeoutManager.cancelTask(expiry.handle);
-        pastOpeningDeadline(stale.service);
-        await expiry.task();
+        await this.expireOpening(stale.service, capture.scheduled);
         const staleReceiptExpiryOutcome = (await stale.outcome).status;
         failStaleReceipt();
         const staleSettled = await DetachedPromises.awaitAllAndClear();
@@ -6650,17 +6606,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         await simulationEntered;
         inFlightCapture.restore();
-        const inFlightExpiry = inFlightCapture.scheduled.find(
-            ({ taskName }) => taskName === "opening payload expiry observation"
-        );
-        if (!inFlightExpiry) {
-            throw new Error("no opening payload expiry observation");
-        }
-        this.p2pManager.stateManager.timeoutManager.cancelTask(
-            inFlightExpiry.handle
-        );
-        pastOpeningDeadline(inFlight.service);
-        await inFlightExpiry.task();
+        await this.expireOpening(inFlight.service, inFlightCapture.scheduled);
         passSimulation();
         await inFlight.accepting;
         await DetachedPromises.awaitAllAndClear();
@@ -6720,6 +6666,8 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             ordinaryReceiptPeerAddress: ordinary.peer,
             ordinaryReceiptPeerBlacklisted: ordinary.profile.isBlackListed,
             ordinaryReceiptStrikes: this.strikesOf(ordinary.profile),
+            ordinaryReceiptAttemptRetained,
+            ordinaryReceiptTransportClosed,
             ordinaryReceiptChannelCleared,
             staleReceiptExpiryOutcome,
             staleReceiptAttemptCleared: !stale.service.state.attempt,
@@ -6804,6 +6752,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         const proposal = await buildOpenChannel(manager, {
             channelId: service.state.attempt!.channelId,
+            salt: service.state.attempt!.salt,
             participants: [peer, own],
             balances: [
                 { amount: 500n, data: "0x5678" },
@@ -6841,6 +6790,14 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                     await this.endNegotiation(service);
                 if (failure.step === "mined" && isBeforeSend) return;
                 if (failure.named === "none") return;
+                if (failure.named === "alreadyOpen")
+                    throw Object.assign(new Error("already open"), {
+                        code: "CALL_EXCEPTION",
+                        data: new ethers.Interface(errorAbis).encodeErrorResult(
+                            "RaceConditionChannelAlreadyOpen",
+                            [proposal.channelId]
+                        )
+                    });
                 const participant = failure.named === "peer" ? peer : own;
                 throw Object.assign(new Error("deposit failure"), {
                     code: "CALL_EXCEPTION",
@@ -6851,6 +6808,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 });
             }
         );
+        const capture = this.captureScheduledTasks();
         try {
             await service.acceptOpenProposal(
                 transport,
@@ -6864,9 +6822,18 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 await this.endNegotiation(service);
             failReceipt();
             const settled = await DetachedPromises.awaitAllAndClear();
+            const attempt = service.state.attempt;
+            const isPending =
+                attempt !== undefined &&
+                attempt.channelId === String(stateManager.channelId);
+            const transportClosed = transport.isClosed;
+            if (isPending) await this.expireOpening(service, capture.scheduled);
+            const { status } = await outcome;
             return {
                 sent,
-                outcome: (await outcome).status,
+                ...(isPending
+                    ? { outcome: "pending", outcomeAtDeadline: status }
+                    : { outcome: status }),
                 standing: profile.isBlackListed
                     ? "blacklisted"
                     : this.p2pManager.isSuspended(peer)
@@ -6874,13 +6841,126 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                       : this.strikesOf(profile) > 0
                         ? "struck"
                         : "clean",
-                transportClosed: transport.isClosed,
+                transportClosed,
                 detachedErrors: settled.filter(
                     ({ status }) => status === "rejected"
                 ).length
             };
         } finally {
+            capture.restore();
             manager.open = originalOpen;
+            await this.endNegotiation(service);
+            if (!transport.isClosed)
+                this.p2pManager.disconnectConnection(
+                    transport,
+                    DisconnectPolicy.ALLOW
+                );
+        }
+    }
+
+    /**
+     * The peer repeats its terms, and sends a second proposal, while the first
+     * ones still run. A conflicting proposal has another deadline.
+     */
+    public async probeOverlappingNegotiationMessages(
+        secondProposal: "same" | "conflicting"
+    ): Promise<OverlappingNegotiationProbe> {
+        const stateManager = this.p2pManager.stateManager;
+        const manager = stateManager.stateChannelManagerContract;
+        const own = getChecksumAddress(String(stateManager.signerAddress));
+        let wallet = ethers.Wallet.createRandom();
+        while (compareAddresses(wallet.address, own) >= 0)
+            wallet = ethers.Wallet.createRandom();
+        const peer = getChecksumAddress(wallet.address);
+        const transport = this.transport(peer);
+        const profile = this.registerProfile(transport, peer);
+        await stateManager.clearChannelId();
+        stateManager.setStatus(Status.DISCOVERING);
+        const service = new OpenChannelNegotiationService(this.p2pManager);
+        const match = this.makeMatch(peer, "9e", own, "e1", "f1");
+        await this.startNegotiation(service, match);
+        const terms = () =>
+            service.acceptTerms(
+                transport,
+                match.attemptNonce,
+                match.selectorChallenge,
+                match.advertiserChallenge,
+                this.encodeBalance(500, "0x5678")
+            );
+        let sent = 0;
+        const originalOpen = manager.open;
+        manager.open = openStub<typeof manager.open>(async () => {
+            sent += 1;
+            return { wait: async () => undefined };
+        });
+        // the first terms wait at their channel selection
+        const selectAttemptChannel =
+            service["selectAttemptChannel"].bind(service);
+        let releaseFirstTerms!: () => void;
+        const firstTermsGate = new Promise<void>((resolve) => {
+            releaseFirstTerms = resolve;
+        });
+        let selections = 0;
+        service["selectAttemptChannel"] = async (attempt) => {
+            const isFirst = selections++ === 0;
+            await selectAttemptChannel(attempt);
+            if (isFirst) await firstTermsGate;
+        };
+        try {
+            const firstTerms = terms();
+            while (selections === 0) await settleCallbacks();
+            await terms();
+            const attempt = service.state.attempt!;
+            const deadline = Clock.getTimeInSeconds() + 60;
+            const propose = async (deadlineTimestamp: Timestamp) => {
+                const signed = await SignatureUtils.signOpenChannel(
+                    await buildOpenChannel(manager, {
+                        channelId: attempt.channelId,
+                        salt: attempt.salt,
+                        participants: [peer, own],
+                        balances: [
+                            { amount: 500n, data: "0x5678" },
+                            { amount: 500n, data: "0x" }
+                        ],
+                        deadlineTimestamp,
+                        data: "0x"
+                    }),
+                    wallet
+                );
+                return () =>
+                    service.acceptOpenProposal(
+                        transport,
+                        match.attemptNonce,
+                        match.selectorChallenge,
+                        match.advertiserChallenge,
+                        signed.encoded.toString(),
+                        signed.signature.toString()
+                    );
+            };
+            const first = await propose(deadline);
+            const second = await propose(
+                secondProposal === "same" ? deadline : deadline + 5
+            );
+            await Promise.allSettled([first(), second()]);
+            const armedDeadline = attempt.timeoutHandle;
+            releaseFirstTerms();
+            await firstTerms;
+            return {
+                openingsSent: sent,
+                peerBlacklisted: profile.isBlackListed,
+                deadlineReadStaysArmed:
+                    armedDeadline !== undefined &&
+                    attempt.timeoutHandle === armedDeadline
+            };
+        } finally {
+            releaseFirstTerms();
+            manager.open = originalOpen;
+            await this.endNegotiation(service);
+            if (!transport.isClosed)
+                this.p2pManager.disconnectConnection(
+                    transport,
+                    DisconnectPolicy.ALLOW
+                );
         }
     }
 

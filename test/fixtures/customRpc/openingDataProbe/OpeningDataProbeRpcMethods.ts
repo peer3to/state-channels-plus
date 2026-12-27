@@ -2,6 +2,7 @@
 import type {
     CountersignFailureProbe,
     DerivationFailureProbe,
+    ForeignMatchOpenProbe,
     ForeignOpenProbe,
     NegotiationRole,
     OpeningDataProbe,
@@ -59,10 +60,12 @@ export class OpeningDataProbeRpcMethods extends ANetworkRpcMethods<OpeningDataPr
         return this.service.probeAlteredProposal(alteration);
     }
 
-    public probeForeignGenesisOpen(
-        mode: NegotiationMode
-    ): Promise<ForeignOpenProbe> {
-        return this.service.probeForeignGenesisOpen(mode);
+    public probeForeignTargetOpen(): Promise<ForeignOpenProbe> {
+        return this.service.probeForeignTargetOpen();
+    }
+
+    public probeForeignMatchOpen(): Promise<ForeignMatchOpenProbe> {
+        return this.service.probeForeignMatchOpen();
     }
 
     public probeStaleDerivation(

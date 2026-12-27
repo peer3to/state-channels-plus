@@ -2347,7 +2347,7 @@ describe("E2E: lobby matching", function () {
         }
     });
 
-    it("closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline", async function () {
+    it("closes the peer without a strike and rematches after the expiry check when a live attempt's own opening is mined after the deadline", async function () {
         const h = TestSession.getHarness();
         await h.setup(2, { autoConnect: false });
         const topic = ethers.id("e2e-lobby-late-mined-opening");
@@ -2405,12 +2405,17 @@ describe("E2E: lobby matching", function () {
             expect(rejections).to.deep.equal([
                 "RaceConditionOpenChannelExpired"
             ]);
-            // The failed receipt ends the attempt.
+            // The failed receipt closes the peer; the attempt waits for its
+            // expiry check, which is held.
             await waitFor(
                 async () =>
-                    (await higherAttempt())?.attemptNonce !==
-                    signed.attemptNonce,
+                    !(
+                        await higher.query.getConnectedPeerAddresses().request()
+                    ).includes(lowerAddress),
                 h.event.protocolEventTimeoutMs()
+            );
+            expect((await higherAttempt())?.attemptNonce).to.equal(
+                signed.attemptNonce
             );
             expect(
                 await higher.query.isChannelOpen(signed.channelId).request()
@@ -2424,11 +2429,10 @@ describe("E2E: lobby matching", function () {
                 await higher.query.isBlacklisted(lowerAddress).request()
             ).to.equal(false);
 
-            // The higher peer's held check belongs to the ended attempt. The
-            // lower peer's check ends its own signed attempt, so both peers
+            // Each peer's expiry check ends its signed attempt, so both peers
             // match again on the same topic and open a fresh channel.
             await higher.stub
-                .restoreHeldScheduledTasks(expiryTask, false)
+                .restoreHeldScheduledTasks(expiryTask, true)
                 .request();
             await lower.stub
                 .restoreHeldScheduledTasks(expiryTask, true)
@@ -2633,6 +2637,47 @@ describe("E2E: lobby matching", function () {
                 expect(
                     await higher.stub.getOpeningSubmissionRejections().request()
                 ).to.deep.equal(["ErrorJoinChannelAtomicFailure"]);
+            }
+        );
+    });
+
+    it("completes on the opening that a blacklisted peer funds and sends again after it failed", async function () {
+        await withSpentLowerDeposit(
+            "send",
+            async ({
+                higher,
+                lowerAddress,
+                timeoutMs,
+                restoreDepositAndResendOpening
+            }) => {
+                await waitFor(
+                    () => higher.query.isBlacklisted(lowerAddress).request(),
+                    timeoutMs
+                );
+                const kept = await higher.query
+                    .getNegotiationAttempt()
+                    .request();
+                if (!kept) expect.fail("the failed opening ended the attempt");
+
+                await restoreDepositAndResendOpening();
+                // The attempt ends on the observed opening and the runtime
+                // stays on the channel that holds its deposit.
+                await waitFor(
+                    async () =>
+                        (await higher.query
+                            .getNegotiationAttempt()
+                            .request()) === null,
+                    timeoutMs
+                );
+                expect(
+                    await higher.query.isChannelOpen(kept.channelId).request()
+                ).to.equal(true);
+                expect(await higher.query.getChannelId().request()).to.equal(
+                    kept.channelId
+                );
+                expect(
+                    await higher.stub.getOpeningTransactionsSent().request()
+                ).to.equal(1);
             }
         );
     });

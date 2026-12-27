@@ -84,23 +84,10 @@ export function tryDecodeCustomError(error: any): CustomEvmError | null {
  */
 export const LOCAL_EVM_EXECUTION_FAILED = "Local EVM execution failed";
 
-/**
- * Why the local EVM failed, as `ContractExecutor` reports it after
- * LOCAL_EVM_EXECUTION_FAILED: a decoded custom error name, or the EVM's own
- * exception ("out of gas", "revert", ...). Undefined for an error that is not
- * a local EVM failure.
- */
-function localEvmFailureReason(error: unknown): string | undefined {
-    const message = error instanceof Error ? error.message : String(error);
-    const marker = `${LOCAL_EVM_EXECUTION_FAILED}: `;
-    const at = message.indexOf(marker);
-    if (at < 0) return undefined;
-    return message.slice(at + marker.length).trim();
-}
-
 /** Whether `error` is a call failing inside the local EVM, not a failure of the executor. */
 export function isLocalEvmExecutionFailure(error: unknown): boolean {
-    return localEvmFailureReason(error) !== undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes(`${LOCAL_EVM_EXECUTION_FAILED}: `);
 }
 
 /**

@@ -10,6 +10,8 @@ type SpentDeposit = {
     higher: ReturnType<MathPeerTestHarness["control"]>;
     lowerAddress: Address;
     timeoutMs: number;
+    /** The lower peer funds its deposit again and sends the higher peer's failed opening once more. */
+    restoreDepositAndResendOpening: () => Promise<void>;
 };
 
 /**
@@ -54,7 +56,26 @@ export async function withSpentLowerDeposit(
             );
             await setDepositSpent(true);
             await higher.stub.releaseOpeningSubmission().request();
-            await check({ higher, lowerAddress: lower.address, timeoutMs });
+            await check({
+                higher,
+                lowerAddress: lower.address,
+                timeoutMs,
+                restoreDepositAndResendOpening: async () => {
+                    await setDepositSpent(false);
+                    const [hash] = await higher.stub
+                        .getOpeningTransactionHashes()
+                        .request();
+                    const failed =
+                        await lower.signer.provider?.getTransaction(hash);
+                    if (!failed) throw new Error("the failed opening is gone");
+                    const resent = await lower.signer.sendTransaction({
+                        to: failed.to,
+                        data: failed.data,
+                        gasLimit: failed.gasLimit
+                    });
+                    await resent.wait();
+                }
+            });
         } finally {
             // the deployment and the accounts are shared by later tests
             await setDepositSpent(false);

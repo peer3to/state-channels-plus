@@ -23,6 +23,7 @@
 - [`INV-HIST-4-DSMGGT` (forkId = keccak256)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-4-dsmggt)
 - [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - [`REQ-SM-4-Z32M0W` (Ordering/encoding/round-trip defined explicitly)](../../../../../specification/protocol-model/state-machines.md#req-sm-4-z32m0w)
+- [`REQ-ENFADM-6-3XP7ZE` (Who can open a channel ID)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-6-3xp7ze)
 - [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../../../../../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 - [`REQ-LIF-6-VG861M` (Four protocol windows are configured on the manager at deployment and mirrored…)](../../../../../specification/settlement/lifecycle.md#req-lif-6-vg861m)
 - [`REQ-TIME-3-MT1MMF` (Window values and skew bound are explicit configuration trade-offs)](../../../../../specification/protocol-model/time.md#req-time-3-mt1mmf)
@@ -70,6 +71,12 @@ Opening and calldata posting
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P37` — the zero address in the first slot of the terms reverts with `ErrorZeroAddressParticipant` and the channel stays closed
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P38` — terms listing the zero address twice revert with `ErrorZeroAddressParticipant`, not `ErrorDuplicateParticipant`
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P39` — the channel is open when the first deposit hook of its open runs
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P40` — an outsider that submits every signature reverts with `ErrorOpenChannelInvalidSubmitter` naming it, directly and in a `multicall`
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P41` — the last participant of the terms opens
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P42` — an ID computed from the participants and salt of the terms opens
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P43` — a computed ID with another participant set reverts with `ErrorNegotiatedChannelIdMismatch` naming both IDs
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P44` — a computed ID with the participants in another order reverts the same way
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P45` — a computed ID with another salt reverts the same way
 
 ## UNIT-TEST-MANAGER-PROXY-2-KJRMB8
 
@@ -123,7 +130,7 @@ Selector routing, interface agreement and confinement
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P46` — an outsider's `multicall` with a `withdraw` leg reverts with the `onlySelf` reason and moves no funds
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P47` — an outsider's `multicallIndependent` with a `withdraw` call reports the `onlySelf` revert in `MulticallCallFailed` and moves no funds
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P48` — a consumer operation that calls the `withdraw` hook on the diamond itself passes the fallback and pays out, so only outside callers are refused
-- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49` — every function of the compiled `AConsumerFacet` ABI that is not pure, called by an outsider with its bare selector, reverts with the `onlySelf` reason
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49` — every function of the compiled `AConsumerFacet` ABI that can change state, called by an outsider with its bare selector, reverts with the `onlySelf` reason
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P50` — a deposit whose token reverts fails the open with the participant's index, address and the token's revert data, and moves no funds
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P51` — a deposit whose token uses all the gas fails the open without naming a participant
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P52` — a deposit hook whose module runs out of gas behind the manager's delegatecall helper fails an independent batch with that reason and names no participant

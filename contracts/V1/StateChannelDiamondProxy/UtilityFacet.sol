@@ -12,6 +12,8 @@ import "./UtilityFacetInterface.sol";
 /// storage - hence the `StateChannelCommon` base.
 contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     uint256 internal constant REPLAY_CALL_DEPTH = 5;
+    /// First 8 bytes of every negotiated channel ID; long enough that a random chosen ID never carries it.
+    bytes8 internal constant NEGOTIATED_CHANNEL_PREFIX = bytes8(keccak256("peer3.state-channel.negotiated-channel.v2"));
 
     /// EIP-191 - the digest every signature over `encodedData` is actually made
     /// over. Single owner: `verifyThresholdSigned`, `retrieveSignerAddress` and
@@ -267,6 +269,19 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     {
         // block zero commits the genesis at height 0: every produced block's snapshot is above it
         return newSnapshot.blockHeight > currentSnapshot.blockHeight;
+    }
+
+    /// Two kinds of channel ID exist. A negotiated ID is computed from the participants that open the channel, so no
+    /// other participant set can open it. A chosen ID is picked before its participants are known. The prefix tells
+    /// them apart.
+    function isNegotiatedChannelId(bytes32 channelId) public pure returns (bool) {
+        return bytes8(channelId) == NEGOTIATED_CHANNEL_PREFIX;
+    }
+
+    /// The negotiated ID of `participants`, in their opening order, for `salt`.
+    function computeNegotiatedChannelId(address[] memory participants, bytes32 salt) public pure returns (bytes32) {
+        return bytes32(NEGOTIATED_CHANNEL_PREFIX)
+            | (keccak256(abi.encode(participants, salt)) >> (8 * NEGOTIATED_CHANNEL_PREFIX.length));
     }
 
     // ********** proxy storage views - delegatecalled through the proxy's selector routing **********

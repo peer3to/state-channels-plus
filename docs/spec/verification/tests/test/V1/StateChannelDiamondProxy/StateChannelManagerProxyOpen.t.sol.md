@@ -77,11 +77,23 @@ count); into a list position a closed channel freed, with another channel still 
 configuration storage words 5, 6 and 14 while the channel opens with its deposits; that case first reads
 those words and requires the configured participant maximum, state machine and utility facet there; the consumer facet has no storage word.
 
+Six cases cover who can open an ID. An outsider submits a valid confirmation, directly and in a `multicall`, and is refused
+by name; the last participant submits it and the channel opens with its deposits. Every other case opens as the first
+participant of its terms. For an ID the contract computes from the terms, the terms open; the same ID with one participant
+exchanged, with the participants swapped, or with another salt reverts naming the expected and the given ID, although every
+listed participant signed.
+
 ## Tests
 
 - `test_open_duplicateParticipants_reverts`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P12
 - `test_open_zeroAddressParticipant_reverts`: REQ-ENFADM-5-4BC624.T1.P1, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11
 - `test_open_twoZeroAddressParticipants_revertsAsZeroAddress`: REQ-ENFADM-5-4BC624.T1.P2, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P38
+- `test_open_outsiderSubmitter_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P1, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P40
+- `test_open_lastParticipantSubmits_opensChannel`: REQ-ENFADM-6-3XP7ZE.T1.P2, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P41
+- `test_open_negotiatedId_opensForItsParticipants`: REQ-ENFADM-6-3XP7ZE.T1.P3, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P42
+- `test_open_negotiatedIdOfOtherParticipants_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P4, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P43
+- `test_open_negotiatedIdInAnotherParticipantOrder_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P5, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P44
+- `test_open_negotiatedIdWithAnotherSalt_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P6, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P45
 - `test_open_inboundJoinMessageDataIsCanonicalJoinEncoding`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P24, REQ-DATA-1-1KNRQS.T1.P15
 - `test_open_oneParticipant_revertsBeforeAnyDeposit`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P26, REQ-LIF-11-KEEN0N.T1.P4
 - `test_open_failingDeposit_revertsTheWholeOpen`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P4, REQ-LIF-11-KEEN0N.T1.P5

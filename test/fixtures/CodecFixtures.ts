@@ -47,6 +47,7 @@ export const codecValues = {
     }),
     openChannel: () => ({
         channelId: factory.hash(),
+        salt: factory.hash(),
         participants: [factory.randomAddress(), factory.randomAddress()],
         balances: [
             { amount: 20n, data: "0x" },

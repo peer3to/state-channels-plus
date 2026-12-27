@@ -525,8 +525,8 @@ budget, and twice the manager's replay requirement, all read once at host start 
 2026-09-27). The replay requirement funds the transition's stipend and the machine's fixed setup
 only; deleting the previous transition's outbound messages and copying the input come on top and
 cost at most about one more budget, so twice the requirement keeps a local transition from being
-refused where a funded chain replay runs it, within the chain's block gas limit. Since 2026-12-06
-the local transition also sets its pre-state in the same call, as the replay does; that cost grows
+refused where a funded chain replay runs it, within the chain's block gas limit. Only the second
+run of a transition that failed also sets its pre-state in the same call, as the replay does; that cost grows
 with the state and must fit in what the grant leaves, so a state too large for it is refused
 locally (a raised error, never a verdict) where a chain replay funded by its own estimate could
 still run. The rest of a
@@ -815,9 +815,9 @@ consumer as one exit to the zero address ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of 
 - Trust boundary: the consumer adapter, which chooses the destination. The close pays through the
   self-only `withdrawAssetsComposable`, and the zero address is only the exit's label, never a caller,
   so a chain bug that lets a caller act as `msg.sender == address(0)` gains no authority here. The
-  consumer's `withdraw` is also reachable directly through the proxy fallback ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)), for a
-  zero-address exit as for any other, so a custody consumer must refuse a `withdraw` the manager did
-  not make (`msg.sender == address(this)` under the delegatecall).
+  manager refuses an outside call to the consumer's `withdraw` ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)), for a
+  zero-address exit as for any other; a consumer's own caller check (`msg.sender == address(this)`
+  under the delegatecall) is an optional second defence.
 - Amount: deposits at the closing snapshot's inbound head minus every withdrawal, computed after the
   closing outbound range, so it never exceeds custody and never repays an exit in that range. Joins
   landed above that head are not part of it.
@@ -829,9 +829,8 @@ consumer as one exit to the zero address ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of 
 Residual risk: a consumer that pays the exit's participant as an address burns the residual, and one
 that rejects the zero receiver (for example an ERC-20 `safeTransfer`) blocks the channel's final close
 and the last leaver's exit until it is fixed. The consumer cannot tell which channel a residual came
-from. A consumer without the caller check lets anyone move pooled custody to its residual destination
-through the fallback; that exposure predates the close-out, since participant exits are reachable the
-same way. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker consumer,
+from. Behind a manager deployed before the custody hooks were refused, a consumer without the caller
+check still lets anyone move pooled custody. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker consumer,
 `PokerConsumerFacet.withdraw` in peer3to/poker-contracts, commit `06ce39b9603584f168e2d007455adb649266efc2` (`contracts/sdk/PokerConsumerFacet.sol`),
 routes `participant == address(0)` to its treasury with a non-reverting `trySafeTransfer`.
 
@@ -897,13 +896,13 @@ guard ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../i
 the fallback now refuses an external call naming `deposit` or `withdraw`
 with the `onlySelf` reason, which also covers a hook named as a `multicall` leg (the batch reverts)
 or as a call of `multicallIndependent` (the call fails and is reported, nothing is paid).
-`openChannelGenesis` is pure and moves nothing, so it stays callable. The manager's own delegatecalls to the hooks do not pass through the fallback and are unchanged
+`openChannelGenesis` only reads and moves nothing, so it stays callable. The manager's own delegatecalls to the hooks do not pass through the fallback and are unchanged
 ([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)).
 Unit evidence uses a token-custody consumer and checks real balances for the refused calls
 ([`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1), [`REQ-ENFSM-2-G4HBKG.T1.P5`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p5), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P45`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8),
 [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P46`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P47`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)), for the self-call
 that still passes ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P48`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) and for open, join, exit and close; a walk
-of the compiled hook ABI that skips pure functions ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new custody hook is left out of
+of the compiled hook ABI that skips read-only functions ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new custody hook is left out of
 the refusal, and the custom-RPC E2E sends raw `deposit` calldata to the manager address and sees the refusal, while a
 consumer-defined operation still routes through the SDK's manager binding ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)). Luka also decided
 that the SDK's manager binding keeps the hooks: the manager's refusal is the one guard.

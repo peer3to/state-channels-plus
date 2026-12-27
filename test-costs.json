@@ -643,6 +643,12 @@
       "peakRssGb": 1.046,
       "measurementReason": null
     },
+    "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition autoOpen of an unopened negotiated ID returns false without matching": {
+      "durationMs": 13140,
+      "avgCores": 0.529,
+      "peakRssGb": 0.745,
+      "measurementReason": null
+    },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition chain genesis syncs an observer before any peer connects → its connection deadline is cancelled, a late run of it does not abort, and connect succeeds": {
       "durationMs": 20527,
       "avgCores": 0.739,
@@ -1021,7 +1027,7 @@
       "peakRssGb": 0.372,
       "measurementReason": null
     },
-    "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing refuses every consumer hook that is not pure to an outside caller": {
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing refuses every consumer hook that can change state to an outside caller": {
       "durationMs": 1798,
       "avgCores": 1.307,
       "peakRssGb": 0.44,
@@ -3181,10 +3187,16 @@
       "peakRssGb": 0.997,
       "measurementReason": null
     },
-    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline": {
-      "durationMs": 21027,
-      "avgCores": 0.633,
-      "peakRssGb": 0.737,
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching closes the peer without a strike and rematches after the expiry check when a live attempt's own opening is mined after the deadline": {
+      "durationMs": 21715,
+      "avgCores": 0.357,
+      "peakRssGb": 0.762,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching completes on the opening that a blacklisted peer funds and sends again after it failed": {
+      "durationMs": 20600,
+      "avgCores": 0.375,
+      "peakRssGb": 0.758,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching converges four peers on one topic into two exclusive pairs": {
@@ -12079,6 +12091,12 @@
       "peakRssGb": 0.086,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID derives distinct IDs for the same challenges of another pair": {
+      "durationMs": 554,
+      "avgCores": 0.65,
+      "peakRssGb": 0.09,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID derives the same ID from both peer views of one committed transcript": {
       "durationMs": 2520,
       "avgCores": 0.698,
@@ -12095,6 +12113,30 @@
       "durationMs": 1747,
       "avgCores": 0.979,
       "peakRssGb": 0.101,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID tells a derived ID from a chosen one": {
+      "durationMs": 449,
+      "avgCores": 0.802,
+      "peakRssGb": 0.108,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a conflicting proposal that arrives while the first one is still checked blacklists the peer and sends one opening": {
+      "durationMs": 14025,
+      "avgCores": 0.467,
+      "peakRssGb": 0.745,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a mined ordinary opening failure closes the peer at once, keeps the attempt until the opening deadline, then retries, and leaves no detached rejection": {
+      "durationMs": 13854,
+      "avgCores": 0.529,
+      "peakRssGb": 0.756,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a proposal repeated while the first one is still checked sends one opening": {
+      "durationMs": 13572,
+      "avgCores": 0.486,
+      "peakRssGb": 0.712,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection": {
@@ -12122,9 +12164,9 @@
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert": {
-      "durationMs": 6403,
-      "avgCores": 1.101,
-      "peakRssGb": 0.738,
+      "durationMs": 7944,
+      "avgCores": 1.254,
+      "peakRssGb": 0.975,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a terms request whose attempt is cleared during the balance check selects no channel and keeps the reset status": {
@@ -12175,22 +12217,28 @@
       "peakRssGb": 0.745,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails and the chain names the peer's deposit → the peer is blacklisted": {
-      "durationMs": 4768,
-      "avgCores": 1.256,
-      "peakRssGb": 0.742,
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails and the chain names the peer's deposit → the peer is blacklisted and the attempt goes on": {
+      "durationMs": 11479,
+      "avgCores": 0.487,
+      "peakRssGb": 0.711,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails but would pass at the latest block → no reason is known and the peer is not blamed": {
-      "durationMs": 5366,
-      "avgCores": 1.526,
-      "peakRssGb": 0.934,
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails because another account landed the same opening first → the attempt goes on and the peer stays connected": {
+      "durationMs": 16889,
+      "avgCores": 0.465,
+      "peakRssGb": 0.753,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails on this node's own deposit → the peer is not blamed": {
-      "durationMs": 11498,
-      "avgCores": 0.634,
-      "peakRssGb": 0.718,
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails but would pass at the latest block → no reason is known, the peer is not blamed and the attempt goes on": {
+      "durationMs": 10244,
+      "avgCores": 0.588,
+      "peakRssGb": 0.72,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails on this node's own deposit → the peer is not blamed and the attempt goes on": {
+      "durationMs": 11374,
+      "avgCores": 0.589,
+      "peakRssGb": 0.717,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the receipt fails on the peer's deposit after the attempt ended → the peer is still blacklisted": {
@@ -12205,10 +12253,10 @@
       "peakRssGb": 0.75,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the simulation names this node's own deposit → the peer is not blamed": {
-      "durationMs": 11842,
-      "avgCores": 0.665,
-      "peakRssGb": 0.737,
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the simulation names this node's own deposit → the peer is not blamed and the attempt goes on": {
+      "durationMs": 11254,
+      "avgCores": 0.497,
+      "peakRssGb": 0.731,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening whose simulation reverts is never sent, closes with no strike, and retries": {
@@ -12331,18 +12379,6 @@
       "peakRssGb": 0.724,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary derived-ID already-open is failure with no raw-topic fallback": {
-      "durationMs": 9008,
-      "avgCores": 0.911,
-      "peakRssGb": 0.739,
-      "measurementReason": null
-    },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection": {
-      "durationMs": 9527,
-      "avgCores": 1.328,
-      "peakRssGb": 0.978,
-      "measurementReason": null
-    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary joinLobby forwards supplied and default balances with an internal deadline": {
       "durationMs": 10946,
       "avgCores": 1.062,
@@ -12419,6 +12455,12 @@
       "durationMs": 10177,
       "avgCores": 1.03,
       "peakRssGb": 0.733,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService terms that finish late behind a repeat of them keep the deadline read armed": {
+      "durationMs": 12102,
+      "avgCores": 0.486,
+      "peakRssGb": 0.726,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService the lower address selects no channel while its terms request is pending": {
@@ -12511,6 +12553,12 @@
       "peakRssGb": 0.092,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects another salt": {
+      "durationMs": 570,
+      "avgCores": 0.544,
+      "peakRssGb": 0.107,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects opening data that differs from the locally derived data": {
       "durationMs": 2133,
       "avgCores": 0.811,
@@ -12547,10 +12595,10 @@
       "peakRssGb": 0.713,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting": {
-      "durationMs": 10429,
-      "avgCores": 0.679,
-      "peakRssGb": 0.706,
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data another participant set cannot open the channel ID of a lobby match and the matched pair then opens it": {
+      "durationMs": 11600,
+      "avgCores": 0.641,
+      "peakRssGb": 0.733,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data blacklists a proposal carrying the agreed opening data whose genesis hash the hook derives from empty data": {

@@ -314,25 +314,6 @@ describe("OpenChannelNegotiationService", function () {
         });
     });
 
-    it("ordinary derived-ID already-open is failure with no raw-topic fallback", async function () {
-        const result = await fixture
-            .control()
-            .p2pManagerProbe.probeNegotiationFailure("already-open")
-            // opens the channel on chain, then reads it
-            .request({
-                timeoutMs: fixture.getHarness().event.protocolEventTimeoutMs()
-            });
-
-        // A stale view of the chain is not a fault, so the peer keeps its
-        // standing: no verdict and no strike.
-        expect(result).to.deep.equal({
-            alreadyOpenRejected: true,
-            alreadyOpenBlacklisted: false,
-            alreadyOpenKeptZeroId: true,
-            alreadyOpenStrikes: 0
-        });
-    });
-
     it("retains signed attempts and observes chain open through the internal event bus", async function () {
         const result = await fixture
             .control()
@@ -362,7 +343,7 @@ describe("OpenChannelNegotiationService", function () {
             wrongOpenEventIgnored: true,
             submissionStayedPendingUntilObservation: true,
             matchingOpenEventClearedAttempt: true,
-            matchingOpenEventRetainedChannelId: false
+            matchingOpenEventRetainedChannelId: true
         });
     });
 
@@ -435,9 +416,13 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.unopenedReceiptTargetRetained).to.equal(true);
     });
 
-    it("ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection", async function () {
+    it("a mined ordinary opening failure closes the peer at once, keeps the attempt until the opening deadline, then retries, and leaves no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
+        // The sent terms can land until their deadline: matching again before
+        // it could leave this node in a channel it does not follow.
+        expect(result.ordinaryReceiptAttemptRetained).to.equal(true);
+        expect(result.ordinaryReceiptTransportClosed).to.equal(true);
         expect(result.ordinaryReceiptOutcome).to.equal("retry");
         // A reverted opening retries; a detached rejection would end the
         // runtime instead.
@@ -607,14 +592,18 @@ describe("OpenChannelNegotiationService", function () {
             ).to.deep.equal({ ...REJECTED, outcome: "targeted-failed" });
         });
 
-        it("the mined opening fails and the chain names the peer's deposit → the peer is blacklisted", async function () {
+        it("the mined opening fails and the chain names the peer's deposit → the peer is blacklisted and the attempt goes on", async function () {
             expect(
                 await failOpening({
                     mode: "ordinary",
                     step: "mined",
                     named: "peer"
                 })
-            ).to.deep.equal({ ...BLACKLISTED, outcome: "retry" });
+            ).to.deep.equal({
+                ...BLACKLISTED,
+                outcome: "pending",
+                outcomeAtDeadline: "retry"
+            });
         });
 
         it("a targeted mined opening fails and the chain names the peer's deposit → the peer is blacklisted", async function () {
@@ -649,35 +638,95 @@ describe("OpenChannelNegotiationService", function () {
             ).to.deep.equal({ ...BLACKLISTED, outcome: "retry" });
         });
 
-        it("the simulation names this node's own deposit → the peer is not blamed", async function () {
+        it("the simulation names this node's own deposit → the peer is not blamed and the attempt goes on", async function () {
             expect(
                 await failOpening({
                     mode: "ordinary",
                     step: "simulated",
                     named: "own"
                 })
-            ).to.deep.equal({ ...NOT_BLAMED, sent: 0, outcome: "retry" });
+            ).to.deep.equal({
+                ...NOT_BLAMED,
+                sent: 0,
+                outcome: "pending",
+                outcomeAtDeadline: "retry"
+            });
         });
 
-        it("the mined opening fails on this node's own deposit → the peer is not blamed", async function () {
+        it("the mined opening fails on this node's own deposit → the peer is not blamed and the attempt goes on", async function () {
             expect(
                 await failOpening({
                     mode: "ordinary",
                     step: "mined",
                     named: "own"
                 })
-            ).to.deep.equal({ ...NOT_BLAMED, sent: 1, outcome: "retry" });
+            ).to.deep.equal({
+                ...NOT_BLAMED,
+                sent: 1,
+                outcome: "pending",
+                outcomeAtDeadline: "retry"
+            });
         });
 
-        it("the mined opening fails but would pass at the latest block → no reason is known and the peer is not blamed", async function () {
+        it("the mined opening fails but would pass at the latest block → no reason is known, the peer is not blamed and the attempt goes on", async function () {
             expect(
                 await failOpening({
                     mode: "ordinary",
                     step: "mined",
                     named: "none"
                 })
-            ).to.deep.equal({ ...NOT_BLAMED, sent: 1, outcome: "retry" });
+            ).to.deep.equal({
+                ...NOT_BLAMED,
+                sent: 1,
+                outcome: "pending",
+                outcomeAtDeadline: "retry"
+            });
         });
+
+        it("the mined opening fails because another account landed the same opening first → the attempt goes on and the peer stays connected", async function () {
+            expect(
+                await failOpening({
+                    mode: "ordinary",
+                    step: "mined",
+                    named: "alreadyOpen"
+                })
+            ).to.deep.equal({
+                ...NOT_BLAMED,
+                transportClosed: false,
+                sent: 1,
+                outcome: "pending",
+                outcomeAtDeadline: "retry"
+            });
+        });
+    });
+
+    it("terms that finish late behind a repeat of them keep the deadline read armed", async function () {
+        const result = await fixture
+            .control()
+            .p2pManagerProbe.probeOverlappingNegotiationMessages("same")
+            .request();
+
+        expect(result.deadlineReadStaysArmed).to.equal(true);
+    });
+
+    it("a proposal repeated while the first one is still checked sends one opening", async function () {
+        const result = await fixture
+            .control()
+            .p2pManagerProbe.probeOverlappingNegotiationMessages("same")
+            .request();
+
+        expect(result.openingsSent).to.equal(1);
+        expect(result.peerBlacklisted).to.equal(false);
+    });
+
+    it("a conflicting proposal that arrives while the first one is still checked blacklists the peer and sends one opening", async function () {
+        const result = await fixture
+            .control()
+            .p2pManagerProbe.probeOverlappingNegotiationMessages("conflicting")
+            .request();
+
+        expect(result.openingsSent).to.equal(1);
+        expect(result.peerBlacklisted).to.equal(true);
     });
 
     it("clears the selected ID after an unsigned ordinary failure and resumes matching", async function () {

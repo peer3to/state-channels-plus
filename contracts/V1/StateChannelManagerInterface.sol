@@ -344,7 +344,7 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function openChannelGenesis(JoinChannel[] memory joinChannels, bytes memory optionalOpeningData)
         external
-        pure
+        view
         virtual
         returns (bytes memory encodedGenesisState);
 }

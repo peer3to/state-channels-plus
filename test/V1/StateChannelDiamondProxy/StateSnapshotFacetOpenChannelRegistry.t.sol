@@ -27,6 +27,7 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
     // the call that the next transfer makes as `reentrantSender`, empty for none, and its revert data
     bytes internal reentrantCall;
     address internal reentrantSender;
+    bool internal reentrantCallPasses;
     bytes internal reentrantRevert;
     uint256 internal paidAmount;
     // whether CHANNEL_A was open at every deposit
@@ -47,7 +48,7 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
         delete reentrantCall;
         vm.prank(reentrantSender);
         (bool success, bytes memory result) = address(diamond).call(encoded);
-        assertFalse(success, "the nested call is refused");
+        assertEq(success, reentrantCallPasses, "the nested call's result");
         reentrantRevert = result;
     }
 
@@ -58,7 +59,7 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
         bytes memory encoded = reentrantOpen;
         if (encoded.length == 0) return;
         delete reentrantOpen;
-        diamond.open(abi.decode(encoded, (OpenChannelConfirmation)));
+        _open(abi.decode(encoded, (OpenChannelConfirmation)));
     }
 
     function test_open_reenteredByItsOwnDeposit_revertsBothOpens() public {
@@ -78,7 +79,7 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
                 abi.encodeWithSelector(RaceConditionChannelAlreadyOpen.selector, CHANNEL_A)
             )
         );
-        diamond.open(confirmation);
+        _open(confirmation);
 
         _assertRegistry(new bytes32[](0));
         (bool open,) = diamond.isChannelOpen(CHANNEL_A);
@@ -90,7 +91,7 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
 
         // premise - the same terms open the channel when the deposit does not re-enter
         delete reentrantOpen;
-        diamond.open(confirmation);
+        _open(confirmation);
         _assertRegistry(_oneId(CHANNEL_A));
         assertEq(diamond.getChannelBalance(CHANNEL_A).totalDeposits.amount, 7, "each deposit counted once");
     }
@@ -154,6 +155,28 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
         );
         assertEq(paidAmount, 3, "paid once");
         assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 3, "counted once");
+    }
+
+    function test_updateStateSnapshotFork_reenteredByItsOwnExit_paysTheExitOnce() public {
+        vm.warp(1_000_000);
+        _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 10);
+        MessageBlock[] memory outbound = _exitBlock(CHANNEL_A, vm.addr(ALICE_PK), 3);
+        // the reduced fork's genesis commits the exit
+        address[] memory participants = diamond.getStateSnapshot(CHANNEL_A).snapshotData.participants;
+        (, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, participants, _twoPartyPrivateKeys(), outbound);
+        StateSnapshot memory genesis = _seedReducedFork(snapshots[0].snapshotData);
+        vm.etch(address(consumerFacet), address(new ReentrantConsumerFacet(this)).code);
+        reentrantCall = abi.encodeCall(diamond.updateStateSnapshotFork, (CHANNEL_A, genesis, outbound));
+        reentrantCallPasses = true;
+
+        diamond.updateStateSnapshotFork(CHANNEL_A, genesis, outbound);
+
+        assertEq(reentrantCall.length, 0, "the exit made the nested update");
+        assertEq(paidAmount, 3, "paid once");
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 3, "counted once");
+        assertEq(diamond.getStateSnapshot(CHANNEL_A).forkId, genesis.forkId, "the fork is adopted");
     }
 
     function test_updateStateSnapshotSameFork_finalCloseRemovesFirstAndRepairsMovedIndex() public {
@@ -405,20 +428,10 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
         vm.warp(1_000_000);
         _openChannel(CHANNEL_A, _twoPartyPrivateKeys());
         _deposit(CHANNEL_A, ALICE_PK, 5);
-        StateSnapshot memory current = diamond.getStateSnapshot(CHANNEL_A);
-        ChannelBalance memory balance = diamond.getChannelBalance(CHANNEL_A);
         // the reduced fork's genesis: nobody left, the deposit counted at its inbound head
-        StateSnapshot memory genesis;
-        genesis.snapshotData = current.snapshotData;
-        genesis.snapshotData.participants = new address[](0);
-        genesis.snapshotData.originForkId = current.forkId;
-        genesis.snapshotData.latestInboundMessageBlockHash = balance.latestInboundMessageBlockHash;
-        genesis.snapshotData.latestInboundMessageBlockHeight = balance.latestInboundMessageBlockHeight;
-        genesis.forkId = keccak256(abi.encode(genesis.snapshotData));
-        bytes memory proxyCode = address(diamond).code;
-        vm.etch(address(diamond), type(ReducedForkSeeder).runtimeCode);
-        genesis.timestamp = ReducedForkSeeder(address(diamond)).seedReducedFork(CHANNEL_A, genesis.forkId);
-        vm.etch(address(diamond), proxyCode);
+        (, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _twoPartyPrivateKeys());
+        StateSnapshot memory genesis = _seedReducedFork(snapshots[0].snapshotData);
         ExitChannel memory residual = ExitChannel({participant: address(0), balance: Balance({amount: 5, data: ""})});
 
         vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (residual)), 1);
@@ -429,6 +442,17 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness, TransferOb
         assertEq(updates[updates.length - 1].amount, 5, "the residual is withdrawn");
         (bool open,) = diamond.isChannelOpen(CHANNEL_A);
         assertFalse(open, "the adopted fork closes the channel");
+    }
+
+    /// CHANNEL_A's fork was disputed and reduced to the returned genesis, which holds `data`.
+    function _seedReducedFork(SnapshotData memory data) internal returns (StateSnapshot memory genesis) {
+        genesis.snapshotData = data;
+        genesis.snapshotData.originForkId = diamond.getStateSnapshot(CHANNEL_A).forkId;
+        genesis.forkId = keccak256(abi.encode(genesis.snapshotData));
+        bytes memory proxyCode = address(diamond).code;
+        vm.etch(address(diamond), type(ReducedForkSeeder).runtimeCode);
+        genesis.timestamp = ReducedForkSeeder(address(diamond)).seedReducedFork(CHANNEL_A, genesis.forkId);
+        vm.etch(address(diamond), proxyCode);
     }
 
     function test_updateStateSnapshotSameFork_openChannelKeepsItsCustody() public {

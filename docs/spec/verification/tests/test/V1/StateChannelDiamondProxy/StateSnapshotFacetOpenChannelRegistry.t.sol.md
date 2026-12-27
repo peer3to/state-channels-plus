@@ -13,6 +13,7 @@ The Foundry harness opens real manager channels and submits threshold-signed zer
 - `test_open_storesTheChannelBeforeItTakesTheFirstDeposit`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P39, REQ-ENFADM-3-6A3BEB.T1.P7
 - `test_joinChannel_reenteredByItsOwnDeposit_countsTheJoinOnce`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P39, REQ-ENFADM-3-6A3BEB.T1.P6
 - `test_updateStateSnapshotSameFork_reenteredByItsOwnExit_paysTheExitOnce`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P69, REQ-ENFSNAP-1-FYN3BW.T1.P7
+- `test_updateStateSnapshotFork_reenteredByItsOwnExit_paysTheExitOnce`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P70
 - `test_updateStateSnapshotSameFork_finalCloseRemovesFirstAndRepairsMovedIndex`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P3, REQ-LIF-8-2HDG3A.T1.P4
 - `test_updateStateSnapshotSameFork_finalCloseRemovesMiddle`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P4, REQ-LIF-8-2HDG3A.T1.P5
 - `test_updateStateSnapshotSameFork_finalCloseRemovesLast`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P5, REQ-LIF-8-2HDG3A.T1.P6

@@ -900,8 +900,8 @@ export class StubService extends ANetworkRpcService<
     heldOpeningSubmissions: (() => void)[] = [];
     /** Decoded contract error names of opening steps the chain rejected. */
     openingSubmissionRejections: string[] = [];
-    /** Opening transactions sent while the opening hold stub is set. */
-    openingTransactionsSent = 0;
+    /** Hashes of the opening transactions sent while the opening hold stub is set. */
+    openingTransactionHashes: string[] = [];
     /** The opening step the hold stub parks; none after its release. */
     openingHoldStep?: "send" | "simulate";
     /** Deadline the short-opening-deadline stub gave this proposer's terms. */

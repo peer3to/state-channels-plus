@@ -210,7 +210,7 @@ export async function assertCustomRpcRuntimeFlow(
         await peer0.hostRpc.network.joinSelectedKey(channelId).request();
         await peer1.hostRpc.network.joinSelectedKey(channelId).request();
 
-        const openTx = await channelManager.open({
+        const openTx = await channelManager.connect(peer0Wallet).open({
             encodedOpenChannel: Codec.encode(openChannel, Type.OpenChannel),
             signatures
         });

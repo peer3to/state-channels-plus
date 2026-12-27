@@ -153,7 +153,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
 
     /// @dev The custody hooks (deposit, withdraw) are for the manager, which delegatecalls
     ///     them directly. An outside call that would fall through to one of them is refused
-    ///     like any `onlySelf` op. The genesis hook is pure, so it stays callable.
+    ///     like any `onlySelf` op. The genesis hook only reads, so it stays callable.
     fallback() external {
         bytes4 sig = msg.sig;
         if (sig == AConsumerFacet.deposit.selector || sig == AConsumerFacet.withdraw.selector) _requireSelf();
@@ -233,9 +233,21 @@ contract StateChannelManagerProxy is StateChannelCommon {
             ErrorAtLeastTwoParticipantsRequired(openChannelData.participants.length)
         );
 
+        // a negotiated ID belongs to its participants: no other set can open it first
+        if (UtilityFacet(codeUtilityFacet).isNegotiatedChannelId(openChannelData.channelId)) {
+            bytes32 expectedChannelId = UtilityFacet(codeUtilityFacet)
+                .computeNegotiatedChannelId(openChannelData.participants, openChannelData.salt);
+            require(
+                openChannelData.channelId == expectedChannelId,
+                ErrorNegotiatedChannelIdMismatch(expectedChannelId, openChannelData.channelId)
+            );
+        }
+
         // reject zero-address and duplicate participants
+        bool isSubmitterParticipant = false;
         for (uint256 i = 0; i < openChannelData.participants.length; i++) {
             require(openChannelData.participants[i] != address(0), ErrorZeroAddressParticipant());
+            if (openChannelData.participants[i] == msg.sender) isSubmitterParticipant = true;
             for (uint256 j = i + 1; j < openChannelData.participants.length; j++) {
                 require(
                     openChannelData.participants[i] != openChannelData.participants[j],
@@ -243,6 +255,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
                 );
             }
         }
+        // an outsider that copies a public confirmation cannot open with it
+        require(isSubmitterParticipant, ErrorOpenChannelInvalidSubmitter(msg.sender));
 
         // set zero balance for on-chain deposits/withdrawals
         Balance memory zeroBalance = codeStateMachine.getZeroBalance();

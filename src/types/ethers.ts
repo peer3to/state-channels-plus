@@ -97,6 +97,7 @@ bytes[] signatures
 
 export const OpenChannelEthersType = `tuple(
 bytes32 channelId,
+bytes32 salt,
 address[] participants,
 ${BalanceEthersType}[] balances,
 uint deadlineTimestamp,

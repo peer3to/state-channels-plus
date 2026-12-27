@@ -40,7 +40,6 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P20` — wrong attempt rejected
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P21` — duplicate and conflicting terms rejected
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P22` — malformed proposal rejected
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P23` — already-open derived ID rejected
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P24` — an authoritative targeted open settles one selected-channel handoff, preserves the fixed target, and punishes neither peer
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25` — an ordinary opening receipt proven to have failed closes with no strike, never excludes, and retries with no detached rejection
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P26` — an unsigned remote abort clears the attempt with no verdict and no strike
@@ -64,14 +63,18 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P44` — an opening receipt wait that fails without proof (no mined failed receipt, no decoded revert) rejects into the fatal handling, logs no revert, strikes no one and keeps the attempt
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P45` — an ordinary simulation that names the peer's deposit sends nothing and suspends the peer without a verdict
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P46` — a targeted simulation that names the peer's deposit sends nothing and suspends the peer
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P47` — an ordinary mined failure that names the peer's deposit blacklists the peer
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P47` — an ordinary mined failure that names the peer's deposit blacklists the peer and keeps the attempt
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P48` — a targeted mined failure that names the peer's deposit blacklists the peer
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P49` — a mined failure on the peer's deposit after the attempt ended still blacklists the peer
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P50` — a simulation that names this node's own deposit closes the peer with no strike
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P51` — a mined failure on this node's own deposit closes the peer with no strike
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P52` — a mined failure whose new simulation passes closes the peer with no strike
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P50` — a simulation that names this node's own deposit closes the peer with no strike and keeps the attempt
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P51` — a mined failure on this node's own deposit closes the peer with no strike and keeps the attempt
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P52` — a mined failure whose new simulation passes closes the peer with no strike and keeps the attempt
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P53` — a mined failure on the peer's deposit blacklists the peer when the attempt ended during the send
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P54` — a simulation that names the peer's deposit suspends the peer when the attempt ended during the simulation
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P55` — a mined failure whose new simulation finds the channel already open keeps the attempt and the peer
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P56` — terms that finish late behind a repeat of them keep the deadline read armed
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P57` — a proposal repeated while the first one is checked sends one opening
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P58` — a conflicting proposal that arrives while the first one is checked blacklists the peer and sends one opening
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 
@@ -117,7 +120,6 @@ Opening-data and genesis hooks, stale-attempt rule
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P17` — higher role, the genesis hook rejects the agreed balances: the proposal is refused with "Genesis hook rejects the opening terms", nothing is co-signed or opened, attempt and channel ID cleared, retry outcome, the proposer closed and suspended for the session, no blacklist (the lower's close at the deadline is P25)
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P18` — lower role, the genesis hash arrives after cancellation: no proposal for the old attempt and the replacement stays current with its channel, deadline and pending outcome, and opens
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P19` — higher role, the genesis hash arrives after cancellation for a stale proposal carrying a junk hash: the old proposal is answered without signing or a mismatch verdict, the old peer has no blacklist or strike, the old channel never opens, the replacement stays current and opens
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P20` — lower role, the counterparty opens the derived ID first with another participant set and a hash no genesis derives from: retry outcome, the counterparty blacklisted, the runtime keeps running with no genesis installed
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P21` — lower role, the genesis hook fails after cancellation: no proposal for the old attempt, no penalty for the old peer, the replacement stays current with its channel, deadline and pending outcome, and opens
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P22` — higher role, the genesis hook fails after cancellation: the old proposal fails with "Genesis hook rejects the opening terms", the old peer has no blacklist, the old channel never opens, the replacement stays current and opens
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P23` — targeted mode, another participant set opens the selected channel first with a hash no genesis derives from: `observed-target-open` outcome, no blacklist, the runtime keeps running with no genesis installed
@@ -128,6 +130,7 @@ Opening-data and genesis hooks, stale-attempt rule
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P30` — lower role, the genesis hook run fails outside the EVM: fatal with that error, the attempt cleared, no proposal, no strike, blacklist or close
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P31` — higher role, the genesis hook run fails outside the EVM: fatal with that error, the proposal is refused, the attempt is cleared, nothing is co-signed or opened and the proposer is not blamed
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P32` — targeted mode, the genesis hook rejects the agreed balances: `targeted-failed` outcome, the attempt cleared, the channel stays selected, no proposal, strike, suspension or close
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P33` — lower role, another participant set tries to open the derived ID first: the chain refuses it by name, and the attempt completes with its own opening and no blacklist
 
 ## UNIT-TEST-OBSERVED-OPEN-CLASSIFICATION-1-2WWP73
 

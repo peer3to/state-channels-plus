@@ -1446,7 +1446,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         const stubService = this.service;
         stubService.openingHoldStep = step;
         stubService.openingSubmissionRejections = [];
-        stubService.openingTransactionsSent = 0;
+        stubService.openingTransactionHashes = [];
         const recordRejection = (error: unknown) =>
             stubService.openingSubmissionRejections.push(
                 tryDecodeCustomError(error)?.name ?? "undecoded"
@@ -1489,23 +1489,26 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         patch("simulateOpening", "simulate", (revert) => {
             if (
                 revert !== undefined &&
-                stubService.openingTransactionsSent === 0
+                stubService.openingTransactionHashes.length === 0
             )
                 recordRejection(revert);
         });
         patch("submitOpening", "send", (tx) => {
-            stubService.openingTransactionsSent += 1;
+            const { hash } = tx as ContractTransactionResponse;
+            stubService.openingTransactionHashes.push(hash);
             DetachedPromises.collect(
-                stubService.recordMinedOpeningRejection(
-                    (tx as ContractTransactionResponse).hash
-                )
+                stubService.recordMinedOpeningRejection(hash)
             );
         });
         return true;
     }
 
     public getOpeningTransactionsSent(): number {
-        return this.service.openingTransactionsSent;
+        return this.service.openingTransactionHashes.length;
+    }
+
+    public getOpeningTransactionHashes(): string[] {
+        return [...this.service.openingTransactionHashes];
     }
 
     public getHeldOpeningSubmissionCount(): number {

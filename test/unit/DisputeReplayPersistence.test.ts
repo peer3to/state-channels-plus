@@ -214,8 +214,21 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             const staged = await stageFrozenViewBehindDisputeTail(h);
             const frozen = h.getPeer(staged.frozenIndex);
             await h.network.reconnectPeers([staged.frozenIndex]);
-            // it catches up by sync, and a synced block carries no signature
-            // of its own; the block after that it receives and signs live
+            // It writes the second block below: it catches up by sync before
+            // the first one, whose timestamp starts its turn. A synced block
+            // carries no signature of its own; later ones it signs live.
+            const disputer = h.getPeer(staged.disputerIndex);
+            const tail = (await h
+                .control(disputer)
+                .query.getLatestBlockHeight(staged.forkId)
+                .request())!;
+            expect(
+                await h
+                    .control(frozen)
+                    .spectate.sync(disputer.address, staged.forkId, tail)
+                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() }),
+                "the reconnected peer catches up"
+            ).to.equal(true);
             await h.transition.advanceState({
                 count: 1,
                 waitForFinalization: false

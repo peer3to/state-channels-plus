@@ -161,13 +161,13 @@ describe("E2E: Participant Lifecycle", function () {
                     { channelId: "participant-registry-extra-second" }
                 )
             ];
-            for (const channel of extraChannels) {
+            for (const [index, channel] of extraChannels.entries()) {
                 const signed = await Promise.all(
                     h.peers.map((peer) =>
                         SignatureUtils.signOpenChannel(channel, peer.signer)
                     )
                 );
-                await h.channelManager.open({
+                await h.channelManager.connect(h.peers[index].signer).open({
                     encodedOpenChannel: signed[0].encoded,
                     signatures: signed.map((entry) => entry.signature as Bytes)
                 });
@@ -763,7 +763,7 @@ describe("E2E: Participant Lifecycle", function () {
                 )
             );
             const openRevert = await rejectionOf(
-                h.channelManager.open({
+                h.channelManager.connect(h.peers[0].signer).open({
                     encodedOpenChannel: openSignatures[0].encoded,
                     signatures: openSignatures.map(
                         (entry) => entry.signature as Bytes

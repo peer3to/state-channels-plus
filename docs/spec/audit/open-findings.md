@@ -2665,7 +2665,7 @@ sent, then destroys the provider
 ([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md),
 [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59)).
 Two requests still fail under it: one waiting for a node, or on a socket that drops during the wait
-while no other node is connected, is rejected with `NETWORK_ERROR` since no node reconnects; one on a socket that stays silent past
+while no other node is connected, is rejected with `UNSUPPORTED_OPERATION` since no node reconnects; one on a socket that stays silent past
 the bound is rejected by the destroy. When that request is the head read of an ethers transaction
 wait's listener (the gas-usage recorder's `wait(1)`), ethers leaves the rejection unhandled.
 Regressions for the bounded behaviour:
@@ -2847,31 +2847,22 @@ machine, or record these as documented integrator obligations with review guidan
 
 ### FIND-CONSUMER-1-WP31N1
 
-**Defect:** Open (2026-11-21). Any account can call the consumer adapter's `deposit` and `withdraw`
+**Defect:** Resolved (2026-12-26). Any account could call the consumer adapter's `deposit` and `withdraw`
 directly through the manager.
 [`StateChannelManagerProxy`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md)
-sends every selector it does not route to the consumer facet by `delegatecall`, and
+sent every selector it did not route to the consumer facet by `delegatecall`, and
 [`AConsumerFacet`](../implementation/source/contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol.md)
 declares both hooks `external` with no `onlySelf`. The protocol's own path, `depositAssetsComposable`
-and `withdrawAssetsComposable`, is `onlySelf`; the direct path skips it, its bookkeeping and its
+and `withdrawAssetsComposable`, is `onlySelf`; the direct path skipped it, its bookkeeping and its
 events.
 [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
-requires direct external access to be refused; its planned test
-[`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1)
-has no evidence. A throwaway Foundry test on 761be8b11, with the deposit-counting test consumer
-facet etched in, showed it: called from an unrelated address, `deposit` returned `true`, wrote the
-manager's storage and logged nothing, and `withdraw` returned `true`. `MathConsumerFacet` does
-nothing in either hook, so the example deployment loses nothing. An adapter that holds assets would
-pay out on a direct `withdraw`.
+requires direct external access to be refused.
 
-**Proposed direction:** Refuse the adapter hooks at the manager unless the manager itself calls
-them, and add the test of
-[`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1). Where the check lives (the proxy fallback, the
-abstract adapter, or each adapter) is the engineer's decision.
+**Resolution:** the proxy fallback refuses both hooks unless the manager itself calls them. The engineer chose the
+fallback, and [`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j) records the decision. Evidence:
+[`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1).
 
-**Fix in review (2026-11-22):** the engineer chose the proxy fallback. PR #614, against `dev`, refuses
-both hooks there unless the manager itself calls, adds the test, and resolves [`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j) on `dev`,
-which tracked the same defect. This finding closes when #614 merges and the stack takes it in.
+**Residual:** a manager deployed before this change keeps the old routing.
 
 <a id="find-join-unopened-1-bn4qym"></a>
 
@@ -3199,3 +3190,20 @@ free transaction runs. The answer of the local call then differs from the endpoi
 **Accepted as intended by Luka.** The chain can accept a countersigned top-up before it receives the exit snapshot, including when the channel has already finalized the voluntary exit. The original concern was that processing the JOIN could seat the member again. This scenario came from code inspection and was not reproduced.
 
 **Disposition:** Both orders are normal behavior. No special exit classification or change is required. [Original card](https://trello.com/c/KxHcucew).
+
+## Clock of several runtimes in one thread
+
+<a id="find-clock-runtimes-1-pbrgah"></a>
+
+### FIND-CLOCK-RUNTIMES-1-PBRGAH
+
+**Open; low.** Runtimes that share one thread share one [Clock](../implementation/source/src/Clock.ts.md). It follows the new blocks of the
+provider of the runtime that started last. When that runtime closes, no provider feeds the Clock, and the runtimes still alive in the thread keep
+its last adjustment until another runtime starts. For them
+[`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt) does not hold.
+
+**Impact:** only a chain that runs ahead of wall time, or a clock that started on an old head and saw no block since, leaves such a runtime
+behind. A thread with one runtime is not affected. Found by reading the code, no test.
+
+**Disposition:** deferred. A fix makes the Clock know the provider of every live runtime in its thread and move to another one.
+[Follow-up](https://trello.com/c/3U3B8VhW).

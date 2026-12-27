@@ -163,7 +163,7 @@ export class P2pRuntimeHostRoot<
     private maxChannelParticipants!: number;
     private maxEncodedDisputeBytes!: number;
     private maxMilestoneBlocks!: number;
-    // The deployed consumer facet's code; its pure genesis hook runs on a local copy.
+    // The deployed consumer facet's code; its genesis hook runs on a local copy.
     private consumerFacetCode!: string;
     private signerAddress!: string;
     private readonly context: HostContext;
@@ -492,7 +492,7 @@ export class P2pRuntimeHostRoot<
                 connectedScmContract.getMaxChannelParticipants(),
                 connectedScmContract.getMaxEncodedDisputeBytes(),
                 connectedScmContract.getMaxMilestoneBlocks(),
-                // the consumer facet's code, read once: its pure genesis hook runs on a local copy
+                // the consumer facet's code, read once: its genesis hook runs on a local copy
                 connectedScmContract
                     .facetAddressForSelector(
                         StateChannelManagerInterface__factory.createInterface().getFunction(

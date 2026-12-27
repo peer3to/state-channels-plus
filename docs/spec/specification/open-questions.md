@@ -580,6 +580,11 @@ the higher peer's own funding failure blames nobody. Covered by
 [`REQ-NEG-4-ZQ0985.T1.P23`](peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p23) to
 [`P31`](peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p31).
 
+**Extended (2026-12-26, engineer decision, Luke):** a sent opening stays valid until its deadline, so after a
+mined failure an ordinary attempt closes its peer at once but goes on: an observed opening completes it, and only
+its expiry matches again. An opening that fails on the submitter's own deposit takes the same path. Both are
+interim: a follow-up replaces the wait for the deadline.
+
 <a id="oq-spec-spectator-relay-1-v6f216"></a>
 
 ## OQ-SPEC-SPECTATOR-RELAY-1-V6F216 — Future spectator relaying

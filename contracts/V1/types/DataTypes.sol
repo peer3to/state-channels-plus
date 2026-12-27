@@ -72,7 +72,8 @@ struct Balance {
 }
 
 struct OpenChannel {
-    bytes32 channelId; // could be computed on-chain, but if known in advance, easy to index
+    bytes32 channelId; // chosen, or negotiated: computed from `participants` and `salt` (UtilityFacet)
+    bytes32 salt; // makes a negotiated channelId unique; unused for a chosen one
     address[] participants;
     Balance[] balances; // parallel array to participants
     uint256 deadlineTimestamp;

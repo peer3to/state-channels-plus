@@ -18,8 +18,12 @@ export const OPEN_CHANNEL_DEADLINE_SECONDS = 60;
 // `open` that reverts as expired.
 export const OPEN_CHANNEL_MIN_REMAINING_SECONDS =
     OPEN_CHANNEL_DEADLINE_SECONDS / 2;
-export const NEGOTIATED_CHANNEL_DOMAIN = ethers.id(
-    "peer3.state-channel.negotiated-channel.v1"
+const NEGOTIATED_PREFIX_BYTES = 8;
+/** First bytes of every negotiated channel ID (`UtilityFacet.sol`). */
+const NEGOTIATED_CHANNEL_PREFIX = ethers.dataSlice(
+    ethers.id("peer3.state-channel.negotiated-channel.v2"),
+    0,
+    NEGOTIATED_PREFIX_BYTES
 );
 
 export const compareAddresses = (a: Address, b: Address): number => {
@@ -30,7 +34,14 @@ export const compareAddresses = (a: Address, b: Address): number => {
     return 0;
 };
 
-export function deriveNegotiatedChannelId(match: LobbyMatch): string {
+/**
+ * The channel ID of a match and the salt its opening terms carry. The chain
+ * computes the same ID (`UtilityFacet.sol`), so only this pair can open it.
+ */
+export function deriveNegotiatedChannel(match: LobbyMatch): {
+    channelId: string;
+    salt: string;
+} {
     const selector = getChecksumAddress(match.selectorAddress);
     const advertiser = getChecksumAddress(match.advertiserAddress);
     if (selector === advertiser) {
@@ -49,29 +60,39 @@ export function deriveNegotiatedChannelId(match: LobbyMatch): string {
     if (!ethers.isHexString(match.attemptNonce, 32)) {
         throw new Error("Negotiated channel attempt must be bytes32");
     }
-    const [lower, higher] =
-        compareAddresses(selector, advertiser) < 0
-            ? [selector, advertiser]
-            : [advertiser, selector];
-    const lowerChallenge =
-        lower === selector
-            ? match.selectorChallenge
-            : match.advertiserChallenge;
-    const higherChallenge =
-        higher === selector
-            ? match.selectorChallenge
-            : match.advertiserChallenge;
-    return ethers.keccak256(
+    const isSelectorLower = compareAddresses(selector, advertiser) < 0;
+    const salt = ethers.keccak256(
+        ethers.concat(
+            isSelectorLower
+                ? [match.selectorChallenge, match.advertiserChallenge]
+                : [match.advertiserChallenge, match.selectorChallenge]
+        )
+    );
+    const digest = ethers.keccak256(
         ethers.AbiCoder.defaultAbiCoder().encode(
-            ["bytes32", "address", "address", "bytes32", "bytes32"],
+            ["address[]", "bytes32"],
             [
-                NEGOTIATED_CHANNEL_DOMAIN,
-                lower,
-                higher,
-                lowerChallenge,
-                higherChallenge
+                isSelectorLower
+                    ? [selector, advertiser]
+                    : [advertiser, selector],
+                salt
             ]
         )
+    );
+    return {
+        channelId: ethers.concat([
+            NEGOTIATED_CHANNEL_PREFIX,
+            ethers.dataSlice(digest, 0, 32 - NEGOTIATED_PREFIX_BYTES)
+        ]),
+        salt
+    };
+}
+
+/** Whether the chain computes `channelId` from the participants that open it. */
+export function isNegotiatedChannelId(channelId: BytesLike): boolean {
+    return (
+        ethers.dataSlice(channelId, 0, NEGOTIATED_PREFIX_BYTES) ===
+        NEGOTIATED_CHANNEL_PREFIX
     );
 }
 
@@ -84,6 +105,7 @@ export function getOpenChannelProposalMismatch(
     decoded: OpenChannelStruct,
     expected: {
         channelId: BytesLike;
+        salt: BytesLike;
         participants: [Address, Address];
         balances: OpenChannelStruct["balances"];
         /** Application opening data both peers derive locally; empty by default. */
@@ -96,6 +118,9 @@ export function getOpenChannelProposalMismatch(
         ethers.hexlify(decoded.channelId) !== ethers.hexlify(expected.channelId)
     ) {
         return "channelId mismatch";
+    }
+    if (ethers.hexlify(decoded.salt) !== ethers.hexlify(expected.salt)) {
+        return "salt mismatch";
     }
     if (decoded.participants.length !== expected.participants.length) {
         return "participants length mismatch";

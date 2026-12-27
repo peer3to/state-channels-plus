@@ -9,6 +9,8 @@ error ErrorDuplicateParticipant(address participant);
 // retrieveSignerAddresses fills a failed slot with the zero address, which then matches no participant
 // open, join or top-up admits.
 error ErrorZeroAddressParticipant();
+error ErrorOpenChannelInvalidSubmitter(address submitter);
+error ErrorNegotiatedChannelIdMismatch(bytes32 expectedChannelId, bytes32 actualChannelId);
 
 //State transition replay
 error ErrorStateTransitionFrameOutOfGas();

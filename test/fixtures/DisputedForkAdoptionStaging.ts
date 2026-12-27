@@ -32,15 +32,18 @@ async function holdReduceSubmits(h: MathPeerTestHarness) {
     };
 }
 
-// the peers install the reduced fork, and an honest timeout dispute opens its
+// an invalid block is disputed, the peers install the reduced fork, and an honest timeout dispute opens its
 // window while every reduce is pending
 async function reduceOntoDisputedFork(
     h: MathPeerTestHarness,
     fromForkId: ForkId
 ): Promise<ForkId> {
+    // held before the dispute: the reduce can be due before the dispute wait returns
     const held = await holdReduceSubmits(h);
     let reducedForkId: ForkId | undefined;
     try {
+        await h.byzantine.submitInvalidStateTransitionBlock(1);
+        await h.assert.dispute.initiatedAndCommitedWait({ expectedCount: 1 });
         await waitFor(
             async () => (await localForkOf(h)) !== fromForkId,
             h.event.protocolEventTimeoutMs()
@@ -70,8 +73,6 @@ export async function assertReduceLandsAloneThenLatestForkAdopted(): Promise<voi
     });
     const forkE = h.activeForkId! as ForkId;
 
-    await h.byzantine.submitInvalidStateTransitionBlock(1);
-    await h.assert.dispute.initiatedAndCommitedWait({ expectedCount: 1 });
     const forkF = await reduceOntoDisputedFork(h, forkE);
 
     // E's reduce landed alone; F is the latest fork but disputed -> the follow-up post adopts nothing

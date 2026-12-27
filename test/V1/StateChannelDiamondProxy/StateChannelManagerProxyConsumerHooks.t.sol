@@ -56,7 +56,7 @@ contract StateChannelManagerProxyConsumerHooksTest is DiamondHarness {
         uint256[] memory amounts = new uint256[](2);
         amounts[0] = ALICE_DEPOSIT;
         amounts[1] = BOB_DEPOSIT;
-        diamond.open(_openChannelConfirmation(CHANNEL_ID, _twoPartyPrivateKeys(), amounts));
+        _open(_openChannelConfirmation(CHANNEL_ID, _twoPartyPrivateKeys(), amounts));
     }
 
     function test_open_depositHookPullsEveryOpeningDeposit() public view {
@@ -81,7 +81,7 @@ contract StateChannelManagerProxyConsumerHooksTest is DiamondHarness {
                 abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, bob, 0, BOB_DEPOSIT)
             )
         );
-        diamond.open(confirmation);
+        _open(confirmation);
 
         assertEq(token.balanceOf(vm.addr(ALICE_PK)), aliceBalance, "alice paid for a failed open");
     }
@@ -91,6 +91,7 @@ contract StateChannelManagerProxyConsumerHooksTest is DiamondHarness {
         OpenChannelConfirmation memory confirmation = _secondOpening();
         vm.etch(address(token), address(new GasBurner()).code);
 
+        _prankAsOpener(confirmation);
         vm.expectRevert(bytes(DELEGATECALL_FAILED));
         diamond.open{gas: HOOK_GAS}(confirmation);
     }
@@ -108,6 +109,7 @@ contract StateChannelManagerProxyConsumerHooksTest is DiamondHarness {
         calls[0] = abi.encodeCall(StateChannelManagerInterface.open, (_secondOpening()));
         vm.etch(address(consumerFacet), address(new GasExhaustingConsumerFacet(new GasBurner())).code);
 
+        vm.prank(vm.addr(ALICE_PK));
         vm.expectRevert(bytes(DELEGATECALL_FAILED));
         diamond.multicallIndependent{gas: HOOK_GAS}(calls);
     }

@@ -223,7 +223,17 @@ abstract contract DiamondHarness is Test {
         uint256[] memory amounts,
         uint256 deadlineTimestamp
     ) internal view returns (OpenChannelConfirmation memory) {
-        OpenChannel memory openChannel;
+        return _signOpening(
+            _openingTerms(channelId, participantPrivateKeys, amounts, deadlineTimestamp), participantPrivateKeys
+        );
+    }
+
+    function _openingTerms(
+        bytes32 channelId,
+        uint256[] memory participantPrivateKeys,
+        uint256[] memory amounts,
+        uint256 deadlineTimestamp
+    ) internal view returns (OpenChannel memory openChannel) {
         openChannel.channelId = channelId;
         openChannel.participants = new address[](participantPrivateKeys.length);
         openChannel.balances = new Balance[](participantPrivateKeys.length);
@@ -241,20 +251,33 @@ abstract contract DiamondHarness is Test {
             });
         }
         openChannel.genesisStateHash = keccak256(genesisReference.openChannelGenesis(joins, openChannel.data));
+    }
 
-        bytes memory encodedOpenChannel = abi.encode(openChannel);
-        bytes[] memory signatures = new bytes[](participantPrivateKeys.length);
-        for (uint256 i = 0; i < participantPrivateKeys.length; i++) {
-            signatures[i] = _sign(participantPrivateKeys[i], encodedOpenChannel);
+    function _signOpening(OpenChannel memory openChannel, uint256[] memory signerPrivateKeys)
+        internal
+        pure
+        returns (OpenChannelConfirmation memory confirmation)
+    {
+        confirmation.encodedOpenChannel = abi.encode(openChannel);
+        confirmation.signatures = new bytes[](signerPrivateKeys.length);
+        for (uint256 i = 0; i < signerPrivateKeys.length; i++) {
+            confirmation.signatures[i] = _sign(signerPrivateKeys[i], confirmation.encodedOpenChannel);
         }
-
-        return OpenChannelConfirmation({encodedOpenChannel: encodedOpenChannel, signatures: signatures});
     }
 
     function _openChannel(bytes32 channelId, uint256[] memory participantPrivateKeys) internal {
-        deployedDiamond.open(
-            _openChannelConfirmation(channelId, participantPrivateKeys, new uint256[](participantPrivateKeys.length))
-        );
+        _open(_openChannelConfirmation(channelId, participantPrivateKeys, new uint256[](participantPrivateKeys.length)));
+    }
+
+    /// Opens as the first participant: the manager refuses a sender that is no participant.
+    function _open(OpenChannelConfirmation memory confirmation) internal {
+        _prankAsOpener(confirmation);
+        deployedDiamond.open(confirmation);
+    }
+
+    /// The next call comes from the first participant of `confirmation`.
+    function _prankAsOpener(OpenChannelConfirmation memory confirmation) internal {
+        vm.prank(abi.decode(confirmation.encodedOpenChannel, (OpenChannel)).participants[0]);
     }
 
     /// the chain snapshot's same-fork successor with `nextParticipants` and every pending inbound consumed;

@@ -83,6 +83,7 @@ export const createOpenChannelTestObject = async (
                   )
               )
             : hash("0x2371"),
+        salt: ethers.ZeroHash,
         participants: participants,
         balances: balances,
         deadlineTimestamp: currentTime + 120, // 2 minutes from now

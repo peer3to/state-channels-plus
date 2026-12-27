@@ -92,6 +92,7 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P67` — replaying a funded close's proofs is refused and calls no withdrawal
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P68` — a last exit and the residual are withdrawn after the snapshot, balance record and open-channel entry are deleted
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P69` — an exit whose recipient submits the same update again during its payment meets the stored snapshot (`RaceConditionBlockHeightTooOld`); the exit is paid and counted once
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P70` — an exit of a successor-fork adoption whose recipient submits the same adoption again during its payment: the nested call changes nothing; the exit is paid and counted once
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 
