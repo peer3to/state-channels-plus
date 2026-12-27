@@ -19,6 +19,7 @@ Fatal cases check an upload that the chain refuses with an error that no handler
 - `the only standing dispute has a lower state, and the upload of the peer's higher view reaches the chain after the evidence period → the dispute is fatal`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P15
 - `another participant's dispute with the same view landed in time → the late upload of that view ends quietly and is not sent again`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P16
 - `the audit of the only standing dispute, with a lower state, ends after the evidence period → fatal before any upload: the reduction would miss the auditor's higher view`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P20
+- `the evidence upload of the only higher view is refused at submission, the auditor unable to pay its fee, and its resend runs after the evidence period → the resend uploads nothing and is fatal: the reduction would miss the auditor's higher view`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P27
 - `the audits end after the evidence period and another participant's dispute carried the same view in time → they end quietly and nothing is uploaded`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P21
 - `a leaving peer's first dispute carries the only higher view and reaches the chain after the evidence period of another peer's lower dispute → the dispute is fatal`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P17
 - `a leaving peer's late first dispute, whose view another participant's dispute carried in time → it ends quietly although its self-removal is missing`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P18

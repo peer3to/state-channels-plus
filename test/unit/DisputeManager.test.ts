@@ -82,6 +82,8 @@ import {
 } from "@test/fixtures/PrunedInboundStaging";
 import { assertRefusalAfterLiveForkSwitch } from "@test/fixtures/ReductionForkSwitchStaging";
 import {
+    DISPUTE_RESEND_TASK,
+    holdDisputeResends,
     hostBlockSpanMs,
     recordLogs,
     resendKillInLastBlock
@@ -120,7 +122,6 @@ const REFUSED_AT_SUBMISSION =
 const RESEND_REFUSED_AT_SUBMISSION =
     "dispute: the node refused the resend at submission";
 /** The manager's wait of one block before it sends a refused submission again. */
-const DISPUTE_RESEND_TASK = "dispute resend";
 /** The manager's error when a refused kill's period ends before the next block. */
 const KILL_PERIOD_ENDED =
     "dispute: the kill period ended while the node refused the kill";
@@ -1731,7 +1732,7 @@ describe("Unit: DisputeManager", function () {
             }
         });
 
-        it("a second dispute of the fork while its upload is refused at submission → once the disputer can pay, one dispute lands and the other attempt finds it accepted: no repeated-call fatal", async function () {
+        it("a second dispute of the fork while the resend of its upload refused at submission waits joins that resend and sends nothing of its own; once the disputer can pay, the one resend commits the dispute for both: no repeated-call fatal", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
@@ -1747,6 +1748,8 @@ describe("Unit: DisputeManager", function () {
                 if (peer.index !== disputer.index)
                     await h.rpcStub.suppressTimeoutCheck(peer.index);
             const logs = await recordLogs(h, disputer, ["disputeManager"]);
+            // the resend waits until the test runs it
+            const tasks = await holdDisputeResends(h, disputer);
             let drained: DrainedBalance | undefined;
             try {
                 drained = await drainNativeBalance(h, disputer);
@@ -1756,18 +1759,23 @@ describe("Unit: DisputeManager", function () {
                         withFirstBlockGrace: true
                     })
                 );
-                // dispute() returns once its resend settled
-                const second = disputeOnHost(h, disputer.index, forkId);
-                const refused = await logs.count(REFUSED_AT_SUBMISSION);
                 await waitFor(
-                    async () =>
-                        (await logs.count(REFUSED_AT_SUBMISSION)) >=
-                        refused + 2,
+                    async () => (await tasks.resends()) === 1,
                     h.event.protocolEventTimeoutMs()
                 );
+                const refused = await logs.count(REFUSED_AT_SUBMISSION);
+                // dispute() returns once the resend it joined settled
+                const second = disputeOnHost(h, disputer.index, forkId);
+                // absence window: an upload of its own would be refused by now
+                await sleep(2 * (await hostBlockSpanMs(h, disputer)));
+                expect(await logs.count(REFUSED_AT_SUBMISSION)).to.equal(
+                    refused
+                );
+                expect(await tasks.resends()).to.equal(1);
                 expect(TestSession.getFirstDetachedError()).to.equal(undefined);
 
                 await drained.refund();
+                expect(await tasks.runSuppressed()).to.equal(1);
                 await second;
                 await waitForCommittedDisputeOf(
                     h,
@@ -1783,6 +1791,7 @@ describe("Unit: DisputeManager", function () {
                 ).to.have.length(1);
             } finally {
                 await drained?.refund();
+                await tasks.restore();
                 await logs.restore();
             }
         });
@@ -2921,6 +2930,55 @@ describe("Unit: DisputeManager", function () {
                 // the margin applies: the period ends before the next block
                 expect(read.windowExists).to.equal(true);
                 expect(read.blockTimestamp).to.be.below(read.killPeriodEnd);
+                expect(await infos.count(NOTHING_OUTSTANDING)).to.equal(1);
+                expect(await errors.count(KILL_PERIOD_ENDED)).to.equal(0);
+                expect(await applies.applies()).to.deep.equal([]);
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                await applies.restore();
+                await errors.restore();
+                await infos.restore();
+            }
+        });
+
+        it("a resend of a refused kill read after its kill period ended, another member's kill on chain, sends nothing and logs no error: nothing of it is outstanding is logged at info, no kill reaches the chain and nothing is fatal", async function () {
+            const h = TestSession.getHarness();
+            const { killer, spammer, forkId } =
+                await h.scenario.stageUnkilledSpamDispute();
+            // peer 2 audit-failed the spam dispute too; its kill goes first
+            const other = h.getPeer(2);
+            await waitFor(
+                async () =>
+                    (await h.execOnHost(
+                        other,
+                        (sm) =>
+                            sm.storage.disputeFraudProofs.getDisputeFraudProofs()
+                                .length
+                    )) > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            await h.control(other).stub.restoreDisputeKill().request();
+            await killStoredDisputeOnHost(h, other.index);
+            expect(await h.query.onChainSlashedParticipants()).to.include(
+                spammer.address
+            );
+            const infos = await recordLogs(h, killer, ["disputeManager"]);
+            const errors = await recordLogs(
+                h,
+                killer,
+                ["disputeManager"],
+                "error"
+            );
+            const applies = await h.rpcStub.recordDisputeFraudProofApplies(
+                killer.index
+            );
+            try {
+                const read = await resendKillInLastBlock(h, killer, forkId, {
+                    isAfterEnd: true
+                });
+                expect(read.windowExists).to.equal(true);
+                expect(read.isExpired).to.equal(true);
                 expect(await infos.count(NOTHING_OUTSTANDING)).to.equal(1);
                 expect(await errors.count(KILL_PERIOD_ENDED)).to.equal(0);
                 expect(await applies.applies()).to.deep.equal([]);

@@ -1062,6 +1062,8 @@ export class StubService extends ANetworkRpcService<
         taskName: string;
         delayMs: number;
     }[] = [];
+    /** The suppressed tasks of the record stub, in order, until run. */
+    readonly suppressedScheduledTasks: (() => void | Promise<void>)[] = [];
     /** Event arg-tuples captured by the hold-event stubs. */
     readonly heldSnapshotUpdatedArgs: unknown[][] = [];
     readonly heldDisputeCommittedArgs: unknown[][] = [];

@@ -36,7 +36,7 @@
 Own upload: once per fork, retry or end after a refusal, fatal on an unknown failure
 
 - Setup: `dispute(forkId)` and `dispute(forkId, { kill })` on running peers, with real refusals of the chain or decoded refusals injected at the send or the receipt
-- Oracle: One accepted upload per fork while the marker holds; a refusal with a meaning releases the marker and rebuilds or ends quietly; a repeated refused call, a required dispute that cannot be sent and an unknown failure are fatal and send nothing more; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and sent again on the next block before `dispute` returns
+- Oracle: One accepted upload per fork while the marker holds; a refusal with a meaning releases the marker and rebuilds or ends quietly; a repeated refused call, a required dispute that cannot be sent and an unknown failure are fatal and send nothing more; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and sent again on the next block before `dispute` returns, a later attempt of the fork joining that one waiting resend
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1` — first call submits, second skips
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
@@ -104,7 +104,7 @@ Own upload: once per fork, retry or end after a refusal, fatal on an unknown fai
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P82` — a dispute under construction while the runtime is disposed, which then fails because the executor ended: the attempt rejects and no runtime error is reported
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P83` — an upload the node refuses at submission (the disputer cannot pay its fee) is logged with the node's reason, raises no detached error and is sent again one block later; once the disputer can pay, its dispute is committed
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P84` — a lone upload mined without revert data whose resend the node refuses at submission (the disputer cannot pay its fee) is logged, raises no detached error, rolls the marker back and is uploaded again on the next block; once the disputer can pay, its dispute is committed
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P85` — a second `dispute` of the fork while its upload is refused at submission: once the disputer can pay, one dispute lands, the other attempt finds it accepted, and no repeated call is fatal
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P85` — a second `dispute` of the fork while the resend of its upload refused at submission waits joins that resend and sends nothing of its own; once the disputer can pay, the one resend commits the dispute for both, and no repeated call is fatal
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P86` — a kill-and-dispute bundle the node refuses at submission is logged and not fatal and sent again on the next block, the kill still with the upload; once the auditor can pay, the spammer is slashed and the auditor's dispute is committed
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
@@ -126,7 +126,7 @@ Submission composition
 Kills and fraud proofs sent without our upload
 
 - Setup: `dispute(forkId, { kill })` when the own dispute is already accepted or cannot land any more, with and without a stored proof, in an open, expired and absent window, with real and injected refusals; block fraud proofs stored after the own dispute was accepted
-- Oracle: The kill is sent only with a stored proof while the kill period is open; the chain ignores a kill that lands later; a chain-state race has the killed dispute audited again and the fresh verdict acts; a repeated refused call and an unknown failure are fatal; a block fraud proof goes alone while it can still slash; a kill or block fraud proof the node refuses at submission, first send or resend after a mined failure, is logged and sent again on the next block; a resent kill whose kill period ends before the next block sends nothing and is logged as an error, unless nothing of it is outstanding
+- Oracle: The kill is sent only with a stored proof while the kill period is open; the chain ignores a kill that lands later; a chain-state race has the killed dispute audited again and the fresh verdict acts; a repeated refused call and an unknown failure are fatal; a block fraud proof goes alone while it can still slash; a kill or block fraud proof the node refuses at submission, first send or resend after a mined failure, is logged and sent again on the next block, a later send of the fork's lone proofs joining their one waiting resend; a resent kill whose kill period ends before the next block sends nothing and is logged as an error, unless nothing of it is outstanding
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P1` — valid kill
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — the counter is no longer stored: nothing is sent and `dispute` resolves
@@ -155,8 +155,9 @@ Kills and fraud proofs sent without our upload
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P28` — a kill refused until its kill period ends before the next block (the latest block's timestamp plus one block span) logs an error once, sends nothing then and is not sent again; `dispute` resolves with no host error
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P29` — a resend of a refused kill whose read finds the kill period open but ending before the next block sends no kill, logs the period's end as an error once and raises no host error
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P30` — a lone kill mined without revert data whose replay passes and whose resend the node refuses at submission is logged and sent again on the next block; once the killer can pay, it lands and slashes the spammer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P31` — a block fraud proof found after this node's dispute was accepted and refused at submission is sent again on the next block; once the disputer can pay, it slashes its offender
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P31` — a block fraud proof found after this node's dispute was accepted and refused at submission is sent again on the next block, and a later send of the fork joins that one waiting resend; once the disputer can pay, it slashes its offender
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P32` — a resend of a refused kill in the kill period's last block after another member's kill is on chain sends nothing, logs "nothing of it is outstanding" at info and no error
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P33` — a resend of a refused kill read after its kill period ended, another member's kill and slashes on chain: nothing of it is outstanding, no error is logged and nothing is sent
 
 ## UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM
 

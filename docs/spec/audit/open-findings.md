@@ -457,7 +457,7 @@ that the node refuses at submission (its pool does not admit the transaction and
 `HostNonceManager` marks it, `isRefusedSubmission`) is logged and sent again on the next block,
 instead of being fatal. Not after `chainFallbackTime`: by default it equals `evidenceTime`, so a
 resent kill or evidence upload would always miss its period; a resent kill whose kill period ends
-first is logged as an error. On the public testnet a seated player's timeout produced a 67,204-byte
+first is logged as an error while anything of it is outstanding. On the public testnet a seated player's timeout produced a 67,204-byte
 reduction above the chain's free-lane calldata cap; the node refused it as paid, and each refusal
 ended a bot. The retry does not bound transaction size: a transaction the node never admits is
 refused on every attempt. The size bound remains an open engineer decision. Mapped:
@@ -469,6 +469,24 @@ and `.P22`–`.P25`,
 `.P83`–`.P86` and
 [`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
 `.P27`–`.P32`; passed in focused runs only, the full gate is pending.
+
+**Decision (Luke, 2026-12-27):** the refused uploads of one fork share one waiting resend, and so do
+its refused lone fraud proofs; a later attempt joins it. A resent evidence upload checks the evidence
+period again and uploads nothing once it closed: the multicall's independent calls would admit it. A
+resent kill with nothing outstanding logs no error, also after its kill period. A proof-growth
+snapshot post refused at submission is logged and left to the next growth check, for either caller
+of a post it shares with an exit post. Declined as outside this PR: making the event handler schedule
+the reduction before a refused required upload or kill settles, and releasing the reduction
+executor's attempt mutex while one waits; until the sender can pay, both wait for it. Mapped:
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26),
+`.P27`,
+[`REQ-DISPUTE-PIPE-17-F8JXF8.T1.P22`](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8.t1.p22),
+[`REQ-LIF-14-A6EXF8.T1.P6`](../specification/settlement/lifecycle.md#req-lif-14-a6exf8.t1.p6),
+`.P7`,
+[`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
+`.P33` and
+[`UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N`](../implementation/source/src/stateManager/snapshotUpdate/SnapshotUpdateService.ts.md#unit-test-snapshot-update-service-1-a4b38n)
+`.P35`–`.P36`; passed in focused runs only, the full gate is pending.
 
 **Status:** Open; high. Engineer decision pending on the direction.
 

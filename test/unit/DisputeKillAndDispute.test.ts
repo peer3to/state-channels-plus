@@ -27,6 +27,7 @@ import {
     readPeerPenalty,
     stageKillWithoutItsSlashEvent
 } from "@test/fixtures/KillWithoutSlashStaging";
+import { resendEvidenceAfterPeriod } from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -214,6 +215,32 @@ describe("Unit: evidence that missed the evidence period", function () {
             );
             expect(errors.errors[0]).to.equal(fatal);
             expect(await auditorUploads.submissions()).to.deep.equal([]);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the evidence upload of the only higher view is refused at submission, the auditor unable to pay its fee, and its resend runs after the evidence period → the resend uploads nothing and is fatal: the reduction would miss the auditor's higher view", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h);
+        const { forkId, auditor, auditorUploads, otherUploads } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            const { audit, sent } = await resendEvidenceAfterPeriod(h, staged);
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(audit).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await auditorUploads.submissions()).to.have.length(sent);
             // the other peer's upload is just as late: it must not stay held
             await otherUploads.release();
             await TestSession.settleDetached({

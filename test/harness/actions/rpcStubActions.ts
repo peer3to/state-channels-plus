@@ -1901,13 +1901,14 @@ export class RpcStubActions<
 
     /**
      * Record every scheduled task's label and delay on a peer; tasks matching
-     * `suppressPrefix` are recorded without running.
+     * `suppressPrefix` are recorded without running until `runSuppressed`.
      */
     async recordScheduledTasks(
         peerIndex: number,
         options: { suppressPrefix?: string } = {}
     ): Promise<{
         tasks: () => Promise<{ taskName: string; delayMs: number }[]>;
+        runSuppressed: () => Promise<number>;
         restore: () => Promise<void>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
@@ -1915,6 +1916,7 @@ export class RpcStubActions<
         return {
             tasks: async () =>
                 (await ctl().getRecordedScheduledTasks().request()).tasks,
+            runSuppressed: () => ctl().runSuppressedScheduledTasks().request(),
             restore: async () => {
                 await ctl().restoreRecordScheduledTasks().request();
             }

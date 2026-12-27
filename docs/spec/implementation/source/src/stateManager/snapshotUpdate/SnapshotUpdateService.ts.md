@@ -18,7 +18,7 @@
 Walk, gates, and submission
 
 - Setup: Advance across zero/one/multiple generations, unresolved disputes, and consumed/unconsumed inbound heads; request a post by proof growth, once or repeatedly, with a post in flight, a refusal, or a fork replaced during the preparation
-- Oracle: Correct link chains and ranges; a fork walk that waits for a reduction (on chain, or a final reduced fork this node has not installed yet) produces no transaction; an admissible submission lands and the post resolves with the snapshot it posted; a post with nothing admissible to send resolves undefined; a closed channel (no chain snapshot) prepares nothing and reads no local history; a chain revert rejects a requested post with its custom error and changes no snapshot; a proof-growth post ends quietly on an expected refusal, and one post is in flight at a time
+- Oracle: Correct link chains and ranges; a fork walk that waits for a reduction (on chain, or a final reduced fork this node has not installed yet) produces no transaction; an admissible submission lands and the post resolves with the snapshot it posted; a post with nothing admissible to send resolves undefined; a closed channel (no chain snapshot) prepares nothing and reads no local history; a chain revert rejects a requested post with its custom error and changes no snapshot; a proof-growth post ends quietly on an expected refusal or a refusal at submission, also when an exit post shares it, and one post is in flight at a time
 
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P1` — multi-generation walk
 - [ ] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P2` — range boundary at processed tip
@@ -52,3 +52,5 @@ Walk, gates, and submission
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P32` — a proof-growth post submits the newer final point it finds when it prepares
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P33` — a proof-growth post whose fork a reduction replaced and deleted during its preparation ends quietly
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P34` — an unrelated preparation failure of a proof-growth post whose fork was replaced and deleted stays fatal
+- [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P35` — a proof-growth post the node refuses at submission ends quietly and posts nothing; once the peer can pay, the next growth request posts
+- [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P36` — a proof-growth request that joins an exit post the node refuses at submission: both callers log the refusal and end quietly, and nothing is fatal

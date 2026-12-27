@@ -35,12 +35,13 @@ import { ethers } from "ethers";
 type KillPeriodRead = KillPeriod & { blockTimestamp: bigint };
 
 /**
- * What is left of a kill on chain: `outstandingProof` is the stored kill
- * proof while the window is open and the proof can still kill the dispute or
- * add a slash.
+ * What is left of a kill on chain: `isOutstanding` while the window exists
+ * and the stored kill proof can still kill the dispute or add a slash;
+ * `outstandingProof` is that proof while the kill period is open.
  */
 type KillState = {
     killPeriod: KillPeriodRead;
+    isOutstanding: boolean;
     outstandingProof?: DisputeFraudProofStruct;
 };
 
@@ -79,6 +80,8 @@ export type DisputeOptions =
 type AttemptOptions = {
     kill?: KillEvidence;
     isForceJoin?: boolean;
+    /** the standing dispute our upload adds evidence to */
+    standing?: Standing;
     killProof?: DisputeFraudProofStruct;
     refusedInboundHead?: Hash;
     refusedCalls?: RefusedCalls;
@@ -97,6 +100,20 @@ function isEvidencePeriodClosed(
         killPeriod.blockTimestamp >= BigInt(evidencePeriodEnd)
     );
 }
+
+/** A standing dispute our upload adds evidence to, and its period's end. */
+type Standing = { dispute: DisputeStruct; evidencePeriodEnd: Timestamp };
+
+/**
+ * The one waiting resend of a fork's refused upload: the joined
+ * requirements, and the standing disputes of its attempts while each of
+ * them only adds evidence.
+ */
+type WaitingUpload = {
+    options: Omit<AttemptOptions, "standing">;
+    standings?: Standing[];
+    resend: Promise<RefusedCalls | undefined>;
+};
 
 /** How one upload attempt under the dispute mutex ended. */
 type UploadAttempt =
@@ -131,6 +148,14 @@ class DisputeManager {
     private readonly logger: Logger;
     private readonly disputeBuilder: DisputeBuilder;
     private readonly bundleSender: DisputeBundleSender;
+    /**
+     * The one waiting resend of each fork's upload the node refused at
+     * submission, with the options it runs with: a later attempt of the fork
+     * joins it and adds its requirement. A kill goes with its own.
+     */
+    private readonly waitingUploads = new Map<ForkId, WaitingUpload>();
+    /** The one waiting resend of each fork's lone fraud proofs the node refused. */
+    private readonly waitingProofs = new Map<ForkId, Promise<void>>();
 
     constructor(
         private readonly stateManager: StateManager,
@@ -174,8 +199,10 @@ class DisputeManager {
      * retries. An upload, a kill or a lone fraud proof the node refuses at
      * submission (e.g. the sender cannot pay its fee) lands nothing and is
      * sent again on the next block, inside the evidence and kill periods
-     * that `chainFallbackTime` would outlast; a kill resend whose kill period
-     * ends before the next block sends nothing and logs an error. An attempt
+     * that `chainFallbackTime` would outlast, one waiting resend per fork for
+     * uploads and one for lone fraud proofs, which later attempts join; a
+     * kill resend whose kill period ends before the next block sends nothing,
+     * and logs an error while anything of the kill is outstanding. An attempt
      * stops quietly once this node holds neither participant role.
      */
     public async dispute(
@@ -271,7 +298,8 @@ class DisputeManager {
     private async addEvidence(
         forkId: ForkId,
         dispute: DisputeStruct,
-        evidencePeriodEnd: Timestamp
+        evidencePeriodEnd: Timestamp,
+        retry: AttemptOptions = {}
     ): Promise<void> {
         // our dispute of the fork has committed its evidence
         if (await this.hasAcceptedDispute(forkId)) return;
@@ -291,7 +319,10 @@ class DisputeManager {
             return;
         }
         if (await this.disputeBuilder.canAddEvidence(forkId, dispute))
-            await this.attempt(forkId, {});
+            await this.attempt(forkId, {
+                ...retry,
+                standing: { dispute, evidencePeriodEnd }
+            });
     }
 
     /**
@@ -308,10 +339,8 @@ class DisputeManager {
             isResend?: boolean;
         }
     ): Promise<RefusedCalls | undefined> {
-        const { killPeriod, outstandingProof } = await this.readKillState(
-            forkId,
-            kill.dispute
-        );
+        const { killPeriod, isOutstanding, outstandingProof } =
+            await this.readKillState(forkId, kill.dispute);
         // the chain reads expiry at the latest block; the resend lands in
         // the next one, one measured block span later (rounded up: block
         // timestamps are whole seconds)
@@ -320,10 +349,9 @@ class DisputeManager {
             BigInt(Math.ceil(Clock.getBlockSpanMs(1) / 1000));
         if (
             retry.isResend &&
-            killPeriod.windowExists &&
+            isOutstanding &&
             (killPeriod.isExpired ||
-                (outstandingProof !== undefined &&
-                    killPeriod.killPeriodEnd <= nextBlockTimestamp))
+                killPeriod.killPeriodEnd <= nextBlockTimestamp)
         ) {
             this.logger.error(
                 "dispute: the kill period ended while the node refused the kill",
@@ -401,6 +429,63 @@ class DisputeManager {
         );
     }
 
+    /**
+     * Joins the waiting resend of our upload of `forkId`, or starts it: one
+     * block later it runs once with the joined requirements and the calls
+     * the chain refused in any of them. When every joined attempt only adds
+     * evidence it runs through `addEvidence` for each standing dispute,
+     * which checks the evidence period again.
+     */
+    private joinUploadResend(
+        forkId: ForkId,
+        options: AttemptOptions
+    ): Promise<RefusedCalls | undefined> {
+        const { standing, ...requirement } = options;
+        const waiting = this.waitingUploads.get(forkId);
+        if (waiting) {
+            const joined = waiting.options;
+            joined.isForceJoin ||= requirement.isForceJoin;
+            joined.refusedInboundHead =
+                requirement.refusedInboundHead ?? joined.refusedInboundHead;
+            joined.refusedCalls = [
+                ...new Set([
+                    ...(joined.refusedCalls ?? []),
+                    ...(requirement.refusedCalls ?? [])
+                ])
+            ];
+            // a required attempt joined: the resend uploads unconditionally
+            waiting.standings =
+                standing && waiting.standings
+                    ? [...waiting.standings, standing]
+                    : undefined;
+            return waiting.resend;
+        }
+        const pending: WaitingUpload = {
+            options: {
+                refusedCalls: requirement.refusedCalls,
+                refusedInboundHead: requirement.refusedInboundHead,
+                isForceJoin: requirement.isForceJoin
+            },
+            standings: standing ? [standing] : undefined,
+            resend: this.nextBlock().then(async () => {
+                this.waitingUploads.delete(forkId);
+                const { options: retry, standings } = pending;
+                if (!standings) return this.attempt(forkId, retry);
+                // once one of them uploads ours, the others find it accepted
+                for (const { dispute, evidencePeriodEnd } of standings)
+                    await this.addEvidence(
+                        forkId,
+                        dispute,
+                        evidencePeriodEnd,
+                        retry
+                    );
+                return undefined;
+            })
+        };
+        this.waitingUploads.set(forkId, pending);
+        return pending.resend;
+    }
+
     /** The chain's kill period of the window of `forkId`, at `latest`. */
     private readKillPeriod(forkId: ForkId): Promise<KillPeriodRead> {
         return this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
@@ -411,9 +496,10 @@ class DisputeManager {
 
     /**
      * What is left of the kill of `dispute` in the window of `forkId`, from
-     * one chain state at `latest`. Its proof is outstanding inside the kill
-     * period while the dispute is not killed or a slash it names is not on
-     * chain; none is stored once its genesis was lost.
+     * one chain state at `latest`. Its stored proof is outstanding while the
+     * window exists and the dispute is not killed or a slash it names is not
+     * on chain, and is sent only inside the kill period; none is stored once
+     * its genesis was lost.
      */
     private async readKillState(
         forkId: ForkId,
@@ -451,7 +537,7 @@ class DisputeManager {
             killPeriodEnd,
             blockTimestamp
         };
-        if (isKillPeriodOver(killPeriod)) return { killPeriod };
+        if (!windowExists) return { killPeriod, isOutstanding: false };
         const [slashedOnChain] = contract.interface.decodeFunctionResult(
             "getOnChainSlashedParticipants",
             slashesResult
@@ -471,13 +557,16 @@ class DisputeManager {
                 dispute
             );
         const isOutstanding =
-            !isKilled ||
-            proof?.slashes.some(
-                (address) => !slashed.has(getChecksumAddress(String(address)))
-            );
+            proof !== undefined &&
+            (!isKilled ||
+                proof.slashes.some(
+                    (address) =>
+                        !slashed.has(getChecksumAddress(String(address)))
+                ));
         return {
             killPeriod,
-            outstandingProof: isOutstanding ? proof : undefined
+            isOutstanding,
+            outstandingProof: isOutstanding && !isExpired ? proof : undefined
         };
     }
 
@@ -490,6 +579,8 @@ class DisputeManager {
         options: AttemptOptions
     ): Promise<RefusedCalls | undefined> {
         const { kill, isForceJoin } = options;
+        if (!kill && this.waitingUploads.has(forkId))
+            return this.joinUploadResend(forkId, options);
         let attempt: UploadAttempt;
         await this.mutex.lock({ taskName: "dispute" });
         try {
@@ -519,14 +610,13 @@ class DisputeManager {
         // nothing landed and the chain refused nothing: the same attempt
         // goes again on the next block
         if (outcome.isRefusedAtSubmission) {
+            if (!kill) return this.joinUploadResend(forkId, options);
             await this.nextBlock();
-            const retry = {
+            return this.sendKill(forkId, kill, {
                 refusedCalls: options.refusedCalls,
-                refusedInboundHead: options.refusedInboundHead
-            };
-            return kill
-                ? this.sendKill(forkId, kill, { ...retry, isResend: true })
-                : this.attempt(forkId, { ...retry, isForceJoin });
+                refusedInboundHead: options.refusedInboundHead,
+                isResend: true
+            });
         }
         const raced = outcome.isKillRaced ? outcome.refusedCalls : undefined;
         if (!refusal) {
@@ -606,7 +696,11 @@ class DisputeManager {
         };
         return kill
             ? this.sendKill(forkId, kill, retry)
-            : this.attempt(forkId, { ...retry, isForceJoin });
+            : this.attempt(forkId, {
+                  ...retry,
+                  isForceJoin,
+                  standing: options.standing
+              });
     }
 
     /**
@@ -900,6 +994,8 @@ class DisputeManager {
      * with the selection read again.
      */
     private async sendUnappliedFraudProofs(forkId: ForkId): Promise<void> {
+        const waiting = this.waitingProofs.get(forkId);
+        if (waiting) return waiting;
         let sent: string | undefined;
         for (;;) {
             // the chain admits slashes of the current participants: those of
@@ -919,8 +1015,15 @@ class DisputeManager {
                 proofs: fraudProofs
             });
             if (outcome.isRefusedAtSubmission) {
-                await this.nextBlock();
-                sent = undefined;
+                // one waiting resend per fork: a later call joins it
+                const joined = this.waitingProofs.get(forkId);
+                if (joined) return joined;
+                const resend = this.nextBlock().then(() => {
+                    this.waitingProofs.delete(forkId);
+                    return this.sendUnappliedFraudProofs(forkId);
+                });
+                this.waitingProofs.set(forkId, resend);
+                return resend;
             }
         }
     }

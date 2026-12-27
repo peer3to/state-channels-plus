@@ -660,9 +660,11 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             "scheduledTasks"
         ) as typeof timeoutManager.scheduleTask;
         this.service.recordedScheduledTasks.length = 0;
+        this.service.suppressedScheduledTasks.length = 0;
         timeoutManager.scheduleTask = (task, delayMs, taskName = "unnamed") => {
             this.service.recordedScheduledTasks.push({ taskName, delayMs });
             if (suppressPrefix && taskName.startsWith(suppressPrefix)) {
+                this.service.suppressedScheduledTasks.push(task);
                 return {} as ReturnType<typeof setTimeout>;
             }
             return original(task, delayMs, taskName);
@@ -678,6 +680,13 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
                 ...entry
             }))
         };
+    }
+
+    /** Runs the tasks the record stub suppressed so far, once each. */
+    public runSuppressedScheduledTasks(): number {
+        const tasks = this.service.suppressedScheduledTasks.splice(0);
+        for (const task of tasks) void task();
+        return tasks.length;
     }
 
     public restoreRecordScheduledTasks(): boolean {

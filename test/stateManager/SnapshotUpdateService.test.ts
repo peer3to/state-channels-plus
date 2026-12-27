@@ -1,5 +1,9 @@
 import { StateSnapshot } from "@/models";
 import { Status } from "@/types";
+import {
+    drainNativeBalance,
+    type DrainedBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
 import { stagePendingWithUnlandedJoin } from "@test/fixtures/ChainAheadStaging";
 import { observeLeftFork } from "@test/fixtures/LeftForkCleanupObservation";
 import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
@@ -11,6 +15,7 @@ import {
     stageUninstalledFinalReducedFork,
     stripFinalProofSignatures
 } from "@test/fixtures/ProofOwnerStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import {
     countSnapshotPosts,
     finalPointHash,
@@ -21,6 +26,10 @@ import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
+
+const GROWTH_POST_REFUSED = "The node refused the snapshot post at submission";
+const EXIT_POST_REFUSED =
+    "The node refused the exit snapshot post at submission";
 
 describe("SnapshotUpdateService", function () {
     it("returns an admissible no-op when the on-chain fork is not disputed", async function () {
@@ -219,6 +228,81 @@ describe("SnapshotUpdateService", function () {
         expect(await h.query.getOnChainSnapshotHash()).to.not.equal(
             snapshotBefore
         );
+    });
+
+    it("the proof growth's snapshot post the node refuses at submission, the peer unable to pay its fee → logged, not fatal: the post ends quietly and nothing is posted; once the peer can pay, the next growth request posts the snapshot", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const peer = h.getPeer(0);
+        const resolved = { outcome: "resolved", refusal: null, message: null };
+        const logs = await recordLogs(h, peer, []);
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        let drained: DrainedBalance | undefined;
+        try {
+            drained = await drainNativeBalance(h, peer);
+            await posts.request();
+            await posts.endedWait(1);
+            expect(await posts.records()).to.deep.equal([resolved]);
+            expect(await logs.count(GROWTH_POST_REFUSED)).to.equal(1);
+            expect(await countSnapshotPosts(h)).to.equal(0);
+            expect(TestSession.getFirstDetachedError()).to.equal(undefined);
+
+            await drained.refund();
+            await posts.request();
+            await posts.endedWait(2);
+            expect(await posts.records()).to.deep.equal([resolved, resolved]);
+            expect(await countSnapshotPosts(h)).to.equal(1);
+            // no detached error: settleDetached throws on one
+            await TestSession.settleDetached();
+        } finally {
+            await drained?.refund();
+            await posts.restore();
+            await logs.restore();
+        }
+    });
+
+    it("the proof growth's request that joins an exit snapshot post the node refuses at submission, the peer unable to pay its fee → both callers log the refusal and end quietly: nothing is posted and nothing is fatal", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(4, 0);
+        await h.transition.advanceState();
+        const peer = h.getPeer(0);
+        const resolved = { outcome: "resolved", refusal: null, message: null };
+        const growthLogs = await recordLogs(h, peer, []);
+        const exitLogs = await recordLogs(h, peer, ["leaveChannelService"]);
+        const posts = await recordFinalSnapshotPosts(h, 0);
+        const send = await h.rpcStub.holdSnapshotPostSend(0);
+        let drained: DrainedBalance | undefined;
+        try {
+            drained = await drainNativeBalance(h, peer);
+            // the exit post goes first; the growth request joins it at once
+            await h.execOnHost(peer, (sm) => {
+                sm.leaveChannelService["postSnapshot"]();
+                return true;
+            });
+            expect(await send.waitUntilHeld()).to.equal(1);
+            await posts.request();
+            expect(
+                (await posts.records()).map(({ outcome }) => outcome)
+            ).to.deep.equal(["pending"]);
+            await send.release();
+            await posts.endedWait(1);
+            expect(await posts.records()).to.deep.equal([resolved]);
+            await waitFor(
+                async () => (await exitLogs.count(EXIT_POST_REFUSED)) === 1,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(await growthLogs.count(GROWTH_POST_REFUSED)).to.equal(1);
+            expect(await countSnapshotPosts(h)).to.equal(0);
+            // no detached error: settleDetached throws on one
+            await TestSession.settleDetached();
+        } finally {
+            await send.release();
+            await drained?.refund();
+            await posts.restore();
+            await exitLogs.restore();
+            await growthLogs.restore();
+        }
     });
 
     it("repeated proof growth requests while its final snapshot post is on its way share that post; a request after it completed posts again", async function () {
