@@ -504,13 +504,12 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.targetedUnfundedStrikes).to.equal(0);
     });
 
-    it("a simulation reporting the channel already open takes the already-open race branch unsent", async function () {
+    it("a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.simulatedOpenSent).to.equal(0);
-        // As a send rejected as already open: an ordinary peer is excluded and
-        // the signed attempt keeps observing the chain.
-        expect(result.simulatedOpenPeerBlacklisted).to.equal(true);
+        expect(result.simulatedOpenPeerBlacklisted).to.equal(false);
+        expect(result.simulatedOpenTransportClosed).to.equal(false);
         expect(result.simulatedOpenAttemptRetained).to.equal(true);
     });
 

@@ -50,7 +50,7 @@ The deadline cases stub the time of the latest chain block before, at and after 
 - `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37
 - `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39
 - `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P40
-- `a simulation reporting the channel already open takes the already-open race branch unsent`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
+- `a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
 - `a simulation that fails without an answer of the chain is reported as fatal, sends nothing and blames no peer`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P43
 - `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P42
 - `the simulation names the peer's deposit → nothing is sent and the peer is rejected for the session, with no verdict`: REQ-NEG-4-ZQ0985.T1.P23, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P45

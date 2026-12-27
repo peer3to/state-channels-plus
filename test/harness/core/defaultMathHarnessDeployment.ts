@@ -3,6 +3,7 @@ import type {
     HarnessDeploymentConfig,
     HarnessLocalStateMachineDeploymentParams
 } from "./types";
+import DeployedValueMathConsumerFacetArtifact from "../../../artifacts/contracts/test/DeployedValueMathConsumerFacet.sol/DeployedValueMathConsumerFacet.json";
 import OpeningDataMathConsumerFacetArtifact from "../../../artifacts/contracts/test/OpeningDataMathConsumerFacet.sol/OpeningDataMathConsumerFacet.json";
 import SpendableDepositMathConsumerFacetArtifact from "../../../artifacts/contracts/test/SpendableDepositMathConsumerFacet.sol/SpendableDepositMathConsumerFacet.json";
 import MathConsumerFacetArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
@@ -94,4 +95,14 @@ export const SPENDABLE_DEPOSIT_MATH_HARNESS_DEPLOYMENT: HarnessDeploymentConfig<
             SpendableDepositMathConsumerFacetArtifact
         ),
         getDeploymentCacheKeyFragment: () => "spendable-deposit-consumer"
+    };
+
+/** Math with a consumer whose genesis reads an immutable and a stored value. */
+export const DEPLOYED_VALUE_MATH_HARNESS_DEPLOYMENT: HarnessDeploymentConfig<MathStateMachine> =
+    {
+        ...DEFAULT_MATH_HARNESS_DEPLOYMENT,
+        deployOnChainContracts: mathOnChainDeployer(
+            DeployedValueMathConsumerFacetArtifact
+        ),
+        getDeploymentCacheKeyFragment: () => "deployed-value-consumer"
     };

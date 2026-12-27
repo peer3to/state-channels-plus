@@ -3301,6 +3301,12 @@
       "peakRssGb": 0.737,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching opens a channel whose genesis hook reads an immutable and a stored value: both peers derive it with the immutable and with zero for the storage": {
+      "durationMs": 16332,
+      "avgCores": 0.505,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching promotes the committed peer into the connection set at commitment and drops it when the negotiation fails": {
       "durationMs": 7228,
       "avgCores": 0.703,
@@ -12151,7 +12157,7 @@
       "peakRssGb": 0.73,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a simulation reporting the channel already open takes the already-open race branch unsent": {
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected": {
       "durationMs": 17060,
       "avgCores": 0.574,
       "peakRssGb": 0.735,

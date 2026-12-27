@@ -549,18 +549,10 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 this.observeOpeningReceipt(attempt, tx, opening)
             );
         } catch (error) {
-            if (this.isAlreadyOpen(error)) {
-                if (attempt.mode === "targeted") {
-                    await this.completeObservedTargetOpen(attempt);
-                } else {
-                    this.protocolFailure(
-                        attempt,
-                        "ordinary negotiated channel opened before submission"
-                    );
-                }
-            } else {
-                throw error;
-            }
+            if (!this.isAlreadyOpen(error)) throw error;
+            // an ordinary attempt goes on: ChannelOpened or the deadline
+            // read decides it
+            await this.completeObservedTargetOpen(attempt);
         }
         return { status: "submitted" };
     }

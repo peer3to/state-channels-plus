@@ -23,6 +23,10 @@ The opening-data case runs both peers with a custom root that derives opening da
 consumer whose genesis folds that data in. It checks that the recorded state hash is the one of
 the opening's own joins and data and not of empty data, that both runtimes run the chain's fork with that hash, and that both hold block one with two signatures.
 
+The deployed-value case uses a consumer whose genesis number is an immutable plus a stored value, both nonzero on
+chain. It checks that the hook called on chain returns their sum, and that the recorded state hash and both
+runtimes' state hash are the genesis with the immutable alone.
+
 The rejected-terms case matches two real peers whose deposits overflow the Math genesis hook's sum. The lower peer
 suspends the higher one, neither blacklists the other and no channel opens. Both stay in the lobby, a third peer
 joins, and the lower opens the only channel with it. The higher peer then holds exactly one strike against the lower:
@@ -119,6 +123,7 @@ match through the lobby and open one channel, and peer 0 has not suspended the l
 
 - `matches two authenticated peers, derives one ID, and opens one channel`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P1, REQ-LOBBY-1-PZTPKD.T1.P1, REQ-LOBBY-9-N894C0.T1.P8, REQ-NEG-1-RTKPT1.T1.P7
 - `opens a channel whose genesis depends on opening data both peers derive, and both sign its first block`: INV-NEG-1-6FW90P.T1.P20
+- `opens a channel whose genesis hook reads an immutable and a stored value: both peers derive it with the immutable and with zero for the storage`: REQ-ENFSM-3-JZK0FB.T1.P3, REQ-ENFSM-3-JZK0FB.T1.P4
 - `suspends a matched peer whose deposit the genesis hook rejects, without a rematch, and then opens with another peer`: INV-NEG-1-6FW90P.T1.P21
 - `keeps two caller-supplied lobby topics isolated`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P2, REQ-LOBBY-1-PZTPKD.T1.P2
 - `converges four peers on one topic into two exclusive pairs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P3, INV-LOBBY-1-TW7RZT.T1.P1, INV-LOBBY-1-TW7RZT.T1.P3, REQ-LOBBY-4-E0TARV.T1.P3

@@ -57,7 +57,7 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P38` — a targeted receipt failure while the target is unopened ends the attempt as targeted-failed carrying the error, with no detached rejection
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39` — an opening whose simulation reverts is never sent, closes with no strike, and retries
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P40` — a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert
-- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41` — a simulation reporting the channel already open takes the already-open race branch unsent
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41` — a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P42` — an attempt that ends while its simulation is in flight sends nothing
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P43` — a simulation that fails without an answer of the chain (a revert or out of gas) is reported as fatal, sends nothing and blames no peer
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P44` — an opening receipt wait that fails without proof (no mined failed receipt, no decoded revert) rejects into the fatal handling, logs no revert, strikes no one and keeps the attempt

@@ -7,9 +7,14 @@ import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
 } from "@test/harness";
-import { OPENING_DATA_MATH_HARNESS_DEPLOYMENT } from "@test/harness/core/defaultMathHarnessDeployment";
+import {
+    DEPLOYED_VALUE_MATH_HARNESS_DEPLOYMENT,
+    OPENING_DATA_MATH_HARNESS_DEPLOYMENT
+} from "@test/harness/core/defaultMathHarnessDeployment";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
+import { decodeMathState, encodeMathState } from "@test/utils/mathHarnessAbi";
 import { waitFor } from "@test/utils/waitFor";
+import { DeployedValueMathConsumerFacet__factory } from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -248,6 +253,81 @@ describe("E2E: lobby matching", function () {
                 h.event.protocolEventTimeoutMs(),
                 200
             );
+        } finally {
+            await h.cleanup();
+        }
+    });
+
+    it("opens a channel whose genesis hook reads an immutable and a stored value: both peers derive it with the immutable and with zero for the storage", async function () {
+        const h = new MathPeerTestHarness(
+            DEPLOYED_VALUE_MATH_HARNESS_DEPLOYMENT
+        );
+        try {
+            await h.setup(2, { autoConnect: false });
+            await h.network.joinLobby(
+                [0, 1],
+                ethers.id("e2e-lobby-deployed-value")
+            );
+            await waitFor(
+                async () => {
+                    const statuses = await Promise.all(
+                        h.peers.map((peer) =>
+                            h.control(peer).query.getStatus().request()
+                        )
+                    );
+                    return statuses.every(
+                        (status) => status === Status.PARTICIPATING
+                    );
+                },
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true }),
+                200
+            );
+
+            const channelId = await h
+                .control(h.getPeer(0))
+                .query.getChannelId()
+                .request();
+            const { snapshotData } =
+                await h.channelManager.getStateSnapshot(channelId);
+            const [deposited] = await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(channelId)
+            );
+            const joins = deposited.args.messageBlock.messages.map((message) =>
+                Codec.decode(message.data, Type.JoinChannel)
+            );
+            expect(joins).to.have.length(2);
+
+            // on chain the hook reads both values
+            const consumer = DeployedValueMathConsumerFacet__factory.connect(
+                await h.channelManager.facetAddressForSelector(
+                    DeployedValueMathConsumerFacet__factory.createInterface().getFunction(
+                        "fixedNumber"
+                    ).selector
+                ),
+                h.provider
+            );
+            const fixedNumber = await consumer.fixedNumber();
+            const storedNumber = await consumer.storedNumber();
+            expect(fixedNumber).to.not.equal(0n);
+            expect(storedNumber).to.not.equal(0n);
+            const onChainGenesis = decodeMathState(
+                await consumer.openChannelGenesis(joins, "0x")
+            );
+            expect(onChainGenesis.number).to.equal(fixedNumber + storedNumber);
+
+            // the peers' genesis holds the immutable and no stored value
+            const derivedHash = ethers.keccak256(
+                encodeMathState({ ...onChainGenesis, number: fixedNumber })
+            );
+            expect(snapshotData.stateMachineStateHash).to.equal(derivedHash);
+            for (const peer of h.peers) {
+                expect(
+                    await h
+                        .control(peer)
+                        .query.getLiveStateMachineStateHash()
+                        .request()
+                ).to.equal(derivedHash);
+            }
         } finally {
             await h.cleanup();
         }

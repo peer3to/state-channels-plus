@@ -8,6 +8,7 @@
 - [`REQ-TIME-2-VG94S7` (Honest participants keep estimated chain time within the skew bound)](../../../specification/protocol-model/time.md#req-time-2-vg94s7)
   Partial: no numeric skew bound exists ([`OQ-8-PEYAAQ` (Clock-skew and bias values)](../../../specification/open-questions.md#oq-8-peyaaq)).
 - [`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../../../specification/protocol-model/time.md#req-time-7-p2rmvt)
+  Partial: only with `RUN_SDK_IN_THREAD: false` and two or more runtimes in one thread, `releaseProvider` leaves the other runtimes with no followed provider ([`FIND-CLOCK-RUNTIMES-1-PBRGAH`](../../../audit/open-findings.md#find-clock-runtimes-1-pbrgah)).
 - [`REQ-TIME-5-S9NQXK` (Every local contract execution observes the runtime's current estimated chain…)](../../../specification/protocol-model/time.md#req-time-5-s9nqxk)
 - [`REQ-RUNTIME-6-6F4SSM` (Cross-context clock equivalence)](../../../specification/runtime/execution.md#req-runtime-6-6f4ssm)
 

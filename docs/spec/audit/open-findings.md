@@ -3197,7 +3197,8 @@ free transaction runs. The answer of the local call then differs from the endpoi
 
 ### FIND-CLOCK-RUNTIMES-1-PBRGAH
 
-**Open; low.** Runtimes that share one thread share one [Clock](../implementation/source/src/Clock.ts.md). It follows the new blocks of the
+**Open; low.** Only with `RUN_SDK_IN_THREAD: false` and two or more runtimes in one thread; by default each runtime has its own worker thread and its own
+[Clock](../implementation/source/src/Clock.ts.md). Runtimes that share one thread share one Clock. It follows the new blocks of the
 provider of the runtime that started last. When that runtime closes, no provider feeds the Clock, and the runtimes still alive in the thread keep
 its last adjustment until another runtime starts. For them
 [`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt) does not hold.

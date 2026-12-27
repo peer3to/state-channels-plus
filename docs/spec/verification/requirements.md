@@ -528,7 +528,7 @@ Specification cases tested: 29/30. Untested: T1.P1.
 Specification cases tested: 4/7. Untested: T1.P2, T1.P3, T1.P4.
 
 [`REQ-ENFSM-3-JZK0FB` (Genesis derivation)](../specification/enforcement/execution-and-consumer.md#req-enfsm-3-jzk0fb)
-Specification cases tested: 0/2.
+Specification cases tested: 2/4. Untested: T1.P1, T1.P2.
 
 [`REQ-ENFSNAP-1-FYN3BW` (Coupled adoption and outbound processing)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-1-fyn3bw)
 Specification cases tested: 2/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
@@ -1203,7 +1203,7 @@ Specification cases tested: 4/4.
 Specification cases tested: 2/2.
 
 [`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt)
-Specification cases tested: 6/6.
+Specification cases tested: 6/7. Untested: T1.P7.
 
 [`REQ-TJOIN-1-5VGR1F` (Independent public options)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-1-5vgr1f)
 Specification cases tested: 9/9.

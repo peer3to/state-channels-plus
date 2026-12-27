@@ -519,6 +519,7 @@ export type TargetedNegotiationRaceProbe = {
     simulatedOpenAttemptRetained: boolean;
     simulatedOpenSent: number;
     simulatedOpenPeerBlacklisted: boolean;
+    simulatedOpenTransportClosed: boolean;
     /** An ordinary attempt whose simulation failed without a revert. */
     transientRejection: string;
     transientFatals: string[];
@@ -6528,8 +6529,8 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         const unfundedSettled = await DetachedPromises.awaitAllAndClear();
 
-        // The simulation reports the channel already open: the existing
-        // already-open race branch decides, and nothing is sent.
+        // The simulation reports the channel already open: nothing is sent and
+        // the attempt goes on.
         const alreadyOpenData = new ethers.Interface([
             "error RaceConditionChannelAlreadyOpen(bytes32 channelId)"
         ]).encodeErrorResult("RaceConditionChannelAlreadyOpen", [
@@ -6547,6 +6548,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const simulatedOpenAttemptRetained = Boolean(
             simulatedOpen.service.state.attempt
         );
+        const simulatedOpenTransportClosed = simulatedOpen.transport.isClosed;
         await this.endNegotiation(simulatedOpen.service);
 
         // A simulation that fails without an answer of the chain is an
@@ -6685,6 +6687,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             simulatedOpenAttemptRetained,
             simulatedOpenSent: simulatedOpen.sent(),
             simulatedOpenPeerBlacklisted: simulatedOpen.profile.isBlackListed,
+            simulatedOpenTransportClosed,
             transientRejection,
             transientFatals: transientFatals.map(errorMessage),
             transientSent: transient.sent(),
