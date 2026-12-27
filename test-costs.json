@@ -12205,6 +12205,12 @@
       "peakRssGb": 0.744,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit a targeted opening whose simulation finds the channel already open → nothing is sent, the attempt hands off to the open channel and the peer stays connected": {
+      "durationMs": 14465,
+      "avgCores": 0.471,
+      "peakRssGb": 0.741,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit a targeted opening whose simulation names the peer's deposit → the peer is rejected for the session": {
       "durationMs": 9909,
       "avgCores": 0.966,

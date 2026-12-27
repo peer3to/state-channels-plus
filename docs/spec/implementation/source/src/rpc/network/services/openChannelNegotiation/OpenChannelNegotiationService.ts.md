@@ -75,6 +75,7 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P56` — terms that finish late behind a repeat of them keep the deadline read armed
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P57` — a proposal repeated while the first one is checked sends one opening
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P58` — a conflicting proposal that arrives while the first one is checked blacklists the peer and sends one opening
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P59` — a targeted simulation that finds the channel already open sends nothing, hands off to the open channel and blames no peer
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

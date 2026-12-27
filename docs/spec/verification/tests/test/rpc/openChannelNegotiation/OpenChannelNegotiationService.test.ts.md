@@ -50,12 +50,13 @@ The deadline cases stub the time of the latest chain block before, at and after 
 - `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37
 - `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39
 - `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P40
-- `a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
+- `a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected`: REQ-NEG-4-ZQ0985.T1.P40, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
 - `a simulation that fails without an answer of the chain is reported as fatal, sends nothing and blames no peer`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P43
 - `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P42
 - `the simulation names the peer's deposit → nothing is sent and the peer is rejected for the session, with no verdict`: REQ-NEG-4-ZQ0985.T1.P23, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P45
 - `the attempt ends during the simulation, which names the peer's deposit → nothing is sent and the peer is still rejected for the session`: REQ-NEG-4-ZQ0985.T1.P34, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P54
 - `a targeted opening whose simulation names the peer's deposit → the peer is rejected for the session`: REQ-NEG-4-ZQ0985.T1.P26, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P46
+- `a targeted opening whose simulation finds the channel already open → nothing is sent, the attempt hands off to the open channel and the peer stays connected`: REQ-NEG-4-ZQ0985.T1.P41, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P59
 - `the mined opening fails and the chain names the peer's deposit → the peer is blacklisted and the attempt goes on`: REQ-NEG-4-ZQ0985.T1.P24, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P47
 - `a targeted mined opening fails and the chain names the peer's deposit → the peer is blacklisted`: REQ-NEG-4-ZQ0985.T1.P27, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P48
 - `the receipt fails on the peer's deposit after the attempt ended → the peer is still blacklisted`: REQ-NEG-4-ZQ0985.T1.P28, UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P49

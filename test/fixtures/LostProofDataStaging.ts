@@ -1,6 +1,6 @@
 // @spec-test-coverage-ignore: inconsistent proof store staging exercised by explicit ProofStoreLoss declarations
 import { StateSnapshot } from "@/models";
-import type { Bytes, Hash } from "@/types/types";
+import type { Bytes } from "@/types/types";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { readTipEntry } from "@test/fixtures/StateProofModuleStaging";
@@ -19,15 +19,15 @@ export async function loseFinalSnapshot(h: MathPeerTestHarness) {
     // a late signature would read the lost point before the tested path does
     await h.rpcStub.dropNetworkConfirmations(0);
     const heldHashes = await Promise.all(
-        [1, 2].map((height) =>
-            query.getBlockHashAt(h.activeForkId!, height).request()
-        )
+        [1, 2].map(async (height) => {
+            const hash = await query
+                .getBlockHashAt(h.activeForkId!, height)
+                .request();
+            if (hash === null) throw new Error(`no final block ${height}`);
+            return hash;
+        })
     );
-    await stub
-        .settleConfirmationOperations(
-            heldHashes.filter((hash) => hash !== null) as Hash[]
-        )
-        .request();
+    await stub.settleConfirmationOperations(heldHashes).request();
     const { encodedSnapshot } = await readTipEntry(h, 0);
     const { hash } = StateSnapshot.decode(encodedSnapshot as Bytes);
     await stub.deleteStoredSnapshot(hash).request();

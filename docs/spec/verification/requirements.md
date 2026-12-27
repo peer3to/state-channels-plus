@@ -900,7 +900,7 @@ Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 Specification cases tested: 6/11. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P10.
 
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
-Specification cases tested: 36/37. Untested: T1.P6.
+Specification cases tested: 38/39. Untested: T1.P6.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.

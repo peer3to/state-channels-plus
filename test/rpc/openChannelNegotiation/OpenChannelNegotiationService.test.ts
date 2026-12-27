@@ -591,6 +591,21 @@ describe("OpenChannelNegotiationService", function () {
             ).to.deep.equal({ ...REJECTED, outcome: "targeted-failed" });
         });
 
+        it("a targeted opening whose simulation finds the channel already open → nothing is sent, the attempt hands off to the open channel and the peer stays connected", async function () {
+            expect(
+                await failOpening({
+                    mode: "targeted",
+                    step: "simulated",
+                    named: "alreadyOpen"
+                })
+            ).to.deep.equal({
+                ...NOT_BLAMED,
+                transportClosed: false,
+                sent: 0,
+                outcome: "observed-target-open"
+            });
+        });
+
         it("the mined opening fails and the chain names the peer's deposit → the peer is blacklisted and the attempt goes on", async function () {
             expect(
                 await failOpening({
