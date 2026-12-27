@@ -1,3 +1,4 @@
+import { deriveNegotiatedChannel } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { SyncVerdict } from "@/rpc/network/services/spectate/syncVerdict";
 import { TransportType } from "@/transport";
 import { Status } from "@/types";
@@ -705,6 +706,31 @@ describe("P2PManager", function () {
                 await h
                     .getPeer(0)
                     .p2pInstance.p2pSigner.connectToChannel(target)
+            ).to.equal(false);
+            expect(
+                await h
+                    .control(h.getPeer(0))
+                    .query.getLobbyAvailability()
+                    .request()
+            ).to.include({ matching: false });
+        });
+
+        it("autoOpen of an unopened negotiated ID returns false without matching", async function () {
+            const h = fixture!.getHarness();
+            const { channelId: target } = deriveNegotiatedChannel({
+                peerAddress: Wallet.createRandom().address,
+                attemptNonce: ethers.id("closed-lobby-match"),
+                selectorAddress: Wallet.createRandom().address,
+                advertiserAddress: Wallet.createRandom().address,
+                selectorChallenge: ethers.id("selector"),
+                advertiserChallenge: ethers.id("advertiser")
+            });
+            expect(
+                await h
+                    .getPeer(0)
+                    .p2pInstance.p2pSigner.connectToChannel(target, {
+                        autoOpen: true
+                    })
             ).to.equal(false);
             expect(
                 await h

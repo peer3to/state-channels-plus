@@ -24,6 +24,7 @@ so the expired edge is not a boundary any more; and P3 (sort/alignment canonical
 ## Tests
 
 - `accepts a proposal that matches the negotiated terms`: none
+- `rejects another salt`: UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P16
 - `rejects a tampered balance amount (no fund redirection)`: UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P7
 - `rejects tampered balance data`: UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P8
 - `rejects a different participant set`: UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P5

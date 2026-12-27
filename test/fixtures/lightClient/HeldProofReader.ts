@@ -16,6 +16,21 @@ export const BLOCK: ProvenBlock = {
 };
 
 export const ENVIRONMENT: BlockEnvironment = {
+    header: {
+        hash: BLOCK.ethereumBlockHash,
+        parentHash: `0x${"00".repeat(32)}`,
+        number: "0x1",
+        timestamp: "0x1",
+        nonce: `0x${"00".repeat(8)}`,
+        difficulty: "0x0",
+        gasLimit: "0x1c9c380",
+        gasUsed: "0x0",
+        miner: `0x${"00".repeat(20)}`,
+        extraData: "0x",
+        stateRoot: `0x${"00".repeat(32)}`,
+        receiptsRoot: `0x${"00".repeat(32)}`,
+        baseFeePerGas: "0x0"
+    },
     number: 1n,
     timestamp: 1n,
     coinbase: `0x${"00".repeat(20)}`,

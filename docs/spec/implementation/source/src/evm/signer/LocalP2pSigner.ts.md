@@ -16,6 +16,7 @@
 - [`REQ-LOBBY-9-N894C0` (Bounded inactive ingress and cleanup)](../../../../../specification/peer-communication/lobby-matching.md#req-lobby-9-n894c0)
 - [`REQ-SDK-ARCH-7-H64K87` (Open connections are observable)](../../../../../specification/runtime/sdk.md#req-sdk-arch-7-h64k87)
 - [`REQ-JOINSIG-4-3NBKHK` (Full-channel join)](../../../../../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk)
+- [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../../../../../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
 
 ## UNIT-TEST-LOCAL-P2P-SIGNER-1-Q80VPW
 

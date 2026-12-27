@@ -15,6 +15,7 @@ import type {
     ContractAddress,
     SubscriptionKey
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
+import type { BlockHeader } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { AInternalRpcMethods } from "@/rpc/internal/AInternalRpcMethods";
 
 export class LightClientRpcMethods extends AInternalRpcMethods<LightClientService> {
@@ -54,6 +55,9 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
         blockNumber?: number
     ): Promise<ReadReply<string>> {
         return this.service.getCode(address, blockNumber);
+    }
+    public getLatestHeader(): Promise<ReadReply<BlockHeader>> {
+        return this.service.getLatestHeader();
     }
     public subscribed(
         key: SubscriptionKey,

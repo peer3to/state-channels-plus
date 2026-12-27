@@ -29,6 +29,7 @@ Mismatch exhaustiveness
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P13` — deadline one second ahead rejected as too close
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P14` — deadline one second below the minimum window (`now + 29`) rejected
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P15` — deadline exactly at the minimum window (`now + 30`) accepted
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-HELPERS-1-RWQAZF.P16` — salt variation
 
 ## UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW
 
@@ -41,6 +42,8 @@ Transcript-derived channel identity
 - [x] `UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW.P2` — fresh challenges derive distinct IDs
 - [x] `UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW.P3` — malformed, zero, and self transcripts reject
 - [x] `UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW.P4` — lobby match carries no channel ID
+- [x] `UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW.P5` — the same challenges of another pair derive another ID
+- [x] `UNIT-TEST-NEGOTIATED-CHANNEL-ID-1-4C09GW.P6` — a derived ID is told from a chosen one
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-HELPERS-32-FMP9H2
 

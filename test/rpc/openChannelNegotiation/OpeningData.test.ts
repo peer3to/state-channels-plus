@@ -270,25 +270,24 @@ describe("OpenChannelNegotiationService opening data", function () {
         });
     });
 
-    it("an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting", async function () {
-        const result = await fixture
+    it("another participant set cannot open the channel ID of a lobby match and the matched pair then opens it", async function () {
+        const { participants, expectedParticipants, ...result } = await fixture
             .probe()
-            .probeForeignGenesisOpen("ordinary")
+            .probeForeignMatchOpen()
             .request({ timeoutMs: fixture.openingTimeoutMs() });
 
         expect(result).to.deep.equal({
-            outcomeStatus: "retry",
-            channelOpen: true,
-            peerBlacklisted: true,
-            runtimeDisposed: false,
-            genesisInstalled: false
+            foreignError: "ErrorNegotiatedChannelIdMismatch",
+            outcomeStatus: "opened",
+            peerBlacklisted: false
         });
+        expect(participants).to.deep.equal(expectedParticipants);
     });
 
     it("a targeted attempt whose channel another participant set opens with a hash no genesis derives from hands off to the observed open without aborting", async function () {
         const result = await fixture
             .probe()
-            .probeForeignGenesisOpen("targeted")
+            .probeForeignTargetOpen()
             .request({ timeoutMs: fixture.openingTimeoutMs() });
 
         expect(result).to.deep.equal({

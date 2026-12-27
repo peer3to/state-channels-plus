@@ -69,6 +69,9 @@ import type {
     DeadlineObservationFailingRead,
     DeadlineObservationReadFailureProbe,
     OpeningDeadlineProbe,
+    OpeningDepositFailure,
+    OverlappingNegotiationProbe,
+    OpeningDepositFailureProbe,
     TargetedNegotiationRaceProbe,
     LobbyBootstrapValidationProbe,
     LobbyRoleTimerProbe,
@@ -690,5 +693,17 @@ export class P2PManagerProbeRpcMethods extends ANetworkRpcMethods<P2PManagerProb
 
     public probeTargetedNegotiationRaces(): Promise<TargetedNegotiationRaceProbe> {
         return this.service.probeTargetedNegotiationRaces();
+    }
+
+    public probeOpeningDepositFailure(
+        failure: OpeningDepositFailure
+    ): Promise<OpeningDepositFailureProbe> {
+        return this.service.probeOpeningDepositFailure(failure);
+    }
+
+    public probeOverlappingNegotiationMessages(
+        secondProposal: "same" | "conflicting"
+    ): Promise<OverlappingNegotiationProbe> {
+        return this.service.probeOverlappingNegotiationMessages(secondProposal);
     }
 }

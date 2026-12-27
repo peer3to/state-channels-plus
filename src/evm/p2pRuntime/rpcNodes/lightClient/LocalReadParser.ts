@@ -29,6 +29,7 @@ export type LightClientReads = Pick<
     | "getBalance"
     | "getTransactionCount"
     | "getCode"
+    | "getLatestHeader"
 >;
 
 /** A request the light client can answer, ready to run; it answers with the block that proved it. */
@@ -285,7 +286,8 @@ export const LOCAL_READ_METHODS: ReadonlySet<string> = new Set([
     "eth_getStorageAt",
     "eth_getBalance",
     "eth_getCode",
-    "eth_getTransactionCount"
+    "eth_getTransactionCount",
+    "eth_getBlockByNumber"
 ]);
 
 /** The account reads of `[address, tag]`, by method, once their params are checked. */
@@ -326,16 +328,18 @@ const BLOCK_TAG_INDEX: Record<string, number> = {
 };
 
 /**
- * The params of `request`, a local read, asking for the block with the
- * Ethereum hash `blockHash` instead of the latest one (EIP-1898).
+ * `request`, a local read, asking for the block with the Ethereum hash
+ * `blockHash` instead of the latest one (EIP-1898).
  */
-export function paramsAtBlock(
+export function atBlock(
     request: JsonRpcPayload,
     blockHash: string
-): unknown[] {
+): { method: string; params: unknown[] } {
+    if (request.method === "eth_getBlockByNumber")
+        return { method: "eth_getBlockByHash", params: [blockHash, false] };
     const params = [...paramsOf(request)];
     params[BLOCK_TAG_INDEX[request.method]] = { blockHash };
-    return params;
+    return { method: request.method, params };
 }
 
 /** The local read for `request`, or undefined when the nodes must answer it. */
@@ -386,6 +390,21 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
             if (params.length > 2 || !isAddress(address) || !at)
                 return undefined;
             return ACCOUNT_READS[request.method](address, at.number);
+        }
+        case "eth_getBlockByNumber": {
+            const [tag, withTransactions] = params;
+            // the light client holds the header of the latest block only
+            if (
+                params.length > 2 ||
+                tag !== "latest" ||
+                withTransactions !== false
+            )
+                return undefined;
+            return async (lightClient) => {
+                const { value, ...proven } =
+                    await lightClient.getLatestHeader();
+                return { ...proven, value: { result: value } };
+            };
         }
         default:
             return undefined;

@@ -10,5 +10,13 @@
   "hardhat|test/e2e/E2E-BlockQueueManager.test.ts|E2E: BlockQueueManager committed dispute on the current fork learning the dispute freezes the fork at once: both queued blocks of the fork stay queued while the fork is still current, before any queue timeout or reduction": {
     "cores": 3,
     "comment": "Four peers audit three disputes at once inside the evidence period. The average over the whole test hides that peak, and a crowded host then lets a peer miss the period with its own evidence."
+  },
+  "hardhat|test/e2e/disputeValidation/stateProof/case4_blockInjection.test.ts|E2E: dispute validation / stateProof / block injection with incorrect channelId/forkId milestone blockConfirmations stateProof.milestones[-1].blockConfirmations[-1].header.channelId = random (protected first block) → DisputeInvalidStateProof": {
+    "cores": 4,
+    "comment": "Four peers audit three disputes at once inside a 10 s evidence period. The average over the whole test hides that peak, and a crowded host then lands the kill after the period."
+  },
+  "hardhat|test/e2e/disputeValidation/stateProof/case4_blockInjection.test.ts|E2E: dispute validation / stateProof / block injection with incorrect channelId/forkId milestone blockConfirmations stateProof.milestones[-1].blockConfirmations[-1].header.forkId = random (protected first block) → DisputeInvalidStateProof": {
+    "cores": 4,
+    "comment": "Four peers audit three disputes at once inside a 10 s evidence period. The average over the whole test hides that peak, and a crowded host then lands the kill after the period."
   }
 }

@@ -9,7 +9,10 @@ import {
     ErrorAtLeastTwoParticipantsRequired,
     ErrorDuplicateParticipant,
     ErrorJoinChannelAtomicFailure,
+    ErrorNegotiatedChannelIdMismatch,
+    ErrorOpenChannelInvalidSubmitter,
     ErrorTooManyParticipants,
+    ErrorZeroAddressParticipant,
     RaceConditionChannelAlreadyOpen,
     RaceConditionOpenChannelExpired
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
@@ -22,6 +25,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
 
     uint256 internal constant SIGNER_PK = 0xA11CE;
     uint256 internal constant SECOND_SIGNER_PK = 0xB0B;
+    uint256 internal constant THIRD_SIGNER_PK = 0xCAFE;
     bytes32 internal constant CHANNEL_ID = keccak256("duplicate-participants");
     bytes32 internal constant REJECTED_OPEN_CHANNEL_ID = keccak256("rejected-open");
     bytes32 internal constant DEADLINE_CHANNEL_ID = keccak256("open-deadline");
@@ -44,14 +48,129 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         confirmation.signatures[1] = sig;
 
         vm.expectRevert(abi.encodeWithSelector(ErrorDuplicateParticipant.selector, signer));
+        _open(confirmation);
+    }
+
+    // The zero address can never sign, so its slot carries a signature from a key
+    // outside the list; open() names the zero address instead of failing on that slot.
+    function test_open_zeroAddressParticipant_reverts() public {
+        address signer = vm.addr(SIGNER_PK);
+        bytes memory encoded = _encodeOpenChannel(signer, address(0));
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](2);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        _open(confirmation);
+    }
+
+    // Two zero entries are refused as the zero address, not as a duplicate.
+    function test_open_twoZeroAddressParticipants_revertsAsZeroAddress() public {
+        address signer = vm.addr(SIGNER_PK);
+        OpenChannel memory oc = abi.decode(_encodeOpenChannel(signer, address(0)), (OpenChannel));
+        oc.participants = new address[](3);
+        oc.participants[0] = signer;
+        oc.balances = new Balance[](3);
+        for (uint256 i = 0; i < 3; i++) {
+            oc.balances[i] = Balance({amount: 500, data: ""});
+        }
+        bytes memory encoded = abi.encode(oc);
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](3);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+        confirmation.signatures[2] = _sign(THIRD_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        _open(confirmation);
+    }
+
+    // an outsider that copies a public confirmation cannot open with it, directly or in a bundle
+    function test_open_outsiderSubmitter_reverts() public {
+        OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
+        address outsider = vm.addr(THIRD_SIGNER_PK);
+        bytes memory refusal = abi.encodeWithSelector(ErrorOpenChannelInvalidSubmitter.selector, outsider);
+        bytes[] memory calls = new bytes[](1);
+        calls[0] = abi.encodeCall(StateChannelManagerInterface.open, (confirmation));
+
+        vm.startPrank(outsider);
+        vm.expectRevert(refusal);
         diamond.open(confirmation);
+        vm.expectRevert(refusal);
+        diamond.multicall(calls);
+    }
+
+    function test_open_lastParticipantSubmits_opensChannel() public {
+        OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
+
+        vm.prank(vm.addr(SECOND_SIGNER_PK));
+        diamond.open(confirmation);
+
+        _assertOpenedWithDeposits();
+    }
+
+    function test_open_negotiatedId_opensForItsParticipants() public {
+        OpenChannel memory terms = _negotiatedTerms();
+
+        _open(_signOpening(terms, _twoPartyPrivateKeys()));
+
+        assertEq(diamond.getParticipants(terms.channelId), terms.participants);
+    }
+
+    // another set signs and submits its own terms for the ID of a match it saw
+    function test_open_negotiatedIdOfOtherParticipants_reverts() public {
+        OpenChannel memory terms = _negotiatedTerms();
+        uint256[] memory pks = _twoPartyPrivateKeys();
+        pks[1] = THIRD_SIGNER_PK;
+        terms.participants[1] = vm.addr(THIRD_SIGNER_PK);
+
+        _expectNegotiatedIdMismatch(terms, pks);
+    }
+
+    function test_open_negotiatedIdInAnotherParticipantOrder_reverts() public {
+        OpenChannel memory terms = _negotiatedTerms();
+        uint256[] memory pks = _twoPartyPrivateKeys();
+        (pks[0], pks[1]) = (pks[1], pks[0]);
+        (terms.participants[0], terms.participants[1]) = (terms.participants[1], terms.participants[0]);
+
+        _expectNegotiatedIdMismatch(terms, pks);
+    }
+
+    function test_open_negotiatedIdWithAnotherSalt_reverts() public {
+        OpenChannel memory terms = _negotiatedTerms();
+        terms.salt = keccak256("another salt");
+
+        _expectNegotiatedIdMismatch(terms, _twoPartyPrivateKeys());
+    }
+
+    function _negotiatedTerms() internal view returns (OpenChannel memory terms) {
+        terms = abi.decode(_deadlineOpenConfirmation().encodedOpenChannel, (OpenChannel));
+        terms.salt = keccak256("salt");
+        terms.channelId = utilityFacet.computeNegotiatedChannelId(terms.participants, terms.salt);
+    }
+
+    function _expectNegotiatedIdMismatch(OpenChannel memory terms, uint256[] memory pks) internal {
+        OpenChannelConfirmation memory confirmation = _signOpening(terms, pks);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ErrorNegotiatedChannelIdMismatch.selector,
+                utilityFacet.computeNegotiatedChannelId(terms.participants, terms.salt),
+                terms.channelId
+            )
+        );
+        _open(confirmation);
     }
 
     function test_open_inboundJoinMessageDataIsCanonicalJoinEncoding() public {
         OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
         OpenChannel memory terms = abi.decode(confirmation.encodedOpenChannel, (OpenChannel));
         vm.recordLogs();
-        diamond.open(confirmation);
+        _open(confirmation);
         MessageBlock memory inbound = abi.decode(
             _logData(
                 vm.getRecordedLogs(), StateChannelManagerEvents.InboundMessagesProcessed.selector, DEADLINE_CHANNEL_ID
@@ -87,7 +206,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
             _openChannelConfirmation(REJECTED_OPEN_CHANNEL_ID, participantPrivateKeys, new uint256[](1));
 
         vm.expectRevert(abi.encodeWithSelector(ErrorAtLeastTwoParticipantsRequired.selector, uint256(1)));
-        diamond.open(confirmation);
+        _open(confirmation);
     }
 
     // a failing deposit reverts the whole open, naming its index and participant
@@ -103,15 +222,15 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
             _openChannelConfirmation(REJECTED_OPEN_CHANNEL_ID, participantPrivateKeys, amounts);
 
         vm.expectRevert(
-            abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(SECOND_SIGNER_PK))
+            abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(SECOND_SIGNER_PK), "")
         );
-        diamond.open(confirmation);
+        _open(confirmation);
     }
 
     // a consumer that lets only the manager deposit guards the hook against calls through the fallback
     function test_open_depositHookSeesTheManagerAsCaller() public {
         vm.etch(address(consumerFacet), address(new SelectiveDepositConsumerFacet()).code);
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
         assertEq(SelectiveDepositConsumerFacet(address(diamond)).depositCount(), 2);
     }
 
@@ -120,7 +239,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
         OpenChannel memory terms = abi.decode(confirmation.encodedOpenChannel, (OpenChannel));
         vm.recordLogs();
-        diamond.open(confirmation);
+        _open(confirmation);
         MessageBlock memory inbound = abi.decode(
             _logData(
                 vm.getRecordedLogs(), StateChannelManagerEvents.InboundMessagesProcessed.selector, DEADLINE_CHANNEL_ID
@@ -146,7 +265,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         vm.warp(OPEN_DEADLINE);
         OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
 
-        diamond.open(confirmation);
+        _open(confirmation);
 
         _assertOpenedWithDeposits();
         assertEq(
@@ -167,7 +286,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encodedTerms);
         vm.recordLogs();
 
-        diamond.open(confirmation);
+        _open(confirmation);
 
         (StateSnapshot memory emitted, bytes memory openingData) = abi.decode(
             _logData(vm.getRecordedLogs(), StateChannelManagerEvents.ChannelOpened.selector, DEADLINE_CHANNEL_ID),
@@ -196,7 +315,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         confirmation.signatures = new bytes[](count);
 
         vm.expectRevert(abi.encodeWithSelector(ErrorTooManyParticipants.selector, count, maximum));
-        diamond.open(confirmation);
+        _open(confirmation);
     }
 
     // The boundary itself is accepted: the check rejects above the maximum, not
@@ -208,6 +327,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         confirmation.signatures = new bytes[](maximum);
 
         // Reverts later on signature verification, never on the bound.
+        _prankAsOpener(confirmation);
         try diamond.open(confirmation) {
             revert("expected open to revert on signatures");
         } catch (bytes memory reason) {
@@ -218,7 +338,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     function test_open_beforeDeadline_opensChannel() public {
         vm.warp(OPEN_DEADLINE - 1);
 
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
 
         _assertOpenedWithDeposits();
     }
@@ -227,7 +347,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     function test_open_atDeadline_opensChannel() public {
         vm.warp(OPEN_DEADLINE);
 
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
 
         _assertOpenedWithDeposits();
     }
@@ -241,7 +361,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         vm.expectRevert(
             abi.encodeWithSelector(RaceConditionOpenChannelExpired.selector, OPEN_DEADLINE, OPEN_DEADLINE + 1)
         );
-        diamond.open(confirmation);
+        _open(confirmation);
     }
 
     // The already-open check runs before the deadline check, so a duplicate open of
@@ -249,17 +369,17 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     function test_open_alreadyOpenAfterDeadline_revertsWithChannelAlreadyOpen() public {
         vm.warp(OPEN_DEADLINE);
         OpenChannelConfirmation memory confirmation = _deadlineOpenConfirmation();
-        diamond.open(confirmation);
+        _open(confirmation);
         vm.warp(OPEN_DEADLINE + 1);
 
         vm.expectRevert(abi.encodeWithSelector(RaceConditionChannelAlreadyOpen.selector, DEADLINE_CHANNEL_ID));
-        diamond.open(confirmation);
+        _open(confirmation);
     }
 
     // the chain keeps a record of the genesis inbound block under the hash of the full emitted block
     function test_open_storesTheGenesisRecordUnderTheFullBlockHash() public {
         vm.recordLogs();
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
         MessageBlock memory genesis = abi.decode(
             _logData(
                 vm.getRecordedLogs(), StateChannelManagerEvents.InboundMessagesProcessed.selector, DEADLINE_CHANNEL_ID
@@ -283,7 +403,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     // 17 for the snapshot, the balance tracker and the genesis inbound record; the first list entry and the count
     function test_open_twoSeats_onAnEmptyList_writesNineteenFreshSlots() public {
         vm.startStateDiffRecording();
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
         assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 19, "fresh slots");
     }
 
@@ -299,7 +419,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         assertEq(diamond.getOpenChannelCount(), 1, "one channel listed");
 
         vm.startStateDiffRecording();
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
         assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 17, "fresh slots");
         bytes32[] memory listed = diamond.getOpenChannelIds(0, 10);
         assertEq(listed.length, 2, "two listed channels");
@@ -315,7 +435,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         assertEq(vm.load(address(diamond), bytes32(uint256(6))), _word(address(stateMachine)), "slot 6");
         assertEq(vm.load(address(diamond), bytes32(uint256(14))), _word(address(utilityFacet)), "slot 14");
         vm.startStateDiffRecording();
-        diamond.open(_deadlineOpenConfirmation());
+        _open(_deadlineOpenConfirmation());
         Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
         uint256 storageAccesses;
         for (uint256 i = 0; i < accesses.length; i++) {

@@ -192,6 +192,33 @@ describe("LocalReadParser", function () {
         });
     });
 
+    it("answers the latest block's header locally, and leaves another block, or one with its transactions, to the node", async function () {
+        const { lightClient, oracle } =
+            await lightClientAtPushedBlock(LAST_PUSHED);
+        const read = (params: unknown[]) =>
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_getBlockByNumber",
+                params
+            });
+
+        const { value } = await read(["latest", false])!(lightClient);
+
+        expect(value)
+            .to.have.nested.property("result.number")
+            .that.equals(toQuantity(oracle.number));
+        for (const params of [
+            ["latest", true],
+            ["latest", "true"],
+            ["latest"],
+            ["latest", false, false],
+            ["pending", false],
+            [toQuantity(oracle.number), false]
+        ])
+            expect(read(params), String(params)).to.equal(undefined);
+    });
+
     it("leaves every pending read to the node", function () {
         const reads = [
             {

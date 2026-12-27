@@ -123,7 +123,7 @@ export class EventHandler {
                                 `onChannelOpened: the genesis of channel ${channelId} does not derive from its opening on this initial participant`
                             )
                         );
-                    // anyone can open a selected channel ID with any hash
+                    // another pair can open a chosen channel ID with any hash
                     this.logger.warn(
                         "The opened genesis does not derive from its opening",
                         { channelId, forkId: stateSnapshot.forkId }

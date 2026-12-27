@@ -14,6 +14,7 @@ import {
     DeployedFacetAddresses
 } from "@test/test_utils/testHelpers";
 import {
+    AConsumerFacet__factory,
     MathConsumerFacet__factory,
     StateChannelManagerInterface,
     StateChannelManagerProxy__factory
@@ -205,6 +206,32 @@ describe("StateChannelManagerProxy selector routing", function () {
             );
         }
         expect(mismatches).to.deep.equal([]);
+    });
+
+    it("refuses every consumer hook that can change state to an outside caller", async function () {
+        // Walks the hook ABI, so a custody hook added to AConsumerFacet without the
+        // fallback refusing it fails here. The guard runs before any argument
+        // decoding, so the bare selector is the whole call.
+        const [outsider] = await ethers.getSigners();
+        const hooks = AConsumerFacet__factory.createInterface();
+        const functions = hooks.fragments
+            .filter(ethers.FunctionFragment.isFragment)
+            .filter((hook) => !hook.constant);
+        expect(functions.map((hook) => hook.name)).to.have.members([
+            "deposit",
+            "withdraw"
+        ]);
+        for (const fragment of functions) {
+            await expect(
+                outsider.call({
+                    to: await diamond.getAddress(),
+                    data: fragment.selector
+                }),
+                fragment.format()
+            ).to.be.revertedWith(
+                "Only self (facet) can call this (diamond) function"
+            );
+        }
     });
 
     it("resolves an unknown selector to the consumer facet", async function () {

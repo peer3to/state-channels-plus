@@ -1,4 +1,5 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
+import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierEthereumHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierEthereumHeader";
 import { CURRENT_ETHEREUM_BLOCK_KEY } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import SubstrateTrieProof from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateTrieProof";
@@ -49,6 +50,22 @@ describe("FrontierEthereumHeader", function () {
 
         expect(header.timestampMs / 1000n).to.equal(timestampSeconds);
         expect(header.timestampMs > timestampSeconds).to.equal(true);
+    });
+
+    it("gives the header with the hash, number and whole-second timestamp the node answers for the block", function () {
+        const { header, timestamp } = new FrontierEthereumHeader(
+            getBytes(encodedBlock)
+        ).environment(PEER3_CHAIN_CONSTANTS);
+
+        expect(header.hash).to.equal(ethereumBlockHash);
+        expect(BigInt(header.number)).to.equal(number);
+        expect(BigInt(header.timestamp)).to.equal(timestampSeconds);
+        expect(BigInt(header.gasLimit)).to.equal(gasLimit);
+        expect(header.miner).to.equal(miner);
+        expect(BigInt(header.baseFeePerGas)).to.equal(
+            PEER3_CHAIN_CONSTANTS.shownBaseFeePerGas
+        );
+        expect(timestamp).to.equal(timestampSeconds);
     });
 
     it("reads the recorded block from its proof under the block's state root", function () {
