@@ -28,6 +28,7 @@ import {
     stageExitReplacedBySeatingFork,
     stageInboundBlockedProtocolExit,
     stageLastExitBlockedByJoin,
+    stageLastExitPostParked,
     stageLeaveAwaitingTurn
 } from "@test/fixtures/BotConnectionFixesStaging";
 import { UNEXPECTED_SNAPSHOT_POST_FAILURE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
@@ -1134,6 +1135,47 @@ describe("Unit: bot-connection fixes", function () {
                     .control(leaver)
                     .stub.restoreStateSnapshotPost()
                     .request();
+            }
+        });
+
+        it("U72: a last leaver whose exit leaves no participant and whose exit post the node refuses at submission, for want of its fee, makes one follow-up post for the check queued during that post, refused too, with no host error", async function () {
+            const h = TestSession.getHarness();
+            const { leaver, posts, restore } = await stageLastExitPostParked(h);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                // the parked post runs, the node refuses it, and its result
+                // is parked
+                await posts.holdResults();
+                await posts.releaseStarts();
+                expect(
+                    await posts.resultsWait(1),
+                    "premise: the node refuses the post"
+                ).to.deep.equal(["failed"]);
+
+                // one check while that post is parked: the state has no
+                // participant and the chain still lists the leaver, so it
+                // queues one post
+                expect(await runLeaveCheck(h, leaver)).to.equal(true);
+                await posts.releaseResults();
+                expect(await posts.resultsWait(2)).to.deep.equal([
+                    "failed",
+                    "failed"
+                ]);
+                await waitFor(
+                    async () =>
+                        (await logs.count(
+                            "The node refused the exit snapshot post at submission"
+                        )) === 2,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await logs.restore();
+                await restore();
             }
         });
 

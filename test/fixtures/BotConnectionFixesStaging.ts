@@ -369,17 +369,32 @@ export async function stageInboundBlockedExit(
 }
 
 /**
- * U71's two-founder flow, then a JOIN that no block can consume. Both
- * founders leave and send their exits on their leave turns; the second exit
- * leaves no participant. Both founders' exit posts are recorded and park
- * before they prepare, so none of them lands. Once both exit blocks are
- * committed, a JOIN lands on chain: no member is left to author a block that
- * consumes it, so every exit post is refused. Returns the last leaver (the
- * author of the exit that left no participant), its post recorder with its
- * one started post parked before it prepares, and the restore of both
- * recorders.
+ * U71's two-founder flow, then a JOIN that no block can consume: no member is
+ * left to author a block that consumes it, so every exit post is refused.
+ * Returns as `stageLastExitPostParked`.
  */
 export async function stageLastExitBlockedByJoin(h: MathPeerTestHarness) {
+    const staged = await stageLastExitPostParked(h);
+    try {
+        await h.join.forceInboundJoinWait({
+            waitForHonestPeersObserve: false
+        });
+    } catch (error) {
+        await staged.restore();
+        throw error;
+    }
+    return staged;
+}
+
+/**
+ * U71's two-founder flow. Both founders leave and send their exits on their
+ * leave turns; the second exit leaves no participant. Both founders' exit
+ * posts are recorded and park before they prepare, so none of them lands.
+ * Returns the last leaver (the author of the exit that left no participant),
+ * its post recorder with its one started post parked before it prepares, and
+ * the restore of both recorders.
+ */
+export async function stageLastExitPostParked(h: MathPeerTestHarness) {
     await h.lifecycle.start(2, 0, {
         // the leave watchdog's dispute is not the subject
         configOverrides: { LEAVE_CHANNEL_WATCHDOG_MS: 60_000 }
@@ -429,9 +444,6 @@ export async function stageLastExitBlockedByJoin(h: MathPeerTestHarness) {
             async () => (await leaverPosts.started()) === 1,
             h.event.protocolEventTimeoutMs()
         );
-        await h.join.forceInboundJoinWait({
-            waitForHonestPeersObserve: false
-        });
         return { leaver: founders[lastIndex], posts: leaverPosts, restore };
     } catch (error) {
         await restore();

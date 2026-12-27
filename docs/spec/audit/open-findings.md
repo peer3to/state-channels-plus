@@ -466,9 +466,9 @@ and `.P22`–`.P25`,
 [`UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37`](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md#unit-test-reduction-executor-1-dgad37)
 `.P37`–`.P40`,
 [`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd)
-`.P70`–`.P73` and
+`.P83`–`.P86` and
 [`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
-`.P27`–`.P31`; passed in focused runs only, the full gate is pending.
+`.P27`–`.P32`; passed in focused runs only, the full gate is pending.
 
 **Status:** Open; high. Engineer decision pending on the direction.
 

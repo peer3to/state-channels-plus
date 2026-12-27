@@ -386,20 +386,21 @@ export default class LeaveChannelService {
                     "The node refused the exit snapshot post at submission",
                     { error: errorMessage(error) }
                 );
-                return;
+            } else {
+                const refusal = tryDecodeCustomError(error)?.name;
+                if (!EXIT_POST_REFUSALS.some((name) => name === refusal))
+                    throw error;
+                this.logger.info("The chain refused the exit snapshot post", {
+                    refusal
+                });
             }
-            const refusal = tryDecodeCustomError(error)?.name;
-            if (!EXIT_POST_REFUSALS.some((name) => name === refusal))
-                throw error;
-            this.logger.info("The chain refused the exit snapshot post", {
-                refusal
-            });
         } finally {
             this.isPosting = false;
         }
-        // only a post that landed or a recognized refusal gets its follow-up:
-        // one queued during this post, or one this post joined that was
-        // prepared before the latest final point (a growth post in flight)
+        // only a post that landed or a recognized refusal (chain or node) gets
+        // its follow-up: one queued during this post, or one this post joined
+        // that was prepared before the latest final point (a growth post in
+        // flight)
         if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) return;
         this.isPostQueued = false;
         // a posted snapshot that drops this signer landed the exit

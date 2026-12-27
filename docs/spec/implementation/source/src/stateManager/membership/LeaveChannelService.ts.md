@@ -85,3 +85,4 @@ Terminal leave state machine
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P71` — a live tail that drops the leaver never becomes final: the leave watchdog's self-removal dispute removes it
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P72` — a queued check held at its state read while the runtime is disposed, whose read then fails because the executor ended: no runtime error is reported
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P73` — an exit post the node refuses at submission (the leaver cannot pay its fee) is logged, raises no runtime error and starts no dispute; once the leaver can pay, a later finalized block's post lands the exit and the leaver gets `onLeftChannel`
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P74` — the post of a reduction that left no participant is refused by the node at submission while a check queues one more post: one follow-up post runs, refused too, and no runtime error is reported
