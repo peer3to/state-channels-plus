@@ -1,3 +1,4 @@
+import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type StateManager from "@/stateManager/StateManager";
 import type { ParticipantChanges } from "@/stateProof/types";
@@ -371,17 +372,20 @@ export default class LeaveChannelService {
      * has not consumed), or the node's refusal of the transaction at
      * submission (e.g. the sender cannot pay its fee), lands nothing and is
      * logged: the next finalized block, or the one queued during this post,
-     * posts again. Any other failure rejects.
+     * posts again; after a node refusal with nothing queued, the check runs
+     * again one block later. Any other failure rejects.
      */
     private async postExitSnapshot(): Promise<void> {
         const sm = this.stateManager;
         let posted: StateSnapshot | undefined;
+        let isRefusedAtSubmission = false;
         try {
             posted = await sm.snapshotUpdateService.postStateSnapshotWait(
                 sm.forkId
             );
         } catch (error) {
             if (isRefusedSubmission(error)) {
+                isRefusedAtSubmission = true;
                 this.logger.info(
                     "The node refused the exit snapshot post at submission",
                     { error: errorMessage(error) }
@@ -401,7 +405,17 @@ export default class LeaveChannelService {
         // its follow-up: one queued during this post, or one this post joined
         // that was prepared before the latest final point (a growth post in
         // flight)
-        if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) return;
+        if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) {
+            // a reduction that left no participant finalizes no block to
+            // post again: the check posts it on the next block
+            if (isRefusedAtSubmission)
+                sm.timeoutManager.scheduleTask(
+                    () => this.requestCheck(),
+                    Clock.getBlockSpanMs(1),
+                    "exit snapshot post resend"
+                );
+            return;
+        }
         this.isPostQueued = false;
         // a posted snapshot that drops this signer landed the exit
         const hasExitLanded =

@@ -53,7 +53,10 @@ import {
     stageLeavePostClosingBeforeAdoption
 } from "@test/fixtures/NonFinalZeroParticipantReductionStaging";
 import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
-import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
+import {
+    hostBlockSpanMs,
+    recordLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import {
     MathTestSession as TestSession,
     MIN_TEST_TIME_CONFIG
@@ -1159,7 +1162,9 @@ describe("Unit: bot-connection fixes", function () {
                 // queues one post
                 expect(await runLeaveCheck(h, leaver)).to.equal(true);
                 await posts.releaseResults();
-                expect(await posts.resultsWait(2)).to.deep.equal([
+                // the second is the queued check's post: a later one is the
+                // resend one block after it
+                expect((await posts.resultsWait(2)).slice(0, 2)).to.deep.equal([
                     "failed",
                     "failed"
                 ]);
@@ -1167,7 +1172,7 @@ describe("Unit: bot-connection fixes", function () {
                     async () =>
                         (await logs.count(
                             "The node refused the exit snapshot post at submission"
-                        )) === 2,
+                        )) >= 2,
                     h.event.protocolEventTimeoutMs()
                 );
                 // no detached error: settleDetached throws on one
@@ -1175,6 +1180,44 @@ describe("Unit: bot-connection fixes", function () {
             } finally {
                 await drained?.refund();
                 await logs.restore();
+                await restore();
+            }
+        });
+
+        it("U72: a last leaver whose exit leaves no participant and whose exit post the node refuses at submission, with nothing queued, posts again one block later until it can pay its fee; then the post closes the channel with no host error", async function () {
+            const h = TestSession.getHarness();
+            const { leaver, posts, restore } = await stageLastExitPostParked(h);
+            const tasks = await h.rpcStub.recordScheduledTasks(leaver.index);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                await posts.releaseStarts();
+                // no member finalizes a block: only the resend posts again
+                expect((await posts.resultsWait(2)).slice(0, 2)).to.deep.equal([
+                    "failed",
+                    "failed"
+                ]);
+                expect(
+                    (await tasks.tasks()).find(
+                        (task) => task.taskName === "exit snapshot post resend"
+                    )?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, leaver));
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                await h.event.waitUntilPeerStatus(
+                    leaver.index,
+                    Status.NOT_OPENED
+                );
+                // the chain event of the close can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks.restore();
                 await restore();
             }
         });

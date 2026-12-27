@@ -415,7 +415,7 @@ nothing to send: it ends without error and reads no local history, which a membe
 later snapshot does not hold in full; the close ends the membership. A post already in flight when the close lands
 (prepared against the open fork, then rejected at its estimate or mined after the close) is refused by the chain
 for its fork mismatch; that is an expected chain refusal, and the close ends the membership. A node's refusal of an exit post at submission (its pool does not admit the transaction, e.g. because the leaver
-cannot pay its fee) is also an expected refusal: it lands nothing and the next finalized block posts again. An expected chain refusal of an exit post MUST be recorded through the SDK's internal logger.
+cannot pay its fee) is also an expected refusal: it lands nothing and the next finalized block posts again. The post of a reduction that left no participant has no next finalized block: refused at submission with no post queued behind it, its membership check runs again one block later and posts again, until the node admits it. An expected chain refusal of an exit post MUST be recorded through the SDK's internal logger.
 An unexpected error MUST propagate to the runtime's fatal error handling, not be swallowed or treated
 as a normal refusal. RPC infrastructure outages remain subject to the
 [SDK-wide availability assumption](../runtime/sdk.md#assumptions-and-constraints), not a feature-specific
