@@ -4755,7 +4755,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     public async settleConfirmationOperations(
-        blockHashes: Hash[]
+        blockHashes?: Hash[]
     ): Promise<boolean> {
         await this.service.settleConfirmationOperations(blockHashes);
         return true;

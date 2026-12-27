@@ -4579,21 +4579,23 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Resolves once no recorded ingest call and no recorded merge of a block
-     * in `blockHashes` is pending. A settling operation can admit another,
-     * so it waits again until none is left.
+     * in `blockHashes` (of any block when omitted) is pending. A settling
+     * operation can admit another, so it waits again until none is left.
      */
     public async settleConfirmationOperations(
-        blockHashes: Hash[]
+        blockHashes?: Hash[]
     ): Promise<void> {
         const operations = this.confirmationOperations;
         if (!operations)
             throw new Error("Confirmation operations are not recorded");
-        const hashes = new Set(blockHashes);
+        const hashes = blockHashes && new Set(blockHashes);
         for (;;) {
             const pending = [...operations]
                 .filter(
                     ([, blockHash]) =>
-                        blockHash === undefined || hashes.has(blockHash)
+                        !hashes ||
+                        blockHash === undefined ||
+                        hashes.has(blockHash)
                 )
                 .map(([operation]) => operation);
             if (pending.length === 0) return;
