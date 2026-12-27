@@ -1,6 +1,6 @@
 # Design: Co-signed final dispute
 
-Status: proposal, not implemented. The design has no open questions.
+Status: proposal, not implemented.
 
 The change surface and the test plan are in [cosigned-final-dispute-implementation.md](cosigned-final-dispute-implementation.md). "Today" means the code as it is now, without this design.
 
