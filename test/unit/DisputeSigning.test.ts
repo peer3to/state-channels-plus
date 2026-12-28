@@ -332,7 +332,12 @@ describe("Unit: signing a merged dispute", function () {
 
     describe("the chain point of a frozen next writer", function () {
         it("that passed before the freeze → its dispute goes out without the wait for signatures", async function () {
-            const { h, writer, agreementTimeMs } = await stageFrozenWriter();
+            const { h, writer } = await stageFrozenWriter();
+            // the wait for signatures never runs out on its own
+            await h.rpcStub.holdScheduledTasks(
+                writer.index,
+                "dispute agreement wait"
+            );
             const uploads = await h.rpcStub.recordDisputeSubmissions(
                 writer.index,
                 { hold: true, forward: true }
@@ -340,7 +345,7 @@ describe("Unit: signing a merged dispute", function () {
 
             const dispute = disputeOnHost(h, writer.index);
 
-            await uploads.waitUntilHeld(agreementTimeMs);
+            await uploads.waitUntilHeld();
             await uploads.release();
             await dispute;
             expect(await uploads.submissions()).to.have.length(1);

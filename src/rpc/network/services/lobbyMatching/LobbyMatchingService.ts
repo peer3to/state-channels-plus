@@ -14,12 +14,12 @@ import { DisconnectPolicy } from "@/DisconnectPolicy";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
-import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import type Rpc from "@/rpc/Rpc";
 import { RPC_GUARD_REJECTION_ERROR } from "@/rpc/Rpc";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Status } from "@/types";
 import type { Address } from "@/types/types";
+import { compareAddresses } from "@/utils/address";
 import { requireBytes32 } from "@/utils/bytes32";
 import { errorMessage } from "@/utils/errorMessage";
 

@@ -15,7 +15,13 @@ A real channel. The cases hand views and signatures to the service of one member
 - `that lists the leave of a member other than its author → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P4
 - `with other auditing data than its hash commits to → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P5
 - `above the size limit of a sync answer → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P6, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P2
-- `of a fork that is not the active one → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P7
+- `whose dispute is of another fork than the message names → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P7
+- `of a fork the receiver has not installed yet → kept without a slot in the current round, and judged once that fork is installed`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P24
+- `of a fork the receiver left → ignored: it takes no slot in the round of the active fork`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P25
+- `beyond the second of one member → ignored, a valid one too: no final dispute`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P26, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P5
+- `after one of its member that matches no merged dispute → it counts: the final dispute is complete`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P27
+- `that is running when a join reaches the chain → the joiner gets the member's view, and its own view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P28
+- `of a fork this member left → sharing a view of it sends nothing and leaves the active fork's round as it is`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P29
 - `with an output its state proof does not give → judged invalid without a penalty and without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P8
 - `that lists a slash with no fraud proof for it → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P9
 - `with a timeout before the writer's deadline while the fork has no window → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P12
@@ -47,3 +53,8 @@ A real channel. The cases hand views and signatures to the service of one member
 - `that the member answered and in which its view then gains a reason → its negotiation shares the new view`: REQ-DISPUTE-AGREE-3-W2G7HF.T1.P14
 - `answered long before the member has a reason → its own negotiation still waits the whole time`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P8
 - `of a fork the member leaves settled while it waits → the wait ends and the fork counts as settled`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P9
+- `of a fork the receiver has not installed yet, from an outsider, above the size limit or older than another one of its sender → not kept`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P30
+- `many at once from a sender that is no required member of a running round → the chain's members are read once`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P31
+- `that is running when a joiner's view comes before the event of its join → the view counts, and the joiner gets the member's view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P32
+- `in which a member is slashed while the members are read for an unknown sender → the older read does not bring the slashed member back`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P33
+- `not started, whose joiner sent a view before our node saw its join → after the join its next view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34

@@ -1,14 +1,16 @@
 // @spec-test-coverage-ignore: shared staging and observation of dispute rounds, exercised by the final dispute declarations
-import { commitmentOf } from "./DisputeWindowWorkflowStaging";
+import { commitmentOf, latestProofBlock } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import {
     addFreshSpectator,
     joinAsPendingParticipant,
     waitForChainInboundHead
 } from "./OlderDisputeStaging";
-import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
+import { recordSelfSlashOnChain } from "./RetainedSlashStaging";
+import { Status } from "@/types";
 import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, SignatureUtils, Type } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { decodeMathState } from "@test/utils/mathHarnessAbi";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -349,6 +351,189 @@ export async function stagePendingJoiner(h: MathPeerTestHarness) {
     return { h, forkId, joiner, members: h.peers.slice(0, 3) };
 }
 
+/**
+ * Four members, and a newcomer that an off-chain insertion seats while no
+ * snapshot on chain lists it. A member double-signs the last block; the
+ * complete final dispute of the others is held on each of them. With
+ * `isLastBlockWithheld` the newcomer never got that block, on chain neither.
+ */
+export async function stageFinalOverUnpublishedMember(
+    h: MathPeerTestHarness,
+    { isLastBlockWithheld }: { isLastBlockWithheld: boolean }
+) {
+    await h.lifecycle.start(4, 1, {
+        maxChannelParticipants: 5,
+        isCosigned: true
+    });
+    const members = h.peers.slice(0, 4);
+    const forkId = h.activeForkId!;
+    const { peer } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: members.map(({ index }) => index),
+        minimumBlocks: 2,
+        maximumBlocks: 20
+    });
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const newcomer = h.getPeer(peer.index);
+    const publication = await h.rpcStub.holdSnapshotPostSend(newcomer.index);
+    const everyone = h.peers.map(({ index }) => index);
+    await h.transition.insertParticipantOffChain(newcomer.address, 5n, {
+        waitForPeers: everyone,
+        waitForFinalization: true
+    });
+    if ((await h.query.getNextPeerToWrite()).index === newcomer.index)
+        await h.transition.increment(1, {
+            waitForPeers: everyone,
+            waitForFinalization: true
+        });
+    expect(
+        await h.channelManager.getOnChainThresholdSet(h.channelId),
+        "premise - the chain does not list the newcomer"
+    ).to.not.include(newcomer.address);
+
+    const cheater = h.getPeer((await h.query.getNextPeerToWrite()).index);
+    const honest = members.filter(({ index }) => index !== cheater.index);
+    let restoreIntake: (() => Promise<void>) | undefined;
+    if (isLastBlockWithheld) {
+        for (const { index } of members)
+            await h.rpcStub.holdScheduledTasks(index, "maybePostBlockOnChain");
+        restoreIntake = await h.rpcStub.dropNetworkConfirmations(
+            newcomer.index
+        );
+    }
+    await h.transition.increment(1, {
+        waitForPeers: isLastBlockWithheld
+            ? members.map(({ index }) => index)
+            : everyone,
+        waitForFinalization: !isLastBlockWithheld
+    });
+    const holds = await Promise.all(
+        honest.map((peer) => holdFinalUpload(h, peer))
+    );
+    await h.byzantine.submitDoubleSignBlock(cheater.index);
+    for (const hold of holds) await hold.waitUntilHeld();
+    await restoreIntake?.();
+    return {
+        forkId,
+        cheater,
+        honest,
+        newcomer,
+        lastHeight: (await frozenAt(h, honest[0], forkId)).height!,
+        releaseFinal: async () => {
+            for (const hold of holds) await hold.release();
+        },
+        releasePublication: publication.release
+    };
+}
+
+/** The held final dispute goes to the chain alone: the newcomer follows it, and all remaining members write on the successor. */
+export async function expectUnpublishedMemberFollows(
+    h: MathPeerTestHarness,
+    staged: Awaited<ReturnType<typeof stageFinalOverUnpublishedMember>>
+): Promise<void> {
+    const { forkId, cheater, honest, newcomer } = staged;
+    await staged.releaseFinal();
+
+    const final = await waitForFinalDispute(h, forkId);
+    expect(final.signers).to.have.members(honest.map(({ address }) => address));
+    expect(latestProofBlock(final.dispute).height).to.equal(staged.lastHeight);
+    expect(await disputeLogs(h, forkId)).to.have.length(1);
+    const seated = [...honest, newcomer];
+    await expectSettled(h, forkId, { seated, slashed: [cheater.address] });
+    await staged.releasePublication();
+    await expectEachWrites(h, seated);
+    expect(await h.control(newcomer).query.getStatus().request()).to.equal(
+        Status.PARTICIPATING
+    );
+    expect(newcomer.eventSpies.onAbort?.called ?? false).to.equal(false);
+}
+
+/**
+ * A member leaves and `cheater` withholds its signature; its slash comes on
+ * chain after the others signed. Their final dispute settles the fork without
+ * the slash, so the successor still seats `cheater`. `beforeSlash` runs once
+ * the others signed.
+ */
+export async function stageSlashMissedByFinal(
+    h: MathPeerTestHarness,
+    peerCount: number,
+    beforeSlash?: (others: Peer[]) => Promise<void>
+) {
+    await h.scenario.preDisputeSetup({
+        peerCount,
+        isCosigned: true,
+        // the slash and the final dispute still fit the window
+        timeConfig: { evidenceTime: 20 }
+    });
+    const forkId = h.activeForkId!;
+    const [leaver, cheater, ...others] = h.peers;
+    const balances = {
+        leaver: await balancesOf(h, [leaver]),
+        cheater: await balancesOf(h, [cheater]),
+        others: await eachBalanceOf(h, others)
+    };
+    await signNothing(h, cheater);
+
+    await leaveByDispute(h, leaver, forkId);
+    await waitFor(
+        async () =>
+            (
+                await Promise.all(
+                    others.map((peer) => hasSigned(h, peer, forkId))
+                )
+            ).every(Boolean),
+        h.event.protocolEventTimeoutMs()
+    );
+    expect(
+        (await disputeLogs(h, forkId)).some(({ isFinal }) => isFinal)
+    ).to.equal(false);
+    await beforeSlash?.(others);
+    await recordSelfSlashOnChain(h, cheater.index);
+    return { forkId, leaver, cheater, others, balances };
+}
+
+/** The fork `peer` installs after `forkId`. */
+export async function waitForSuccessor(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    forkId: ForkId
+): Promise<ForkId> {
+    const readFork = () => h.execOnHost(peer, (sm) => sm.forkId);
+    await waitFor(
+        async () => (await readFork()) !== forkId,
+        h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+    );
+    return readFork();
+}
+
+/** Whether `peer` keeps a view of a fork it has not installed yet from each of `senders`. */
+export async function keepsEarlyViewsOf(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    senders: Peer[]
+): Promise<boolean> {
+    const kept = await h.execOnHost(peer, (sm) => [
+        ...sm.p2pManager.localRpc.disputeAgreementService["earlyViews"].keys()
+    ]);
+    return senders.every(({ address }) => kept.includes(address));
+}
+
+/** Each of `seated` writes one block of the active fork, which `followers` get too. */
+export async function expectEachWrites(
+    h: MathPeerTestHarness,
+    seated: Peer[],
+    followers: Peer[] = []
+): Promise<void> {
+    const authors: Address[] = [];
+    for (const _ of seated) {
+        authors.push((await h.query.getNextPeerToWrite()).address);
+        await h.transition.increment(1, {
+            waitForPeers: [...seated, ...followers].map(({ index }) => index),
+            waitForFinalization: true
+        });
+    }
+    expect(authors).to.have.members(seated.map(({ address }) => address));
+}
+
 /** Who posted the snapshot of `forkId`, and how many blocks after `transactionHash`. */
 export async function snapshotPostAfter(
     h: MathPeerTestHarness,
@@ -371,6 +556,14 @@ export async function snapshotPostAfter(
     };
 }
 
+/** What each of `peers` holds in its own latest state of the channel. */
+export function eachBalanceOf(
+    h: MathPeerTestHarness,
+    peers: Peer[]
+): Promise<bigint[]> {
+    return Promise.all(peers.map((peer) => balancesOf(h, [peer])));
+}
+
 /** What `peers` hold together in the latest state of the channel. */
 export async function balancesOf(
     h: MathPeerTestHarness,
@@ -384,4 +577,50 @@ export async function balancesOf(
         (total, { address }) => total + balances[participants.indexOf(address)],
         0n
     );
+}
+
+/**
+ * Holds `peer`'s handling of the first final dispute at the replay of its
+ * latest state. The dispute is in storage by then, as the window recovery
+ * stores one that no handler kept, so a reduction does not wait for the
+ * handler. The release returns once the held handling ended.
+ */
+export async function holdFinalDisputeReplay(
+    h: MathPeerTestHarness,
+    peer: Peer
+) {
+    await h.execOnHost(peer, (sm) => {
+        const service = sm.disputeValidationService;
+        const handler = sm.eventHandler;
+        const handle = handler["handleDisputeCommitted"].bind(handler);
+        const replay = service.replayMissingLatestState.bind(service);
+        handler["handleDisputeCommitted"] = (...args) => {
+            const [, confirmation, , isFinal] = args;
+            if (!isFinal) return handle(...args);
+            handler["handleDisputeCommitted"] = handle;
+            sm.storage.disputes.storeDisputeConfirmation(confirmation);
+            service.replayMissingLatestState = async (...replayArgs) => {
+                service.replayMissingLatestState = replay;
+                await new Promise<void>((resolve) => {
+                    Object.assign(service, { releaseReplay: resolve });
+                });
+                return replay(...replayArgs);
+            };
+            return handle(...args);
+        };
+    });
+    return () =>
+        h.execOnHost(peer, async (sm) => {
+            const release: unknown = Reflect.get(
+                sm.disputeValidationService,
+                "releaseReplay"
+            );
+            if (typeof release !== "function")
+                throw new Error("No replay is held");
+            const handling = [
+                ...sm.eventHandler["disputeHandlingPromises"].values()
+            ];
+            release();
+            await Promise.all(handling);
+        });
 }

@@ -9,7 +9,9 @@ import {
 } from "@test/fixtures/CosignedDisputeStaging";
 import {
     completeRound,
+    countMemberReads,
     deliverView,
+    earlyViews,
     encodeView,
     keepToAnswers,
     keptProofs,
@@ -18,13 +20,20 @@ import {
     readRound,
     recordDisputeRequests,
     seeFinalOnChain,
+    roundFork,
     sendStoredKill,
+    sendWrongSignature,
+    signatureCounts,
     signedLeavers,
     signForOthers,
     slotOf,
+    membersAfterRacedRead,
+    sendViewAroundJoin,
+    stageHeldSuccessor,
     stageLoneSignature,
     stageNewerView,
     stageRound,
+    stageSignedRound,
     stageSlashView,
     stageTimeoutView,
     tipHeight,
@@ -34,11 +43,15 @@ import {
     waitUntilNotRequired,
     writeHiddenBlock
 } from "@test/fixtures/DisputeRoundStaging";
+import {
+    addFreshSpectator,
+    joinAsPendingParticipant
+} from "@test/fixtures/OlderDisputeStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { ethers } from "ethers";
+import { type BytesLike, ethers } from "ethers";
 
 /** The slot of a sender whose only view was dropped before its audit: it counts, and the merge does not wait for it. */
 function droppedView({ address }: { address: string }) {
@@ -128,7 +141,7 @@ describe("Unit: DisputeAgreementService", function () {
             ]);
         });
 
-        it("of a fork that is not the active one → dropped", async function () {
+        it("whose dispute is of another fork than the message names → dropped", async function () {
             const { h, receiver, sender, view } = await stageRound();
             view.dispute.input.forkId = ethers.id("another fork");
 
@@ -137,6 +150,107 @@ describe("Unit: DisputeAgreementService", function () {
             expect((await readRound(h, receiver)).views).to.deep.equal([
                 droppedView(sender)
             ]);
+        });
+
+        it("of a fork the receiver has not installed yet → kept without a slot in the current round, and judged once that fork is installed", async function () {
+            const { h, receiver, sender, view, successorId, install } =
+                await stageHeldSuccessor();
+
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(view),
+                successorId
+            );
+            expect(await roundFork(h, receiver)).to.not.equal(successorId);
+            await install.release();
+
+            await waitFor(
+                async () =>
+                    (await roundFork(h, receiver)) === successorId &&
+                    slotOf(await readRound(h, receiver), sender.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(
+                slotOf(await readRound(h, receiver), sender.address)
+            ).to.include({ sent: 1 });
+        });
+
+        it("of a fork the receiver has not installed yet, from an outsider, above the size limit or older than another one of its sender → not kept", async function () {
+            const { h, receiver, sender, view, successorId, install } =
+                await stageHeldSuccessor();
+            const encodedView = encodeView(view);
+            const deliver = (from: string, encoded: BytesLike) =>
+                deliverView(h, receiver, from, encoded, successorId);
+
+            await deliver(ethers.Wallet.createRandom().address, encodedView);
+            await deliver(
+                sender.address,
+                ethers.hexlify(new Uint8Array(config.MAX_SYNC_ANSWER_BYTES + 1))
+            );
+            expect(await earlyViews(h, receiver)).to.deep.equal([]);
+
+            await deliver(sender.address, "0x01");
+            await deliver(sender.address, encodedView);
+            expect(await earlyViews(h, receiver)).to.deep.equal([
+                { sender: sender.address, encodedView }
+            ]);
+            await install.release();
+        });
+
+        it("many at once from a sender that is no required member of a running round → the chain's members are read once", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            await deliverView(h, receiver, sender.address, encodeView(view));
+
+            const reads = await countMemberReads(
+                h,
+                receiver,
+                ethers.Wallet.createRandom().address,
+                encodeView(view)
+            );
+
+            expect(reads).to.equal(1);
+        });
+
+        it("of a fork the receiver left → ignored: it takes no slot in the round of the active fork", async function () {
+            const {
+                h,
+                receiver,
+                sender,
+                view,
+                oldView,
+                leftForkId,
+                successorId,
+                install
+            } = await stageHeldSuccessor();
+            await install.release();
+            await waitFor(
+                async () =>
+                    (await h.execOnHost(receiver, (sm) => sm.forkId)) ===
+                    successorId,
+                h.event.protocolEventTimeoutMs()
+            );
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(view),
+                successorId
+            );
+
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(oldView),
+                leftForkId
+            );
+
+            expect(
+                slotOf(await readRound(h, receiver), sender.address)
+            ).to.include({ sent: 1, isValid: true });
         });
 
         it("with an output its state proof does not give → judged invalid without a penalty and without a counter-proof", async function () {
@@ -486,6 +600,40 @@ describe("Unit: DisputeAgreementService", function () {
             expect((await readRound(h, receiver)).hasFinal).to.equal(false);
         });
 
+        it("beyond the second of one member → ignored, a valid one too: no final dispute", async function () {
+            const { h, receiver, sender, other } = await stageSignedRound();
+            await sendWrongSignature(h, receiver, sender, "first");
+            await sendWrongSignature(h, receiver, sender, "second");
+
+            await signForOthers(h, receiver, 0);
+
+            await waitFor(
+                async () => !(await readRound(h, receiver)).isAdvancing,
+                h.event.hostExecTimeoutMs()
+            );
+            expect(await signatureCounts(h, receiver)).to.include({
+                [sender.address]: 2,
+                [other.address]: 1
+            });
+            expect((await readRound(h, receiver)).hasFinal).to.equal(false);
+        });
+
+        it("after one of its member that matches no merged dispute → it counts: the final dispute is complete", async function () {
+            const { h, receiver, sender } = await stageSignedRound();
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                receiver.index
+            );
+            await sendWrongSignature(h, receiver, sender, "first");
+
+            await signForOthers(h, receiver, 0);
+
+            await waitFor(
+                async () => (await readRound(h, receiver)).hasFinal,
+                h.event.hostExecTimeoutMs()
+            );
+            await uploads.restore();
+        });
+
         it("before the receiver shared its view → ignored: no round opens", async function () {
             const { h, receiver, sender } = await stageRound();
 
@@ -732,20 +880,17 @@ describe("Unit: DisputeAgreementService", function () {
                 encodeView(await viewOf(h, writer))
             );
             await waitForSigned(h, receiver);
-            const { agreementTime } = await h.execOnHost(
-                receiver,
-                (sm) => sm.timeConfig
+            // another wait for signatures would never end
+            await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute agreement wait"
             );
-            const releasedAtMs = Date.now();
 
             await fallback.release(true);
 
             await waitFor(
                 async () => (await uploads.submissions()).length > 0,
                 h.event.protocolEventTimeoutMs()
-            );
-            expect(Date.now() - releasedAtMs).to.be.lessThan(
-                agreementTime * 1000
             );
             await uploads.restore();
         });
@@ -840,6 +985,171 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(isSettled).to.equal(false);
             expect(elapsedMs).to.be.at.least(waitMs - 5);
+        });
+
+        it("that is running when a join reaches the chain → the joiner gets the member's view, and its own view counts", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, { isCosigned: true });
+            const joiner = h.getPeer(
+                await addFreshSpectator(h, { authoringPeerIndices: [0, 1, 2] })
+            );
+            const [receiver, sender, silent] = h.peers;
+            await h.dispute.silenceInDisputeRounds([
+                sender.index,
+                silent.index
+            ]);
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(await viewOf(h, sender))
+            );
+            for (const { index } of h.peers) {
+                await h.byzantine.stubPendingInboundInclusion(index);
+                // the joiner shares nothing unasked
+                await h.rpcStub.suppressTimeoutCheck(index);
+            }
+
+            await joinAsPendingParticipant(h, joiner.index, [0, 1, 2]);
+
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, joiner), receiver.address) !==
+                    undefined,
+                h.event.protocolEventTimeoutMs()
+            );
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, receiver), joiner.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
+        });
+
+        it("that is running when a joiner's view comes before the event of its join → the view counts, and the joiner gets the member's view", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            // the round read its members before this one was listed
+            await h.execOnHost(
+                receiver,
+                (sm, args) => {
+                    const round =
+                        sm.p2pManager.localRpc.disputeAgreementService[
+                            "round"
+                        ]!;
+                    round.members = round.members!.then((members) =>
+                        members.filter((member) => member !== args.joiner)
+                    );
+                    round.ours!.recipients.delete(args.joiner);
+                },
+                { joiner: h.getPeer(2).address }
+            );
+            const joiner = h.getPeer(2);
+
+            await deliverView(
+                h,
+                receiver,
+                joiner.address,
+                encodeView(await viewOf(h, joiner))
+            );
+
+            expect(
+                slotOf(await readRound(h, receiver), joiner.address)
+            ).to.include({ isValid: true });
+            expect(
+                await h.execOnHost(
+                    receiver,
+                    (sm, args) =>
+                        sm.p2pManager.localRpc.disputeAgreementService[
+                            "round"
+                        ]!.ours!.recipients.has(args.joiner),
+                    { joiner: joiner.address }
+                )
+            ).to.equal(true);
+        });
+
+        it("in which a member is slashed while the members are read for an unknown sender → the older read does not bring the slashed member back", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            const joiner = h.getPeer(2);
+
+            const members = await membersAfterRacedRead(
+                h,
+                receiver,
+                { address: joiner.address, view: await viewOf(h, joiner) },
+                sender.address
+            );
+
+            expect(members).to.include(joiner.address);
+            expect(members).to.not.include(sender.address);
+        });
+
+        it("not started, whose joiner sent a view before our node saw its join → after the join its next view counts", async function () {
+            const { h, receiver } = await stageRound();
+            const joiner = h.getPeer(2);
+
+            await sendViewAroundJoin(
+                h,
+                receiver,
+                joiner.address,
+                encodeView(await viewOf(h, joiner))
+            );
+
+            expect(
+                slotOf(await readRound(h, receiver), joiner.address)
+            ).to.include({ sent: 1 });
+        });
+
+        it("of a fork this member left → sharing a view of it sends nothing and leaves the active fork's round as it is", async function () {
+            const {
+                h,
+                receiver,
+                sender,
+                view,
+                leftForkId,
+                successorId,
+                install
+            } = await stageHeldSuccessor();
+            await install.release();
+            await waitFor(
+                async () =>
+                    (await h.execOnHost(receiver, (sm) => sm.forkId)) ===
+                    successorId,
+                h.event.protocolEventTimeoutMs()
+            );
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(view),
+                successorId
+            );
+
+            const slots = async () => {
+                const round = await readRound(h, receiver);
+                return [receiver, sender].map(({ address }) =>
+                    slotOf(round, address)
+                );
+            };
+            const before = await slots();
+            const isSettled = await h.execOnHost(
+                receiver,
+                async (sm, args) => {
+                    const agreement =
+                        sm.p2pManager.localRpc.disputeAgreementService;
+                    const ours =
+                        (await sm.disputeManager.disputeBuilder.constructDispute(
+                            sm.forkId
+                        ))!;
+                    await agreement.share(args.leftForkId, ours, true);
+                    return agreement.negotiate(args.leftForkId, ours);
+                },
+                { leftForkId }
+            );
+
+            expect(isSettled).to.equal(true);
+            expect(await roundFork(h, receiver)).to.equal(successorId);
+            expect(await slots()).to.deep.equal(before);
         });
 
         it("of a fork the member leaves settled while it waits → the wait ends and the fork counts as settled", async function () {

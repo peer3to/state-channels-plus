@@ -1,13 +1,15 @@
 // @spec-test-coverage-ignore: shared staging of dispute views and merged disputes, exercised by the dispute round unit declarations
 import { waitPastWriterDeadline } from "./AcceptedOwnDisputeStaging";
+import { leaveByDispute } from "./CosignedDisputeStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { DisputeView } from "@/types";
 import type { Address, Bytes, ForkId, Signature } from "@/types/types";
-import { Codec, SignatureUtils, Type } from "@/utils";
+import { Codec, hash, SignatureUtils, Type } from "@/utils";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ethers } from "ethers";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -155,21 +157,23 @@ export function signedLeavers(
     );
 }
 
-/** Hands `peer` a view as if `sender` had sent it, and waits for its audit. */
+/** Hands `peer` a view of `forkId` as if `sender` had sent it, and waits for its audit. */
 export function deliverView(
     h: MathPeerTestHarness,
     peer: Peer,
     sender: Address,
-    encodedView: Bytes
+    encodedView: Bytes,
+    forkId: ForkId = h.activeForkId!
 ): Promise<void> {
     return h.execOnHost(
         peer,
         (sm, args) =>
             sm.p2pManager.localRpc.disputeAgreementService.takeView(
                 args.sender,
+                args.forkId,
                 args.encodedView
             ),
-        { sender, encodedView },
+        { sender, forkId, encodedView },
         { timeoutMs: h.event.hostExecTimeoutMs() }
     );
 }
@@ -405,9 +409,8 @@ export async function stageFrozenWriter() {
     await h.dispute.suppressDisputeInitiation([writer.index]);
     await h.byzantine.storeInvalidTransitionFraudProof(writer.index);
     await waitPastWriterDeadline(h, writer.index);
-    const { agreementTime } = await h.execOnHost(writer, (sm) => sm.timeConfig);
     await h.control(writer).stub.restoreDisputeInitiation().request();
-    return { h, writer, agreementTimeMs: agreementTime * 1000 };
+    return { h, writer };
 }
 
 /**
@@ -432,14 +435,15 @@ export async function stageTimeoutView(
         .control(sender)
         .dispute.plantFreshTimeout(forkId, writer.address)
         .request();
-    return {
-        h,
-        forkId,
-        receiver,
-        sender,
-        writer,
-        view: await viewOf(h, sender)
-    };
+    const view = await viewOf(h, sender);
+    // the audit judges the timeout at the time of the chain's latest block
+    await waitFor(
+        async () =>
+            (await h.provider.getBlock("latest"))!.timestamp >
+            Number(view.dispute.input.timeout.minTimeStamp),
+        h.event.protocolEventTimeoutMs()
+    );
+    return { h, forkId, receiver, sender, writer, view };
 }
 
 /** `peer` takes part in rounds but starts no dispute of its own, so its view stays the one it answered with. */
@@ -637,4 +641,231 @@ export async function recordDisputeRequests(
     });
     return () =>
         h.execOnHost(peer, (sm) => Number(Reflect.get(sm, "disputeRequests")));
+}
+
+/**
+ * A final dispute removed the leaver; `receiver` has not installed the
+ * successor yet, the other two have.
+ */
+export async function stageHeldSuccessor() {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(4, 2, { isCosigned: true });
+    const leftForkId = h.activeForkId!;
+    const [leaver, receiver, sender, silent] = h.peers;
+    // a timed out writer would start another round
+    for (const { index } of h.peers)
+        await h.rpcStub.suppressTimeoutCheck(index);
+    const oldView = await viewOf(h, sender);
+    const install = await h.rpcStub.holdReductionGenesisApplication(
+        receiver.index,
+        { outcome: "hold", at: "setState" }
+    );
+    await leaveByDispute(h, leaver, leftForkId);
+    await waitFor(
+        async () => (await install.entered()) > 0,
+        h.event.protocolEventTimeoutMs()
+    );
+    const forkOf = (peer: Peer) => h.execOnHost(peer, (sm) => sm.forkId);
+    await waitFor(
+        async () =>
+            (await Promise.all([sender, silent].map(forkOf))).every(
+                (forkId) => forkId !== leftForkId
+            ),
+        h.event.protocolEventTimeoutMs()
+    );
+    await h.dispute.silenceInDisputeRounds([sender.index, silent.index]);
+    return {
+        h,
+        leftForkId,
+        successorId: await forkOf(sender),
+        receiver,
+        sender,
+        oldView,
+        view: await viewOf(h, sender),
+        install
+    };
+}
+
+/** The fork of the current round of `peer`. */
+export function roundFork(
+    h: MathPeerTestHarness,
+    peer: Peer
+): Promise<ForkId | undefined> {
+    return h.execOnHost(
+        peer,
+        (sm) => sm.p2pManager.localRpc.disputeAgreementService["round"]?.forkId
+    );
+}
+
+/** The receiver leaves and signed the merged dispute of all views; nobody else signed. */
+export async function stageSignedRound() {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(3, 2, { isCosigned: true });
+    const [receiver, sender, other] = h.peers;
+    await h.dispute.silenceInDisputeRounds([sender.index, other.index]);
+    await keepToAnswers(h, receiver);
+    await h.control(receiver).dispute.setForceExit(true).request();
+    for (const peer of [sender, other])
+        await deliverView(
+            h,
+            receiver,
+            peer.address,
+            encodeView(await viewOf(h, peer))
+        );
+    await waitForSigned(h, receiver);
+    return { h, receiver, sender, other };
+}
+
+/** Hands `peer` a signature of `sender` over a dispute nobody merged. */
+export async function sendWrongSignature(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    sender: Peer,
+    text: string
+): Promise<void> {
+    await h.execOnHost(
+        peer,
+        (sm, args) =>
+            sm.p2pManager.localRpc.disputeAgreementService.takeSignature(
+                args.sender,
+                sm.forkId,
+                {
+                    disputeHash: args.disputeHash,
+                    signature: args.signature
+                }
+            ),
+        {
+            sender: sender.address,
+            disputeHash: hash(ethers.hexlify(ethers.toUtf8Bytes(text))),
+            signature: (await sender.signer.signMessage(text)) as Signature
+        }
+    );
+}
+
+/** How many signatures the round of `peer` holds of each member. */
+export function signatureCounts(
+    h: MathPeerTestHarness,
+    peer: Peer
+): Promise<{ [signer: string]: number }> {
+    return h.execOnHost(peer, (sm) =>
+        Object.fromEntries(
+            [
+                ...sm.p2pManager.localRpc.disputeAgreementService["round"]!
+                    .signatures
+            ].map(([signer, signatures]) => [signer, signatures.length])
+        )
+    );
+}
+
+/** The views `peer` keeps for forks it has not installed yet. */
+export function earlyViews(
+    h: MathPeerTestHarness,
+    peer: Peer
+): Promise<{ sender: string; encodedView: Bytes }[]> {
+    return h.execOnHost(peer, (sm) =>
+        [...sm.p2pManager.localRpc.disputeAgreementService["earlyViews"]].map(
+            ([sender, { encodedView }]) => ({
+                sender: String(sender),
+                encodedView
+            })
+        )
+    );
+}
+
+/** How often `peer` reads the chain's members while `sender` hands it 20 views at once. */
+export function countMemberReads(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    sender: Address,
+    encodedView: Bytes
+): Promise<number> {
+    return h.execOnHost(
+        peer,
+        async (sm, args) => {
+            const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+            const read = agreement["readMembers"].bind(agreement);
+            let reads = 0;
+            agreement["readMembers"] = () => {
+                reads++;
+                return read();
+            };
+            await Promise.all(
+                Array.from({ length: 20 }, () =>
+                    agreement.takeView(args.sender, sm.forkId, args.encodedView)
+                )
+            );
+            agreement["readMembers"] = read;
+            return reads;
+        },
+        { sender, encodedView }
+    );
+}
+
+/**
+ * `peer` reads the members for a view of `joiner`, whom its round does not
+ * list; `slashed` leaves the set before that read returns the older list.
+ * Returns the members the round then keeps.
+ */
+export function membersAfterRacedRead(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    joiner: { address: string; view: DisputeView },
+    slashed: string
+): Promise<Address[]> {
+    return h.execOnHost(
+        peer,
+        async (sm, args) => {
+            const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+            const round = agreement["round"]!;
+            const read = agreement["readMembers"].bind(agreement);
+            const older = await read();
+            const without = (address: string) =>
+                older.filter((member) => member !== address);
+            round.members = Promise.resolve(without(args.joiner));
+            const taken = new Promise<void>((resolve, reject) => {
+                agreement["readMembers"] = async () => {
+                    agreement["readMembers"] = async () =>
+                        without(args.slashed);
+                    agreement.onMembersChanged();
+                    return older;
+                };
+                agreement
+                    .takeView(args.joiner, sm.forkId, args.encodedView)
+                    .then(resolve, reject);
+            });
+            await taken;
+            agreement["readMembers"] = read;
+            return round.members!;
+        },
+        {
+            joiner: joiner.address,
+            slashed,
+            encodedView: encodeView(joiner.view)
+        }
+    );
+}
+
+/** `joiner` hands `peer` a view while the chain read lacks it, and again once its join came. */
+export async function sendViewAroundJoin(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    joiner: Address,
+    encodedView: Bytes
+): Promise<void> {
+    await h.execOnHost(
+        peer,
+        async (sm, args) => {
+            const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+            const read = agreement["readMembers"].bind(agreement);
+            const deliver = () =>
+                agreement.takeView(args.joiner, sm.forkId, args.encodedView);
+            agreement["readMembers"] = async () =>
+                (await read()).filter((member) => member !== args.joiner);
+            await deliver();
+            agreement["readMembers"] = read;
+            agreement.onMembersChanged();
+            await deliver();
+        },
+        { joiner, encodedView }
+    );
 }

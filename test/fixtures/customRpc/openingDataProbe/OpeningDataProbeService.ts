@@ -11,7 +11,6 @@ import PeerProfile from "@/PeerProfile";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
 import {
-    compareAddresses,
     deriveNegotiatedChannel,
     type Address
 } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
@@ -31,6 +30,7 @@ import {
     getChecksumAddress,
     tryDecodeCustomError
 } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { errorMessage } from "@/utils/errorMessage";
 import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
 import { interceptLocalGenesisHook } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";

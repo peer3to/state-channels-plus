@@ -66,3 +66,5 @@ for the old fork. The uncertain-timeout cases call `createTimeOutDispute` once t
 - `a writer that never signed the predecessor waits for its post → the timeout follows the post-based deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P40
 - `a forced check whose deadline the predecessor's post moved past the writer's post → the block is judged again and stored, no timeout`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P48
 - `M5 a check waiting on the predecessor's on-chain validation re-arms after one second`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P31
+- `without a signed dispute, and the freeze ends → the check runs again and the writer is timed out`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P16, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P52
+- `by a signed dispute → no further check`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P17, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P53

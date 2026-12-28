@@ -1,28 +1,44 @@
+import { Status } from "@/types";
 import { waitPastWriterDeadline } from "@test/fixtures/AcceptedOwnDisputeStaging";
 import {
     balancesOf,
     breakMergeRule,
     byAddress,
     disputeLogs,
+    eachBalanceOf,
+    keepsEarlyViewsOf,
+    expectEachWrites,
     expectSettled,
+    expectUnpublishedMemberFollows,
     frozenAt,
-    hasSigned,
     holdDisputeAudits,
     holdFinalUpload,
     leaveByDispute,
     postOwnDispute,
     signedOutcomeOf,
-    signNothing,
     snapshotPostAfter,
+    stageFinalOverUnpublishedMember,
     stagePendingJoiner,
+    stageSlashMissedByFinal,
     storedDisputeProofs,
     totalWithdrawn,
     waitForFinalDispute,
+    waitForSuccessor,
     withholdFinalUpload
 } from "@test/fixtures/CosignedDisputeStaging";
-import { tipHeight } from "@test/fixtures/DisputeRoundStaging";
-import { latestProofBlock } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import {
+    readRound,
+    slotOf,
+    tipHeight
+} from "@test/fixtures/DisputeRoundStaging";
+import {
+    commitmentOf,
+    killedDisputeLogs,
+    latestProofBlock,
+    postSpamDispute
+} from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
+import { authorUntilForceJoinCountingStarted } from "@test/fixtures/ForceJoinCountingStaging";
 import { stageJoinBeforeAlicesTurn } from "@test/fixtures/HiddenPredecessorStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
@@ -377,32 +393,10 @@ describe("E2E: co-signed final dispute", function () {
         });
     });
 
-    it("a member withholds its signature and is then slashed on chain → it is not required any more, and the other signatures finalize the dispute", async function () {
+    it("a member withholds its signature and is then slashed on chain → it is not required any more, the other signatures finalize the dispute, and a second final dispute removes it from the successor", async function () {
         const h = TestSession.getHarness();
-        await h.scenario.preDisputeSetup({
-            peerCount: 4,
-            isCosigned: true,
-            // the slash and the final dispute still fit the window
-            timeConfig: { evidenceTime: 20 }
-        });
-        const forkId = h.activeForkId!;
-        const [leaver, cheater, ...others] = h.peers;
-        await signNothing(h, cheater);
-
-        await leaveByDispute(h, leaver, forkId);
-        await waitFor(
-            async () =>
-                (
-                    await Promise.all(
-                        others.map((peer) => hasSigned(h, peer, forkId))
-                    )
-                ).every(Boolean),
-            h.event.protocolEventTimeoutMs()
-        );
-        expect(
-            (await disputeLogs(h, forkId)).some(({ isFinal }) => isFinal)
-        ).to.equal(false);
-        await recordSelfSlashOnChain(h, cheater.index);
+        const { forkId, leaver, cheater, others, balances } =
+            await stageSlashMissedByFinal(h, 4);
 
         const final = await waitForFinalDispute(h, forkId);
         expect(final.signers).to.have.members(
@@ -411,12 +405,63 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.dispute.input.selfRemovals).to.deep.equal([
             leaver.address
         ]);
+        expect(final.dispute.input.onChainSlashes).to.deep.equal([]);
+
+        const successor = await waitForSuccessor(h, others[0], forkId);
+        const second = await waitForFinalDispute(h, successor);
+        expect(second.dispute.input.onChainSlashes).to.deep.equal([
+            cheater.address
+        ]);
+        expect(await disputeLogs(h, successor)).to.have.length(1);
+        await expectSettled(h, successor, {
+            seated: others,
+            slashed: [cheater.address]
+        });
+        expect(await eachBalanceOf(h, others)).to.deep.equal(balances.others);
+        expect(await totalWithdrawn(h)).to.equal(
+            balances.leaver + balances.cheater
+        );
+    });
+
+    it("a member installs the successor after the others shared their views of it → it takes those views at the install, and every required member signs one final dispute of the successor", async function () {
+        const h = TestSession.getHarness();
+        let install:
+            | Awaited<
+                  ReturnType<typeof h.rpcStub.holdReductionGenesisApplication>
+              >
+            | undefined;
+        const { forkId, cheater, others } = await stageSlashMissedByFinal(
+            h,
+            5,
+            async ([late]) => {
+                install = await h.rpcStub.holdReductionGenesisApplication(
+                    late.index,
+                    { outcome: "hold", at: "setState" }
+                );
+            }
+        );
+        const [late, ...early] = others;
+
+        const successor = await waitForSuccessor(h, early[0], forkId);
+        await waitFor(
+            () => keepsEarlyViewsOf(h, late, early),
+            h.event.protocolEventTimeoutMs()
+        );
         expect(
-            await h
-                .control(others[0])
-                .query.getOnChainSlashedParticipants()
-                .request()
-        ).to.deep.equal([cheater.address]);
+            await h.control(late).query.getForkId().request(),
+            "premise - the successor is not installed"
+        ).to.equal(forkId);
+        await install!.release();
+
+        const final = await waitForFinalDispute(h, successor);
+        expect(final.signers).to.have.members(
+            others.map(({ address }) => address)
+        );
+        expect(await disputeLogs(h, successor)).to.have.length(1);
+        await expectSettled(h, successor, {
+            seated: others,
+            slashed: [cheater.address]
+        });
     });
 
     it("a pending joiner audits the views and signs → the final dispute removes the leaver and seats the joiner", async function () {
@@ -441,6 +486,30 @@ describe("E2E: co-signed final dispute", function () {
 
         await leaveByDispute(h, leaver, forkId);
 
+        await expectSettled(h, forkId, { seated: [...others, joiner] });
+        const disputes = await disputeLogs(h, forkId);
+        expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
+    });
+
+    it("a pending joiner lacks data that the audit of the views needs → it judges them invalid, there is no final dispute, and the window removes the leaver and seats the joiner", async function () {
+        const { h, forkId, joiner, members } = await stagePendingJoiner(
+            TestSession.getHarness()
+        );
+        const [leaver, ...others] = members;
+        await h.control(joiner).stub.stubLoseGenesisInViewAudits().request();
+
+        await leaveByDispute(h, leaver, forkId);
+
+        const readSlots = async () => {
+            const round = await readRound(h, joiner);
+            return members.map(({ address }) => slotOf(round, address));
+        };
+        await waitFor(
+            async () => (await readSlots()).every((slot) => slot?.isJudged),
+            h.event.protocolEventTimeoutMs()
+        );
+        for (const slot of await readSlots())
+            expect(slot?.isValid).to.equal(false);
         await expectSettled(h, forkId, { seated: [...others, joiner] });
         const disputes = await disputeLogs(h, forkId);
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
@@ -621,5 +690,160 @@ describe("E2E: co-signed final dispute", function () {
             seated: honest,
             slashed: [cheater.address]
         });
+    });
+
+    it("the others finalize a dispute while a newcomer is seated off chain only and holds its last block → the newcomer installs the successor, stays seated and writes on it", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageFinalOverUnpublishedMember(h, {
+            isLastBlockWithheld: false
+        });
+        expect(
+            (await frozenAt(h, staged.newcomer, staged.forkId)).height,
+            "premise - the newcomer holds the last block"
+        ).to.equal(staged.lastHeight);
+
+        await expectUnpublishedMemberFollows(h, staged);
+    });
+
+    it("the others finalize a dispute whose last block a newcomer seated off chain only never got → the newcomer replays the dispute's proof, installs the successor, stays seated and writes on it", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageFinalOverUnpublishedMember(h, {
+            isLastBlockWithheld: true
+        });
+        expect(
+            (await frozenAt(h, staged.newcomer, staged.forkId)).height,
+            "premise - the newcomer lacks the last block"
+        ).to.equal(staged.lastHeight - 1);
+
+        await expectUnpublishedMemberFollows(h, staged);
+    });
+
+    it("a member opens the window with an invalid dispute → it is killed and slashed, and the others' final dispute settles the fork", async function () {
+        const h = TestSession.getHarness();
+        await h.scenario.preDisputeSetup({
+            peerCount: 4,
+            isCosigned: true
+        });
+        const forkId = h.activeForkId!;
+        const [spammer, ...honest] = h.peers;
+        const balances = await eachBalanceOf(h, honest);
+
+        const spam = await postSpamDispute(h, spammer.index);
+
+        const final = await waitForFinalDispute(h, forkId);
+        expect(final.signers).to.have.members(
+            honest.map(({ address }) => address)
+        );
+        const kills = await killedDisputeLogs(h);
+        expect(kills.map(({ disputer }) => disputer)).to.deep.equal([
+            spammer.address
+        ]);
+        const [first, replacement] = await disputeLogs(h, forkId);
+        expect(first.commitment).to.equal(commitmentOf(spam));
+        expect(replacement.isFinal).to.equal(false);
+        expect(replacement.dispute.input.onChainSlashes).to.deep.equal([
+            spammer.address
+        ]);
+        await expectSettled(h, forkId, {
+            seated: honest,
+            slashed: [spammer.address]
+        });
+        expect(await eachBalanceOf(h, honest)).to.deep.equal(balances);
+    });
+
+    it("the members leave a join out of their blocks past its bound → the joiner's dispute becomes one final dispute, which seats it with its deposit", async function () {
+        const { h, forkId, joiner, members } = await stagePendingJoiner(
+            TestSession.getHarness()
+        );
+        const balances = await eachBalanceOf(h, members);
+        const writers = members.map(({ index }) => index);
+        const bounds = await authorUntilForceJoinCountingStarted(
+            h,
+            joiner.index,
+            writers
+        );
+        await h.transition.advanceState({
+            count:
+                bounds.countingFromHeight! +
+                bounds.participantCount +
+                1 -
+                bounds.latestBlockHeight,
+            waitForPeers: [...writers, joiner.index]
+        });
+
+        const final = await waitForFinalDispute(h, forkId);
+        expect(final.signers).to.have.members(
+            [...members, joiner].map(({ address }) => address)
+        );
+        expect(await disputeLogs(h, forkId)).to.have.length(1);
+        await expectSettled(h, forkId, { seated: [...members, joiner] });
+        expect(await eachBalanceOf(h, members)).to.deep.equal(balances);
+        expect(await balancesOf(h, [joiner])).to.equal(balances[0]);
+    });
+
+    it("the exit snapshot of a member that wrote its leave never reaches the chain → its own dispute opens the window, a final dispute ends it early, and the exit is paid once", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(3, 2, {
+            isCosigned: true,
+            configOverrides: { LEAVE_CHANNEL_WATCHDOG_MS: 5_000 }
+        });
+        const forkId = h.activeForkId!;
+        const leaver = h.getPeer((await h.query.getNextPeerToWrite()).index);
+        const others = h.peers.filter(({ index }) => index !== leaver.index);
+        const paid = await balancesOf(h, [leaver]);
+        const balances = await eachBalanceOf(h, others);
+        const exitPost = await h.rpcStub.holdSnapshotPostSend(leaver.index);
+
+        await h.transition.participantLeaveStateTransition({
+            leaverIndex: leaver.index
+        });
+
+        const final = await waitForFinalDispute(h, forkId);
+        const [first] = await disputeLogs(h, forkId);
+        expect(first.isFinal).to.equal(false);
+        expect(first.dispute.input.disputer).to.equal(leaver.address);
+        expect(final.signers).to.have.members(
+            h.peers.map(({ address }) => address)
+        );
+        await expectSettled(h, forkId, { seated: others });
+        await h.event.waitUntilLeftChannel(leaver.index);
+        await exitPost.release();
+        expect(await eachBalanceOf(h, others)).to.deep.equal(balances);
+        expect(await totalWithdrawn(h)).to.equal(paid);
+    });
+
+    it("a final dispute settles a fork with no window before it → a synced spectator installs the successor, stays synced and follows its blocks", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(3, 1, { isCosigned: true });
+        const members = [...h.peers];
+        const forkId = h.activeForkId!;
+        const { peer } = await h.join.addSpectatorAuthoring({
+            authoringPeerIndices: members.map(({ index }) => index),
+            minimumBlocks: 3,
+            maximumBlocks: 20
+        });
+        await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+        const spectator = h.getPeer(peer.index);
+        const [slashed, ...others] = members;
+
+        await recordSelfSlashOnChain(h, slashed.index);
+
+        const final = await waitForFinalDispute(h, forkId);
+        expect(final.signers).to.have.members(
+            others.map(({ address }) => address)
+        );
+        expect(await disputeLogs(h, forkId)).to.have.length(1);
+        await expectSettled(h, forkId, {
+            seated: others,
+            slashed: [slashed.address]
+        });
+        expect(await waitForSuccessor(h, spectator, forkId)).to.equal(
+            await h.control(others[0]).query.getForkId().request()
+        );
+        expect(await h.control(spectator).query.getStatus().request()).to.equal(
+            Status.SYNCED
+        );
+        await expectEachWrites(h, others, [spectator]);
+        expect(spectator.eventSpies.onAbort?.called ?? false).to.equal(false);
     });
 });

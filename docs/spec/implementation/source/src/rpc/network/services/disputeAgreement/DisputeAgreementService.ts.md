@@ -21,3 +21,4 @@ A member counts only valid views and signatures of required members, and penaliz
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P2` — a view above the size limit of a sync answer is dropped
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P3` — a view beyond the second of one member is ignored
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P4` — a signature that does not recover to its sender over the merged dispute counts for nothing
+- [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P5` — a signature beyond the second of one member is ignored

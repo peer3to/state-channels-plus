@@ -2,8 +2,8 @@
 import type { ConnectToChannelOptions } from "@/evm/signer/ConnectToChannelOptions";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { DEFAULT_JOIN_AMOUNT } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
-import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { Codec, Logger, Type } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import type {
     HarnessControlRpc,
     HarnessControlRpcShape

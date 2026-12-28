@@ -1,5 +1,5 @@
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
-import { getChecksumAddress } from "@/utils";
+import { compareAddresses, getChecksumAddress } from "@/utils/address";
 import type {
     JoinChannelStruct,
     OpenChannelStruct
@@ -25,14 +25,6 @@ const NEGOTIATED_CHANNEL_PREFIX = ethers.dataSlice(
     0,
     NEGOTIATED_PREFIX_BYTES
 );
-
-export const compareAddresses = (a: Address, b: Address): number => {
-    const aBig = BigInt(getChecksumAddress(a));
-    const bBig = BigInt(getChecksumAddress(b));
-    if (aBig < bBig) return -1;
-    if (aBig > bBig) return 1;
-    return 0;
-};
 
 /**
  * The channel ID of a match and the salt its opening terms carry. The chain

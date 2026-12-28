@@ -9,10 +9,10 @@ class DisputeAgreementRpcMethods extends ANetworkRpcMethods<DisputeAgreementServ
         super(transport, service);
     }
 
-    /** The sender's view of the active fork with its full auditing data. */
-    public async shareView(encodedView: Bytes): Promise<void> {
+    /** The sender's view of `forkId` with its full auditing data. */
+    public async shareView(forkId: ForkId, encodedView: Bytes): Promise<void> {
         const sender = this.senderTransport.peerAddress;
-        if (sender) await this.service.takeView(sender, encodedView);
+        if (sender) await this.service.takeView(sender, forkId, encodedView);
     }
 
     /** The sender's signature on the merged dispute it built. */

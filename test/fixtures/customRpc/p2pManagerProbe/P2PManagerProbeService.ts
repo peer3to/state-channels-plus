@@ -11,7 +11,6 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import InitHandshakeService from "@/rpc/network/services/initHandshake/InitHandshakeService";
 import LobbyMatchingService from "@/rpc/network/services/lobbyMatching/LobbyMatchingService";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
-import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import OpenChannelNegotiationService from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationService";
 import type {
     MatchedNegotiationOptions,
@@ -39,6 +38,7 @@ import {
     Type,
     getChecksumAddress
 } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { errorMessage } from "@/utils/errorMessage";
 import { errorAbis } from "@/utils/GeneratedArtifacts";
 import type { Logger } from "@/utils/logging";

@@ -147,6 +147,11 @@ export class DisputeStorage {
         return this.ownDisputes.has(forkId);
     }
 
+    /** Whether we signed a dispute of `forkId`: its freeze is permanent. */
+    hasSignedDispute(forkId: ForkId): boolean {
+        return this.ownDisputes.get(forkId)?.hasSigned ?? false;
+    }
+
     /** Whether the chain accepted a dispute of ours. */
     isOwnDisputeAccepted(forkId: ForkId): boolean {
         return this.ownDisputes.get(forkId)?.isAccepted ?? false;

@@ -1,6 +1,10 @@
 import { byAddress } from "@test/fixtures/CosignedDisputeStaging";
 import { mergeOn, viewOf } from "@test/fixtures/DisputeRoundStaging";
 import { commitmentOf } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import {
+    addFreshSpectator,
+    joinAsPendingParticipant
+} from "@test/fixtures/OlderDisputeStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -55,6 +59,34 @@ describe("Unit: merged dispute", function () {
         expect(merged!.input.disputer).to.equal(higher[1].address);
         expect(merged!.input.latestStateSnapshotHash).to.equal(
             newer.input.latestStateSnapshotHash
+        );
+    });
+
+    it("a joiner's view names a newer inbound head than the base → the merged dispute carries that head", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(3, 2, { isCosigned: true });
+        const joiner = h.getPeer(
+            await addFreshSpectator(h, { authoringPeerIndices: [0, 1, 2] })
+        );
+        for (const { index } of h.peers) {
+            await h.byzantine.stubPendingInboundInclusion(index);
+            await h.rpcStub.suppressTimeoutCheck(index);
+        }
+        const member = h.getPeer(0);
+        const older = (await viewOf(h, member)).dispute;
+        await joinAsPendingParticipant(h, joiner.index, [0, 1, 2]);
+        const newer = (await viewOf(h, joiner)).dispute;
+
+        const merged = await mergeOn(h, member, [older, newer]);
+
+        const { latestInboundMessageBlockHash: chainHead } =
+            await h.channelManager.getChannelBalance(h.channelId);
+        expect(older.input.latestInboundMessageBlockHash).to.not.equal(
+            chainHead
+        );
+        expect(merged!.input.latestInboundMessageBlockHash).to.equal(chainHead);
+        expect(merged!.input.lastInboundMessageBlockHeight).to.equal(
+            newer.input.lastInboundMessageBlockHeight
         );
     });
 

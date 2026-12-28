@@ -1,6 +1,5 @@
 import { STALE_FRAUD_PROOF_RACES } from "./DisputeBundleSender";
 import { StateSnapshot } from "../models";
-import { compareAddresses } from "../rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { Address, Bytes, ForkId, Hash } from "../types/types";
 import type StateManager from "@/stateManager/StateManager";
 import {
@@ -19,6 +18,7 @@ import {
     Logger,
     tryDecodeCustomError
 } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import {
     MessageBlockStruct,
@@ -210,6 +210,8 @@ export default class DisputeBuilder {
      * - the base is the view of the lowest address at the latest block
      *   reduction selects; its other fields are copied, its author is the
      *   disputer.
+     * - the inbound head is the newest one of the counted views: a join can
+     *   reach the chain after the base's author shared its view.
      * - the slashes are the union, limited to participants of the base state.
      * - the leaves are the union without the slashed members.
      * - the timeout is the base view's, else that of the lowest address that
@@ -259,9 +261,18 @@ export default class DisputeBuilder {
             timeout !== undefined &&
             BigInt(timeout.blockHeight) ===
                 BigInt(latest.snapshot.blockHeight + 1);
+        const { latestInboundMessageBlockHash, lastInboundMessageBlockHeight } =
+            counted
+                .map(({ input }) => input)
+                .reduce((newest, input) =>
+                    BigInt(input.lastInboundMessageBlockHeight) >
+                    BigInt(newest.lastInboundMessageBlockHeight)
+                        ? input
+                        : newest
+                );
         const inboundMessageBlocks =
             await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
-                base.input.latestInboundMessageBlockHash as Hash,
+                latestInboundMessageBlockHash as Hash,
                 latest.snapshot.latestInboundMessageBlockHash,
                 latest.snapshot.timestamp,
                 this.stateManager.channelId
@@ -270,6 +281,8 @@ export default class DisputeBuilder {
         const dispute = await this.complete(
             {
                 ...base.input,
+                latestInboundMessageBlockHash,
+                lastInboundMessageBlockHeight,
                 onChainSlashes: slashes.filter((address) =>
                     latest.snapshot.snapshotData.participants.includes(address)
                 ),

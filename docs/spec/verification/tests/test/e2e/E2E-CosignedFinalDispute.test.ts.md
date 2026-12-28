@@ -20,7 +20,7 @@ Full sessions negotiate over the real transport and upload to the real chain. Th
 - `the named disputer leaves in a view that also has a slash and withholds the final dispute → another member uploads it, and the fork settles`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P3
 - `a member signs the final dispute and then uploads a contradicting ordinary one → a holder uploads the final dispute into the window and it settles the fork`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P8
 - `the frozen next writer gets no signatures before its chain point → it uploads its own dispute there, before its deadline, and the fork settles`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P4
-- `a member withholds its signature and is then slashed on chain → it is not required any more, and the other signatures finalize the dispute`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P6
+- `a member withholds its signature and is then slashed on chain → it is not required any more, the other signatures finalize the dispute, and a second final dispute removes it from the successor`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P6
 - `a pending joiner audits the views and signs → the final dispute removes the leaver and seats the joiner`: REQ-DISPUTE-AGREE-3-W2G7HF.T1.P7
 - `a pending joiner signs nothing → no final dispute, and the window removes the leaver and seats the joiner`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P5
 - `the final dispute has the bytes of an ordinary dispute already in the window → it still settles the fork and the snapshot is posted`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P12
@@ -28,3 +28,11 @@ Full sessions negotiate over the real transport and upload to the real chain. Th
 - `the first participant of the new fork posts no snapshot → another one posts it two blocks later`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P14
 - `the participants hide a block from a pending joiner → its own dispute names its join and no timeout, and it is not slashed`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P7
 - `a snapshot of the fork reaches the chain between the signatures and the upload → the fork settles`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P9
+- `a member installs the successor after the others shared their views of it → it takes those views at the install, and every required member signs one final dispute of the successor`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P35
+- `a pending joiner lacks data that the audit of the views needs → it judges them invalid, there is no final dispute, and the window removes the leaver and seats the joiner`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P17
+- `the others finalize a dispute while a newcomer is seated off chain only and holds its last block → the newcomer installs the successor, stays seated and writes on it`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P20
+- `the others finalize a dispute whose last block a newcomer seated off chain only never got → the newcomer replays the dispute's proof, installs the successor, stays seated and writes on it`: REQ-DISPUTE-PIPE-5-RZZB48.T4.P12
+- `a member opens the window with an invalid dispute → it is killed and slashed, and the others' final dispute settles the fork`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P18
+- `the members leave a join out of their blocks past its bound → the joiner's dispute becomes one final dispute, which seats it with its deposit`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P19
+- `the exit snapshot of a member that wrote its leave never reaches the chain → its own dispute opens the window, a final dispute ends it early, and the exit is paid once`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P20
+- `a final dispute settles a fork with no window before it → a synced spectator installs the successor, stays synced and follows its blocks`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P21

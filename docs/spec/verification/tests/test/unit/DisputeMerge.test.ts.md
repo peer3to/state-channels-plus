@@ -17,3 +17,4 @@ Real views of running members are merged by the builder of one or two members. O
 - `a slash of an address that is no participant of the base state is left out`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P6
 - `the plain timeout of another view at the height after the base → kept, and forced`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P7
 - `a timeout at any other height is dropped`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P8
+- `a joiner's view names a newer inbound head than the base → the merged dispute carries that head`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P13

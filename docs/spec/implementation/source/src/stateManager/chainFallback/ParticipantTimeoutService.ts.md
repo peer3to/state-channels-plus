@@ -60,3 +60,5 @@
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P49` — the writer's slot is filled at the last read before the freeze: nothing stored, no freeze, a recheck after one second
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P50` — the predecessor's slot differs from the claim at that read: nothing stored, no freeze, a recheck after one second
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P51` — the dispute window is older than the deadline at that read: nothing stored, no freeze, a recheck after one second
+- [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P52` — the check comes due while the fork is frozen without a signed dispute: it runs again after a second, and times the writer out once the freeze ended
+- [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P53` — the check comes due while the fork is frozen by a signed dispute: no further check

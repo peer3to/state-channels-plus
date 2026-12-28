@@ -9,6 +9,7 @@ import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import DisputeValidationService from "@/stateManager/dispute/DisputeValidationService";
+import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import type StateManager from "@/stateManager/StateManager";
 import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import { BlockOrigin } from "@/storage/QueueStorage";
@@ -32,7 +33,7 @@ import type {
     DisputeConfirmationStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { type BytesLike, dataLength, isBytesLike } from "ethers";
+import { type BytesLike, dataLength, isBytesLike, isHexString } from "ethers";
 
 /** A member sends one view and one signature a round, and one replacement of each. */
 const MAX_MESSAGES_PER_MEMBER = 2;
@@ -55,11 +56,15 @@ export type FinalDispute = {
 /** The dispute round of one fork, kept until this node deletes the fork or another fork's round starts. */
 type Round = {
     forkId: ForkId;
-    /** the required members, read when the round starts */
+    /** the required members, read when the round starts and again when they can have changed */
     members?: Promise<Address[]>;
     /** senders that were no required member: ignored without another chain read */
     outsiders: Set<Address>;
+    /** by sender: its membership check in progress */
+    memberChecks: Map<Address, Promise<boolean>>;
     startedAtMs?: number;
+    /** our latest view, and the members it went to */
+    ours?: { encodedView: Bytes; recipients: Set<Address> };
     /** nobody waits for signatures any more: `agreementTime` ran out, the fork got a window or our chain point came */
     isWaitOver: boolean;
     isChainPointReached: boolean;
@@ -90,6 +95,11 @@ type Round = {
  */
 class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMethods> {
     private round?: Round;
+    /** by sender: its latest view of a fork this node has not installed yet */
+    private readonly earlyViews = new Map<
+        Address,
+        { forkId: ForkId; encodedView: Bytes }
+    >();
 
     constructor(p2pManager: P2PManager) {
         super(
@@ -109,14 +119,16 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     /**
      * Shares `ours` and waits for a final dispute, for `agreementTime` at
-     * most. True once a final dispute settled the fork; false when our own
-     * dispute is due. A fork has one round: a later call reads its result,
+     * most. True once a final dispute settled the fork or this node left it;
+     * false when our own dispute is due. A fork has one round: a later call reads its result,
      * after it shared what our view gained since.
      */
     public async negotiate(
         forkId: ForkId,
         ours: BuiltDispute
     ): Promise<boolean> {
+        if (!this.isNegotiable(forkId))
+            return !this.stateManager.isActiveFork(forkId);
         const round = this.openRound(forkId);
         await this.share(forkId, ours, true);
         await this.waitUntil(
@@ -130,13 +142,15 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     /**
      * Sends our view of `forkId` to the required members, once a round;
-     * `isReplacement` sends another one after it.
+     * `isReplacement` sends another one after it. A fork this node left
+     * meanwhile gets none.
      */
     public async share(
         forkId: ForkId,
         ours: BuiltDispute,
         isReplacement = false
     ): Promise<void> {
+        if (!this.isNegotiable(forkId)) return;
         const round = this.openRound(forkId);
         const me = this.stateManager.signerAddress;
         const sent = round.views.get(me)?.viewHashes ?? [];
@@ -159,15 +173,13 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             isJudged: true,
             dispute: ours.dispute
         });
+        round.ours = { encodedView, recipients: new Set([me]) };
         this.start(round);
         this.logger.info("Dispute view shared", {
             ...LoggerUtils.getDisputeViewMetadata(encodedView, ours.dispute),
             isReplacement
         });
-        const members = await round.members!;
-        this.remoteRpc.disputeAgreementService
-            .shareView(encodedView)
-            .sendMultiple(members.filter((member) => member !== me));
+        await this.sendView(round);
         this.requestAdvance(round);
     }
 
@@ -184,12 +196,27 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         this.requestAdvance(round);
     }
 
-    /** A slash is on chain: its member is not required any more. */
-    public onChainSlashed(): void {
+    /**
+     * The chain's required members can have changed: a slash, a join or a
+     * snapshot. A new member gets our view.
+     */
+    public onMembersChanged(): void {
         const { round } = this;
+        round?.outsiders.clear();
         if (!round?.members) return;
         round.members = this.readMembers();
+        DetachedPromises.observeFatal(this.sendView(round));
         this.requestAdvance(round);
+    }
+
+    /** The active fork is installed: the views of it that came before are taken. */
+    public onForkInstalled(): void {
+        const early = [...this.earlyViews];
+        this.earlyViews.clear();
+        for (const [sender, { forkId, encodedView }] of early)
+            DetachedPromises.observeFatal(
+                this.takeView(sender, forkId, encodedView)
+            );
     }
 
     /** Our chain point as the next writer of `forkId` came: our upload waits for nobody. */
@@ -234,12 +261,20 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * A view from `sender`: audited when the sender is a required member with
-     * a view left to send. A view dropped before its audit counts too.
+     * A view of `forkId` from `sender`: audited when the sender is a required
+     * member with a view left to send. A view dropped before its audit counts
+     * too. A view of a fork this node left counts for nothing; one of a fork
+     * it has not installed yet waits for the install.
      */
-    public async takeView(sender: Address, encodedView: Bytes): Promise<void> {
-        const { forkId } = this.stateManager;
-        if (!this.isNegotiable(forkId) || !isBytesLike(encodedView)) return;
+    public async takeView(
+        sender: Address,
+        forkId: ForkId,
+        encodedView: Bytes
+    ): Promise<void> {
+        if (!isHexString(forkId, 32) || !isBytesLike(encodedView)) return;
+        if (!this.stateManager.isActiveFork(forkId))
+            return this.keepEarlyView(sender, forkId, encodedView);
+        if (!this.isNegotiable(forkId)) return;
         const round = this.openRound(forkId);
         if (
             !this.hasViewLeft(round, sender) ||
@@ -303,6 +338,27 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         this.requestAdvance(round);
     }
 
+    /** Keeps one view a sender, of a known member and within the size limit. */
+    private keepEarlyView(
+        sender: Address,
+        forkId: ForkId,
+        encodedView: Bytes
+    ): void {
+        const { membershipService } = this.stateManager;
+        if (
+            this.stateManager.isLeftFork(forkId) ||
+            dataLength(encodedView) > config.MAX_SYNC_ANSWER_BYTES ||
+            membershipService.getCachedSourceEligibility(sender) !==
+                SourceEligibility.ELIGIBLE
+        )
+            return;
+        this.logger.info("Dispute view of a later fork kept", {
+            sender,
+            forkId
+        });
+        this.earlyViews.set(sender, { forkId, encodedView });
+    }
+
     private get stateManager(): StateManager {
         return this.p2pManager.stateManager;
     }
@@ -318,24 +374,26 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         return this.round?.forkId === forkId ? this.round : undefined;
     }
 
+    /** The round of the active fork `forkId`; the round of a fork this node left ends. */
     private openRound(forkId: ForkId): Round {
-        return (
-            this.roundOf(forkId) ??
-            (this.round = {
-                forkId,
-                outsiders: new Set(),
-                isWaitOver: false,
-                isChainPointReached: false,
-                isFinalOnChain: false,
-                views: new Map(),
-                signatures: new Map(),
-                signed: [],
-                refused: new Set(),
-                waiters: new Set(),
-                isAdvancing: false,
-                isAdvanceDue: false
-            })
-        );
+        const current = this.roundOf(forkId);
+        if (current) return current;
+        if (this.round) this.dropRound(this.round.forkId);
+        return (this.round = {
+            forkId,
+            outsiders: new Set(),
+            memberChecks: new Map(),
+            isWaitOver: false,
+            isChainPointReached: false,
+            isFinalOnChain: false,
+            views: new Map(),
+            signatures: new Map(),
+            signed: [],
+            refused: new Set(),
+            waiters: new Set(),
+            isAdvancing: false,
+            isAdvanceDue: false
+        });
     }
 
     /** The round starts with our first view. */
@@ -343,6 +401,21 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         if (round.startedAtMs !== undefined) return;
         round.startedAtMs = Date.now();
         round.members = this.readMembers();
+    }
+
+    /** Sends our latest view to every required member that has not got it. */
+    private async sendView(round: Round): Promise<void> {
+        const members = await round.members!;
+        const { ours } = round;
+        if (!ours || !this.isNegotiable(round.forkId)) return;
+        const receivers = members.filter(
+            (member) => !ours.recipients.has(member)
+        );
+        if (receivers.length === 0) return;
+        for (const receiver of receivers) ours.recipients.add(receiver);
+        this.remoteRpc.disputeAgreementService
+            .shareView(round.forkId, ours.encodedView)
+            .sendMultiple(receivers);
     }
 
     private hasViewLeft(round: Round, sender: Address): boolean {
@@ -361,13 +434,36 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         return members.map(getChecksumAddress);
     }
 
-    private async isMember(round: Round, sender: Address): Promise<boolean> {
+    /** Whether `sender` is a required member; its messages of one burst share one check. */
+    private isMember(round: Round, sender: Address): Promise<boolean> {
+        const running = round.memberChecks.get(sender);
+        if (running) return running;
+        const check = this.checkMember(round, sender).finally(() =>
+            round.memberChecks.delete(sender)
+        );
+        round.memberChecks.set(sender, check);
+        return check;
+    }
+
+    private async checkMember(round: Round, sender: Address): Promise<boolean> {
         if (round.outsiders.has(sender)) return false;
-        // an unstarted round reads again: a member can join before it starts
-        if (round.startedAtMs === undefined) round.members = this.readMembers();
-        const isMember = (await round.members!).includes(sender);
-        if (!isMember) round.outsiders.add(sender);
-        return isMember;
+        if (round.startedAtMs !== undefined) {
+            if ((await round.members!).includes(sender)) return true;
+        }
+        // before the round starts, and for a join on chain whose event we
+        // have not seen; without the sender the kept list stands
+        const kept = round.members;
+        const members = this.readMembers();
+        await members;
+        // a slash or join came during our read: the newer list decides
+        if (round.members !== kept) return this.checkMember(round, sender);
+        if (!(await members).includes(sender)) {
+            round.outsiders.add(sender);
+            return false;
+        }
+        round.members = members;
+        await this.sendView(round);
+        return true;
     }
 
     /** We signed and no final dispute is on its way: our own dispute is due. */

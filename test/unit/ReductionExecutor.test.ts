@@ -1,11 +1,13 @@
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
 import { hash as randomHash } from "@test/factory";
+import { holdFinalDisputeReplay } from "@test/fixtures/CosignedDisputeStaging";
 import {
     stageUnauditedDisputeAboveHead,
     stageUnauditedDisputeOverInboundGap,
     tryReduceAfterKillPeriod
 } from "@test/fixtures/DeferredReductionStaging";
+import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
     stageAdoptionFailedTwice,
@@ -126,7 +128,7 @@ describe("Unit: ReductionExecutor", function () {
             expect(healthy.challengeCalls).to.equal(1);
         });
 
-        it("reduced head a participant never received → the attempt fails fatally, and the others still reduce", async function () {
+        it("reduced head a participant never received and whose dispute it did not audit → it replays the head from the dispute's own proof and reduces like the others", async function () {
             const h = TestSession.getHarness();
             const { forkId, disputerIndex, laggingIndex } =
                 await stageUnauditedDisputeAboveHead(h);
@@ -149,15 +151,50 @@ describe("Unit: ReductionExecutor", function () {
                 forkId
             );
 
-            expect(outcome).to.deep.equal({
-                threw: `Reduction of fork ${forkId}: the reduced head's state or inbound run is missing`,
-                forkIdAfter: forkId,
-                statusAfter: Status.PARTICIPATING
-            });
+            expect(outcome.threw).to.equal("");
+            expect(outcome.statusAfter).to.equal(Status.PARTICIPATING);
             await h.assert.sync.forkChangedWait({
                 originalForkId: forkId,
-                honestPeerIndices: [disputerIndex]
+                honestPeerIndices: [disputerIndex, laggingIndex]
             });
+            expect(outcome.forkIdAfter).to.equal(
+                (await h.peerForkIds([h.getPeer(disputerIndex)]))[0]
+            );
+        });
+
+        it("the reduction leaves the fork while the final dispute's latest state is still replayed → the released handler stores nothing for the left fork, and the member stays seated", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(4, 2, { isCosigned: true });
+            const forkId = h.activeForkId!;
+            const [slashed, member] = h.peers;
+            const release = await holdFinalDisputeReplay(h, member);
+
+            // no window comes before the final dispute: the reduction gives its fork
+            await recordSelfSlashOnChain(h, slashed.index);
+
+            await waitFor(
+                () =>
+                    h.execOnHost(
+                        member,
+                        (sm, args) =>
+                            sm.reductionManager.isDeletedReducedFork(
+                                args.forkId
+                            ),
+                        { forkId }
+                    ),
+                h.event.protocolEventTimeoutMs()
+            );
+            await release();
+            expect(
+                await h.execOnHost(
+                    member,
+                    (sm, args) => sm.storage.disputes.hasDispute(args.forkId),
+                    { forkId }
+                )
+            ).to.equal(false);
+            expect(
+                await h.control(member).query.getStatus().request()
+            ).to.equal(Status.PARTICIPATING);
         });
 
         it("inbound run unavailable on a participant → the attempt fails fatally and schedules no retry", async function () {
@@ -190,6 +227,10 @@ describe("Unit: ReductionExecutor", function () {
             const h = TestSession.getHarness();
             const { disputerIndex, laggingIndex } =
                 await stageUnauditedDisputeAboveHead(h);
+            // nor a state to replay the head from
+            await h.execOnHost(h.getPeer(laggingIndex), (sm) => {
+                sm.stateProof.getReductionState = () => undefined;
+            });
 
             // a reduced fork id that matches nothing locally: with reduce data
             // the peer would challenge it, without reduce data it must not

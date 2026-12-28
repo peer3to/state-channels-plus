@@ -4,9 +4,11 @@ import DisputeReplay from "./DisputeReplay";
 import InvalidStateProofCounter from "./InvalidStateProofCounter";
 import type StateManager from "../StateManager";
 import { type StateProofEvidence } from "@/agreementManager/AgreementManager";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import { Block, StateSnapshot } from "@/models";
 import type { HeldPoint } from "@/stateProof/StateProofModule";
-import type { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
+import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
+import { isCommittedParticipantStatus } from "@/types/flags";
 import { ForkId } from "@/types/types";
 import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
@@ -15,6 +17,7 @@ import {
     DisputeAuditingDataStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { keccak256 } from "ethers";
 
 /**
  * The dispute audit. It runs the checks in order and stores the first
@@ -87,6 +90,56 @@ export default class DisputeValidationService {
                 throw error;
             this.logger.info(
                 "Dispute audit failed after its fork's reduction became final; ignored",
+                {
+                    dispute: LoggerUtils.getDisputeMetadata(dispute),
+                    error: errorMessage(error)
+                }
+            );
+            return undefined;
+        }
+    }
+
+    /**
+     * The latest state of `dispute` for its window's reduction, replayed on a
+     * detached proof and kept, when this member neither holds it nor got it
+     * posted; undefined when it is at hand or cannot be replayed. A failed
+     * replay is no counter evidence: the window is decided.
+     */
+    public async replayMissingLatestState(
+        dispute: DisputeStruct,
+        data?: DisputeAuditingDataStruct
+    ): Promise<HeldPoint | undefined> {
+        const { agreementManager, stateProof, status } = this.stateManager;
+        // a spectator aborts instead
+        if (!isCommittedParticipantStatus(status)) return undefined;
+        const { forkId, stateProof: proof } = dispute.input;
+        const { stateSnapshotHash } =
+            agreementManager.getLatestBlockFromStateProof(proof)!;
+        const posted = data?.latestStateSnapshot;
+        const postedState = data?.latestFinalizedStateStateMachineState;
+        const isPosted =
+            posted &&
+            postedState &&
+            StateSnapshot.from(posted).hash === stateSnapshotHash &&
+            keccak256(postedState) ===
+                StateSnapshot.from(posted).stateMachineStateHash;
+        if (isPosted || stateProof.getReductionState(forkId, stateSnapshotHash))
+            return undefined;
+        try {
+            const audited = await new DisputeValidationService(
+                this.stateManager,
+                new DisputeFraudProofStorage()
+            ).disputeReplay.replay(
+                dispute,
+                agreementManager.getStoredEvidence(forkId, proof)
+            );
+            if (!audited || !audited.latest) return undefined;
+            this.keepReductionState(audited.latest);
+            return audited.latest;
+        } catch (error) {
+            if (error instanceof ChainReadFailedError) throw error;
+            this.logger.warn(
+                "The final dispute's latest state is not replayable",
                 {
                     dispute: LoggerUtils.getDisputeMetadata(dispute),
                     error: errorMessage(error)

@@ -1089,6 +1089,8 @@ export class StubService extends ANetworkRpcService<
      * so a stub that drops network-delivered confirmations lets it through.
      */
     readonly controlIngestContext = new AsyncLocalStorage<true>();
+    /** Marks the audit of a dispute view a peer sent. */
+    readonly viewAuditContext = new AsyncLocalStorage<true>();
     /** Gate holding this peer's own sync at its application step. */
     spectateSyncApplicationGate?: StubGate;
     /** Results of the held sync applications, in finishing order. */

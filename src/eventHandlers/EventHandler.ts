@@ -5,6 +5,7 @@ import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
 import type { ReductionGenesis } from "@/stateManager/reduction";
 import { AnchorAdoption } from "@/stateManager/snapshotUpdate/StateApplicationService";
+import type { HeldPoint } from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -259,7 +260,7 @@ export class EventHandler {
         this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
             participant
         );
-        this.stateManager.p2pManager.localRpc.disputeAgreementService.onChainSlashed();
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onMembersChanged();
         await this.disputeIfSlashedParticipant(this.stateManager.forkId, [
             participant
         ]);
@@ -380,6 +381,7 @@ export class EventHandler {
         this.stateManager.membershipService.observeInboundMembership(
             messageBlock
         );
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onMembersChanged();
     }
 
     /**
@@ -433,6 +435,7 @@ export class EventHandler {
         if (membership.isOlderThanPublished(StateSnapshot.from(stateSnapshot)))
             return;
         membership.publishOnChainSnapshot(stateSnapshot);
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onMembersChanged();
         await this.processStateSnapshotUpdated(channelId, stateSnapshot);
     }
 
@@ -684,12 +687,26 @@ export class EventHandler {
         }
 
         if (isFinal) {
+            // a member that is not required (seated only off chain) or was
+            // disconnected can lack the last blocks: the proof itself carries
+            // them. Before the store: a reduction reads both at once
+            const replayed =
+                await this.stateManager.disputeValidationService.replayMissingLatestState(
+                    dispute,
+                    disputeAuditingData
+                );
+            // the reduction can settle the fork during the replay
+            if (this.stateManager.isActiveFork(reducedForkId))
+                return this.postFinalSnapshot(reducedForkId);
+            if (this.stateManager.reductionManager.isDeletedReducedFork(forkId))
+                return;
             this.storage.disputes.storeDisputeConfirmation(disputeConfirmation);
             const genesis = await this.prepareFinalDisputeGenesis(
                 channelId,
                 dispute,
                 disputeCreationTimestamp,
-                disputeAuditingData
+                disputeAuditingData,
+                replayed
             );
             if (!genesis) {
                 this.failOnMissingReductionData(
@@ -839,8 +856,8 @@ export class EventHandler {
 
     /**
      * The genesis a threshold-final dispute settles its window with, or
-     * undefined when this node does not hold the dispute's latest snapshot,
-     * its latest state or its inbound run. Keeps the latest state for the window's reduction in
+     * undefined when this node lacks its inbound run or its latest snapshot
+     * and state, which are held, posted or `replayed`. Keeps the latest state for the window's reduction in
      * the same step as the confirmation store before it: an ordinary attempt
      * that reads the window holds it.
      */
@@ -848,7 +865,8 @@ export class EventHandler {
         channelId: ChannelId,
         dispute: DisputeStruct,
         disputeCreationTimestamp: Timestamp,
-        disputeAuditingData: DisputeAuditingDataStruct | undefined
+        disputeAuditingData: DisputeAuditingDataStruct | undefined,
+        replayed: HeldPoint | undefined
     ): Promise<ReductionGenesis | undefined> {
         const forkId = dispute.input.forkId as ForkId;
         // posted auditing data carries the final point's state, which is the
@@ -856,20 +874,22 @@ export class EventHandler {
         const postedState =
             disputeAuditingData?.latestFinalizedStateStateMachineState;
         const latestSnapshot =
+            replayed?.snapshot ??
             this.stateManager.agreementManager.getLatestSnapshotFromStateProof(
                 dispute.input.stateProof,
                 forkId,
                 disputeAuditingData?.latestStateSnapshot
             );
-        // neither held nor posted: the role decides (failOnMissingReductionData)
+        // neither held, posted nor replayed: the role decides (failOnMissingReductionData)
         if (!latestSnapshot) return undefined;
         const latestStateMachineState =
-            postedState &&
+            replayed?.state ??
+            (postedState &&
             keccak256(postedState) === latestSnapshot.stateMachineStateHash
                 ? (postedState as Bytes)
                 : this.stateManager.stateProof.getFullState(
                       latestSnapshot.stateMachineStateHash as Hash
-                  );
+                  ));
         if (latestStateMachineState)
             this.stateManager.stateProof.keepReductionState(
                 latestSnapshot,
@@ -919,8 +939,8 @@ export class EventHandler {
 
     /**
      * Data a reduction needs is not held. A spectator aborts. A participant
-     * or pending participant must hold it (its view ranks or it audited the
-     * winner): an invariant failure, fatal also where a catch on the way up
+     * or pending participant must hold it (its view ranks, or it audited or
+     * can replay the winner): an invariant failure, fatal also where a catch on the way up
      * would log and drop it.
      */
     private failOnMissingReductionData(reason: string): void {

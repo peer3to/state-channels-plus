@@ -168,12 +168,18 @@ export default class ParticipantTimeoutService {
             return;
         }
 
+        const { disputes } = sm.storage;
+        let canFreezeEnd = false;
         // read under the validation mutex, so an install in flight
         // completes first
         const previousBlock = await sm.withMutex(
             async () => {
-                // a frozen member starts no new timeout
-                if (sm.storage.disputes.didIDispute(forkId)) return undefined;
+                // a frozen member starts no new timeout; a freeze without our
+                // signature can still end
+                if (disputes.didIDispute(forkId)) {
+                    canFreezeEnd = !disputes.hasSignedDispute(forkId);
+                    return undefined;
+                }
                 // a stored block at this height (own signature or not) was
                 // accepted; a sync that installed a later state skipped it
                 if (!this.isNextHeightUnsafe(forkId, blockHeight))
@@ -190,6 +196,15 @@ export default class ParticipantTimeoutService {
             },
             { taskName: "timeout height check" }
         );
+        if (canFreezeEnd)
+            this.scheduleCheck(
+                forkId,
+                blockHeight,
+                participantAddress,
+                TIMEOUT_RECHECK_DELAY_MS,
+                "timeoutParticipantFrozen",
+                isForced
+            );
         if (!previousBlock) return;
         // check is good time to timeout (block zero carries the genesis timestamp).
         // A check that waits for a deadline is a plain one: the pipeline judges

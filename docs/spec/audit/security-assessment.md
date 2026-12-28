@@ -937,7 +937,9 @@ the chain does not audit a final dispute, so the audit of each signer is the onl
 - **A false fraud proof.** The chain slashes the sender of an invalid proof. A member therefore keeps a proof from a view only when a simulated call slashes every address the proof names, at least one of them was not slashed
   before, and the member itself is none of them.
 - **Two outcomes.** A member stores the outcome of the first merged dispute it signs and never signs another one on that fork. Its proof stays frozen, so a dispute it signed can never roll back a block it signs later.
-- **Work.** Only required members are heard. Each has two views and two signatures per fork, malformed views included, and size limits are checked before the audit.
+- **Work.** Only required members are heard; an unknown sender costs one read of the members until the set changes. Each member has two views and two signatures per fork, malformed views included, and size limits are checked before the audit.
+  For a fork that is not installed yet, one view of each known member is kept, up to the size limit of a sync answer.
+- **A final dispute without an audit.** A participant that lacks its latest state replays the dispute's own proof on a detached copy. The signatures of all required members vouch for that proof.
 - **Refusal to take part.** One member can always stop the final dispute. The window process then gives the same outcome, at most `agreementTime` later.
 
 Residual risks: the freeze and the stored outcome are in memory, so a node that restarts during a round can sign a second outcome until dispute data is persisted. An invalid dispute in the window cannot be killed any more once a

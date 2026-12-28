@@ -411,19 +411,19 @@ Specification cases tested: 5/6. Untested: T1.P5.
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
 [`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
-Specification cases tested: 23/23.
+Specification cases tested: 35/35.
 
 [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
-Specification cases tested: 12/12.
+Specification cases tested: 13/13.
 
 [`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](../specification/disputes/dispute-processing.md#req-dispute-agree-3-w2g7hf)
 Specification cases tested: 17/17.
 
 [`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../specification/disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)
-Specification cases tested: 19/19.
+Specification cases tested: 20/20.
 
 [`REQ-DISPUTE-AGREE-5-B0A2G6` (The negotiation never delays the chain process)](../specification/disputes/dispute-processing.md#req-dispute-agree-5-b0a2g6)
-Specification cases tested: 16/16.
+Specification cases tested: 21/21.
 
 [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
 Specification cases tested: 3/8. Untested: T1.P1, T1.P2, T1.P3, T1.P7, T1.P8.
@@ -438,7 +438,7 @@ Specification cases tested: 7/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 7/17. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
-Specification cases tested: 27/43. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P26, T1.P28, T1.P29, T1.P30, T1.P31, T1.P33.
+Specification cases tested: 32/48. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P26, T1.P28, T1.P29, T1.P30, T1.P31, T1.P33.
 
 [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 Specification cases tested: 17/21. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
@@ -447,7 +447,7 @@ Specification cases tested: 17/21. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 Specification cases tested: 3/3.
 
 [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
-Specification cases tested: 11/13. Untested: T1.P12, T1.P13.
+Specification cases tested: 13/15. Untested: T1.P12, T1.P13.
 
 [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
 Specification cases tested: 41/43. Untested: T1.P37, T1.P39.

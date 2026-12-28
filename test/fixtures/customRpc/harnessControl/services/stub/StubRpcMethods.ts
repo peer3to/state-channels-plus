@@ -3856,6 +3856,24 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /**
+     * The audits of the views this peer receives do not find the fork's
+     * genesis; its other audits do.
+     */
+    public stubLoseGenesisInViewAudits(): boolean {
+        const agreement =
+            this.service.p2pManager.localRpc.disputeAgreementService;
+        const { stateProof } = this.service.sm;
+        const viewAudit = this.service.viewAuditContext;
+        const judge = agreement["isViewValid"].bind(agreement);
+        agreement["isViewValid"] = (...args) =>
+            viewAudit.run(true, () => judge(...args));
+        const getGenesis = stateProof.getGenesis.bind(stateProof);
+        stateProof.getGenesis = (forkId) =>
+            viewAudit.getStore() ? undefined : getGenesis(forkId);
+        return true;
+    }
+
     /** This peer takes no part in dispute rounds and waits for none: its disputes go straight to the window. */
     public stubSkipDisputeAgreement(): boolean {
         const agreement =

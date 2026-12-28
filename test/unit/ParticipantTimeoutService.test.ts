@@ -268,6 +268,77 @@ describe("Unit: ParticipantTimeoutService", function () {
         });
     });
 
+    describe("a check that comes due while the fork is frozen", function () {
+        /** The observer froze the fork, and the check of the silent writer comes due. */
+        async function stageFrozenCheck(hasSigned: boolean) {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const forkId = h.activeForkId!;
+            const { index } = await h.query.getNextPeerToWrite();
+            const writer = h.getPeer(index);
+            const [observer, other] = h.peers.filter((peer) => peer !== writer);
+            await h.dispute.suppressDisputeInitiation([
+                writer.index,
+                other.index
+            ]);
+            const recorder = await h.rpcStub.recordDisputeSubmissions(
+                observer.index
+            );
+            await h.execOnHost(
+                observer,
+                (sm, args) => {
+                    const { disputes } = sm.storage;
+                    if (args.hasSigned) disputes.storeSignedDispute(sm.forkId);
+                    else disputes.storeDisputedFork(sm.forkId, true);
+                },
+                { hasSigned }
+            );
+            const rechecks = await h.rpcStub.holdScheduledTasks(
+                observer.index,
+                "timeoutParticipantFrozen"
+            );
+            await checkTimeoutAfterDeadline(h, observer.index, {
+                forkId,
+                height: await h.execOnHost(observer, (sm) =>
+                    sm.stateProof.getNextBlockHeight(sm.forkId)
+                ),
+                writer: writer.address,
+                isForced: false
+            });
+            return { h, observer, writer, recorder, rechecks };
+        }
+
+        it("without a signed dispute, and the freeze ends → the check runs again and the writer is timed out", async function () {
+            const { h, observer, writer, recorder, rechecks } =
+                await stageFrozenCheck(false);
+            expect(await recorder.submissions()).to.deep.equal([]);
+            await h.execOnHost(observer, (sm) =>
+                sm.disputeManager["releaseFreeze"](sm.forkId)
+            );
+
+            await rechecks.release(true);
+
+            await waitFor(
+                async () => (await recorder.submissions()).length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            const [{ encodedDispute }] = await recorder.submissions();
+            expect(
+                Codec.decode(encodedDispute, Type.Dispute).input.timeout
+                    .participant
+            ).to.equal(writer.address);
+            await recorder.restore();
+        });
+
+        it("by a signed dispute → no further check", async function () {
+            const { recorder, rechecks } = await stageFrozenCheck(true);
+
+            expect(await rechecks.heldCount()).to.equal(0);
+            expect(await recorder.submissions()).to.deep.equal([]);
+            await recorder.restore();
+        });
+    });
+
     describe("posted block → forced only on rejection", function () {
         it("a plain check meets a valid posted block still in confirmation → no dispute, then the block is stored", async function () {
             const h = TestSession.getHarness();

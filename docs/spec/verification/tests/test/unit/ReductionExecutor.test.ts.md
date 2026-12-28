@@ -18,7 +18,8 @@ Timeout checks of unrelated writers are suppressed, so no second dispute changes
 - `inbound run unavailable on a spectator → the attempt aborts it cleanly without a throw, and the participants still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P24
 - `reduced head the spectator never received → the attempt aborts it cleanly without a throw, and the participants still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P27
 - `someone else's reduction while the run is unavailable → not challenged, no throw`: none
-- `reduced head a participant never received → the attempt fails fatally, and the others still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33
+- `reduced head a participant never received and whose dispute it did not audit → it replays the head from the dispute's own proof and reduces like the others`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33, REQ-DISPUTE-PIPE-5-RZZB48.T4.P16
+- `the reduction leaves the fork while the final dispute's latest state is still replayed → the released handler stores nothing for the left fork, and the member stays seated`: REQ-DISPUTE-PIPE-5-RZZB48.T4.P14
 - `inbound run unavailable on a participant → the attempt fails fatally and schedules no retry`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P26
 - `someone else's reduction while the reduced head is not held → not challenged, no throw`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P25
 - `unreadable dispute window → the attempt defers instead of aborting`: none

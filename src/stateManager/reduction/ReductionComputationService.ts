@@ -1,6 +1,6 @@
 import type StateManager from "../StateManager";
 import type { ReduceData } from "@/types";
-import type { Bytes, ForkId } from "@/types/types";
+import type { Bytes, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type {
     MessageBlockStruct,
@@ -28,6 +28,18 @@ export default class ReductionComputationService {
             await this.stateManager.stateChannelManagerContract.reduce.staticCall(
                 disputes
             );
+        // a dispute this node did not audit, as a final one, can be the head
+        const { agreementManager, stateProof, disputeValidationService } =
+            this.stateManager;
+        const latestSnapshotHash = reducedOutput.latestBlock
+            .stateSnapshotHash as Hash;
+        const head = disputes.find(
+            ({ input }) =>
+                agreementManager.getLatestBlockFromStateProof(input.stateProof)
+                    ?.stateSnapshotHash === latestSnapshotHash
+        );
+        if (head && !stateProof.getReductionState(forkId, latestSnapshotHash))
+            await disputeValidationService.replayMissingLatestState(head);
         return this.computeFromOutput(forkId, reducedOutput);
     }
 
