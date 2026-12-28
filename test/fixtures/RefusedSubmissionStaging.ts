@@ -38,7 +38,9 @@ export async function holdDisputeResends(
  * Of a `stageHeldAudit` staging: with the auditor's balance drained, starts
  * the audit and waits until an evidence upload is refused at submission and
  * its resend waits; refunds, waits past the evidence period and runs the
- * resend. Returns the audit and the auditor's submissions before the resend.
+ * resend. With `isForceJoinJoined`, a force-join dispute of the fork joins
+ * the waiting resend first. Returns the audit and the auditor's
+ * submissions before the resend.
  */
 export async function resendEvidenceAfterPeriod(
     h: MathPeerTestHarness,
@@ -47,7 +49,8 @@ export async function resendEvidenceAfterPeriod(
         auditorUploads: { submissions: () => Promise<unknown[]> };
         evidenceEnd: number;
         startAudit: () => Promise<void>;
-    }
+    },
+    { isForceJoinJoined = false } = {}
 ) {
     const { auditor, auditorUploads } = staged;
     const logs = await recordLogs(h, auditor, ["disputeManager"]);
@@ -66,6 +69,14 @@ export async function resendEvidenceAfterPeriod(
             h.event.protocolEventTimeoutMs()
         );
         const sent = (await auditorUploads.submissions()).length;
+        if (isForceJoinJoined)
+            await h.execOnHost(auditor, (sm) => {
+                // it ends with the resend it joins
+                void sm.disputeManager
+                    .dispute(sm.forkId, { isForceJoin: true })
+                    .catch(() => undefined);
+                return true;
+            });
         await drained.refund();
         await h.event.waitUntilTimestamp(staged.evidenceEnd + 1);
         expect(await tasks.runSuppressed()).to.equal(1);

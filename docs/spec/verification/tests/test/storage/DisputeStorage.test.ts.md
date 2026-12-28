@@ -30,3 +30,5 @@ dispute, so those permutations stay unassigned.
 - `should handle multiple different disputes`: none
 - `should maintain signatures across different storage methods`: none
 - `should handle large signature arrays efficiently`: none
+- `a fork's window creation is read back for that fork alone, absent before any is stored, and gone after the fork's deletion while another fork keeps its own`: UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P7
+- `a dropped window creation reads absent for its fork alone, and a later store sets it again`: UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P8

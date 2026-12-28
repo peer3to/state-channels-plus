@@ -36,7 +36,7 @@
 Own upload: once per fork, retry or end after a refusal, fatal on an unknown failure
 
 - Setup: `dispute(forkId)` and `dispute(forkId, { kill })` on running peers, with real refusals of the chain or decoded refusals injected at the send or the receipt
-- Oracle: One accepted upload per fork while the marker holds; a refusal with a meaning releases the marker and rebuilds or ends quietly; a repeated refused call, a required dispute that cannot be sent and an unknown failure are fatal and send nothing more; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and sent again on the next block before `dispute` returns, a later attempt of the fork joining that one waiting resend
+- Oracle: One accepted upload per fork while the marker holds; a refusal with a meaning releases the marker and rebuilds or ends quietly; a repeated refused call, a required dispute that cannot be sent and an unknown failure are fatal and send nothing more; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and sent again on the next block before `dispute` returns, a later attempt of the fork joining that one waiting resend; an upload without a kill whose evidence period closed by the chain-adjusted clock is not sent, and its fraud proofs go alone
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1` — first call submits, second skips
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
@@ -81,7 +81,7 @@ Own upload: once per fork, retry or end after a refusal, fatal on an unknown fai
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P46` — send-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P47` — receipt-time RaceConditionDisputeEvidencePeriodExpired is a no-op: `dispute` resolves and the marker rolls back
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P48` — a slow auditor's kill-and-dispute lands after another auditor's kill and dispute closed the evidence period: the already satisfied kill is accepted, the upload refusal ends the attempt quietly, no kill is sent alone and the marker is released
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49` — a kill lands while a slow auditor's kill-and-dispute is in construction: its upload and the queued one after it are refused as the lost evidence race, both end quietly and the node stays live
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49` — a kill lands while a slow auditor's kill-and-dispute is in construction: its upload is refused as the lost evidence race, the queued one after it is not sent once the evidence period closed, both end quietly and the node stays live
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a kill-and-dispute bundle is refused with a custom error no handler takes (`ErrorDisputerNotMsgSender`): `dispute` rejects fatally with the proof frozen, the kill landed and none goes alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a kill-and-dispute bundle reverts without revert data: the whole bundle reverts, `dispute` rejects fatally, nothing landed and no kill goes alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — the chain passes genesis while a wrong-genesis proof and the dispute that lists its slash are in flight: both are refused, and one rebuilt dispute without the proof lands

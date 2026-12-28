@@ -522,9 +522,21 @@ async function disputeLowerView(
  * first holder of the higher view handles that dispute only at `startAudit`, so its audit ends as late as the test decides. The other
  * holder's upload of the same view is held before the chain sees it.
  */
-export async function stageHeldAudit(h: MathPeerTestHarness) {
+export async function stageHeldAudit(
+    h: MathPeerTestHarness,
+    { isFraudProofStored = false } = {}
+) {
     const { forkId, lower, holders } = await stageLowerPeer(h);
     const [auditor, other] = holders;
+    // the auditor stores a fraud proof against the cut-off peer before any
+    // dispute, without disputing it: its audit upload carries the proof
+    if (isFraudProofStored) {
+        await h.dispute.suppressDisputeInitiation([auditor.index]);
+        await h.byzantine.storeInvalidTransitionFraudProof(auditor.index, {
+            offenderIndex: lower.index
+        });
+        await h.dispute.restoreDisputeInitiation([auditor.index]);
+    }
     const releaseEvents = await h.rpcStub.holdDisputeCommittedEvents(
         auditor.index,
         { passFirst: false }
@@ -546,6 +558,7 @@ export async function stageHeldAudit(h: MathPeerTestHarness) {
         auditorUploads,
         other,
         otherUploads,
+        lower,
         /** Settles when the auditor handled every dispute the chain holds. */
         startAudit: async () => {
             await releaseEvents(false);

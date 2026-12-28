@@ -121,7 +121,6 @@ const REFUSED_AT_SUBMISSION =
 /** Its log of a resend, after a mined failure, the node refused at submission. */
 const RESEND_REFUSED_AT_SUBMISSION =
     "dispute: the node refused the resend at submission";
-/** The manager's wait of one block before it sends a refused submission again. */
 /** The manager's error when a refused kill's period ends before the next block. */
 const KILL_PERIOD_ENDED =
     "dispute: the kill period ended while the node refused the kill";

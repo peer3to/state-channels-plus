@@ -475,11 +475,13 @@ its refused lone fraud proofs; a later attempt joins it. A resent evidence uploa
 period again and uploads nothing once it closed: the multicall's independent calls would admit it. A
 resent kill with nothing outstanding logs no error, also after its kill period. A proof-growth
 snapshot post refused at submission is logged and left to the next growth check, for either caller
-of a post it shares with an exit post. Declined as outside this PR: making the event handler schedule
+of a post it shares with an exit post. **Decision (Luke, 2026-12-28):** every upload without a kill
+checks the evidence period from the window event sync holds; once it closed, the upload is dropped
+under the missed-deadline rule and the remaining fraud proofs go alone. A missed deadline is quiet
+for force joins only when every joined attempt is one. Declined as outside this PR: making the event handler schedule
 the reduction before a refused required upload or kill settles, and releasing the reduction
 executor's attempt mutex while one waits; until the sender can pay, both wait for it. Mapped:
-[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26),
-`.P27`,
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26)–`.P29`,
 [`REQ-DISPUTE-PIPE-17-F8JXF8.T1.P22`](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8.t1.p22),
 [`REQ-LIF-14-A6EXF8.T1.P6`](../specification/settlement/lifecycle.md#req-lif-14-a6exf8.t1.p6),
 `.P7`,

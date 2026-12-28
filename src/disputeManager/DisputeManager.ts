@@ -80,8 +80,8 @@ export type DisputeOptions =
 type AttemptOptions = {
     kill?: KillEvidence;
     isForceJoin?: boolean;
-    /** the standing dispute our upload adds evidence to */
-    standing?: Standing;
+    /** with `isForceJoin`: every attempt joined into it is a force join */
+    isEveryForceJoin?: boolean;
     killProof?: DisputeFraudProofStruct;
     refusedInboundHead?: Hash;
     refusedCalls?: RefusedCalls;
@@ -101,17 +101,9 @@ function isEvidencePeriodClosed(
     );
 }
 
-/** A standing dispute our upload adds evidence to, and its period's end. */
-type Standing = { dispute: DisputeStruct; evidencePeriodEnd: Timestamp };
-
-/**
- * The one waiting resend of a fork's refused upload: the joined
- * requirements, and the standing disputes of its attempts while each of
- * them only adds evidence.
- */
+/** The one waiting resend of a fork's refused upload, with the joined requirements. */
 type WaitingUpload = {
-    options: Omit<AttemptOptions, "standing">;
-    standings?: Standing[];
+    options: AttemptOptions;
     resend: Promise<RefusedCalls | undefined>;
 };
 
@@ -121,6 +113,8 @@ type UploadAttempt =
     | { kind: "accepted" }
     /** no dispute of ours is due: nothing uploaded */
     | { kind: "notDue" }
+    /** the fork's evidence period closed before the send: nothing uploaded */
+    | { kind: "missedDeadline"; dispute: DisputeStruct }
     /** sent: our dispute landed unless `refusal` says why not */
     | {
           kind: "sent";
@@ -185,7 +179,9 @@ class DisputeManager {
      * refusal after which our dispute cannot be submitted, a dispute above
      * the size cap and any failure no handler covers. An upload the evidence
      * period closed on is fatal when the window's reduction would miss our
-     * view. It ends quietly when it went with a kill or for a force join,
+     * view. Without a kill, an upload whose evidence period closed by the
+     * chain-adjusted clock is not sent; the fraud proofs it would carry go
+     * alone. It ends quietly when it went with a kill or for force joins only,
      * when the standing disputes together decide the same without it, when no
      * readable dispute stands, or once this node lost its role or the fork. Each chain-state race that refuses the
      * kill has the killed dispute audited again against current chain state,
@@ -298,8 +294,7 @@ class DisputeManager {
     private async addEvidence(
         forkId: ForkId,
         dispute: DisputeStruct,
-        evidencePeriodEnd: Timestamp,
-        retry: AttemptOptions = {}
+        evidencePeriodEnd: Timestamp
     ): Promise<void> {
         // our dispute of the fork has committed its evidence
         if (await this.hasAcceptedDispute(forkId)) return;
@@ -319,10 +314,7 @@ class DisputeManager {
             return;
         }
         if (await this.disputeBuilder.canAddEvidence(forkId, dispute))
-            await this.attempt(forkId, {
-                ...retry,
-                standing: { dispute, evidencePeriodEnd }
-            });
+            await this.attempt(forkId, {});
     }
 
     /**
@@ -432,54 +424,39 @@ class DisputeManager {
     /**
      * Joins the waiting resend of our upload of `forkId`, or starts it: one
      * block later it runs once with the joined requirements and the calls
-     * the chain refused in any of them. When every joined attempt only adds
-     * evidence it runs through `addEvidence` for each standing dispute,
-     * which checks the evidence period again.
+     * the chain refused in any of them.
      */
     private joinUploadResend(
         forkId: ForkId,
         options: AttemptOptions
     ): Promise<RefusedCalls | undefined> {
-        const { standing, ...requirement } = options;
+        const isEveryForceJoin =
+            options.isEveryForceJoin ?? options.isForceJoin === true;
         const waiting = this.waitingUploads.get(forkId);
         if (waiting) {
             const joined = waiting.options;
-            joined.isForceJoin ||= requirement.isForceJoin;
+            joined.isForceJoin ||= options.isForceJoin;
+            joined.isEveryForceJoin &&= isEveryForceJoin;
             joined.refusedInboundHead =
-                requirement.refusedInboundHead ?? joined.refusedInboundHead;
+                options.refusedInboundHead ?? joined.refusedInboundHead;
             joined.refusedCalls = [
                 ...new Set([
                     ...(joined.refusedCalls ?? []),
-                    ...(requirement.refusedCalls ?? [])
+                    ...(options.refusedCalls ?? [])
                 ])
             ];
-            // a required attempt joined: the resend uploads unconditionally
-            waiting.standings =
-                standing && waiting.standings
-                    ? [...waiting.standings, standing]
-                    : undefined;
             return waiting.resend;
         }
         const pending: WaitingUpload = {
             options: {
-                refusedCalls: requirement.refusedCalls,
-                refusedInboundHead: requirement.refusedInboundHead,
-                isForceJoin: requirement.isForceJoin
+                refusedCalls: options.refusedCalls,
+                refusedInboundHead: options.refusedInboundHead,
+                isForceJoin: options.isForceJoin,
+                isEveryForceJoin
             },
-            standings: standing ? [standing] : undefined,
-            resend: this.nextBlock().then(async () => {
+            resend: this.nextBlock().then(() => {
                 this.waitingUploads.delete(forkId);
-                const { options: retry, standings } = pending;
-                if (!standings) return this.attempt(forkId, retry);
-                // once one of them uploads ours, the others find it accepted
-                for (const { dispute, evidencePeriodEnd } of standings)
-                    await this.addEvidence(
-                        forkId,
-                        dispute,
-                        evidencePeriodEnd,
-                        retry
-                    );
-                return undefined;
+                return this.attempt(forkId, pending.options);
             })
         };
         this.waitingUploads.set(forkId, pending);
@@ -606,6 +583,35 @@ class DisputeManager {
             return undefined;
         }
         if (attempt.kind === "notDue") return undefined;
+        if (attempt.kind === "missedDeadline") {
+            // the record outlived a kill whose log this node missed: with no
+            // surviving dispute the chain admits a dispute with its own reason
+            const { eventSyncService, channelId } = this.stateManager;
+            if (
+                (
+                    await eventSyncService.readSurvivingCommitments(
+                        channelId,
+                        forkId
+                    )
+                ).length === 0
+            ) {
+                this.stateManager.storage.disputes.dropWindowCreation(forkId);
+                return this.attempt(forkId, options);
+            }
+            // the fraud proofs it would have carried still slash
+            await this.sendUnappliedFraudProofs(forkId);
+            // read outside the mutex: the window's recovery can audit a dispute
+            this.endWithoutUpload(
+                forkId,
+                await this.isMissedDeadlineRequired(
+                    forkId,
+                    options,
+                    attempt.dispute
+                ),
+                "the evidence period closed before our evidence was sent"
+            );
+            return undefined;
+        }
         const { outcome, refusal } = attempt;
         // nothing landed and the chain refused nothing: the same attempt
         // goes again on the next block
@@ -677,13 +683,13 @@ class DisputeManager {
             // missing on-chain slash explains it: our upload is not retried.
             // A kill sent with it landed on its own, and the join service
             // forces a missed join on the next fork.
-            const isRequired =
-                !options.killProof &&
-                !isForceJoin &&
-                (await this.isMissingInWindow(forkId, attempt.dispute));
             this.endWithoutUpload(
                 forkId,
-                isRequired,
+                await this.isMissedDeadlineRequired(
+                    forkId,
+                    options,
+                    attempt.dispute
+                ),
                 refusal.hasMissedDeadline
                     ? "the evidence period closed before our evidence landed"
                     : "the dispute window is not open and no missing on-chain slash explains it"
@@ -699,7 +705,7 @@ class DisputeManager {
             : this.attempt(forkId, {
                   ...retry,
                   isForceJoin,
-                  standing: options.standing
+                  isEveryForceJoin: options.isEveryForceJoin
               });
     }
 
@@ -812,8 +818,18 @@ class DisputeManager {
             (!constructed.dispute.input.requireExistingDisputeWindow ||
                 kill ||
                 this.stateManager.storage.disputes.hasDispute(forkId))
-        )
+        ) {
+            // the chain admits a bundle whose upload missed the period: its
+            // independent calls go on without it
+            if (!kill && this.isEvidencePeriodClosedLocally(forkId)) {
+                this.releaseMarker(forkId);
+                return {
+                    kind: "missedDeadline",
+                    dispute: constructed.dispute
+                };
+            }
             return this.submit(forkId, constructed, options);
+        }
         // the join can end while the dispute is constructed
         const isJoinRequired =
             isForceJoin === true &&
@@ -922,6 +938,35 @@ class DisputeManager {
         } catch (error) {
             throw reportFatal(error);
         }
+    }
+
+    /**
+     * Whether the evidence period of the fork's dispute window, as event sync
+     * holds it, closed by the chain-adjusted clock. No window record: false.
+     */
+    private isEvidencePeriodClosedLocally(forkId: ForkId): boolean {
+        const created =
+            this.stateManager.storage.disputes.getWindowCreation(forkId);
+        return (
+            created !== undefined &&
+            Clock.getTimeInSeconds() >=
+                created + this.stateManager.timeConfig.evidenceTime
+        );
+    }
+
+    /**
+     * Whether our dispute that missed the evidence period is fatal: the
+     * window's reduction misses our view, and the attempt went with no kill
+     * proof and is not made only of force joins.
+     */
+    private async isMissedDeadlineRequired(
+        forkId: ForkId,
+        { killProof, isForceJoin, isEveryForceJoin }: AttemptOptions,
+        dispute: DisputeStruct
+    ): Promise<boolean> {
+        if (killProof) return false;
+        if (isEveryForceJoin ?? isForceJoin) return false;
+        return this.isMissingInWindow(forkId, dispute);
     }
 
     /**
