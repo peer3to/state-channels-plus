@@ -304,7 +304,9 @@ Observed 2026-11-02 on peer3-testnet, poker table `game1`
 size exceeds the maximum allowed size`.
 - The refusal reached `ReductionExecutor.submitDetached` as an unclassified error and ended every
   participant's runtime fatally at once. With no participant left, no newcomer could pass the
-  initial sync, so the table stayed dead.
+  initial sync, so the table stayed dead. Since 2026-12-04 such a refusal is logged and the reduction sent again
+  instead of being fatal ([`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk)); the
+  size bound remains an open engineer decision.
 
 The size grows with the number of disputes in the window (up to one per participant for the same
 fault) and with the size of each dispute, up to the cap. The local
@@ -450,6 +452,44 @@ A first observed failure is
 reachable protocol state, by design and not by chance: each submission path needs a stated bound
 that holds for the worst case it can reach, and a test chain that enforces the limit.
 
+**Update (2026-12-04):** a reduction, dispute upload, kill, lone fraud proof or fork adoption post
+that the node refuses at submission (its pool does not admit the transaction and does not hold it:
+`HostNonceManager` marks it, `isRefusedSubmission`) is logged and sent again on the next block,
+instead of being fatal. Not after `chainFallbackTime`: by default it equals `evidenceTime`, so a
+resent kill or evidence upload would always miss its period; a resent kill whose kill period ends
+first is logged as an error while anything of it is outstanding. On the public testnet a seated player's timeout produced a 67,204-byte
+reduction above the chain's free-lane calldata cap; the node refused it as paid, and each refusal
+ended a bot. The retry does not bound transaction size: a transaction the node never admits is
+refused on every attempt. The size bound remains an open engineer decision. Mapped:
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P17`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p17)–`.P20`
+and `.P22`–`.P25`,
+[`UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37`](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md#unit-test-reduction-executor-1-dgad37)
+`.P37`–`.P40`,
+[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd)
+`.P83`–`.P86` and
+[`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
+`.P27`–`.P32`; passed in focused runs only, the full gate is pending.
+
+**Decision (Luke, 2026-12-27):** the refused uploads of one fork share one waiting resend, and so do
+its refused lone fraud proofs; a later attempt joins it. A resent evidence upload checks the evidence
+period again and uploads nothing once it closed: the multicall's independent calls would admit it. A
+resent kill with nothing outstanding logs no error, also after its kill period. A proof-growth
+snapshot post refused at submission is logged and left to the next growth check, for either caller
+of a post it shares with an exit post. **Decision (Luke, 2026-12-28):** every upload without a kill
+checks the evidence period from the window event sync holds; once it closed, the upload is dropped
+under the missed-deadline rule and the remaining fraud proofs go alone. A missed deadline is quiet
+for force joins only when every joined attempt is one. Declined as outside this PR: making the event handler schedule
+the reduction before a refused required upload or kill settles, and releasing the reduction
+executor's attempt mutex while one waits; until the sender can pay, both wait for it. Mapped:
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26)–`.P30`,
+[`REQ-DISPUTE-PIPE-17-F8JXF8.T1.P22`](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8.t1.p22),
+[`REQ-LIF-14-A6EXF8.T1.P6`](../specification/settlement/lifecycle.md#req-lif-14-a6exf8.t1.p6),
+`.P7`,
+[`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
+`.P33` and
+[`UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N`](../implementation/source/src/stateManager/snapshotUpdate/SnapshotUpdateService.ts.md#unit-test-snapshot-update-service-1-a4b38n)
+`.P35`–`.P36`; passed in focused runs only, the full gate is pending.
+
 **Status:** Open; high. Engineer decision pending on the direction.
 
 ## Membership-read ownership consolidation
@@ -497,6 +537,24 @@ see the
 [`REQ-LIF-10-QR8NQ9.T1.P24`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p24) and
 [`REQ-LIF-10-QR8NQ9.T1.P25`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p25) are
 mapped to the refused and fatal exit-post cases, which passed in the recorded full SDK gate.
+
+**Amended (2026-12-04, Luke):** a node's refusal of the exit post at submission (the pool does not
+admit it: `HostNonceManager` rethrows the broadcast error of a transaction the node does not hold,
+`isRefusedSubmission`) is logged and posted again like the listed chain refusals, not fatal. On the
+public testnet bots whose free allowance ran out could not pay the post's fee, and each such refusal
+killed the bot. Mapped:
+[`REQ-LIF-10-QR8NQ9.T1.P53`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p53) and
+[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P73`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9);
+passed in focused runs only, the full gate is pending.
+
+**Decision (Luke, 2026-12-27):** the post of a state that leaves no participant (the last member's exit block, or an installed reduction that left none), refused at
+submission with no post queued behind it, is posted again one block later until the node admits it:
+the leave's membership check is scheduled one block span later through the `TimeoutManager`. No
+member is left to finalize a block, so without it nothing posts again and the channel stays open.
+Rejected alternative: leaving it to the leave watchdog's single check. Mapped:
+[`REQ-LIF-10-QR8NQ9.T1.P54`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p54),
+[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P74`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9)
+and `.P75`; passed in focused runs only, the full gate is pending.
 
 ## Sync reduction gas and failure attribution
 
@@ -585,8 +643,8 @@ compaction prunes the unexecuted block. No test covers this case.
 **Defect:** _Resolved._ A node that found the evidence period already closed before it sent its own view ended quietly, also when no surviving
 dispute covered that view. A reduction could then drop a higher state that this node held, and the node did not report it.
 
-**Fix:** when an audit ends after the evidence period, `addEvidence` in
-[DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md) builds the node's own dispute and makes the same check as after a refused upload.
+**Fix:** when an audit ends after the evidence period, the upload attempt in
+[DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md) finds the period closed from the event-synced window, sends nothing but the fraud proofs and makes the same check as after a refused upload.
 A missing view is fatal before any upload; it ends quietly when the surviving disputes carry the view
 ([`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)).
 

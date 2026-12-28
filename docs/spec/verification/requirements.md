@@ -420,7 +420,7 @@ Specification cases tested: 2/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 7/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10.
 
 [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
-Specification cases tested: 7/17. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P13, T1.P14, T1.P15.
+Specification cases tested: 20/30. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
 Specification cases tested: 27/43. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P26, T1.P28, T1.P29, T1.P30, T1.P31, T1.P33.
@@ -459,7 +459,7 @@ Specification cases tested: 5/6. Untested: T1.P6.
 Specification cases tested: 5/6. Untested: T1.P2.
 
 [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)
-Specification cases tested: 14/21. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
+Specification cases tested: 15/22. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
 
 [`REQ-DSTORE-1-5AQYJX` (Dispute confirmation merge)](../specification/storage/dispute-evidence.md#req-dstore-1-5aqyjx)
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
@@ -756,7 +756,7 @@ Specification cases tested: 5/6. Untested: T1.P2.
 Specification cases tested: 14/14.
 
 [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
-Specification cases tested: 45/47. Untested: T1.P49, T1.P52.
+Specification cases tested: 47/49. Untested: T1.P49, T1.P52.
 
 [`REQ-LIF-11-KEEN0N` (Open records the agreed commitment)](../specification/settlement/lifecycle.md#req-lif-11-keen0n)
 Specification cases tested: 7/7.
@@ -768,7 +768,7 @@ Specification cases tested: 8/8.
 Specification cases tested: 7/7.
 
 [`REQ-LIF-14-A6EXF8` (Automatic snapshot posting)](../specification/settlement/lifecycle.md#req-lif-14-a6exf8)
-Specification cases tested: 4/5. Untested: T1.P5.
+Specification cases tested: 6/7. Untested: T1.P5.
 
 [`REQ-LIF-16-ZKTNG8` (Automatic cleanup of a reduced fork)](../specification/settlement/lifecycle.md#req-lif-16-zktng8)
 Specification cases tested: 1/3. Untested: T1.P1, T1.P2.

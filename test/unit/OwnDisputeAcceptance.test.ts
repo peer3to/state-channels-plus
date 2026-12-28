@@ -1,5 +1,5 @@
 import { Status } from "@/types";
-import { Codec, Type } from "@/utils";
+import { Codec, sleep, Type } from "@/utils";
 import {
     acceptOwnSelfRemoval,
     advanceUntilOtherAuthor,
@@ -14,11 +14,20 @@ import {
     readTimeoutPair,
     waitPastWriterDeadline
 } from "@test/fixtures/AcceptedOwnDisputeStaging";
+import {
+    type DrainedBalance,
+    drainNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
 import { waitPastKillPeriod } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     stagePrunedGenuineInbound,
     storeForgedInboundProof
 } from "@test/fixtures/PrunedInboundStaging";
+import {
+    holdDisputeResends,
+    hostBlockSpanMs,
+    recordLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -224,6 +233,69 @@ describe("Unit: work found around our own dispute's acceptance", function () {
             expect(
                 await h.channelManager.getWindowCommitments(h.channelId, forkId)
             ).to.have.length(1);
+        });
+
+        // FIND-CALLDATA-1-SZ02TK: the node refuses a lone fraud proof it will not admit
+        it("the lone fraud proof of a participant that signed two histories after our dispute was accepted is refused at submission, the disputer unable to pay its fee → logged, not fatal and sent again on the next block, a later send of the fork joining that resend; once the disputer can pay, the one resend slashes the offender", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const { offender, disputer } = await pickLatestAuthor(h);
+            await isolateDisputer(h, disputer.index);
+            await acceptOwnSelfRemoval(h, disputer.index);
+            const logs = await recordLogs(h, disputer, ["disputeManager"]);
+            const REFUSED =
+                "dispute: the node refused the transaction at submission";
+            // the resend waits until the test runs it
+            const tasks = await holdDisputeResends(h, disputer);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, disputer);
+                await auditConflictingHistory(h, disputer, offender);
+                await waitFor(
+                    async () =>
+                        (await logs.count(REFUSED)) >= 1 &&
+                        (await tasks.resends()) === 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // a later send of the fork's proofs joins the waiting resend
+                const later = h.execOnHost(
+                    disputer,
+                    async (sm) => {
+                        await sm.disputeManager.dispute(sm.forkId);
+                        return true;
+                    },
+                    {},
+                    { timeoutMs: h.event.hostExecTimeoutMs() }
+                );
+                // absence window: a send of its own would be refused by now
+                await sleep(2 * (await hostBlockSpanMs(h, disputer)));
+                expect(await logs.count(REFUSED)).to.equal(1);
+                expect(await tasks.resends()).to.equal(1);
+                expect(await readSlashingCalls(h)).to.deep.equal([]);
+                expect(TestSession.getFirstDetachedError()).to.equal(undefined);
+
+                await drained.refund();
+                expect(await tasks.runSuppressed()).to.equal(1);
+                expect(await later).to.equal(true);
+                await waitFor(
+                    async () => (await readSlashingCalls(h)).length > 0,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await h.rpcStub.waitUntilDisputeMutexIdle(disputer.index);
+                expect(await readSlashingCalls(h)).to.deep.equal([
+                    {
+                        method: "applyFraudProofs",
+                        from: disputer.address,
+                        slashed: offender.address
+                    }
+                ]);
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks.restore();
+                await logs.restore();
+            }
         });
 
         it("a participant that signed two histories is found after the kill period of the window ended → the block fraud proof still goes alone and slashes it", async function () {

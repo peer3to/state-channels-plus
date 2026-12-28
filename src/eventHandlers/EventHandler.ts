@@ -345,6 +345,9 @@ export class EventHandler {
                 forkId
             );
         if (commitments.length !== 0) return;
+        // with no dispute surviving, the chain admits a dispute with its own
+        // reason past the evidence period
+        this.storage.disputes.dropWindowCreation(forkId);
 
         //isDisputeWindowRelevant?
         const isRelevant = this.stateManager.forkId === forkId;
@@ -652,6 +655,10 @@ export class EventHandler {
         )
             return;
         const { killPeriodEnd } = window;
+        this.storage.disputes.storeWindowCreation(
+            forkId,
+            Number(windowCreationTimestamp)
+        );
 
         const isFirstOccurrence =
             this.stateManager.p2pManager.localRpc.isForkDisputedService.requestDisputeAcknowledgment(
@@ -771,8 +778,7 @@ export class EventHandler {
                 disputeCommitments
             );
             await this.stateManager.disputeManager.dispute(forkId, {
-                standing: dispute,
-                evidencePeriodEnd: deadlines.evidencePeriodEnd
+                standing: dispute
             });
             this.stateManager.reductionManager.schedule(
                 forkId,

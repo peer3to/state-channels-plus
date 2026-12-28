@@ -1,4 +1,5 @@
 import { Codec, hash, Type } from "@/utils";
+import { readSlashingCalls } from "@test/fixtures/AcceptedOwnDisputeStaging";
 import {
     runRefusedKillAndDispute,
     stageKillWithoutProvableProof,
@@ -27,6 +28,10 @@ import {
     readPeerPenalty,
     stageKillWithoutItsSlashEvent
 } from "@test/fixtures/KillWithoutSlashStaging";
+import {
+    recordLogs,
+    resendEvidenceAfterPeriod
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -214,6 +219,145 @@ describe("Unit: evidence that missed the evidence period", function () {
             );
             expect(errors.errors[0]).to.equal(fatal);
             expect(await auditorUploads.submissions()).to.deep.equal([]);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the audit of the only standing dispute, with a lower state, ends after the evidence period while the auditor holds a stored fraud proof → no upload is sent: the fraud proof goes alone and slashes its offender, and the missed deadline is fatal", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h, { isFraudProofStored: true });
+        const { forkId, auditor, auditorUploads, otherUploads, lower } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            await h.event.waitUntilTimestamp(staged.evidenceEnd + 1);
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(staged.startAudit()).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await readSlashingCalls(h)).to.deep.include({
+                method: "applyFraudProofs",
+                from: auditor.address,
+                slashed: lower.address
+            });
+            const submissions = await auditorUploads.submissions();
+            expect(
+                submissions.filter(({ method, innerMethods }) =>
+                    [method, ...innerMethods].some((name) =>
+                        /^upload/.test(name)
+                    )
+                )
+            ).to.deep.equal([]);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the evidence upload of the only higher view is refused at submission, the auditor unable to pay its fee, and its resend runs after the evidence period → the resend uploads nothing and is fatal: the reduction would miss the auditor's higher view", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h);
+        const { forkId, auditor, auditorUploads, otherUploads } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            const { audit, sent } = await resendEvidenceAfterPeriod(h, staged);
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(audit).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await auditorUploads.submissions()).to.have.length(sent);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("a force-join dispute that joins the waiting resend of a refused evidence upload of the only higher view, run after the evidence period → the resend uploads nothing and is fatal as for the evidence upload alone: not every joined attempt is a force join", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h);
+        const { forkId, auditor, auditorUploads, otherUploads } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            const { audit, sent } = await resendEvidenceAfterPeriod(h, staged, {
+                isForceJoinJoined: true
+            });
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(audit).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await auditorUploads.submissions()).to.have.length(sent);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
+    it("the evidence upload of the only higher view, bundled with a stored fraud proof, is refused at submission, the auditor unable to pay its fee, and its resend runs after the evidence period → no upload is sent: the fraud proof goes alone and slashes its offender, and the missed deadline is fatal: the reduction would miss the auditor's higher view", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h, { isFraudProofStored: true });
+        const { forkId, auditor, auditorUploads, otherUploads, lower } = staged;
+        const errors = recordHostErrors(auditor);
+        const carriesUpload = ({
+            method,
+            innerMethods
+        }: {
+            method: string;
+            innerMethods: string[];
+        }) => [method, ...innerMethods].some((name) => /^upload/.test(name));
+        try {
+            const { audit, sent } = await resendEvidenceAfterPeriod(h, staged);
+            const refused = (await auditorUploads.submissions()).slice(0, sent);
+            expect(
+                refused.some(
+                    (submission) =>
+                        carriesUpload(submission) &&
+                        submission.innerMethods.includes("applyFraudProofs")
+                ),
+                "premise - the refused upload carried the fraud proof"
+            ).to.equal(true);
+
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(audit).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await readSlashingCalls(h)).to.deep.include({
+                method: "applyFraudProofs",
+                from: auditor.address,
+                slashed: lower.address
+            });
+            const later = (await auditorUploads.submissions()).slice(sent);
+            expect(later.filter(carriesUpload)).to.deep.equal([]);
             // the other peer's upload is just as late: it must not stay held
             await otherUploads.release();
             await TestSession.settleDetached({
@@ -512,7 +656,7 @@ describe("Unit: kill then dispute", function () {
         });
     });
 
-    it("a kill lands while a slow auditor's kill and dispute is in flight → its upload is refused as the lost evidence race, the replacement it queued uploads alone and is refused the same way, and neither refusal stops the node", async function () {
+    it("a kill lands while a slow auditor's kill and dispute is in flight → its upload is refused as the lost evidence race, the replacement it queued is not sent once the evidence period closed, and neither stops the node", async function () {
         const h = TestSession.getHarness();
         await h.scenario.preDisputeSetup({
             peerCount: 4,
@@ -567,20 +711,29 @@ describe("Unit: kill then dispute", function () {
 
         // the evidence period is over
         await h.event.waitUntilTimestamp(created + EVIDENCE_TIME + 1);
+        const logs = await recordLogs(h, slow, ["disputeManager"]);
         await slowConstruction.resume();
         await h.rpcStub.waitUntilDisputeMutexIdle(slow.index);
 
-        // the in-flight kill and dispute and the queued replacement were sent
-        // and refused; only the first carried the kill
+        // the in-flight kill and dispute was sent with the kill and refused;
+        // the queued replacement sees the closed period and is not sent
+        await waitFor(
+            async () =>
+                (await logs.count(
+                    "no dispute: the evidence period closed before our evidence was sent"
+                )) >= 1,
+            h.event.protocolEventTimeoutMs()
+        );
+        await logs.restore();
         const submissions = await slowSubmissions.submissions();
         expect(
             submissions.map((submission) =>
                 submission.innerMethods.includes("applyDisputeFraudProofs")
             )
-        ).to.deep.equal([true, false]);
+        ).to.deep.equal([true]);
         expect(
             submissions.map((submission) => submission.revert?.name)
-        ).to.deep.equal([EVIDENCE_PERIOD_EXPIRED, EVIDENCE_PERIOD_EXPIRED]);
+        ).to.deep.equal([EVIDENCE_PERIOD_EXPIRED]);
         expect(
             await h.execOnHost(
                 slow,

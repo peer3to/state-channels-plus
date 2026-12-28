@@ -61,7 +61,10 @@ import type { MutexLockOptions, MutexUnlockOptions } from "@/utils";
 
 import { config, resolveMaxBlockBytes } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
-import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
+import {
+    isRefusedSubmission,
+    tryDecodeCustomError
+} from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
 import { reportFatal } from "@/utils/reportFatal";
@@ -563,15 +566,23 @@ class StateManager<
 
     /**
      * The proof growth's post. Posting is idempotent: another peer's post of
-     * the same or a later snapshot can land first. A chain refusal is only
+     * the same or a later snapshot can go first. A chain refusal is only
      * logged: the post that won emits its snapshot event, whose handler
-     * checks it. Any other failure (an execution failure, a node or
+     * checks it. A refusal at submission is only logged too: the next growth
+     * check posts again. Any other failure (an execution failure, a node or
      * internal error) rejects.
      */
     private async postGrowthSnapshot(forkId: ForkId): Promise<void> {
         try {
             await this.snapshotUpdateService.postStateSnapshotWait(forkId);
         } catch (error) {
+            if (isRefusedSubmission(error)) {
+                this.logger.info(
+                    "The node refused the snapshot post at submission",
+                    { forkId, error: errorMessage(error) }
+                );
+                return;
+            }
             if (!isRevert(error)) throw error;
             this.logger.info("The chain refused the snapshot post", {
                 forkId,

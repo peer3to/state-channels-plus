@@ -1,6 +1,6 @@
 import * as factory from "../factory";
 import { DisputeStorage } from "@/storage/DisputeStorage";
-import { Hash } from "@/types/types";
+import { ForkId, Hash } from "@/types/types";
 import {
     DisputeConfirmationStruct,
     SignedDisputeStruct
@@ -261,6 +261,37 @@ describe("DisputeStorage", () => {
             const stored = storage.getDisputeConfirmation(hash);
             expect(stored?.signatures).to.have.lengthOf(100);
             expect(stored?.signatures).to.deep.equal(largeSignatureArray);
+        });
+    });
+
+    describe("window creation", () => {
+        it("a fork's window creation is read back for that fork alone, absent before any is stored, and gone after the fork's deletion while another fork keeps its own", () => {
+            const forkA = ethers.zeroPadValue("0x0a", 32) as ForkId;
+            const forkB = ethers.zeroPadValue("0x0b", 32) as ForkId;
+            expect(storage.getWindowCreation(forkA)).to.equal(undefined);
+
+            storage.storeWindowCreation(forkA, 1_000);
+            storage.storeWindowCreation(forkB, 2_000);
+            expect(storage.getWindowCreation(forkA)).to.equal(1_000);
+            expect(storage.getWindowCreation(forkB)).to.equal(2_000);
+
+            storage.deleteFork(forkA);
+            expect(storage.getWindowCreation(forkA)).to.equal(undefined);
+            expect(storage.getWindowCreation(forkB)).to.equal(2_000);
+        });
+
+        it("a dropped window creation reads absent for its fork alone, and a later store sets it again", () => {
+            const forkA = ethers.zeroPadValue("0x0a", 32) as ForkId;
+            const forkB = ethers.zeroPadValue("0x0b", 32) as ForkId;
+            storage.storeWindowCreation(forkA, 1_000);
+            storage.storeWindowCreation(forkB, 2_000);
+
+            storage.dropWindowCreation(forkA);
+            expect(storage.getWindowCreation(forkA)).to.equal(undefined);
+            expect(storage.getWindowCreation(forkB)).to.equal(2_000);
+
+            storage.storeWindowCreation(forkA, 1_000);
+            expect(storage.getWindowCreation(forkA)).to.equal(1_000);
         });
     });
 });

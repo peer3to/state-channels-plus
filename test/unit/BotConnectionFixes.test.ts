@@ -11,13 +11,14 @@ import {
     chainNonceReader,
     countFinalizedBlocks,
     disputeOmittedJoin,
+    type DrainedBalance,
+    drainNativeBalance,
     exitOnLeaveTurn,
     latestRequestToResponderBehindChainFork,
     latestSyncFromResponderBehindDerivedFork,
     prepareJoinWithAuthorization,
     readForceExit,
     recordDiscoveryKeyJoins,
-    recordLeaveChannelLogs,
     recordedForceJoinDeadlineDelays,
     recordHostErrors,
     recordSnapshotPostWaitResults,
@@ -27,6 +28,7 @@ import {
     stageExitReplacedBySeatingFork,
     stageInboundBlockedProtocolExit,
     stageLastExitBlockedByJoin,
+    stageLastExitPostParked,
     stageLeaveAwaitingTurn
 } from "@test/fixtures/BotConnectionFixesStaging";
 import { UNEXPECTED_SNAPSHOT_POST_FAILURE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
@@ -51,6 +53,10 @@ import {
     stageLeavePostClosingBeforeAdoption
 } from "@test/fixtures/NonFinalZeroParticipantReductionStaging";
 import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
+import {
+    hostBlockSpanMs,
+    recordLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import {
     MathTestSession as TestSession,
     MIN_TEST_TIME_CONFIG
@@ -515,7 +521,7 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -574,7 +580,7 @@ describe("Unit: bot-connection fixes", function () {
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -637,7 +643,7 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -853,7 +859,7 @@ describe("Unit: bot-connection fixes", function () {
                 });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             try {
                 // the observed dispute makes the leaver submit its own
                 await disputeOmittedJoin(h, joiner.index);
@@ -1061,7 +1067,7 @@ describe("Unit: bot-connection fixes", function () {
             const h = TestSession.getHarness();
             const { leaver, remainingPeerIndices, posts, disputes } =
                 await stageInboundBlockedExit(h);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             const refused = {
                 message: "The chain refused the exit snapshot post",
                 meta: [{ refusal: "RaceConditionPendingInboundNotConsumed" }]
@@ -1132,6 +1138,163 @@ describe("Unit: bot-connection fixes", function () {
                     .control(leaver)
                     .stub.restoreStateSnapshotPost()
                     .request();
+            }
+        });
+
+        it("U72: a last leaver whose exit leaves no participant and whose exit post the node refuses at submission, for want of its fee, makes one follow-up post for the check queued during that post, refused too, with no host error", async function () {
+            const h = TestSession.getHarness();
+            const { leaver, posts, restore } = await stageLastExitPostParked(h);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                // the parked post runs, the node refuses it, and its result
+                // is parked
+                await posts.holdResults();
+                await posts.releaseStarts();
+                expect(
+                    await posts.resultsWait(1),
+                    "premise: the node refuses the post"
+                ).to.deep.equal(["failed"]);
+
+                // one check while that post is parked: the state has no
+                // participant and the chain still lists the leaver, so it
+                // queues one post
+                expect(await runLeaveCheck(h, leaver)).to.equal(true);
+                const tasks = await h.rpcStub.recordScheduledTasks(
+                    leaver.index
+                );
+                await posts.releaseResults();
+                expect((await posts.resultsWait(2)).slice(0, 2)).to.deep.equal([
+                    "failed",
+                    "failed"
+                ]);
+                // the second is the queued check's post, scheduled at once;
+                // a resend comes only after it, one block later
+                const exitPostTasks = (await tasks.tasks()).filter((task) =>
+                    task.taskName.startsWith("exit snapshot post")
+                );
+                await tasks.restore();
+                expect(exitPostTasks[0]?.taskName).to.equal(
+                    "exit snapshot post"
+                );
+                await waitFor(
+                    async () =>
+                        (await logs.count(
+                            "The node refused the exit snapshot post at submission"
+                        )) >= 2,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await logs.restore();
+                await restore();
+            }
+        });
+
+        it("U72: a last leaver whose exit leaves no participant and whose exit post the node refuses at submission, with nothing queued, posts again one block later until it can pay its fee; then the post closes the channel with no host error", async function () {
+            const h = TestSession.getHarness();
+            const { leaver, posts, restore } = await stageLastExitPostParked(h);
+            const tasks = await h.rpcStub.recordScheduledTasks(leaver.index);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                await posts.releaseStarts();
+                // no member finalizes a block: only the resend posts again
+                expect((await posts.resultsWait(2)).slice(0, 2)).to.deep.equal([
+                    "failed",
+                    "failed"
+                ]);
+                expect(
+                    (await tasks.tasks()).find(
+                        (task) => task.taskName === "exit snapshot post resend"
+                    )?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, leaver));
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                await h.event.waitUntilPeerStatus(
+                    leaver.index,
+                    Status.NOT_OPENED
+                );
+                // the chain event of the close can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks.restore();
+                await restore();
+            }
+        });
+
+        it("U72: an exit post the node refuses at submission, the leaver unable to pay its fee, is logged and not fatal: once the leaver can pay, a later finalized block's post lands the exit with no dispute", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const leaver = h.getPeer(1);
+            const disputes = await h.rpcStub.recordDisputeSubmissions(
+                leaver.index
+            );
+            const posts = await recordSnapshotPostWaitResults(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
+            const tasks = await h.rpcStub.recordScheduledTasks(leaver.index);
+            const exit = exitOnLeaveTurn(leaver);
+            const refusedLogs = async () =>
+                (await logs.entries()).filter(
+                    (entry) =>
+                        entry.message ===
+                        "The node refused the exit snapshot post at submission"
+                );
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                await leaver.p2pInstance.p2pSigner.leaveChannel();
+                await h.transition.keepAuthoringUntil({
+                    until: () => exit() !== undefined,
+                    waitForPeers: [0, 1, 2],
+                    maximumBlocks: 6
+                });
+                await exit();
+                // the finalized exit block makes the leaver post, and the
+                // node refuses the post: no custom error, nothing mined
+                expect((await posts.resultsWait(1))[0]).to.equal("failed");
+                await waitFor(
+                    async () => (await refusedLogs()).length >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(JSON.stringify((await refusedLogs())[0].meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+                expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
+
+                await drained.refund();
+                await h.transition.advanceState({ waitForPeers: [0, 2] });
+                await h.event.waitUntilLeftChannel(leaver.index);
+                // the chain event of the exit can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
+                expect(
+                    await h.channelManager.getParticipants(h.channelId)
+                ).to.not.include(leaver.address);
+                expect(await disputes.submissions()).to.deep.equal([]);
+                // members still finalize blocks: no refused post scheduled a
+                // resend
+                expect(
+                    (await tasks.tasks()).map((task) => task.taskName)
+                ).to.not.include("exit snapshot post resend");
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks.restore();
+                await logs.restore();
+                await posts.restore();
             }
         });
 

@@ -39,4 +39,5 @@ boundaries, predecessor-post reschedules, per-fork retention) remain with the de
 - `M8 a parent post landing during timeout construction re-runs the check instead of submitting the stale deadline`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P21
 - `Alice posts the predecessor after David's timeout of Bob landed → the audit keeps the timeout: Bob is removed, and David is neither killed nor slashed`: none
 - `M9 a window opened before the post-moved deadline keeps the observer from storing a claim the chain refuses`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P23
+- `a silent writer's timeout dispute whose upload every remaining member's node refuses at submission, none able to pay its fee → the members stay alive with no host error and dispute again; once they can pay, their disputes land, the reduction installs the successor fork and the members play on`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P18
 - `should maintain liveness when peer disconnects mid-transaction`: none

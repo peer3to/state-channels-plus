@@ -82,9 +82,11 @@ answer held until after the cut, settles, mines and keeps nonce 0.
 - `sends its replacement-scan start-block read in the same request as the broadcast`: none
 - `fails a send with the error of its block-number read although the node accepted the transaction; the next send takes the nonce after it`: none
 - `records nothing for a broadcast the node rejected`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P10, REQ-SDK-ARCH-6-8DE4ER.T1.P10
+- `marks a broadcast the node refused and does not hold as a refused submission`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P1
+- `does not mark a send that fails before its broadcast, nor an error it never threw, as a refused submission`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P2
 - `leaves a deployment out of the table`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P11
 - `cannot create another nonce owner by reconnecting`: none
-- `fails a send with the error of its nonce read after a refused broadcast; a later send reads the nonce again`: none
+- `fails a send with the error of its nonce read after a refused broadcast; a later send reads the nonce again`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P3
 - `a send after cut takes no nonce and never settles`: none
 - `a send holding the nonce mutex before its broadcast at cut, and one queued behind it, take no nonce and never settle`: none
 - `a broadcast already sent at cut settles and keeps its nonce`: none

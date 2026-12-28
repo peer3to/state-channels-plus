@@ -12,6 +12,7 @@ import {
     type ContractErrorName,
     type CustomEvmError,
     type EvmErrorHandlers,
+    isRefusedSubmission,
     tryDecodeCustomError,
     tryHandleEvmError
 } from "@/utils/evmErrorHandler";
@@ -354,13 +355,30 @@ export default class ReductionExecutor {
         return { calldata: [reduceCalldata] };
     }
 
-    // a failed post is retried once; a settled one is final
+    /**
+     * A failed post is retried once; a settled one is final. One the node
+     * refuses at submission (e.g. the reduce spent the sender's last funds)
+     * is sent again on the next block, keeping the retry.
+     */
     private postAdoption(forkId: ForkId, retries: number): void {
         DetachedPromises.collect(
             this.stateManager.snapshotUpdateService
                 .postStateSnapshotWait(forkId, { forkAdoptionOnly: true })
                 .then(() => this.adoptingForks.delete(forkId))
                 .catch((error) => {
+                    // the fork stays in adoptingForks across the resend
+                    if (isRefusedSubmission(error)) {
+                        this.logger.info(
+                            "The node refused the fork adoption post at submission",
+                            { forkId, error: errorMessage(error) }
+                        );
+                        this.stateManager.timeoutManager.scheduleTask(
+                            () => this.postAdoption(forkId, retries),
+                            Clock.getBlockSpanMs(1),
+                            `adoptReducedFork-${forkId}`
+                        );
+                        return;
+                    }
                     const isSettled = isSettledAdoptionError(error);
                     if (isSettled || retries === 0)
                         this.adoptingForks.delete(forkId);
@@ -440,6 +458,20 @@ export default class ReductionExecutor {
                 onMined();
             })
             .catch(async (error) => {
+                // the first send, or tryHandleEvmError's resend, refused
+                let refused = false;
+                const onRefusedSubmission = (refusal: unknown) => {
+                    refused = true;
+                    this.logger.info(
+                        "The node refused the reduction at submission",
+                        { forkId, error: errorMessage(refusal) }
+                    );
+                    this.resubmitLater(forkId, candidate, submission);
+                };
+                if (isRefusedSubmission(error)) {
+                    onRefusedSubmission(error);
+                    return;
+                }
                 let raceErrorName: ReductionRaceErrorName | undefined;
                 const handlers: EvmErrorHandlers = {};
                 for (const errorName of REDUCTION_RACE_ERRORS) {
@@ -452,8 +484,10 @@ export default class ReductionExecutor {
                     forkId,
                     logger: this.logger,
                     signer: this.stateManager.signer,
-                    handlers
+                    handlers,
+                    onRefusedSubmission
                 });
+                if (refused) return;
                 // handled without a race: its resend of the reduce was mined
                 if (handled && !raceErrorName) {
                     onMined();
@@ -477,6 +511,33 @@ export default class ReductionExecutor {
                 throw customError ?? error;
             });
         DetachedPromises.collect(transaction);
+    }
+
+    /**
+     * The node refused the reduce at submission (e.g. the sender cannot pay
+     * its fee): nothing landed, so the same reduce is sent again on the next
+     * block, unless the chain records this result by then. Not after
+     * `chainFallbackTime`: a challenge of another reduction would miss its
+     * challenge period, which is as long by default.
+     */
+    private resubmitLater(
+        forkId: ForkId,
+        candidate: LocalReductionCandidate,
+        submission: { calldata: string[] }
+    ): void {
+        this.stateManager.timeoutManager.scheduleTask(
+            () => {
+                const resend = this.readReducedForkOnChain(forkId).then(
+                    (reducedForkId) => {
+                        if (reducedForkId !== candidate.reducedForkId)
+                            this.submitDetached(forkId, candidate, submission);
+                    }
+                );
+                DetachedPromises.collect(resend);
+            },
+            Clock.getBlockSpanMs(1),
+            `resubmitReduction-${forkId}`
+        );
     }
 
     /**

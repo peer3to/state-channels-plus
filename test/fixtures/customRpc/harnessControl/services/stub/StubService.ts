@@ -166,6 +166,7 @@ export type StubKey =
     | "adoptionPostFailure"
     | "underfundedReducePost"
     | "underfundedReduceSends"
+    | "minedReduceFailure"
     | "expiredCalldataPost"
     | "broadcast"
     | "calldataPosting"
@@ -638,6 +639,11 @@ export type DisputeSubmissionFailureSpec = {
     message?: string;
     /** Whether the failure surfaces from the send or from `tx.wait()`. */
     at: "send" | "wait";
+    /**
+     * With `at: "wait"`, tryHandleEvmError's preflight of the failed
+     * submission passes, so it resends the submission through the signer.
+     */
+    preflightPasses?: boolean;
 };
 
 export type DisputeSubmissionHold = {
@@ -1061,6 +1067,8 @@ export class StubService extends ANetworkRpcService<
         taskName: string;
         delayMs: number;
     }[] = [];
+    /** The suppressed tasks of the record stub, in order, until run. */
+    readonly suppressedScheduledTasks: (() => void | Promise<void>)[] = [];
     /** Event arg-tuples captured by the hold-event stubs. */
     readonly heldSnapshotUpdatedArgs: unknown[][] = [];
     readonly heldDisputeCommittedArgs: unknown[][] = [];
@@ -6174,10 +6182,11 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Fail this peer's first `failures` adopt-only snapshot posts (a multicall
-     * whose only call is `updateStateSnapshotFork`) at their send, and record
-     * the call names of every multicall the peer sends; later sends run for real.
+     * whose only call is `updateStateSnapshotFork`) after the first `skip`,
+     * at their send, and record the call names of every multicall the peer
+     * sends; the other sends run for real.
      */
-    public installAdoptionPostFailure(failures: number): void {
+    public installAdoptionPostFailure(failures: number, skip = 0): void {
         const contract = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("adoptionPostFailure")) {
             this.stubOriginals.set("adoptionPostFailure", contract.multicall);
@@ -6187,6 +6196,7 @@ export class StubService extends ANetworkRpcService<
         ) as StateChannelManagerInterface["multicall"];
         this.recordedMulticallNames = [];
         let failed = 0;
+        let skipped = 0;
         contract.multicall = new Proxy(original, {
             apply: (target, receiver, parameters) => {
                 const names = (parameters[0] as string[]).map(
@@ -6195,11 +6205,11 @@ export class StubService extends ANetworkRpcService<
                         "unknown"
                 );
                 this.recordedMulticallNames.push(names);
-                if (
-                    failed < failures &&
+                const isAdoption =
                     names.length === 1 &&
-                    names[0] === "updateStateSnapshotFork"
-                ) {
+                    names[0] === "updateStateSnapshotFork";
+                if (isAdoption && skipped < skip) skipped++;
+                else if (isAdoption && failed < failures) {
                     failed++;
                     return Promise.reject(
                         new Error("injected adoption post send failure")
@@ -6269,6 +6279,60 @@ export class StubService extends ANetworkRpcService<
                 this.reduceSendHashes.push(response.hash);
             return response;
         };
+    }
+
+    /**
+     * This peer's first reduce (a multicall carrying `reduceAndFinalize`) is
+     * not sent: it stands in as mined and failed without revert data, with a
+     * replay that passes, so tryHandleEvmError resends it through the
+     * signer. Later sends run for real.
+     */
+    public installMinedReduceFailure(): void {
+        const contract = this.sm.stateChannelManagerContract;
+        if (this.stubOriginals.has("minedReduceFailure"))
+            throw new Error("the mined reduce failure is already installed");
+        const original = contract.multicall;
+        this.stubOriginals.set("minedReduceFailure", original);
+        let hasFailed = false;
+        contract.multicall = new Proxy(original, {
+            apply: async (target, receiver, parameters) => {
+                const calls = parameters[0] as string[];
+                const carriesReduce = calls.some(
+                    (data) =>
+                        contract.interface.parseTransaction({ data })?.name ===
+                        "reduceAndFinalize"
+                );
+                if (!carriesReduce || hasFailed)
+                    return Reflect.apply(target, receiver, parameters);
+                hasFailed = true;
+                return {
+                    to: await contract.getAddress(),
+                    from: await this.sm.signer.getAddress(),
+                    data: contract.interface.encodeFunctionData("multicall", [
+                        calls
+                    ]),
+                    value: 0n,
+                    provider: { call: async () => "0x" },
+                    wait: async () => {
+                        // ethers gives every answer of a node a code
+                        throw Object.assign(
+                            new Error(
+                                "injected reduce mined without revert data"
+                            ),
+                            { code: "CALL_EXCEPTION" }
+                        );
+                    }
+                };
+            }
+        });
+    }
+
+    public restoreMinedReduceFailure(): void {
+        const original = this.stubOriginals.get("minedReduceFailure");
+        if (original === undefined) return;
+        this.sm.stateChannelManagerContract.multicall =
+            original as StateChannelManagerInterface["multicall"];
+        this.stubOriginals.delete("minedReduceFailure");
     }
 
     /** Mined status of each recorded reduce send, in send order: 1 success, 0 failure, null not mined. */
@@ -6930,7 +6994,8 @@ export class StubService extends ANetworkRpcService<
             const intercepted = intercepts.get(sent);
             try {
                 const refusals = await readFailures.call(sender, sent);
-                intercepted?.onAnswer(refusals);
+                // none: the node refused the transaction at submission
+                if (refusals) intercepted?.onAnswer(refusals);
                 return refusals;
             } catch (error) {
                 intercepted?.onError(error);
@@ -7011,11 +7076,16 @@ export class StubService extends ANetworkRpcService<
             return landed;
         };
         // a tx that reverts also reverts the preflight `call` that
-        // tryHandleEvmError retries through
+        // tryHandleEvmError retries through, unless `preflightPasses`: then
+        // it resends the transaction through the real signer
         const standIn = {
             to: transaction.to,
+            from: await this.sm.signer.getAddress(),
             data: transaction.data,
-            provider: { call: () => answer("0x") },
+            value: 0n,
+            provider: {
+                call: () => (failure?.preflightPasses ? "0x" : answer("0x"))
+            },
             wait: () => answer({ logs })
         };
         return standIn as unknown as TransactionResponse;
@@ -7152,7 +7222,8 @@ export class StubService extends ANetworkRpcService<
      * `applyDisputeFraudProofs`) and how it settled, still running the real
      * transaction. `holdApplies` parks each send after its estimate until
      * released, so several kills can be staged inside one live kill window;
-     * `failure` reverts the send (or its `wait()`) instead of sending it.
+     * `failure` reverts the send (or its `wait()`) instead of sending it,
+     * for the first `failure.times` sends when set.
      */
     public installDisputeFraudProofApplyRecorder(
         holdApplies: boolean,
@@ -7163,6 +7234,7 @@ export class StubService extends ANetworkRpcService<
         this.fraudProofApplyHold = holdApplies
             ? this.createSubmissionHold()
             : undefined;
+        let failuresRemaining = failure?.times ?? Infinity;
         this.restoreFraudProofApplyRecorder = this.interceptBundleSends({
             isIntercepted: ({ proofs, uploadCall }) =>
                 uploadCall === undefined &&
@@ -7183,12 +7255,15 @@ export class StubService extends ANetworkRpcService<
                     entry.customError =
                         tryDecodeCustomError(error)?.name ?? null;
                 };
+                const activeFailure =
+                    failuresRemaining > 0 ? failure : undefined;
+                if (activeFailure) failuresRemaining -= 1;
                 return {
                     bundle,
                     // an injected failure replaces the send entirely -
                     // forwarding it would leave a landed transaction behind a
                     // "failed" apply
-                    standIn: failure && { failure },
+                    standIn: activeFailure && { failure: activeFailure },
                     onAttempted: () =>
                         this.recordedFraudProofApplies.push(entry),
                     beforeBroadcast: async (gasLimit) => {

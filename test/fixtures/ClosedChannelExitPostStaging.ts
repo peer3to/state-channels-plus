@@ -3,12 +3,12 @@ import { Status } from "@/types";
 import type { Hash } from "@/types/types";
 import {
     chainNonceReader,
-    recordLeaveChannelLogs,
     recordSnapshotPostWaitResults
 } from "@test/fixtures/BotConnectionFixesStaging";
 import type { SnapshotPostHoldPoint } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -110,7 +110,7 @@ export async function stageExitPostInFlightAcrossClose(
         hostErrors.push(error.message)
     );
     const posts = await recordSnapshotPostWaitResults(h, leaver);
-    const logs = await recordLeaveChannelLogs(h, leaver);
+    const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
     const send = await h.rpcStub.holdSnapshotPostSend(leaver.index, { at });
     const readNonce = await chainNonceReader(h, leaver);
     const restore = async () => {

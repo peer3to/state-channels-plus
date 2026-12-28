@@ -8,6 +8,7 @@ import {
 } from "@/types/sol-enums";
 import {
     CustomEvmError,
+    isRefusedSubmission,
     Logger,
     tryDecodeCustomError,
     tryHandleEvmError
@@ -68,7 +69,11 @@ export type DisputeBundle = {
 
 type CallFailure = { index: number; error: CustomEvmError };
 
-/** A sent bundle; without `tx` the chain refused its only call before it was mined. */
+/**
+ * A sent bundle; without `tx` the chain refused its only call before it was
+ * mined (`refusal`), or the node refused the transaction at submission
+ * (no `refusal`).
+ */
 export type SentBundle = {
     bundle: DisputeBundle;
     calls: readonly string[];
@@ -84,6 +89,8 @@ export type BundleOutcome = {
     /** a race in KILL_CHAIN_STATE_RACES refused the kill */
     isKillRaced: boolean;
     uploadRefusal?: CustomEvmError;
+    /** the node refused the transaction at submission: nothing landed */
+    isRefusedAtSubmission?: true;
 };
 
 /**
@@ -171,19 +178,26 @@ export default class DisputeBundleSender {
                 error,
                 bundle,
                 calls
-            )) as CustomEvmError;
+            )) as CustomEvmError | undefined;
             return { bundle, calls, refusal };
         }
     }
 
     /**
-     * Waits for `sent` and reads what the chain refused. A kill whose
+     * Waits for `sent` and reads what the chain refused; nothing when the
+     * node refused the transaction at submission. A kill whose
      * WrongGenesis proof lost its genesis is dropped from storage: it is not
      * retried. A proof refused for any reason but a known race is fatal.
      */
     public async readOutcome(sent: SentBundle): Promise<BundleOutcome> {
         const { bundle, calls } = sent;
         const failures = await this.readFailures(sent);
+        if (!failures)
+            return {
+                refusedCalls: [],
+                isKillRaced: false,
+                isRefusedAtSubmission: true
+            };
         const outcome: BundleOutcome = {
             refusedCalls: failures.map(({ index }) => calls[index]),
             isKillRaced: false
@@ -288,11 +302,17 @@ export default class DisputeBundleSender {
         });
     }
 
-    /** The failed calls of `sent`, each with its own contract error. */
-    private async readFailures(sent: SentBundle): Promise<CallFailure[]> {
+    /**
+     * The failed calls of `sent`, each with its own contract error; none
+     * when the node refused the transaction, or its resend, at submission.
+     */
+    private async readFailures(
+        sent: SentBundle
+    ): Promise<CallFailure[] | undefined> {
         if (sent.refusal) return [{ index: 0, error: sent.refusal }];
-        const tx = sent.tx!;
-        let answer: ethers.TransactionReceipt | CustomEvmError;
+        const tx = sent.tx;
+        if (!tx) return undefined;
+        let answer: ethers.TransactionReceipt | CustomEvmError | undefined;
         try {
             // null only for a wait without confirmations
             answer = (await tx.wait())!;
@@ -305,6 +325,7 @@ export default class DisputeBundleSender {
                 sent.replayGasLimit
             );
         }
+        if (!answer) return undefined;
         if (answer instanceof CustomEvmError)
             return [{ index: 0, error: answer }];
 
@@ -331,8 +352,10 @@ export default class DisputeBundleSender {
     /**
      * The chain's answer `error` to the whole transaction: the receipt when a
      * revert of `tx` without a reason was sent again and mined, or the
-     * contract error of its only call. A bundle has no other refusal, so
-     * anything else is fatal.
+     * contract error of its only call. Nothing when the node refused the
+     * transaction, or that resend, at submission (e.g. the sender cannot pay
+     * its fee): nothing landed. A bundle has no other refusal, so anything
+     * else is fatal.
      */
     private async interpretFailure(
         error: unknown,
@@ -340,8 +363,16 @@ export default class DisputeBundleSender {
         calls: readonly string[],
         tx?: ethers.TransactionResponse,
         gasLimit?: bigint
-    ): Promise<ethers.TransactionReceipt | CustomEvmError> {
+    ): Promise<ethers.TransactionReceipt | CustomEvmError | undefined> {
+        if (isRefusedSubmission(error)) {
+            this.logger.info(
+                "dispute: the node refused the transaction at submission",
+                { forkId, error: errorMessage(error) }
+            );
+            return undefined;
+        }
         let refusal: CustomEvmError | undefined;
+        let isResendRefused = false;
         const handlers: EvmErrorHandlers = Object.fromEntries(
             CONTRACT_ERROR_NAMES.map((name) => [
                 name,
@@ -356,8 +387,16 @@ export default class DisputeBundleSender {
             logger: this.logger,
             forkId,
             signer: this.stateManager.signer,
-            handlers
+            handlers,
+            onRefusedSubmission: (resendError) => {
+                isResendRefused = true;
+                this.logger.info(
+                    "dispute: the node refused the resend at submission",
+                    { forkId, error: errorMessage(resendError) }
+                );
+            }
         });
+        if (isResendRefused) return undefined;
         if (refusal && calls.length === 1) return refusal;
         if (typeof handling !== "boolean") return handling;
         this.logger.error("Error sending a dispute transaction", {

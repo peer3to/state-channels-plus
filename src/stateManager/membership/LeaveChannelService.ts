@@ -1,3 +1,4 @@
+import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type StateManager from "@/stateManager/StateManager";
 import type { ParticipantChanges } from "@/stateProof/types";
@@ -6,7 +7,11 @@ import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
 import { config } from "@/utils/config";
-import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
+import { errorMessage } from "@/utils/errorMessage";
+import {
+    isRefusedSubmission,
+    tryDecodeCustomError
+} from "@/utils/evmErrorHandler";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
 /**
@@ -344,10 +349,11 @@ export default class LeaveChannelService {
         }
         this.isPosting = true;
         // scheduled like a block post: the task tracks the post, so disposal
-        // bounds its wait. Its own failure is fatal: it is rethrown as an
-        // unhandled rejection. Not DetachedPromises.observeFatal: that also
-        // collects the post, and teardown would then wait on a post still
-        // waiting for its receipt, past the disposal bound.
+        // bounds its wait. A failure that is no chain or node refusal is
+        // fatal: it is rethrown as an unhandled rejection. Not
+        // DetachedPromises.observeFatal: that also collects the post, and
+        // teardown would then wait on a post still waiting for its receipt,
+        // past the disposal bound.
         this.stateManager.timeoutManager.scheduleTask(
             () => {
                 const post = this.postExitSnapshot();
@@ -363,31 +369,59 @@ export default class LeaveChannelService {
 
     /**
      * One exit post. A chain refusal (e.g. an inbound message the snapshot
-     * has not consumed) lands nothing and is logged: the next finalized
-     * block, or the one queued during this post, posts again. Any other
-     * failure rejects.
+     * has not consumed), or the node's refusal of the transaction at
+     * submission (e.g. the sender cannot pay its fee), lands nothing and is
+     * logged: the next finalized block, or the one queued during this post,
+     * posts again; the post of a state that leaves no participant (the last
+     * member's exit block, or an installed reduction that left none), refused
+     * by the node with nothing queued, runs the check again one block later.
+     * Any other failure rejects.
      */
     private async postExitSnapshot(): Promise<void> {
         const sm = this.stateManager;
         let posted: StateSnapshot | undefined;
+        // refused at submission from a state with no participant: no member
+        // finalizes a block to post again
+        let isLeftWithoutPoster = false;
         try {
             posted = await sm.snapshotUpdateService.postStateSnapshotWait(
                 sm.forkId
             );
         } catch (error) {
-            const refusal = tryDecodeCustomError(error)?.name;
-            if (!EXIT_POST_REFUSALS.some((name) => name === refusal))
-                throw error;
-            this.logger.info("The chain refused the exit snapshot post", {
-                refusal
-            });
+            if (isRefusedSubmission(error)) {
+                // read while this post still counts as running: a trigger
+                // meanwhile queues its follow-up
+                isLeftWithoutPoster =
+                    (await sm.getParticipantsCurrent()).length === 0;
+                this.logger.info(
+                    "The node refused the exit snapshot post at submission",
+                    { error: errorMessage(error) }
+                );
+            } else {
+                const refusal = tryDecodeCustomError(error)?.name;
+                if (!EXIT_POST_REFUSALS.some((name) => name === refusal))
+                    throw error;
+                this.logger.info("The chain refused the exit snapshot post", {
+                    refusal
+                });
+            }
         } finally {
             this.isPosting = false;
         }
-        // only a post that landed or a recognized refusal gets its follow-up:
-        // one queued during this post, or one this post joined that was
-        // prepared before the latest final point (a growth post in flight)
-        if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) return;
+        // only a post that landed or a recognized refusal (chain or node) gets
+        // its follow-up: one queued during this post, or one this post joined
+        // that was prepared before the latest final point (a growth post in
+        // flight)
+        if (!this.isPostQueued && !this.isBehindFinalPoint(posted)) {
+            // the check posts it again on the next block
+            if (isLeftWithoutPoster)
+                sm.timeoutManager.scheduleTask(
+                    () => this.requestCheck(),
+                    Clock.getBlockSpanMs(1),
+                    "exit snapshot post resend"
+                );
+            return;
+        }
         this.isPostQueued = false;
         // a posted snapshot that drops this signer landed the exit
         const hasExitLanded =

@@ -2,6 +2,10 @@ import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
 import {
+    type DrainedBalance,
+    drainNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
+import {
     holdReductions,
     releaseReductions
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
@@ -10,6 +14,7 @@ import {
     waitForJoinChecks
 } from "@test/fixtures/ForceJoinCountingStaging";
 import { postSelfRemovalDispute } from "@test/fixtures/MilestoneProofStartStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import {
     assertExitForcedByDispute,
     assertExitPostedOnceFinal,
@@ -157,6 +162,50 @@ describe("E2E: membership outcomes of synced and live blocks", function () {
         expect(await readTrackedJoin(h, joiner)).to.include({
             isDisputeStarted: true
         });
+    });
+
+    // FIND-CALLDATA-1-SZ02TK: the node refuses a force-join dispute it will not admit
+    it("the force-join dispute is refused at submission, the joiner unable to pay its fee → not fatal, and the join neither counts as disputed nor as missed while it is sent again on the next block; once the joiner can pay, it lands and the join is marked as disputed", async function () {
+        const h = TestSession.getHarness();
+        const { joiner, uploads } = await stageJoinNearBound(h, {
+            blocksBelowBound: 0,
+            holdUpload: true
+        });
+        const logs = await recordLogs(h, joiner, ["disputeManager"]);
+        const REFUSED =
+            "dispute: the node refused the transaction at submission";
+        let drained: DrainedBalance | undefined;
+        try {
+            await uploads.waitUntilHeld();
+            drained = await drainNativeBalance(h, joiner);
+            await holdReductions(h);
+            await uploads.release();
+            await waitFor(
+                async () => (await logs.count(REFUSED)) >= 2,
+                h.event.protocolEventTimeoutMs()
+            );
+            const pending = await readTrackedJoin(h, joiner);
+            expect(pending).to.include({ isDisputeStarted: false });
+            expect(pending?.missedForkId).to.equal(undefined);
+            expect(TestSession.getFirstDetachedError()).to.equal(undefined);
+
+            await drained.refund();
+            await waitForJoinChecks(h, joiner);
+            await waitFor(
+                async () =>
+                    (await readTrackedJoin(h, joiner))?.isDisputeStarted ===
+                    true,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect((await readTrackedJoin(h, joiner))?.missedForkId).to.equal(
+                undefined
+            );
+            // no detached error: settleDetached throws on one
+            await TestSession.settleDetached();
+        } finally {
+            await drained?.refund();
+            await logs.restore();
+        }
     });
 
     it("the chain refuses the force-join dispute with an error no rule covers → fatal, and the join is not marked as disputed", async function () {

@@ -10,13 +10,14 @@
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../../../../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 - [`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../../../../specification/runtime/chain-observation.md#req-chainobs-8-rd871g)
+- [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
 
 ## UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF
 
 Classification
 
 - Setup: Decode each named error; unknown errors; non-revert failures; a mined revert without revert data retried with and without a caller `gasLimit`
-- Oracle: Named handlers fire exactly; unknowns report unhandled; decode robust; an unanswered request is thrown and not handled; a retry with a caller `gasLimit` preflights and resends at that limit, one without preflights unlimited and resends at a fresh estimate
+- Oracle: Named handlers fire exactly; unknowns report unhandled; decode robust; an unanswered request is thrown and not handled; a retry with a caller `gasLimit` preflights and resends at that limit, one without preflights unlimited and resends at a fresh estimate; a resend the node refuses at submission goes to the caller's `onRefusedSubmission` and counts as handled
 
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P1` — RaceConditionChannelAlreadyOpen
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P2` — unknown error
@@ -56,3 +57,4 @@ Classification
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P47` — `ErrorDisputeExecutionOutOfGas`, which only the local dispute executor raises, decodes with its gas limit and gas used
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P48` — a retried transaction that mines returns its receipt
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P49` — an error without a code, which is a request no node answered, is thrown again with no replay and no resend
+- [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P50` — a resend the node refuses at submission is handed to the caller's `onRefusedSubmission` and reported handled, with no second replay

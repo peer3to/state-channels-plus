@@ -1,5 +1,9 @@
 import { Codec, Type } from "@/utils";
 import {
+    type DrainedBalance,
+    drainNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
+import {
     commitmentOf,
     committedDisputeLogs,
     killedDisputeLogs,
@@ -7,6 +11,7 @@ import {
     stageSpamAfterOwnDispute,
     waitPastKillPeriod
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -173,6 +178,62 @@ describe("E2E: kill then dispute, and challenge timing", function () {
         expect(commitments).to.include(commitmentOf(own));
         expect(commitments).to.include(commitmentOf(spam));
         await TestSession.settleDetached();
+    });
+
+    // FIND-CALLDATA-1-SZ02TK: the node refuses a kill it will not admit
+    it("E22: a kill the node refuses at submission, the auditor unable to pay its fee → not fatal and sent again on the next block, and the invalid dispute is not kept meanwhile; once the auditor can pay, the kill lands inside the kill period and slashes the submitter", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, killer, spammer, spam, kills } =
+            await stageSpamAfterOwnDispute(h, { holdKill: true });
+        const logs = await recordLogs(h, killer, ["disputeManager"]);
+        const REFUSED =
+            "dispute: the node refused the transaction at submission";
+        const keepsSpam = () =>
+            h.execOnHost(
+                killer,
+                (sm, args) =>
+                    sm.storage.disputes.getDisputeConfirmation(
+                        args.commitment
+                    ) !== undefined,
+                { commitment: commitmentOf(spam) }
+            );
+        let drained: DrainedBalance | undefined;
+        try {
+            // the audit finished inside the window; its kill waits at the send
+            await kills.waitUntilHeld(1);
+            drained = await drainNativeBalance(h, killer);
+            await kills.release();
+            await waitFor(
+                async () => (await logs.count(REFUSED)) >= 2,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(await killedDisputeLogs(h)).to.deep.equal([]);
+            expect(await keepsSpam()).to.equal(false);
+            expect(TestSession.getFirstDetachedError()).to.equal(undefined);
+
+            await drained.refund();
+            await h.event.waitForPeers("onDisputeKilled", [killer.index], 1, {
+                mode: "atLeast"
+            });
+            await h.rpcStub.waitUntilDisputeMutexIdle(killer.index);
+            const killed = await killedDisputeLogs(h);
+            expect(killed).to.have.length(1);
+            expect(killed[0].disputer).to.equal(spammer.address);
+            const { killPeriodEnd } = await h.query.killPeriod(
+                forkId,
+                killer.index
+            );
+            expect(killed[0].timestamp).to.be.lessThan(killPeriodEnd);
+            expect(await h.query.onChainSlashedParticipants()).to.include(
+                spammer.address
+            );
+            // no detached error: settleDetached throws on one
+            await TestSession.settleDetached();
+            expect(await keepsSpam()).to.equal(false);
+        } finally {
+            await drained?.refund();
+            await logs.restore();
+        }
     });
 
     it("E22: a challenge that lands after the kill period ends is ignored: no kill, no slash, and the invalid dispute stays committed", async function () {

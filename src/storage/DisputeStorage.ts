@@ -1,4 +1,4 @@
-import { ForkId, Hash } from "@/types/types";
+import { ForkId, Hash, Timestamp } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     DisputeConfirmationStruct,
@@ -18,10 +18,16 @@ export class DisputeStorage {
     // ====================================
     private disputes: Map<Hash, DisputeConfirmationStruct>;
     private disputedForks: Map<ForkId, DidIDispute>;
+    /**
+     * each disputed fork's window creation timestamp, from its dispute
+     * events; dropped when a handled kill leaves no dispute in the window
+     */
+    private windowCreations: Map<ForkId, Timestamp>;
 
     constructor() {
         this.disputes = new Map();
         this.disputedForks = new Map();
+        this.windowCreations = new Map();
     }
 
     // ====================================
@@ -43,6 +49,15 @@ export class DisputeStorage {
 
     storeDisputedFork(forkId: ForkId, disputed: boolean): void {
         this.disputedForks.set(forkId, disputed);
+    }
+
+    storeWindowCreation(forkId: ForkId, created: Timestamp): void {
+        this.windowCreations.set(forkId, created);
+    }
+
+    /** Forgets the fork's window creation once no dispute in it survives. */
+    dropWindowCreation(forkId: ForkId): void {
+        this.windowCreations.delete(forkId);
     }
 
     /*────────────────────────────────────────────────────────────────────────────
@@ -100,6 +115,11 @@ export class DisputeStorage {
             : undefined;
     }
 
+    /** The creation timestamp of the fork's dispute window, once an event named it. */
+    getWindowCreation(forkId: ForkId): Timestamp | undefined {
+        return this.windowCreations.get(forkId);
+    }
+
     didIDispute(forkId: ForkId): DidIDispute {
         return this.disputedForks.get(forkId) ?? false;
     }
@@ -118,6 +138,7 @@ export class DisputeStorage {
     /** Drops a fork's disputes and own-upload marker once its reduction is final on chain. */
     deleteFork(forkId: ForkId): void {
         this.disputedForks.delete(forkId);
+        this.windowCreations.delete(forkId);
         for (const [disputeHash, confirmation] of this.disputes)
             if (this.forkOf(confirmation) === forkId)
                 this.disputes.delete(disputeHash);
