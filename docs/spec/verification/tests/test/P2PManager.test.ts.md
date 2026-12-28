@@ -81,6 +81,7 @@ no swarm.
 - `normal post-open discovery reaches channel participants`: none
 - `provider open event switches targeted matching to raw channel discovery`: none
 - `unopened target without autoOpen leaves raw and matching discovery untouched`: INV-TJOIN-1-R3K75D.T1.P1
+- `autoOpen of an unopened negotiated ID returns false without matching`: REQ-TJOIN-1-5VGR1F.T1.P9
 - `targeted matching keeps the selected channel without entering DISCOVERING`: INV-TJOIN-1-R3K75D.T1.P4
 - `targeted matching probe settles after the derived topic is joined`: none
 - `a cancel during the target's opened-status read ends the connect before matching starts`: UNIT-TEST-LOCAL-P2P-SIGNER-3-3XWPRV.P1, REQ-TJOIN-1-5VGR1F.T1.P8

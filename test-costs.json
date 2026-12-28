@@ -205,6 +205,12 @@
       "peakRssGb": 0.194,
       "measurementReason": null
     },
+    "forge|test/V1/StateChannelDiamondProxy/StateChannelManagerProxyConsumerHooks.t.sol|StateChannelManagerProxyConsumerHooksTest": {
+      "durationMs": 1619,
+      "avgCores": 0.5,
+      "peakRssGb": 0.244,
+      "measurementReason": null
+    },
     "forge|test/V1/StateChannelDiamondProxy/StateChannelManagerProxyDeposit.t.sol|StateChannelManagerProxyDepositTest": {
       "durationMs": 1560,
       "avgCores": 0.526,
@@ -313,6 +319,12 @@
       "peakRssGb": 0.158,
       "measurementReason": null
     },
+    "hardhat|test/Clock.test.ts|Clock ignores a block announced without a valid timestamp and follows the next one": {
+      "durationMs": 1070,
+      "avgCores": 0.72,
+      "peakRssGb": 0.17,
+      "measurementReason": null
+    },
     "hardhat|test/Clock.test.ts|Clock initializes idempotently when real-provider calls overlap": {
       "durationMs": 3082,
       "avgCores": 0.857,
@@ -331,6 +343,12 @@
       "peakRssGb": 0.134,
       "measurementReason": null
     },
+    "hardhat|test/Clock.test.ts|Clock leaves a replaced provider's blocks and follows the replacement's": {
+      "durationMs": 2361,
+      "avgCores": 0.589,
+      "peakRssGb": 0.207,
+      "measurementReason": null
+    },
     "hardhat|test/Clock.test.ts|Clock measures a young chain's block time without its zero-timestamp genesis": {
       "durationMs": 941,
       "avgCores": 0.925,
@@ -347,6 +365,18 @@
       "durationMs": 880,
       "avgCores": 1.068,
       "peakRssGb": 0.096,
+      "measurementReason": null
+    },
+    "hardhat|test/Clock.test.ts|Clock moves forward for a block more than one block time ahead of it, not for one exactly one ahead": {
+      "durationMs": 2627,
+      "avgCores": 0.499,
+      "peakRssGb": 0.22,
+      "measurementReason": null
+    },
+    "hardhat|test/Clock.test.ts|Clock never moves back for a block behind it": {
+      "durationMs": 7128,
+      "avgCores": 0.182,
+      "peakRssGb": 0.205,
       "measurementReason": null
     },
     "hardhat|test/Clock.test.ts|Clock re-initializes when a different provider arrives": {
@@ -377,6 +407,12 @@
       "durationMs": 701,
       "avgCores": 0.542,
       "peakRssGb": 0.13,
+      "measurementReason": null
+    },
+    "hardhat|test/Clock.test.ts|Clock starts on a stale head's time and moves forward onto the next block": {
+      "durationMs": 7097,
+      "avgCores": 0.197,
+      "peakRssGb": 0.204,
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager accepts an exact-limit multibyte frame and rejects the first byte over": {
@@ -605,6 +641,12 @@
       "durationMs": 6844,
       "avgCores": 0.659,
       "peakRssGb": 1.046,
+      "measurementReason": null
+    },
+    "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition autoOpen of an unopened negotiated ID returns false without matching": {
+      "durationMs": 13140,
+      "avgCores": 0.529,
+      "peakRssGb": 0.745,
       "measurementReason": null
     },
     "hardhat|test/P2PManager.test.ts|P2PManager targeted connect host composition chain genesis syncs an observer before any peer connects → its connection deadline is cancelled, a late run of it does not abort, and connect succeeds": {
@@ -895,6 +937,18 @@
       "peakRssGb": 0.215,
       "measurementReason": null
     },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel refuses a join for the zero address before checking its submitter": {
+      "durationMs": 1579,
+      "avgCores": 1.533,
+      "peakRssGb": 0.467,
+      "measurementReason": null
+    },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel refuses an open whose first participant is the zero address and leaves the channel closed": {
+      "durationMs": 1736,
+      "avgCores": 1.336,
+      "peakRssGb": 0.473,
+      "measurementReason": null
+    },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/OpenChannel.test.ts|StateChannelManagerProxy Open Channel - MathStateChannel requires the encoded participant to submit the join": {
       "durationMs": 2775,
       "avgCores": 1.085,
@@ -971,6 +1025,12 @@
       "durationMs": 2318,
       "avgCores": 0.72,
       "peakRssGb": 0.372,
+      "measurementReason": null
+    },
+    "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing refuses every consumer hook that can change state to an outside caller": {
+      "durationMs": 1798,
+      "avgCores": 1.307,
+      "peakRssGb": 0.44,
       "measurementReason": null
     },
     "hardhat|test/V1/DiamondProxy/StateChannelManager/SelectorRouting.test.ts|StateChannelManagerProxy selector routing resolves an unknown selector to the consumer facet": {
@@ -3115,16 +3175,28 @@
       "peakRssGb": 1.34,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching blacklists a peer that spent its deposit after the simulation, once the opening fails on chain": {
+      "durationMs": 13467,
+      "avgCores": 0.529,
+      "peakRssGb": 0.736,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching blacklists a third peer's negotiation request that reaches the selector while its commit is in flight: the pair still opens one channel without it": {
       "durationMs": 8608,
       "avgCores": 0.617,
       "peakRssGb": 0.997,
       "measurementReason": null
     },
-    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline": {
-      "durationMs": 21027,
-      "avgCores": 0.633,
-      "peakRssGb": 0.737,
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching closes the peer without a strike and rematches after the expiry check when a live attempt's own opening is mined after the deadline": {
+      "durationMs": 21715,
+      "avgCores": 0.357,
+      "peakRssGb": 0.762,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching completes on the opening that a blacklisted peer funds and sends again after it failed": {
+      "durationMs": 20600,
+      "avgCores": 0.375,
+      "peakRssGb": 0.758,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching converges four peers on one topic into two exclusive pairs": {
@@ -3170,9 +3242,9 @@
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching keeps a pending selection intact through a successful transport upgrade": {
-      "durationMs": 7270,
-      "avgCores": 1.252,
-      "peakRssGb": 0.766,
+      "durationMs": 12852,
+      "avgCores": 1.381,
+      "peakRssGb": 1.006,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching keeps a reservation unchanged under stale, duplicate, malformed, and wrong-peer RPCs": {
@@ -3211,6 +3283,12 @@
       "peakRssGb": 0.996,
       "measurementReason": null
     },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching matches a peer whose runtime started while its RPC node served a stale head once the node recovers": {
+      "durationMs": 29455,
+      "avgCores": 0.364,
+      "peakRssGb": 0.98,
+      "measurementReason": null
+    },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching matches two authenticated peers, derives one ID, and opens one channel": {
       "durationMs": 11062,
       "avgCores": 1.027,
@@ -3220,6 +3298,12 @@
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching opens a channel whose genesis depends on opening data both peers derive, and both sign its first block": {
       "durationMs": 12457,
       "avgCores": 0.681,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching opens a channel whose genesis hook reads an immutable and a stored value: both peers derive it with the immutable and with zero for the storage": {
+      "durationMs": 16332,
+      "avgCores": 0.505,
       "peakRssGb": 0.737,
       "measurementReason": null
     },
@@ -3257,6 +3341,18 @@
       "durationMs": 9025,
       "avgCores": 0.894,
       "peakRssGb": 0.73,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching sends no opening after the peer spent its deposit, and rejects that peer for the session": {
+      "durationMs": 12038,
+      "avgCores": 0.601,
+      "peakRssGb": 0.727,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching sends no opening whose simulation reverts, closes the peer without a strike, and rematches": {
+      "durationMs": 25710,
+      "avgCores": 0.605,
+      "peakRssGb": 0.733,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-LobbyMatching.test.ts|E2E: lobby matching strikes both sides after commitment silence and lets the same pair rematch": {
@@ -3517,7 +3613,7 @@
       "peakRssGb": 0.986,
       "measurementReason": null
     },
-    "hardhat|test/e2e/E2E-MultiRpcNodes.test.ts|E2E: Multiple RPC nodes asks its RPC node at startup for the chain id once and for the latest block only to sync the clock": {
+    "hardhat|test/e2e/E2E-MultiRpcNodes.test.ts|E2E: Multiple RPC nodes asks its RPC node at startup for the chain id once and for blocks only to sync the clock": {
       "durationMs": 6526,
       "avgCores": 0.91,
       "peakRssGb": 0.984,
@@ -3563,6 +3659,12 @@
       "durationMs": 22504,
       "avgCores": 0.593,
       "peakRssGb": 1.018,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-MultiRpcNodes.test.ts|E2E: Multiple RPC nodes keeps a runtime's clock on chain time through the second RPC node when the first one's head stopped before the start": {
+      "durationMs": 21637,
+      "avgCores": 0.451,
+      "peakRssGb": 0.928,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-MultiRpcNodes.test.ts|E2E: Multiple RPC nodes keeps the key and subscription of a select started while a clear is still removing live subscriptions": {
@@ -3875,6 +3977,12 @@
       "durationMs": 16518,
       "avgCores": 0.709,
       "peakRssGb": 1.034,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Join path a join and an open that name the zero address revert on the chain with ErrorZeroAddressParticipant, and the live channel keeps its members and its block production": {
+      "durationMs": 11599,
+      "avgCores": 0.626,
+      "peakRssGb": 0.718,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-ParticipantLifecycle.test.ts|E2E: Participant Lifecycle Join path a spectator joins after a timeout reduction that followed a snapshot post pruning the inbound history: the reduced fork keeps the chain's inbound height and the joiner is seated": {
@@ -4601,6 +4709,12 @@
       "durationMs": 37541,
       "avgCores": 1.054,
       "peakRssGb": 1.344,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/E2E-TargetedChannelJoin.test.ts|E2E: Targeted channel join a targeted connect whose own opening reverts rejects with that error, strikes no one, and a fresh connect opens": {
+      "durationMs": 24953,
+      "avgCores": 0.365,
+      "peakRssGb": 0.751,
       "measurementReason": null
     },
     "hardhat|test/e2e/E2E-TargetedChannelJoin.test.ts|E2E: Targeted channel join accepted match is irrevocable past matchmaking timeout": {
@@ -5725,6 +5839,12 @@
       "peakRssGb": 0.424,
       "measurementReason": null
     },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor ambient block time a closed runtime dedicated executor no longer follows the Clock": {
+      "durationMs": 18685,
+      "avgCores": 0.272,
+      "peakRssGb": 0.65,
+      "measurementReason": null
+    },
     "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor ambient block time deployment records the supplied timestamp in constructor storage": {
       "durationMs": 4230,
       "avgCores": 0.953,
@@ -5737,6 +5857,18 @@
       "peakRssGb": 0.437,
       "measurementReason": null
     },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor ambient block time the runtime dedicated executor follows a replacement Clock's own time": {
+      "durationMs": 29610,
+      "avgCores": 0.194,
+      "peakRssGb": 0.679,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor ambient block time the runtime dedicated executor follows the Clock forward onto a new block": {
+      "durationMs": 18246,
+      "avgCores": 0.289,
+      "peakRssGb": 0.661,
+      "measurementReason": null
+    },
     "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor ambient block time the runtime dedicated executor observes the adjusted Clock and advances": {
       "durationMs": 25780,
       "avgCores": 0.241,
@@ -5747,6 +5879,18 @@
       "durationMs": 18174,
       "avgCores": 0.255,
       "peakRssGb": 0.569,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor drops the writes of a call or simulation an EVM-thrown error ended and keeps working": {
+      "durationMs": 1859,
+      "avgCores": 1.146,
+      "peakRssGb": 0.437,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor keeps the EVM journal the same size over many calls and simulations": {
+      "durationMs": 2035,
+      "avgCores": 1.096,
+      "peakRssGb": 0.501,
       "measurementReason": null
     },
     "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor should expand the underlying EVM DB on canonical mutating calls": {
@@ -5831,6 +5975,24 @@
       "durationMs": 2811,
       "avgCores": 1.149,
       "peakRssGb": 0.416,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor starts every call with an integrator's custom precompile warm": {
+      "durationMs": 1794,
+      "avgCores": 1.271,
+      "peakRssGb": 0.496,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor starts every call with its origin, its target and the built-in precompiles warm": {
+      "durationMs": 1929,
+      "avgCores": 1.151,
+      "peakRssGb": 0.462,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/ContractExecutor.test.ts|ContractExecutor starts every call with the slots an earlier call read cold": {
+      "durationMs": 1637,
+      "avgCores": 1.368,
+      "peakRssGb": 0.467,
       "measurementReason": null
     },
     "hardhat|test/evm/ContractExecutor.test.ts|SDK executor live Clock reads a changed shared Clock after inline executor construction": {
@@ -6535,6 +6697,36 @@
       "peakRssGb": 0.157,
       "measurementReason": null
     },
+    "hardhat|test/evm/EvmDiamondStateMachineVerdicts.test.ts|stateTransition verdicts stateTransition returns a passing transition's messages and leaves its state": {
+      "durationMs": 1028,
+      "avgCores": 0.885,
+      "peakRssGb": 0.173,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/EvmDiamondStateMachineVerdicts.test.ts|stateTransition verdicts stateTransition returns an invalid transition for a transition that reverts": {
+      "durationMs": 1331,
+      "avgCores": 0.661,
+      "peakRssGb": 0.161,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/EvmDiamondStateMachineVerdicts.test.ts|stateTransition verdicts stateTransition throws a failed executor connection instead of returning an invalid transition": {
+      "durationMs": 17506,
+      "avgCores": 0.159,
+      "peakRssGb": 0.311,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/EvmDiamondStateMachineVerdicts.test.ts|stateTransition verdicts stateTransition throws a refusal to run under-funded instead of returning an invalid transition": {
+      "durationMs": 1430,
+      "avgCores": 0.594,
+      "peakRssGb": 0.164,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/EvmDiamondStateMachineVerdicts.test.ts|stateTransition verdicts stateTransition throws an out-of-gas of the call's own frame instead of returning an invalid transition": {
+      "durationMs": 6883,
+      "avgCores": 0.923,
+      "peakRssGb": 1.115,
+      "measurementReason": null
+    },
     "hardhat|test/evm/EvmFactory.test.ts|EvmFactory abandons an admitted call stuck on its precompile at once, closes the child, and reports no error": {
       "durationMs": 15100,
       "avgCores": 0.158,
@@ -6797,48 +6989,6 @@
       "durationMs": 5719,
       "avgCores": 0.869,
       "peakRssGb": 0.855,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError a failed executor connection is not an invalid state transition": {
-      "durationMs": 17876,
-      "avgCores": 0.274,
-      "peakRssGb": 0.291,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError a refusal to run under-funded is not an invalid state transition": {
-      "durationMs": 3610,
-      "avgCores": 1.133,
-      "peakRssGb": 0.159,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError a transition that reverts inside the EVM is an invalid state transition": {
-      "durationMs": 2958,
-      "avgCores": 0.974,
-      "peakRssGb": 0.161,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError an out-of-gas of the call's own frame is not an invalid state transition": {
-      "durationMs": 15129,
-      "avgCores": 0.966,
-      "peakRssGb": 0.884,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError stateTransition returns an invalid transition for a transition that reverts": {
-      "durationMs": 4115,
-      "avgCores": 0.919,
-      "peakRssGb": 0.19,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError stateTransition throws a failed executor connection instead of returning an invalid transition": {
-      "durationMs": 17554,
-      "avgCores": 0.301,
-      "peakRssGb": 0.29,
-      "measurementReason": null
-    },
-    "hardhat|test/evm/InvalidStateTransitionError.test.ts|isInvalidStateTransitionError stateTransition throws a refusal to run under-funded instead of returning an invalid transition": {
-      "durationMs": 3313,
-      "avgCores": 0.89,
-      "peakRssGb": 0.172,
       "measurementReason": null
     },
     "hardhat|test/evm/LocalContractExecutorSigner.test.ts|LocalContractExecutorSigner deploys through the local EVM with no chain request, numbering its local transactions": {
@@ -7219,6 +7369,12 @@
       "peakRssGb": 0.855,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a block read with no block from a node with no head known when the number is above every node's pushed head": {
+      "durationMs": 21867,
+      "avgCores": 1.918,
+      "peakRssGb": 0.726,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a call on the second pass when every node first answers with its internal error": {
       "durationMs": 10697,
       "avgCores": 3.301,
@@ -7229,6 +7385,24 @@
       "durationMs": 8191,
       "avgCores": 3.081,
       "peakRssGb": 0.875,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a read ethers queued in the same turn before closing, with no unhandled rejection": {
+      "durationMs": 10920,
+      "avgCores": 3.02,
+      "peakRssGb": 1.041,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a read sent after an earlier answer before closing": {
+      "durationMs": 10431,
+      "avgCores": 3.467,
+      "peakRssGb": 0.761,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a transaction wait's head read in flight before closing, with no unhandled rejection": {
+      "durationMs": 15555,
+      "avgCores": 2.083,
+      "peakRssGb": 0.881,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers reads through the next node while the first is cut": {
@@ -7253,6 +7427,24 @@
       "durationMs": 11962,
       "avgCores": 3.256,
       "peakRssGb": 0.859,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider closes after its bound when a node never answers a read, rejecting it": {
+      "durationMs": 13684,
+      "avgCores": 2.393,
+      "peakRssGb": 1.064,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider closes at once when a read waits for a node, rejecting it": {
+      "durationMs": 14371,
+      "avgCores": 2.391,
+      "peakRssGb": 0.88,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider closes at once when no request is in flight": {
+      "durationMs": 16759,
+      "avgCores": 2.563,
+      "peakRssGb": 0.852,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider counts the cap of a waiting read from its first wait, not from a head below its block": {
@@ -7313,6 +7505,12 @@
       "durationMs": 16275,
       "avgCores": 2.461,
       "peakRssGb": 0.842,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a block read over to the next node when the first, with no head known, answers no block at or below another node's pushed head": {
+      "durationMs": 18889,
+      "avgCores": 1.736,
+      "peakRssGb": 0.777,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a call over to the next node when the first answers with its internal error": {
@@ -7567,10 +7765,10 @@
       "peakRssGb": 0.847,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider relays each new block once from the node sockets without polling": {
-      "durationMs": 23206,
-      "avgCores": 0.458,
-      "peakRssGb": 0.866,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider relays each new block once, with its timestamp, from the node sockets without polling": {
+      "durationMs": 26679,
+      "avgCores": 1.179,
+      "peakRssGb": 0.839,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider resolves a transaction wait from a node socket's block event after a reconnect": {
@@ -7823,6 +8021,36 @@
       "durationMs": 4740,
       "avgCores": 1.021,
       "peakRssGb": 0.145,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/StateTransitionClassification.test.ts|canonical transition classification classifies a transition as the chain does just below, at and above its on-chain cost": {
+      "durationMs": 3457,
+      "avgCores": 0.992,
+      "peakRssGb": 0.46,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/StateTransitionClassification.test.ts|canonical transition classification double-checks a failed transition as the chain replays it, leaves the chain's post-state and publishes only the transition's events": {
+      "durationMs": 2390,
+      "avgCores": 0.962,
+      "peakRssGb": 0.473,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/StateTransitionClassification.test.ts|canonical transition classification returns the outbound messages of a transition that passes only in the double check": {
+      "durationMs": 2358,
+      "avgCores": 0.997,
+      "peakRssGb": 0.476,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/StateTransitionClassification.test.ts|canonical transition classification sets the state again only to double-check a failed transition": {
+      "durationMs": 2591,
+      "avgCores": 1.254,
+      "peakRssGb": 0.436,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/StateTransitionClassification.test.ts|canonical transition classification throws a local failure of the double check instead of returning an invalid transition": {
+      "durationMs": 2034,
+      "avgCores": 1.077,
+      "peakRssGb": 0.443,
       "measurementReason": null
     },
     "hardhat|test/evm/UploadRaceHeadroom.test.ts|Upload race headroom lands every participant's upload that replays nothing with the headroom over its estimate when all are estimated first and land in the reverse order": {
@@ -8815,6 +9043,12 @@
       "peakRssGb": 0.826,
       "measurementReason": null
     },
+    "hardhat|test/lightClient/LightClientProvider.test.ts|Light client provider answers the latest block with its proven header as the node has it, without asking the node, and refuses its transactions": {
+      "durationMs": 19571,
+      "avgCores": 1.682,
+      "peakRssGb": 0.76,
+      "measurementReason": null
+    },
     "hardhat|test/lightClient/LightClientProvider.test.ts|Light client provider asks the endpoint for its best block again for a read made after the block floor rose above a lookup still awaited": {
       "durationMs": 21073,
       "avgCores": 1.496,
@@ -8849,6 +9083,12 @@
       "durationMs": 17902,
       "avgCores": 2.192,
       "peakRssGb": 1.076,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientProvider.test.ts|Light client provider asks the node for the latest block with its transactions and for an earlier block": {
+      "durationMs": 17570,
+      "avgCores": 2.149,
+      "peakRssGb": 0.809,
       "measurementReason": null
     },
     "hardhat|test/lightClient/LightClientProvider.test.ts|Light client provider asks the node once which methods it serves, at the first read the light client may answer": {
@@ -8983,6 +9223,12 @@
       "peakRssGb": 1.109,
       "measurementReason": null
     },
+    "hardhat|test/lightClient/LightClientReadComparison.test.ts|Light client read comparison compares the latest block's header with the node's block of the same hash": {
+      "durationMs": 23317,
+      "avgCores": 1.606,
+      "peakRssGb": 0.81,
+      "measurementReason": null
+    },
     "hardhat|test/lightClient/LightClientReadComparison.test.ts|Light client read comparison counts a call at a block the node no longer has as not compared, with a warning": {
       "durationMs": 18196,
       "avgCores": 1.66,
@@ -9023,6 +9269,12 @@
       "durationMs": 16517,
       "avgCores": 2.366,
       "peakRssGb": 1.161,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientReadComparison.test.ts|Light client read comparison counts the latest block's header as not compared, with a warning, when the node no longer has the block": {
+      "durationMs": 9989,
+      "avgCores": 3.274,
+      "peakRssGb": 0.848,
       "measurementReason": null
     },
     "hardhat|test/lightClient/LightClientReadComparison.test.ts|Light client read comparison logs an error and counts a read the node answers otherwise at the same block, and keeps the proven answer": {
@@ -11845,6 +12097,12 @@
       "peakRssGb": 0.086,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID derives distinct IDs for the same challenges of another pair": {
+      "durationMs": 554,
+      "avgCores": 0.65,
+      "peakRssGb": 0.09,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID derives the same ID from both peer views of one committed transcript": {
       "durationMs": 2520,
       "avgCores": 0.698,
@@ -11863,6 +12121,60 @@
       "peakRssGb": 0.101,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/NegotiatedChannelId.test.ts|negotiated channel ID tells a derived ID from a chosen one": {
+      "durationMs": 449,
+      "avgCores": 0.802,
+      "peakRssGb": 0.108,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a conflicting proposal that arrives while the first one is still checked blacklists the peer and sends one opening": {
+      "durationMs": 14025,
+      "avgCores": 0.467,
+      "peakRssGb": 0.745,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a mined ordinary opening failure closes the peer at once, keeps the attempt until the opening deadline, then retries, and leaves no detached rejection": {
+      "durationMs": 13854,
+      "avgCores": 0.529,
+      "peakRssGb": 0.756,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a proposal repeated while the first one is still checked sends one opening": {
+      "durationMs": 13572,
+      "avgCores": 0.486,
+      "peakRssGb": 0.712,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection": {
+      "durationMs": 14519,
+      "avgCores": 0.691,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a receipt wait that fails without proof is left to the fatal handling and ends or penalizes nothing": {
+      "durationMs": 12783,
+      "avgCores": 0.776,
+      "peakRssGb": 0.73,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a simulation reporting the channel already open sends nothing and keeps an ordinary attempt with its peer connected": {
+      "durationMs": 17060,
+      "avgCores": 0.574,
+      "peakRssGb": 0.735,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a simulation that fails without an answer of the chain is reported as fatal, sends nothing and blames no peer": {
+      "durationMs": 5409,
+      "avgCores": 1.5,
+      "peakRssGb": 0.964,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert": {
+      "durationMs": 7944,
+      "avgCores": 1.254,
+      "peakRssGb": 0.975,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService a terms request whose attempt is cleared during the balance check selects no channel and keeps the reset status": {
       "durationMs": 7367,
       "avgCores": 1.098,
@@ -11879,6 +12191,90 @@
       "durationMs": 9657,
       "avgCores": 1.12,
       "peakRssGb": 0.728,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an attempt that ends while its simulation is in flight sends nothing": {
+      "durationMs": 15368,
+      "avgCores": 0.701,
+      "peakRssGb": 0.735,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit a targeted mined opening fails and the chain names the peer's deposit → the peer is blacklisted": {
+      "durationMs": 8266,
+      "avgCores": 0.884,
+      "peakRssGb": 0.744,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit a targeted opening whose simulation finds the channel already open → nothing is sent, the attempt hands off to the open channel and the peer stays connected": {
+      "durationMs": 14465,
+      "avgCores": 0.471,
+      "peakRssGb": 0.741,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit a targeted opening whose simulation names the peer's deposit → the peer is rejected for the session": {
+      "durationMs": 9909,
+      "avgCores": 0.966,
+      "peakRssGb": 0.735,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the attempt ends during the simulation, which names the peer's deposit → nothing is sent and the peer is still rejected for the session": {
+      "durationMs": 10781,
+      "avgCores": 0.597,
+      "peakRssGb": 0.742,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the attempt ends while its opening is being sent, and the opening then fails on the peer's deposit → the peer is still blacklisted": {
+      "durationMs": 5961,
+      "avgCores": 1.191,
+      "peakRssGb": 0.745,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails and the chain names the peer's deposit → the peer is blacklisted and the attempt goes on": {
+      "durationMs": 11479,
+      "avgCores": 0.487,
+      "peakRssGb": 0.711,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails because another account landed the same opening first → the attempt goes on and the peer stays connected": {
+      "durationMs": 16889,
+      "avgCores": 0.465,
+      "peakRssGb": 0.753,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails but would pass at the latest block → no reason is known, the peer is not blamed and the attempt goes on": {
+      "durationMs": 10244,
+      "avgCores": 0.588,
+      "peakRssGb": 0.72,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the mined opening fails on this node's own deposit → the peer is not blamed and the attempt goes on": {
+      "durationMs": 11374,
+      "avgCores": 0.589,
+      "peakRssGb": 0.717,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the receipt fails on the peer's deposit after the attempt ended → the peer is still blacklisted": {
+      "durationMs": 5192,
+      "avgCores": 1.262,
+      "peakRssGb": 0.725,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the simulation names the peer's deposit → nothing is sent and the peer is rejected for the session, with no verdict": {
+      "durationMs": 7835,
+      "avgCores": 1.061,
+      "peakRssGb": 0.75,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening that fails on a participant's deposit the simulation names this node's own deposit → the peer is not blamed and the attempt goes on": {
+      "durationMs": 11254,
+      "avgCores": 0.497,
+      "peakRssGb": 0.731,
+      "measurementReason": null
+    },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an opening whose simulation reverts is never sent, closes with no strike, and retries": {
+      "durationMs": 7768,
+      "avgCores": 1.279,
+      "peakRssGb": 0.962,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService an unopened channel against the chain's time the latest chain block is before the opening deadline → the attempt stays and the opening is read again": {
@@ -11995,18 +12391,6 @@
       "peakRssGb": 0.724,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary derived-ID already-open is failure with no raw-topic fallback": {
-      "durationMs": 9008,
-      "avgCores": 0.911,
-      "peakRssGb": 0.739,
-      "measurementReason": null
-    },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary derived-ID receipt rejection does not become an observed-open handoff": {
-      "durationMs": 9134,
-      "avgCores": 1.398,
-      "peakRssGb": 0.736,
-      "measurementReason": null
-    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService ordinary joinLobby forwards supplied and default balances with an internal deadline": {
       "durationMs": 10946,
       "avgCores": 1.062,
@@ -12062,9 +12446,9 @@
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService target-open classification blocks submission until participant lookup completes": {
-      "durationMs": 7802,
-      "avgCores": 1.143,
-      "peakRssGb": 0.728,
+      "durationMs": 7365,
+      "avgCores": 1.271,
+      "peakRssGb": 0.958,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService targeted authoritative open returns the selected-channel handoff outcome": {
@@ -12085,6 +12469,12 @@
       "peakRssGb": 0.733,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService terms that finish late behind a repeat of them keep the deadline read armed": {
+      "durationMs": 12102,
+      "avgCores": 0.486,
+      "peakRssGb": 0.726,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService the lower address selects no channel while its terms request is pending": {
       "durationMs": 8172,
       "avgCores": 1.017,
@@ -12103,10 +12493,10 @@
       "peakRssGb": 0.735,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService tx wait rejection remains an error while the target is unopened": {
-      "durationMs": 7760,
-      "avgCores": 1.288,
-      "peakRssGb": 0.73,
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelNegotiationService.test.ts|OpenChannelNegotiationService tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection": {
+      "durationMs": 14732,
+      "avgCores": 0.641,
+      "peakRssGb": 0.731,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch accepts a deadline exactly 30 seconds ahead": {
@@ -12175,6 +12565,12 @@
       "peakRssGb": 0.092,
       "measurementReason": null
     },
+    "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects another salt": {
+      "durationMs": 570,
+      "avgCores": 0.544,
+      "peakRssGb": 0.107,
+      "measurementReason": null
+    },
     "hardhat|test/rpc/openChannelNegotiation/OpenChannelProposal.test.ts|getOpenChannelProposalMismatch rejects opening data that differs from the locally derived data": {
       "durationMs": 2133,
       "avgCores": 0.811,
@@ -12211,10 +12607,10 @@
       "peakRssGb": 0.713,
       "measurementReason": null
     },
-    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting": {
-      "durationMs": 10429,
-      "avgCores": 0.679,
-      "peakRssGb": 0.706,
+    "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data another participant set cannot open the channel ID of a lobby match and the matched pair then opens it": {
+      "durationMs": 11600,
+      "avgCores": 0.641,
+      "peakRssGb": 0.733,
       "measurementReason": null
     },
     "hardhat|test/rpc/openChannelNegotiation/OpeningData.test.ts|OpenChannelNegotiationService opening data blacklists a proposal carrying the agreed opening data whose genesis hash the hook derives from empty data": {
@@ -17557,6 +17953,12 @@
       "peakRssGb": 1.259,
       "measurementReason": null
     },
+    "hardhat|test/stateManager/StateManagerAbort.test.ts|StateManager abort answers a transaction wait's head read in flight when disposal closes its own provider, then destroys it": {
+      "durationMs": 16792,
+      "avgCores": 0.586,
+      "peakRssGb": 0.515,
+      "measurementReason": null
+    },
     "hardhat|test/stateManager/StateManagerAbort.test.ts|StateManager abort cancels a VM worker's held upload when the worker ends, so the client closes without the drain timeout": {
       "durationMs": 11483,
       "avgCores": 0.571,
@@ -17567,6 +17969,12 @@
       "durationMs": 11304,
       "avgCores": 0.936,
       "peakRssGb": 1.251,
+      "measurementReason": null
+    },
+    "hardhat|test/stateManager/StateManagerAbort.test.ts|StateManager abort completes the disposal at the provider close bound when a node never answers a read on its own provider": {
+      "durationMs": 15813,
+      "avgCores": 0.374,
+      "peakRssGb": 0.517,
       "measurementReason": null
     },
     "hardhat|test/stateManager/StateManagerAbort.test.ts|StateManager abort disposes the inline host and executor roots on abort": {
@@ -23113,6 +23521,12 @@
       "peakRssGb": 0.083,
       "measurementReason": null
     },
+    "hardhat|test/unit/FrontierEthereumHeader.test.ts|FrontierEthereumHeader gives the header with the hash, number and whole-second timestamp the node answers for the block": {
+      "durationMs": 322,
+      "avgCores": 1.118,
+      "peakRssGb": 0.07,
+      "measurementReason": null
+    },
     "hardhat|test/unit/FrontierEthereumHeader.test.ts|FrontierEthereumHeader hashes a recorded header to the Ethereum block hash its node reports": {
       "durationMs": 272,
       "avgCores": 0.404,
@@ -24103,10 +24517,10 @@
       "peakRssGb": 0.158,
       "measurementReason": null
     },
-    "hardhat|test/unit/LocalDisputeExecutorBinding.test.ts|local dispute executor binding declares exactly the seven functions that run the state machine": {
-      "durationMs": 751,
-      "avgCores": 1.212,
-      "peakRssGb": 0.105,
+    "hardhat|test/unit/LocalDisputeExecutorBinding.test.ts|local dispute executor binding declares exactly the nine functions that run the state machine": {
+      "durationMs": 746,
+      "avgCores": 1.273,
+      "peakRssGb": 0.165,
       "measurementReason": null
     },
     "hardhat|test/unit/LocalDisputeExecutorBinding.test.ts|local dispute executor binding declares no chain getter, which would read the executor's empty storage": {
@@ -24220,6 +24634,12 @@
     "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers storage, balance, code and transaction count at the latest block locally": {
       "durationMs": 681,
       "avgCores": 0.529,
+      "peakRssGb": 0.141,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers the latest block's header locally, and leaves another block, or one with its transactions, to the node": {
+      "durationMs": 1241,
+      "avgCores": 0.645,
       "peakRssGb": 0.141,
       "measurementReason": null
     },

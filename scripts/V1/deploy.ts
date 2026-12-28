@@ -390,7 +390,7 @@ export async function deployLocalDisputeExecutor(
 /**
  * The local executor, plus a local copy of the deployed consumer facet's
  * code (`consumerFacetCode`) at `consumerFacetAddress`, where the runtime
- * runs its pure genesis hook.
+ * runs its genesis hook.
  */
 export async function deployLocalDisputeExecutorWithStateMachineAddress(
     stateMachineAddress: Address,

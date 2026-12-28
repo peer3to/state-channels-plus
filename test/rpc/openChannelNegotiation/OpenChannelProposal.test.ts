@@ -14,10 +14,12 @@ import { expect } from "chai";
 const A = "0x" + "11".repeat(20);
 const B = "0x" + "22".repeat(20);
 const CHANNEL_ID = "0x" + "33".repeat(32);
+const SALT = "0x" + "55".repeat(32);
 const NOW = 1000;
 
 const expected = {
     channelId: CHANNEL_ID,
+    salt: SALT,
     participants: [A, B] as [string, string],
     balances: [
         { amount: 500, data: "0x" },
@@ -33,6 +35,7 @@ const deadline = {
 const matchingProposal = (): OpenChannelStruct =>
     ({
         channelId: CHANNEL_ID,
+        salt: SALT,
         participants: [A, B],
         balances: [
             { amount: 500n, data: "0x" },
@@ -52,6 +55,14 @@ describe("getOpenChannelProposalMismatch", function () {
                 deadline
             )
         ).to.equal(null);
+    });
+
+    it("rejects another salt", function () {
+        const decoded = matchingProposal();
+        decoded.salt = "0x" + "56".repeat(32);
+        expect(
+            getOpenChannelProposalMismatch(decoded, expected, deadline)
+        ).to.equal("salt mismatch");
     });
 
     it("rejects a tampered balance amount (no fund redirection)", function () {

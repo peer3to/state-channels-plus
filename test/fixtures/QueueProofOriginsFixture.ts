@@ -57,7 +57,10 @@ export async function assertHistoricalProofAfterSlash() {
                         entries.push({
                             hash: String(run.entry.block.hash),
                             sources: run.entry.sourcesToSignatures.size,
-                            participants: sm.stateProof
+                            // the replay's own proof: the live one holds no
+                            // block until an audit has kept its result
+                            participants: sm
+                                .getStateProof(run)
                                 .getParticipantsUnion(
                                     run.entry.block.coordinates,
                                     run.entry.block.stateSnapshotHash

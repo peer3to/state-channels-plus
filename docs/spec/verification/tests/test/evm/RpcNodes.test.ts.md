@@ -12,7 +12,7 @@ ones, restores it, or holds one method's requests, and the proxy records which m
 Oracles compare answers with the node's own HTTP answers and check which proxy saw
 `eth_getBalance`, `eth_sendRawTransaction` or `eth_subscribe`. Absence checks use a one-second
 window as the test input. Transaction receipts are read from the node directly; ethers' receipt
-wait is tested once, with two confirmations, after both sockets reconnected. Further cases blackhole a proxy (socket open, nothing forwarded) to prove the heartbeat ends a silent socket, swallow a forwarded transaction's reply before cutting the node, start a second private chain to prove a node on another chain is refused, and destroy or stop the provider with requests in flight or waiting.
+wait is tested with two confirmations after both sockets reconnected, and once more where the provider closes under it. Further cases blackhole a proxy (socket open, nothing forwarded) to prove the heartbeat ends a silent socket, swallow a forwarded transaction's reply before cutting the node, start a second private chain to prove a node on another chain is refused, and destroy or stop the provider with requests in flight or waiting. One case closes the provider while the head read of an ethers receipt wait on a manual-seal node is held at the proxy: the read is answered, the wait resolves and no rejection is left unhandled. Further close cases hold a transaction wait's receipt read and release it once close started, so the head read it then sends is answered too, start a read in the same turn as the close, close with nothing in flight, close while both proxies are cut and a read waits for a node, and close while a proxy swallows a read, timing the close against its 5 s bound.
 
 Three cases seal one contract that stores its creation timestamp on a manual-seal node and wait
 until the wall clock is past that second, so the pending block is later than the latest. A call
@@ -36,7 +36,8 @@ that the latest block read answered with no block
 (a proxy answers `eth_getBlockByNumber` with `null`, once or every time) goes to the next node, is made again when both answer
 so and then rejects, and ends after three passes with the internal error as its cause when the other node answers with that
 error, while a block read by an unmined number answered with no block is returned without asking the second proxy when no
-node's head is known, and fails over when the node's pushed head is at or above the number, that the provider warns
+node's head is known, and fails over when the node's pushed head is at or above the number, or when the node pushed no head
+and another node's pushed head is, and answers no block from a node that pushed none above every pushed head, that the provider warns
 once per outage of every node, that malformed endpoints, an invalid signer secret and a `LOG_QUERY_MAX_BLOCKS` of zero or a fraction open no node,
 and that `readLogPages` reads a private chain longer than three windows through a proxy that rejects
 wider reads, window by window, and answers the failed window for a retry.
@@ -104,7 +105,7 @@ socket's own detection.
 - `rejects an estimate the latest block also reverts, with the pending block's revert`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P31
 - `rejects with the latest block's revert when the node cannot build its pending block for the estimate`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P33, REQ-CHAINOBS-2-2NCSQ3.T1.P32
 - `fails a read over to the next node when the first drops mid-request`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P5, REQ-CHAINOBS-2-2NCSQ3.T1.P4
-- `relays each new block once from the node sockets without polling`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P6
+- `relays each new block once, with its timestamp, from the node sockets without polling`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P6
 - `relays each matching log once from the node sockets`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P15, REQ-CHAINOBS-4-JA3YF8.T1.P1
 - `keeps relaying logs through the next node socket after the first drops`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P16, REQ-CHAINOBS-4-JA3YF8.T1.P2
 - `subscribes a reconnected node socket again and relays its logs once`: REQ-CHAINOBS-4-JA3YF8.T1.P5
@@ -123,6 +124,12 @@ socket's own detection.
 - `rejects a read in flight when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P9, REQ-CHAINOBS-2-2NCSQ3.T1.P8
 - `rejects a read waiting for a node when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P10, REQ-CHAINOBS-2-2NCSQ3.T1.P9
 - `rejects a read waiting for a node when reconnects stop`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P11, REQ-CHAINOBS-2-2NCSQ3.T1.P10
+- `answers a transaction wait's head read in flight before closing, with no unhandled rejection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P74
+- `answers a read ethers queued in the same turn before closing, with no unhandled rejection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P75
+- `answers a read sent after an earlier answer before closing`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P79
+- `closes at once when no request is in flight`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P76
+- `closes at once when a read waits for a node, rejecting it`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P77
+- `closes after its bound when a node never answers a read, rejecting it`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P78
 - `rejects the exported chain access startup when no node is reachable and destroys every node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P13, REQ-CHAINOBS-4-JA3YF8.T1.P7
 - `starts the runtime chain context without waiting for a silent node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P7, REQ-CHAINOBS-1-5JTHY8.T1.P7
 - `asks no node for the chain id beyond each node socket's own detection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34
@@ -139,6 +146,8 @@ socket's own detection.
 - `rejects a latest block read with a ChainReadFailedError when every node answers with no block in three passes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P41, REQ-CHAINOBS-2-2NCSQ3.T1.P29
 - `rejects a latest block read with the internal error as the cause when the other node answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P43
 - `answers a block read by an unmined number with no block when no node's head is known`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P42, REQ-CHAINOBS-2-2NCSQ3.T1.P31, REQ-CHAINOBS-5-CKK3ZN.T1.P10
+- `fails a block read over to the next node when the first, with no head known, answers no block at or below another node's pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P68, REQ-CHAINOBS-2-2NCSQ3.T1.P38
+- `answers a block read with no block from a node with no head known when the number is above every node's pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P69, REQ-CHAINOBS-2-2NCSQ3.T1.P39
 - `warns once per outage of every node and again after a reconnect`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P14, REQ-CHAINOBS-2-2NCSQ3.T1.P12
 - `rejects startup over a malformed endpoint before any node opens and without its secret`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P10, REQ-CHAINOBS-1-5JTHY8.T1.P9
 - `rejects startup over an invalid signer secret without opening a node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P11, REQ-CHAINOBS-1-5JTHY8.T1.P10

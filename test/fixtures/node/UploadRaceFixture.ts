@@ -180,7 +180,7 @@ async function openChannel(
         )
     );
     await (
-        await channelManager.open({
+        await channelManager.connect(participants[0]).open({
             encodedOpenChannel: signed[0].encoded,
             signatures: signed.map(({ signature }) => signature as Bytes)
         })

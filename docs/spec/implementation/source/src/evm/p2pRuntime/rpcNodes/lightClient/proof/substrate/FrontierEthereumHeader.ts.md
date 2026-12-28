@@ -21,3 +21,4 @@ Reading the Ethereum block header a Frontier chain's state holds
 - [x] `UNIT-TEST-STPROOF-7-GW2MTN.P6` — one bit of the gas limit changed: another gas limit, another hash, refused for the recorded hash
 - [x] `UNIT-TEST-STPROOF-7-GW2MTN.P7` — two bytes of extra data put before the last fields: the randomness after them is read
 - [x] `UNIT-TEST-STPROOF-7-GW2MTN.P8` — an entry cut where the extra data would start, and an empty entry
+- [x] `UNIT-TEST-STPROOF-7-GW2MTN.P9` — the header given for a latest-block read has the node's hash, number, timestamp in seconds, gas limit and coinbase, and the base fee the node shows

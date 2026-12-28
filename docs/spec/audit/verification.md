@@ -188,7 +188,7 @@ declarations, added 2026-11-19) covers the 15 planned cases of [`REQ-LC-1-JT5PKT
 and [`REQ-LC-4-E29Y46.T1`](../specification/runtime/light-client.md#req-lc-4-e29y46.t1) and the live case of [`REQ-STPROOF-6-CASBQP.T2`](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp.t2), each on a peer3 node of its own behind
 `--lc-tests`. The provider is the SDK's own, built by `createRpcNodesProvider`; the oracles are the node's
 answers to the same reads, the provider's counters, the requests a proxy saw and the logged errors.
-[FrontierEthereumHeader.test.ts](../verification/tests/test/unit/FrontierEthereumHeader.test.ts.md) (8
+[FrontierEthereumHeader.test.ts](../verification/tests/test/unit/FrontierEthereumHeader.test.ts.md) (9
 declarations) covers [`REQ-STPROOF-6-CASBQP.T1`](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp.t1) on a block entry recorded from a peer3 dev node, with that node's
 Ethereum block hash as the oracle for every header field. Each of 22 single-line faults put into the provider, the light client, its state,
 the parser, the reader's block values, the chain's constants and the factory failed its declaration, and

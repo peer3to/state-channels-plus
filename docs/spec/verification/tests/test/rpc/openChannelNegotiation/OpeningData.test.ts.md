@@ -54,11 +54,12 @@ Four more late-settlement tests hold the old attempt's genesis hook call instead
 (the probe holds the hook's call on the runtime's local executor) and resolve or reject it after the replacement started,
 with the same oracle as the late derivation results. The higher-role stale proposal carries a junk
 genesis hash, so a resolved late call that reached the hash check would refuse it and blacklist the old
-peer; the test asserts it is answered as submitted with no blacklist or strike. The foreign-open test plays a lower-address runtime whose
-higher peer opens the derived channel ID first with a key of its own and a hash no genesis derives
-from: the attempt ends `retry`, the peer is blacklisted, and the runtime is neither disposed nor holds
-the opened fork. Its targeted twin selects a random channel ID first and negotiates for it: the attempt
-ends `observed-target-open`, the peer is not blacklisted, and the runtime keeps running with no fork.
+peer; the test asserts it is answered as submitted with no blacklist or strike. The foreign-match test plays a lower-address
+runtime whose higher peer signs an opening of the derived channel ID with a key of its own: a call to the chain is refused
+with `ErrorNegotiatedChannelIdMismatch`, then the attempt opens with exactly its own two participants and nobody is
+blacklisted. The foreign-target test selects a random channel ID first and negotiates for it; another pair opens it with a
+hash no genesis derives from: the attempt ends `observed-target-open`, the peer is not blacklisted, and the runtime keeps
+running with no fork.
 
 `INV-NEG-1-6FW90P.T1.P1` (exact match co-signed) and `.P10` (locally derived non-empty data
 accepted) are covered by the higher-role tests, where the runtime receives the proposal. No
@@ -79,7 +80,7 @@ specification permutation names the stale-attempt rule; it is covered only at th
 - `blacklists and clears a proposal whose genesis hash differs from the locally computed genesis`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P14, INV-NEG-1-6FW90P.T1.P12
 - `blacklists a proposal carrying the agreed opening data whose genesis hash the hook derives from empty data`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P27, INV-NEG-1-6FW90P.T1.P19
 - `blacklists a proposal whose altered counterparty balance the genesis hook would reject`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P15, INV-NEG-1-6FW90P.T1.P13
-- `an ordinary attempt whose channel ID the peer opens with another participant set and a hash no genesis derives from retries and blacklists the peer without aborting`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P20, REQ-NEG-2-ED48TZ.T1.P11
+- `another participant set cannot open the channel ID of a lobby match and the matched pair then opens it`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P33, REQ-NEG-2-ED48TZ.T1.P13
 - `a targeted attempt whose channel another participant set opens with a hash no genesis derives from hands off to the observed open without aborting`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P23, REQ-NEG-2-ED48TZ.T1.P12
 - `lower address derivation failure clears the attempt without a proposal or penalty`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P5
 - `higher address derivation failure clears the attempt without co-signing or penalizing the proposer`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-2-KVTMDA.P6

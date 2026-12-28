@@ -56,13 +56,17 @@ describe("Light client gas estimates answered locally", function () {
             fixture.forwardedCount("eth_estimateGas"),
             "forwarded after the error"
         ).to.equal(1);
-        const { fromPushedState, withFallbackRead, leftToNodes } =
-            provider.lightClientCounters;
+        expect(fixture.loggedErrors(), "logged errors").to.deep.equal([]);
         expect(
-            fromPushedState + withFallbackRead,
-            "answered locally after the error"
-        ).to.equal(0);
-        expect(leftToNodes, "left to the node after the error").to.equal(1);
+            provider.lightClientCounters,
+            "counted after the error"
+        ).to.deep.equal({
+            fromPushedState: 0,
+            withFallbackRead: 0,
+            leftToNodes: 1,
+            failed: 0,
+            unsupported: 0
+        });
 
         proxy.answerNextRequest("eth_estimateGas", toQuantity(54_321));
 

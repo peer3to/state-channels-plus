@@ -577,6 +577,7 @@ describe("parallel forge task discovery", function () {
             "MilestoneFinalityFreezeTest",
             "ReductionRankingTest",
             "SameForkSnapshotKillPeriodTest",
+            "StateChannelManagerProxyConsumerHooksTest",
             "StateChannelManagerProxyDepositTest",
             "StateChannelManagerProxyMulticallTest",
             "StateChannelManagerProxyOpenTest",
@@ -593,7 +594,7 @@ describe("parallel forge task discovery", function () {
             "UtilityFacetChannelViewTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(46);
+        expect(tasks).to.have.lengthOf(47);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {
@@ -811,6 +812,7 @@ describe("parallel forge task discovery", function () {
             "^StateChannelManagerProxy"
         );
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
+            "StateChannelManagerProxyConsumerHooksTest",
             "StateChannelManagerProxyDepositTest",
             "StateChannelManagerProxyMulticallTest",
             "StateChannelManagerProxyOpenTest",

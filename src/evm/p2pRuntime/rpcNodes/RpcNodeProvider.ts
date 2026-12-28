@@ -13,6 +13,10 @@ import {
     type JsonRpcResult,
     makeError,
     type Network,
+    SocketBlockSubscriber,
+    type SocketProvider,
+    type Subscriber,
+    type Subscription,
     WebSocketProvider,
     ZeroAddress
 } from "ethers";
@@ -258,6 +262,31 @@ function readNotification(
     };
 }
 
+/**
+ * No block's time in seconds reaches this (the year 5138); in milliseconds,
+ * every block's since 1973 does.
+ */
+const FIRST_MILLISECOND_TIMESTAMP = 100_000_000_000;
+
+/** Announces a new head with its timestamp in seconds, which ethers leaves out of the event. */
+class HeadSubscriber extends SocketBlockSubscriber {
+    // Overrides SocketBlockSubscriber._emit, which gives the number only.
+    override async _emit(
+        provider: SocketProvider,
+        head: { number: string; timestamp: string }
+    ): Promise<void> {
+        const timestamp = Number(head.timestamp);
+        await provider.emit(
+            "block",
+            Number(head.number),
+            // Frontier gives a new head's time in milliseconds, though a block read's in seconds
+            timestamp < FIRST_MILLISECOND_TIMESTAMP
+                ? timestamp
+                : Math.floor(timestamp / 1000)
+        );
+    }
+}
+
 /** A node's WebSocket. */
 export class NodeSocket extends WebSocketProvider {
     /** The chain's messages of a failed execution that arrives as an internal error without data. */
@@ -288,6 +317,14 @@ export class NodeSocket extends WebSocketProvider {
             listeners.delete(listener);
             if (listeners.size === 0) this.notificationListeners.delete(method);
         };
+    }
+
+    // Overrides SocketProvider._getSubscriber: a block event carries the
+    // block's timestamp too.
+    override _getSubscriber(sub: Subscription): Subscriber {
+        return sub.type === "block"
+            ? new HeadSubscriber(this)
+            : super._getSubscriber(sub);
     }
 
     // Overrides SocketProvider._processMessage: a notification of a watched

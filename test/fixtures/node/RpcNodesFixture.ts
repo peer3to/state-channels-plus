@@ -8,7 +8,9 @@ import {
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
 import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
-import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import MultiRpcProvider, {
+    CLOSE_ANSWER_TIMEOUT_MS
+} from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     isCannotAnswerNow
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
@@ -47,6 +49,9 @@ import {
  * 250 ms). Time is the test input here.
  */
 const ABSENCE_WINDOW_MS = 1_000;
+
+/** Long enough for a close to start waiting for the requests in flight. */
+const CLOSE_STARTED_MS = 100;
 
 /** The block time the Clock measures: a read pauses that long between its passes over the nodes; short, as the cases wait for every pass. */
 const TEST_BLOCK_TIME_MS = 50;
@@ -600,9 +605,12 @@ export async function assertBlockEventsComeFromNodeSockets(): Promise<void> {
         const provider = new MultiRpcProvider(nodes, logger);
         const funder = await testAccount(node, 0);
         const received: number[] = [];
-        await provider.on("block", (blockNumber: number) =>
-            received.push(blockNumber)
-        );
+        // block number → timestamp in seconds
+        const timestamps = new Map<number, number>();
+        await provider.on("block", (blockNumber: number, timestamp: number) => {
+            received.push(blockNumber);
+            timestamps.set(blockNumber, timestamp);
+        });
         await waitFor(() =>
             proxies.every((proxy) =>
                 proxy.forwardedMethods.includes("eth_subscribe")
@@ -631,6 +639,10 @@ export async function assertBlockEventsComeFromNodeSockets(): Promise<void> {
         expect(received.filter((block) => block === first)).to.deep.equal([
             first
         ]);
+        // the event carries the block's timestamp
+        expect(timestamps.get(first)).to.equal(
+            (await node.getBlock(first))!.timestamp
+        );
         await provider.removeAllListeners("block");
     });
 }
@@ -963,6 +975,9 @@ export async function assertLogsResubscribedOnReconnectedNodeSocket(): Promise<v
 /** Block heights below the highest delivered log whose logs still deliver. */
 const REMEMBERED_LOG_BLOCKS = 128;
 
+/** Blocks between the two withheld logs: more than the sealer of a loaded host adds. */
+const SPARE_BLOCKS = 8;
+
 export async function assertLogsBelowRememberedBlocksNotDelivered(): Promise<void> {
     await withProxiedNodes(
         1,
@@ -977,6 +992,7 @@ export async function assertLogsBelowRememberedBlocksNotDelivered(): Promise<voi
                 await nodes[0].send("eth_blockNumber", []);
                 const withheld = proxy.withholdNotifications();
                 const oldest = await emitter.emitLog();
+                await mineBlocks(node, SPARE_BLOCKS);
                 const older = await emitter.emitLog();
                 // a node that seals after the send notifies later: keep
                 // withholding until both logs are held
@@ -993,9 +1009,13 @@ export async function assertLogsBelowRememberedBlocksNotDelivered(): Promise<voi
                     oldestBlock + REMEMBERED_LOG_BLOCKS - 1 - head;
                 await mineBlocks(node, blocksToMine);
                 const highest = await emitter.emitLog();
-                expect(
-                    (await minedReceiptOf(node, highest)).blockNumber
-                ).to.equal(oldestBlock + REMEMBERED_LOG_BLOCKS);
+                // a block the sealer added moves the limit up, still below the
+                // older log's block
+                const limit =
+                    (await minedReceiptOf(node, highest)).blockNumber -
+                    REMEMBERED_LOG_BLOCKS;
+                expect(limit).to.be.at.least(oldestBlock);
+                expect(limit).to.be.lessThan(head);
                 await waitFor(() => received().includes(highest));
 
                 // one socket delivers in order: once the older log is in, the
@@ -1291,6 +1311,180 @@ export async function assertStopReconnectingRejectsWaitingRead(): Promise<void> 
             "no RPC node is connected and none reconnects"
         );
     });
+}
+
+export async function assertCloseAnswersTransactionWaitHeadRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            // unsealed: the wait below ends on the block that mines it
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            const pending = await provider.getTransaction(hash);
+            if (!pending) throw new Error(`No pending transaction ${hash}`);
+            const waited = pending.wait();
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_subscribe")
+            );
+            // the head read the wait sends once the block arrives stays unanswered
+            const headReads = proxy.holdReplies("eth_blockNumber");
+            await mineBlocks(node, 1);
+            await waitFor(() => headReads.heldReplies() > 0);
+
+            const rejections = await recordUnhandledRejections(async () => {
+                const closed = provider.close();
+                await sleep(CLOSE_STARTED_MS);
+                headReads.release();
+                await closed;
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
+}
+
+export async function assertCloseAnswersReadQueuedInSameTurn(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        let read: Promise<number> | undefined;
+
+        const rejections = await recordUnhandledRejections(async () => {
+            // queued by ethers, not yet sent to a node, when close starts
+            read = provider.getBlockNumber();
+            await provider.close();
+        });
+
+        expect(rejections).to.deep.equal([]);
+        expect(await read).to.be.a("number");
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAtOnceWithNothingInFlight(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        // its network check is answered, so nothing is in flight
+        await provider.getNetwork();
+        const sent = provider.requestCount;
+        const startedAt = Date.now();
+
+        await provider.close();
+
+        expect(provider.requestCount).to.equal(sent);
+
+        expect(Date.now() - startedAt).to.be.lessThan(
+            CLOSE_ANSWER_TIMEOUT_MS / 5
+        );
+        expect(provider.destroyed).to.equal(true);
+        expect(nodes.map((rpcNode) => rpcNode.isConnected)).to.deep.equal([
+            false
+        ]);
+    });
+}
+
+export async function assertCloseRejectsReadWaitingForNodeAtOnce(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await cutAndWaitForDrop(proxies[0], nodes[0]);
+        await cutAndWaitForDrop(proxies[1], nodes[1]);
+        const sent = provider.requestCount;
+        const read = provider.getBalance(funded).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+        // sent, so it waits for a node when close starts
+        await waitFor(() => provider.requestCount > sent);
+        let closedAfterMs = Infinity;
+
+        const rejections = await recordUnhandledRejections(async () => {
+            const startedAt = Date.now();
+            await provider.close();
+            closedAfterMs = Date.now() - startedAt;
+        });
+
+        // a shutdown is no failed read: nothing is reported as fatal
+        expect(rejections).to.deep.equal([]);
+        expect(closedAfterMs).to.be.lessThan(CLOSE_ANSWER_TIMEOUT_MS / 5);
+        expect(isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAfterBoundOnUnansweredRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const funded = (await testAccount(node, 0)).address;
+            proxy.swallowRequests("eth_getBalance");
+            const read = provider.getBalance(funded).then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_getBalance")
+            );
+            const startedAt = Date.now();
+
+            await provider.close();
+
+            const closedAfterMs = Date.now() - startedAt;
+            expect(closedAfterMs).to.be.at.least(CLOSE_ANSWER_TIMEOUT_MS);
+            expect(closedAfterMs).to.be.lessThan(CLOSE_ANSWER_TIMEOUT_MS * 2);
+            expect(provider.destroyed).to.equal(true);
+            expect(isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
+        }
+    );
+}
+
+export async function assertCloseAnswersReadSentAfterAnAnswer(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            await mineBlocks(node, 1);
+            const response = await provider.getTransaction(hash);
+            if (!response) throw new Error(`No transaction ${hash}`);
+            // the wait reads the head only once its receipt read is answered
+            const receiptReads = proxy.holdReplies("eth_getTransactionReceipt");
+            let waited: Promise<TransactionReceipt | null> | undefined;
+
+            const rejections = await recordUnhandledRejections(async () => {
+                waited = response.wait(1);
+                await waitFor(() => receiptReads.heldReplies() > 0);
+                const closed = provider.close();
+                // time is the input: close is waiting for the held read by
+                // then, so the head read comes only after its first look
+                await sleep(CLOSE_STARTED_MS);
+                const headReads = proxy.forwardedCount("eth_blockNumber");
+                receiptReads.release();
+                await closed;
+                // the wait counts its confirmations from a head read sent
+                // after the receipt answer; close stopped the heartbeat
+                expect(
+                    proxy.forwardedCount("eth_blockNumber")
+                ).to.be.greaterThan(headReads);
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
 }
 
 export async function assertTransactionFailsOverAfterFirstNodeForwardedIt(): Promise<void> {
@@ -1943,6 +2137,62 @@ export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
         const block = await provider.getBlock(1_000_000);
 
         expect(block).to.equal(null);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
+        ).to.deep.equal([1, 0]);
+    });
+}
+
+/**
+ * A provider over two proxied nodes whose first pushes no head and whose
+ * second pushed a freshly mined block's head, then `stage` with that block.
+ */
+async function withHeadOnlyOnSecondNode(
+    stage: (context: {
+        provider: MultiRpcProvider;
+        proxies: RpcNodeProxy[];
+        block: number;
+    }) => Promise<void>
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        proxies[0].holdNotifications("eth_subscription");
+        const provider = new MultiRpcProvider(nodes, logger);
+        let pushedHead = -1;
+        await provider.on("block", (blockNumber: number) => {
+            pushedHead = Math.max(pushedHead, blockNumber);
+        });
+        await untilHeadSubscribed(proxies);
+        const block = await mineTransferBlock(node);
+        // only the second node pushes, so its head reached the block
+        await waitFor(() => pushedHead >= block);
+        proxies[0].answerRequests("eth_getBlockByNumber", null);
+        try {
+            await stage({ provider, proxies, block });
+        } finally {
+            await provider.removeAllListeners("block");
+        }
+    });
+}
+
+export async function assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead(): Promise<void> {
+    await withHeadOnlyOnSecondNode(async ({ provider, proxies, block }) => {
+        const read = await provider.getBlock(block);
+
+        // the first node lags the node that pushed the block: its null is a fault
+        expect(read?.number).to.equal(block);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
+        ).to.deep.equal([1, 1]);
+    });
+}
+
+export async function assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer(): Promise<void> {
+    await withHeadOnlyOnSecondNode(async ({ provider, proxies, block }) => {
+        // far above any head: a node that seals on an interval mines the next ones
+        const read = await provider.getBlock(block + 1_000_000);
+
+        // above every pushed head the block is not mined yet: no failover
+        expect(read).to.equal(null);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
         ).to.deep.equal([1, 0]);

@@ -49,17 +49,19 @@ export async function createContractExecutor(
     const executor = new RpcContractExecutor(contractExecutorRemoteRoot);
     try {
         const { callGasLimit } = await options.configuration;
+        // A dedicated executor has no Clock singleton: it takes the host's
+        // adjustment, read now that the host Clock runs, and its changes.
+        const followsClock = options.dedicatedThread && Clock.isInitialized();
         await contractExecutorRemoteRoot.rpc.executor
             .configure({
                 callGasLimit: callGasLimit?.toString(),
-                // A dedicated executor has no Clock singleton: it takes the host's
-                // adjustment, read now that the host Clock runs.
-                clockAdjustmentSeconds:
-                    options.dedicatedThread && Clock.isInitialized()
-                        ? Clock.getClockAdjustmentSeconds()
-                        : undefined
+                clockAdjustmentSeconds: followsClock
+                    ? Clock.getClockAdjustmentSeconds()
+                    : undefined
             })
             .request();
+        // the first follow call sends the time as it is now
+        if (followsClock) executor.followClock();
     } catch (error) {
         await executor.dispose().catch(() => undefined);
         throw error;

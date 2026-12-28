@@ -11,6 +11,7 @@ import {
     ErrorJoinChannelParticipantAlreadyExists,
     ErrorTopUpBalanceParticipantNotFound,
     ErrorTopUpBalanceParticipantSlashed,
+    ErrorZeroAddressParticipant,
     RaceConditionJoinChannelForkDisputed,
     RaceConditionSnapshotForkMismatch
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
@@ -65,7 +66,7 @@ contract JoinChannelFacetHarness is JoinChannelFacet, DisputeWindowSeeding {
         returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
     {
         if (depositShouldFail) {
-            revert ErrorJoinChannelAtomicFailure(STUB_FAILURE_INDEX, STUB_FAILURE_PARTICIPANT);
+            revert ErrorJoinChannelAtomicFailure(STUB_FAILURE_INDEX, STUB_FAILURE_PARTICIPANT, "");
         }
         depositCalled = true;
         depositedParticipant = joinChannels[0].participant;
@@ -234,6 +235,30 @@ contract JoinChannelFacetTest is Test {
         assertFalse(harness.depositCalled());
     }
 
+    // A caller that can act as the zero address is refused before the
+    // submitter and signature checks.
+    function test_joinChannel_zeroAddressParticipantRejected() public {
+        JoinChannelConfirmation memory confirmation = _zeroAddressConfirmation(500);
+
+        StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        vm.prank(address(0));
+        harness.joinChannel(confirmation, keccak256(abi.encode(snapshot)), FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    function test_topUpBalance_zeroAddressParticipantRejected() public {
+        JoinChannelConfirmation memory confirmation = _zeroAddressConfirmation(125);
+
+        StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        vm.prank(address(0));
+        harness.topUpBalance(confirmation, keccak256(abi.encode(snapshot)), FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
     function test_joinChannel_snapshotParticipantRejected() public {
         JoinChannel memory joinChannel = JoinChannel({
             channelId: CHANNEL_ID,
@@ -309,7 +334,10 @@ contract JoinChannelFacetTest is Test {
         // is distinguishable from a payload the facet rebuilt itself
         vm.expectRevert(
             abi.encodeWithSelector(
-                ErrorJoinChannelAtomicFailure.selector, harness.STUB_FAILURE_INDEX(), harness.STUB_FAILURE_PARTICIPANT()
+                ErrorJoinChannelAtomicFailure.selector,
+                harness.STUB_FAILURE_INDEX(),
+                harness.STUB_FAILURE_PARTICIPANT(),
+                ""
             )
         );
         vm.prank(joinChannel.participant);
@@ -585,6 +613,25 @@ contract JoinChannelFacetTest is Test {
                 JoinChannelCountersignData({encodedJoinChannel: encodedJoinChannel, expectedSnapshotHash: snapshotHash})
             )
         );
+    }
+
+    /// A join for the zero address. The signatures do not recover to it: none can.
+    function _zeroAddressConfirmation(uint256 amount)
+        internal
+        view
+        returns (JoinChannelConfirmation memory confirmation)
+    {
+        bytes memory encoded = abi.encode(
+            JoinChannel({
+                channelId: CHANNEL_ID,
+                participant: address(0),
+                deadlineTimestamp: block.timestamp + 120,
+                balance: Balance({amount: amount, data: ""})
+            })
+        );
+        confirmation.signedJoinChannel = SignedJoinChannel({encodedJoinChannel: encoded, signature: new bytes(65)});
+        confirmation.signatures = new bytes[](1);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encoded);
     }
 
     function _sign(uint256 privateKey, bytes memory encodedData) internal pure returns (bytes memory) {

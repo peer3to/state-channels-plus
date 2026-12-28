@@ -14,6 +14,7 @@
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
 - [`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../../../../../specification/disputes/disputes.md#req-dis-17-yxp422)
+- [`REQ-ENFADM-6-3XP7ZE` (Who can open a channel ID)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-6-3xp7ze)
 
 ## UNIT-TEST-UTILITY-FACET-1-ER4P0V
 

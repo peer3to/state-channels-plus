@@ -1,6 +1,12 @@
 import { getReconnectDelayMs } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import {
     assertBlockEventsComeFromNodeSockets,
+    assertCloseAnswersReadQueuedInSameTurn,
+    assertCloseAnswersReadSentAfterAnAnswer,
+    assertCloseAnswersTransactionWaitHeadRead,
+    assertCloseDestroysAfterBoundOnUnansweredRead,
+    assertCloseDestroysAtOnceWithNothingInFlight,
+    assertCloseRejectsReadWaitingForNodeAtOnce,
     assertChainIdAskedOncePerConnection,
     assertChainIdAskedOnlyByNodeSockets,
     assertConnectingNodeWakesAWaitingRead,
@@ -56,6 +62,8 @@ import {
     assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses,
     assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass,
     assertMissingNumberedBlockIsAnswer,
+    assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead,
+    assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer,
     assertInternalErrorIsTheCauseOverMissingLatestBlock,
     assertReadFailsOverWhenNodeDropsMidRequest,
     assertReadAtLatestIsNotWaitedFor,
@@ -205,6 +213,30 @@ describe("MultiRpcProvider", () => {
         await assertStopReconnectingRejectsWaitingRead();
     });
 
+    it("answers a transaction wait's head read in flight before closing, with no unhandled rejection", async () => {
+        await assertCloseAnswersTransactionWaitHeadRead();
+    });
+
+    it("answers a read ethers queued in the same turn before closing, with no unhandled rejection", async () => {
+        await assertCloseAnswersReadQueuedInSameTurn();
+    });
+
+    it("answers a read sent after an earlier answer before closing", async () => {
+        await assertCloseAnswersReadSentAfterAnAnswer();
+    });
+
+    it("closes at once when no request is in flight", async () => {
+        await assertCloseDestroysAtOnceWithNothingInFlight();
+    });
+
+    it("closes at once when a read waits for a node, rejecting it", async () => {
+        await assertCloseRejectsReadWaitingForNodeAtOnce();
+    });
+
+    it("closes after its bound when a node never answers a read, rejecting it", async () => {
+        await assertCloseDestroysAfterBoundOnUnansweredRead();
+    });
+
     it("asks the next node when the first node answers a read with an error no rule names", async () => {
         await assertFirstNodeUnlistedErrorFailsReadOver();
     });
@@ -345,6 +377,14 @@ describe("MultiRpcProvider", () => {
         await assertMissingNumberedBlockIsAnswer();
     });
 
+    it("fails a block read over to the next node when the first, with no head known, answers no block at or below another node's pushed head", async () => {
+        await assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead();
+    });
+
+    it("answers a block read with no block from a node with no head known when the number is above every node's pushed head", async () => {
+        await assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer();
+    });
+
     it("warns once per outage of every node and again after a reconnect", async () => {
         await assertOneWarningPerOutageOfEveryNode();
     });
@@ -361,7 +401,7 @@ describe("MultiRpcProvider", () => {
         await assertInvalidLogWindowRejectsStartup();
     });
 
-    it("relays each new block once from the node sockets without polling", async () => {
+    it("relays each new block once, with its timestamp, from the node sockets without polling", async () => {
         await assertBlockEventsComeFromNodeSockets();
     });
 

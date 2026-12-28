@@ -24,7 +24,7 @@ import {
 import { NotLocalError } from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
-    paramsAtBlock,
+    atBlock,
     parseEstimate,
     parseLocalRead,
     type LightClientReads,
@@ -52,12 +52,16 @@ import { indexedTopic } from "@/utils/bytes32";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import {
+    Block,
     isError,
     isHexString,
     toQuantity,
+    type BlockParams,
     type JsonRpcError,
     type JsonRpcPayload,
-    type JsonRpcResult
+    type JsonRpcResult,
+    type Network,
+    type TransactionResponse
 } from "ethers";
 
 export type {
@@ -126,7 +130,49 @@ function comparedAnswerOf(error: unknown): ComparedAnswer | undefined {
 function isSameAnswer(local: ComparedAnswer, node: ComparedAnswer): boolean {
     const normalized = (answer: ComparedAnswer) =>
         JSON.stringify(answer).toLowerCase();
-    return normalized(local) === normalized(node);
+    return normalized(local) === normalized(heldPartOf(node, local));
+}
+
+/** Of a block `node` answered, only the fields `local` holds: it has the header, not the transactions. */
+function heldPartOf(
+    node: ComparedAnswer,
+    local: ComparedAnswer
+): ComparedAnswer {
+    if (
+        !("result" in local && "result" in node) ||
+        !isRecord(local.result) ||
+        !isRecord(node.result)
+    )
+        return node;
+    const { result } = node;
+    return {
+        result: Object.fromEntries(
+            Object.keys(local.result).map((field) => [field, result[field]])
+        )
+    };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null;
+}
+
+/** The latest block as the light client answers it: its header, without the transactions. */
+class HeaderBlock extends Block {
+    // Overrides Block's transaction getters: none of them can answer.
+    override get transactions(): readonly string[] {
+        return this.missingTransactions();
+    }
+    override get prefetchedTransactions(): TransactionResponse[] {
+        return this.missingTransactions();
+    }
+    override get length(): number {
+        return this.missingTransactions();
+    }
+    private missingTransactions(): never {
+        throw new Error(
+            "The light client holds the block's header, not its transactions"
+        );
+    }
 }
 
 /** The block numbers a node's answer to `request` shows it has seen. */
@@ -401,6 +447,18 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return forwarded;
     }
 
+    // Overrides AbstractProvider._wrapBlock: a block the light client answers
+    // has no transactions, and says so instead of showing none.
+    override _wrapBlock(value: BlockParams, network: Network): Block {
+        if ((value as Partial<BlockParams>).transactions)
+            return super._wrapBlock(value, network);
+        const header = super._wrapBlock(
+            { ...value, transactions: [] },
+            network
+        );
+        return new HeaderBlock(header, this);
+    }
+
     // Overrides JsonRpcApiProvider.getRpcError: an error the light client
     // answers itself is marked as the node's same answer is (see
     // markNodeAnswer), so callers classify both alike. The nodes' answers
@@ -655,11 +713,15 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         let nodeAnswer: ComparedAnswer | undefined;
         let failure: unknown;
         try {
-            const sent = await node.trySendOnCurrentSocket(
-                request.method,
-                paramsAtBlock(request, block.ethereumBlockHash)
+            const { method, params } = atBlock(
+                request,
+                block.ethereumBlockHash
             );
-            nodeAnswer = sent && { result: sent.result };
+            const sent = await node.trySendOnCurrentSocket(method, params);
+            // a node without the proving block answers a block read null
+            const isBlockMissing =
+                method === "eth_getBlockByHash" && sent?.result === null;
+            if (sent && !isBlockMissing) nodeAnswer = { result: sent.result };
         } catch (error) {
             nodeAnswer = comparedAnswerOf(error);
             failure = error;

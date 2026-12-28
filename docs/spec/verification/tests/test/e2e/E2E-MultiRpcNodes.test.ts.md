@@ -65,6 +65,12 @@ finds nothing left to remove and resumes first. It keeps the listener's key and 
 both node sockets, the event sync service's channel is its channel, and the older select subscribes
 nothing.
 
+A clock case runs every peer's SDK in its own worker and gives a third peer two endpoints. Both
+stall their head before the peer starts (block number and latest block read as the stalled block, a
+block above it reads as no block, no notification passes, and the node lists no light client methods), and
+the head ages three agreement windows. The peer's protocol clock trails peer 0's by more than
+`agreementTime`; once the second endpoint alone resumes, it comes within one second of it.
+
 Two cases make a proxy reject the zero address's balance with the node's pruned-state answer, so the state read before a
 log window fails on it. A direct catch-up through that node, started from the watermark, answers the watermark, so it is not
 caught up, and the proxy saw no `eth_getLogs`. With a backup that was cut, then restored with that rejection while three
@@ -73,12 +79,13 @@ block the backup's failed state read named; the backup is never asked for the lo
 hold, so a later join's event moves the watermark to its block.
 
 A startup case counts what the proxied peer asked its node while starting: one `eth_chainId`, and
-as many latest-block reads as earlier blocks read by number, one pair per clock synchronization pass.
+block reads: a clock synchronization pass reads one earlier block by number, and the latest block unless the light client answers it.
 
 ## Tests
 
 - `delivers an event emitted while the peer's only RPC node was cut through the reconnect catch-up`: REQ-CHAINOBS-3-N137ZP.T1.P5, REQ-CHAINOBS-3-N137ZP.T1.P2
-- `asks its RPC node at startup for the chain id once and for the latest block only to sync the clock`: UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P1, UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P2
+- `keeps a runtime's clock on chain time through the second RPC node when the first one's head stopped before the start`: REQ-TIME-7-P2RMVT.T1.P6
+- `asks its RPC node at startup for the chain id once and for blocks only to sync the clock`: UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P1, UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P2
 - `delivers every event exactly once and keeps sending through the second RPC node when the first is cut`: INV-CHAINOBS-1-ASVKC1.T1.P7, REQ-CHAINOBS-2-2NCSQ3.T1.P6
 - `delivers the event missed while cut when a newer event arrives during the catch-up read`: REQ-CHAINOBS-3-N137ZP.T1.P7, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P6, REQ-CHAINOBS-3-N137ZP.T1.P28, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P16
 - `retries a failed catch-up read while the node stays connected`: REQ-CHAINOBS-3-N137ZP.T1.P8, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P7

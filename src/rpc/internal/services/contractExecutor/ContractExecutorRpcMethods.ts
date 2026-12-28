@@ -8,6 +8,9 @@ export class ContractExecutorRpcMethods extends AInternalRpcMethods<ContractExec
     public configure(configuration: ContractExecutorConfiguration) {
         this.service.configure(configuration);
     }
+    public setClockAdjustment(adjustmentSeconds: number) {
+        this.service.setClockAdjustment(adjustmentSeconds);
+    }
     public deploy(encodedData: string) {
         return this.service.admit((executor) => executor.deploy(encodedData));
     }

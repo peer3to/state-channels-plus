@@ -14,6 +14,7 @@ import { sleep } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import { reportFatal } from "@/utils/reportFatal";
+import { settleBy } from "@/utils/settleBy";
 import {
     type AbstractProvider,
     type EventFilter,
@@ -45,12 +46,16 @@ const REMEMBERED_LOG_BLOCKS = 128;
 /** Passes over the nodes a read makes while no node can answer it, the first one included. */
 const CHAIN_READ_PASSES = 3;
 
+/** How long close waits for answers; a request unanswered by then is rejected. */
+export const CLOSE_ANSWER_TIMEOUT_MS = 5_000;
+
 /**
  * Whether a node answered a block read with no block that it must have. The
  * latest block always exists, so null is a node fault: Besu answers null for
  * an instant around importing a new head. A block read by number is null
  * for a block not mined yet, so it is a fault only at or below the head the
- * node's own socket pushed.
+ * node's own socket pushed, or, while it pushed none, the highest head any
+ * node pushed: it lags the node that announced that block.
  */
 function isMissingBlock(
     method: string,
@@ -180,15 +185,19 @@ abstract class RpcNodesSocketSubscriber implements Subscriber {
 }
 
 /**
- * Relays `block` events from every node's socket, each new height once, so
- * a transaction wait reacts to new blocks without polling.
+ * Relays `block` events (a block's number and timestamp) from every node's
+ * socket, each new height once, so a transaction wait reacts to new blocks
+ * without polling.
  */
 class RpcNodesBlockSubscriber extends RpcNodesSocketSubscriber {
     private latestBlockNumber = -1;
-    protected readonly onEvent = (blockNumber: BlockNumber) => {
+    protected readonly onEvent = (
+        blockNumber: BlockNumber,
+        timestamp: number
+    ) => {
         if (this.paused || blockNumber <= this.latestBlockNumber) return;
         this.latestBlockNumber = blockNumber;
-        void this.provider.emit("block", blockNumber);
+        void this.provider.emit("block", blockNumber, timestamp);
     };
 
     constructor(provider: AbstractProvider, nodes: readonly RpcNodeProvider[]) {
@@ -276,6 +285,10 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     private allNodesDownWarned = false;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
+    /** Set once close began: a request no node is left for is cancelled, not fatal. */
+    private isClosing = false;
+    /** Requests queued or sent and not yet answered or failed. */
+    private readonly requestsInFlight = new Set<Promise<unknown>>();
     /**
      * Per node, the newest head its own open socket pushed. Absent until the
      * socket pushed one and again once the socket ended.
@@ -355,6 +368,45 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.reconnects = false;
         for (const node of this.nodes) node.stopReconnecting();
         this.releaseConnectionWaiters();
+    }
+
+    /**
+     * Destroys the provider once the requests queued or sent are answered, at
+     * most {@link CLOSE_ANSWER_TIMEOUT_MS} later. ethers' transaction wait
+     * reads the head from its listener and leaves that read unhandled -> a
+     * destroy under it is an unhandled rejection. Its listeners go first; an
+     * emit already under way still calls the ones it read, and an answer may
+     * lead to another read -> each round yields a macrotask before it looks.
+     * A request waiting for a node to connect is cancelled at once.
+     */
+    async close(): Promise<void> {
+        this.isClosing = true;
+        this.stopReconnecting();
+        await this.removeAllListeners();
+        const deadlineMs = Date.now() + CLOSE_ANSWER_TIMEOUT_MS;
+        for (;;) {
+            // also drains ethers' request queue, which sends on a timer
+            await sleep(0);
+            if (this.requestsInFlight.size === 0 || Date.now() >= deadlineMs)
+                break;
+            await settleBy(
+                Promise.allSettled([...this.requestsInFlight]),
+                deadlineMs
+            );
+        }
+        this.destroy();
+    }
+
+    // Overrides JsonRpcApiProvider.send: tracks each request from the moment
+    // ethers queues it, so close waits for it too.
+    override send(
+        ...args: Parameters<JsonRpcApiProvider["send"]>
+    ): ReturnType<JsonRpcApiProvider["send"]> {
+        const answer = super.send(...args);
+        this.requestsInFlight.add(answer);
+        const settled = () => this.requestsInFlight.delete(answer);
+        answer.then(settled, settled);
+        return answer;
     }
 
     /**
@@ -490,6 +542,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseHeadWaiters();
     }
 
+    /** The highest head any node's open socket pushed, or undefined when none did. */
+    private highestNodeHead(): BlockNumber | undefined {
+        return this.nodeHeads.size === 0
+            ? undefined
+            : Math.max(...this.nodeHeads.values());
+    }
+
     /** Records the heads `socket` pushes as `node`'s own, from a clean slate. */
     private trackNodeHead(node: RpcNodeProvider, socket: NodeSocket): void {
         this.nodeHeads.delete(node);
@@ -606,7 +665,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                             request.method,
                             params,
                             sent.result,
-                            this.nodeHeads.get(node)
+                            this.nodeHeads.get(node) ?? this.highestNodeHead()
                         )
                     )
                         return {
@@ -659,6 +718,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     );
                 continue;
             }
+            if (this.isClosing) throw this.cancelledRequest(request.method);
             if (!this.reconnects)
                 throw this.failRead(
                     new Error("no RPC node is connected and none reconnects"),
@@ -681,12 +741,15 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     }
 
     private assertServing(method: string): void {
-        if (this.destroyed)
-            throw makeError(
-                "RPC node provider destroyed; cancelled request",
-                "UNSUPPORTED_OPERATION",
-                { operation: method }
-            );
+        if (this.destroyed) throw this.cancelledRequest(method);
+    }
+
+    private cancelledRequest(method: string): Error {
+        return makeError(
+            "RPC node provider destroyed; cancelled request",
+            "UNSUPPORTED_OPERATION",
+            { operation: method }
+        );
     }
 
     private onNodeLost(): void {

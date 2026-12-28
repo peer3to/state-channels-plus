@@ -235,9 +235,7 @@ export default class FrontierPushedPartition extends APushedPartition {
         this.proof = SubstrateTrieProof.ofHashedNodes(nodes);
         this.held = {
             block,
-            environment: ethereumHeader.environment(
-                this.constants.baseFeePerGas
-            )
+            environment: ethereumHeader.environment(this.constants)
         };
         return {
             block,

@@ -36,7 +36,7 @@ contract StateChannelManagerProxyDepositTest is DiamondHarness {
         JoinChannel[] memory joins = _joins(100, 0);
 
         // the zero-amount join is the second one, so index 1 is what fails
-        vm.expectRevert(abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(BOB_PK)));
+        vm.expectRevert(abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(1), vm.addr(BOB_PK), ""));
         vm.prank(address(diamond));
         diamond.depositAssetsComposable(joins);
 
@@ -81,6 +81,8 @@ contract StateChannelManagerProxyDepositTest is DiamondHarness {
 
         vm.expectRevert("Only self (facet) can call this (diamond) function");
         diamond.depositAssetsComposable(joins);
+        vm.expectRevert("Only self (facet) can call this (diamond) function");
+        diamond.takeDepositsComposable(joins);
 
         assertEq(_depositCount(), 0);
     }
@@ -101,7 +103,9 @@ contract StateChannelManagerProxyDepositTest is DiamondHarness {
             _joinConfirmation(join, JOINER_PK, _twoPartyPrivateKeys(), keccak256(abi.encode(snapshot)));
 
         // the facet submits this single join as index 0 of the batch
-        vm.expectRevert(abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(0), join.participant));
+        vm.expectRevert(
+            abi.encodeWithSelector(ErrorJoinChannelAtomicFailure.selector, uint256(0), join.participant, "")
+        );
         vm.prank(join.participant);
         diamond.joinChannel(confirmation, keccak256(abi.encode(snapshot)), snapshot.forkId);
 

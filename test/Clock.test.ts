@@ -1,5 +1,10 @@
 import Clock from "@/Clock";
-import { createZeroGenesisChain } from "@test/fixtures/node/ZeroGenesisChain";
+import { sleep } from "@/utils";
+import { wallSeconds } from "@test/fixtures/ExecutorTimestamp.fixture";
+import {
+    createWatchedChain,
+    createZeroGenesisChain
+} from "@test/fixtures/node/ZeroGenesisChain";
 import { expect } from "chai";
 import { BrowserProvider } from "ethers";
 import { ethers, network } from "hardhat";
@@ -9,6 +14,11 @@ import { ethers, network } from "hardhat";
 function createSecondProvider(): BrowserProvider {
     return new BrowserProvider(network.provider);
 }
+
+/** Seconds between a private chain's blocks, the last block at the wall clock. */
+const ONE_SECOND_BLOCKS = new Array<number>(10).fill(1);
+const TWO_SECOND_BLOCKS = new Array<number>(10).fill(2);
+const TEN_SECOND_BLOCKS = new Array<number>(10).fill(10);
 
 describe("Clock", () => {
     it("initializes idempotently when real-provider calls overlap", async () => {
@@ -155,5 +165,75 @@ describe("Clock", () => {
         ).to.equal(true);
         const time = await Clock.getBlockchainTime();
         expect(time.blockNumber).to.be.greaterThanOrEqual(0);
+    });
+
+    it("starts on a stale head's time and moves forward onto the next block", async () => {
+        const chain = await createWatchedChain(TWO_SECOND_BLOCKS);
+        await sleep(6_000);
+        await Clock.init(chain);
+        expect(Clock.getClockAdjustmentSeconds()).to.be.at.most(-5);
+        const before = Clock.getTimeInSeconds();
+
+        await chain.mineAt(wallSeconds());
+
+        expect(Clock.getClockAdjustmentSeconds()).to.be.at.least(-2);
+        expect(Clock.getTimeInSeconds()).to.be.at.least(before + 3);
+        chain.destroy();
+    });
+
+    it("moves forward for a block more than one block time ahead of it, not for one exactly one ahead", async () => {
+        const chain = await createWatchedChain(TEN_SECOND_BLOCKS);
+        await Clock.init(chain);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+
+        await chain.mineAgainstClock(10);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+
+        // up to nine seconds late, the block is still more than one block time ahead
+        await chain.mineAgainstClock(20);
+        expect(Clock.getClockAdjustmentSeconds()).to.be.within(11, 20);
+        chain.destroy();
+    });
+
+    it("never moves back for a block behind it", async () => {
+        const chain = await createWatchedChain(ONE_SECOND_BLOCKS);
+        await Clock.init(chain);
+
+        await chain.mineAgainstClock(-5);
+
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+        chain.destroy();
+    });
+
+    it("ignores a block announced without a valid timestamp and follows the next one", async () => {
+        const chain = await createWatchedChain(ONE_SECOND_BLOCKS);
+        await Clock.init(chain);
+        const next = (await chain.getBlockNumber()) + 1;
+
+        await chain.emit("block", next);
+        await chain.emit("block", next, NaN);
+        await chain.emit("block", next, Infinity);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+
+        await chain.mineAgainstClock(10);
+        expect(Clock.getClockAdjustmentSeconds()).to.be.within(2, 10);
+        chain.destroy();
+    });
+
+    it("leaves a replaced provider's blocks and follows the replacement's", async () => {
+        const replaced = await createWatchedChain(TWO_SECOND_BLOCKS);
+        await Clock.init(replaced);
+        const chain = await createWatchedChain(TWO_SECOND_BLOCKS);
+        await Clock.init(chain);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+        expect(await replaced.listenerCount("block")).to.equal(0);
+
+        await replaced.mineAgainstClock(10);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+
+        await chain.mineAgainstClock(10);
+        expect(Clock.getClockAdjustmentSeconds()).to.be.within(3, 10);
+        replaced.destroy();
+        chain.destroy();
     });
 });

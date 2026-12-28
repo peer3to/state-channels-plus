@@ -3,7 +3,9 @@ import type {
     HarnessDeploymentConfig,
     HarnessLocalStateMachineDeploymentParams
 } from "./types";
+import DeployedValueMathConsumerFacetArtifact from "../../../artifacts/contracts/test/DeployedValueMathConsumerFacet.sol/DeployedValueMathConsumerFacet.json";
 import OpeningDataMathConsumerFacetArtifact from "../../../artifacts/contracts/test/OpeningDataMathConsumerFacet.sol/OpeningDataMathConsumerFacet.json";
+import SpendableDepositMathConsumerFacetArtifact from "../../../artifacts/contracts/test/SpendableDepositMathConsumerFacet.sol/SpendableDepositMathConsumerFacet.json";
 import MathConsumerFacetArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import MathStateMachineArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
 
@@ -83,4 +85,24 @@ export const OPENING_DATA_MATH_HARNESS_DEPLOYMENT: HarnessDeploymentConfig<MathS
             OpeningDataMathConsumerFacetArtifact
         ),
         getDeploymentCacheKeyFragment: () => "opening-data-consumer"
+    };
+
+/** Math with a consumer whose deposit fails while its participant has spent the funds. */
+export const SPENDABLE_DEPOSIT_MATH_HARNESS_DEPLOYMENT: HarnessDeploymentConfig<MathStateMachine> =
+    {
+        ...DEFAULT_MATH_HARNESS_DEPLOYMENT,
+        deployOnChainContracts: mathOnChainDeployer(
+            SpendableDepositMathConsumerFacetArtifact
+        ),
+        getDeploymentCacheKeyFragment: () => "spendable-deposit-consumer"
+    };
+
+/** Math with a consumer whose genesis reads an immutable and a stored value. */
+export const DEPLOYED_VALUE_MATH_HARNESS_DEPLOYMENT: HarnessDeploymentConfig<MathStateMachine> =
+    {
+        ...DEFAULT_MATH_HARNESS_DEPLOYMENT,
+        deployOnChainContracts: mathOnChainDeployer(
+            DeployedValueMathConsumerFacetArtifact
+        ),
+        getDeploymentCacheKeyFragment: () => "deployed-value-consumer"
     };

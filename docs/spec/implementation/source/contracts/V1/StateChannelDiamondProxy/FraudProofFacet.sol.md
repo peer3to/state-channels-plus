@@ -29,6 +29,9 @@
 - [`REQ-FP-10-Z3V0SY` (A conflicting-histories proof slashes exactly the participants who support both…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-z3v0sy)
 - [`INV-HIST-5-B4A6E3` (A block's inboundHeight equals the inbound height of the snapshot it commits to)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-5-b4a6e3)
 
+- [`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../../../../../specification/protocol-model/state-machines.md#req-sm-11-vvp01c)
+  Partial: `isBlockReplayValid` stores the state machine's participants in the resulting snapshot unchecked, so refusing the zero address in a consumer's own insertion is integrator-owned and not generically enforced ([`FIND-ZERO-PARTICIPANT-1-YM9RJ6`](../../../../../audit/open-findings.md#find-zero-participant-1-ym9rj6)).
+
 ## UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG
 
 Proof application

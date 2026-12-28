@@ -10,11 +10,17 @@ export const LOST_POINT = "the snapshot or full state of point";
 
 /** Three participants with two final blocks; peer 0's store loses its final point's snapshot. */
 export async function loseFinalSnapshot(h: MathPeerTestHarness) {
-    await h.lifecycle.start(3, 2);
+    await h.lifecycle.start(3, 0);
     await suppressTimeoutChecks(h, [0, 1, 2]);
+    const { stub } = h.control(h.getPeer(0));
+    await stub.recordConfirmationOperations().request();
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
     await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    // a late signature would read the lost point before the tested path does
+    await h.rpcStub.dropNetworkConfirmations(0);
+    await stub.settleConfirmationOperations().request();
     const { encodedSnapshot } = await readTipEntry(h, 0);
     const { hash } = StateSnapshot.decode(encodedSnapshot as Bytes);
-    await h.control(h.getPeer(0)).stub.deleteStoredSnapshot(hash).request();
+    await stub.deleteStoredSnapshot(hash).request();
     return { forkId: h.activeForkId!, damaged: h.getPeer(0) };
 }
