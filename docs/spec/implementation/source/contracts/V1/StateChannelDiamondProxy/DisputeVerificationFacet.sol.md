@@ -12,7 +12,7 @@
 - [`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout)](../../../../../specification/disputes/disputes.md#inv-dis-8-1gy6q5)
 - [`REQ-SM-8-8CHSQ8` (A successful slash or removal MUST return and record exactly one corresponding…)](../../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8)
 - [`REQ-SM-10-JD8TSF` (Slashing or removal of a participant absent from the state being transformed…)](../../../../../specification/protocol-model/state-machines.md#req-sm-10-jd8tsf)
-- [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
+- [`REQ-DIS-2-PKVZ7E` (Upload is limited to dispute-eligible senders)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
   Partial: `reduceAndFinalize` checks no eligibility, so anyone can reduce; only `challengeDisputeReduction` admits by bounded chain eligibility. Who may reduce is open per [`OQ-27-GT4W09` (Reducer eligibility is disabled)](../../../../../specification/open-questions.md#oq-27-gt4w09).
 - [`INV-MSG-6-1C22RD` (Balance invariant)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-6-1c22rd)
 - [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)

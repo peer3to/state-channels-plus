@@ -12,12 +12,14 @@ import "../../../contracts/V1/types/DataTypes.sol";
 contract DisputeReductionChallengeTest is DisputeLifecycleStaging {
     bytes32 internal constant WRONG_FORK = keccak256("a fork the disputes do not reduce to");
 
-    Window internal w;
+    /// the staged `Window`, encoded: solc cannot copy a dispute out of storage
+    bytes internal encodedWindow;
     /// what the surviving disputes reduce to
     Successor internal correct;
 
     function setUp() public {
-        w = _stageWindow(false, false);
+        Window memory w = _stageWindow(false, false);
+        encodedWindow = abi.encode(w);
         vm.etch(address(consumerFacet), address(new ChallengePeriodConsumerFacet()).code);
         vm.warp(w.killPeriodEnd);
         correct = _successorOf(w, _disputes(w.first, w.second), w.genesisBase);
@@ -36,11 +38,15 @@ contract DisputeReductionChallengeTest is DisputeLifecycleStaging {
     // no second challenge period: the replaced result takes no further challenge and is adopted in the same second
     function test_theResultOfASuccessfulChallengeIsFinalAtOnce() public {
         _commitAsB(WRONG_FORK);
-        assertFalse(diamond.isReduceChallengePeriodExpired(MATH_CHANNEL, w.forkId), "premise: B's result is not final");
+        assertFalse(
+            diamond.isReduceChallengePeriodExpired(MATH_CHANNEL, _window().forkId), "premise: B's result is not final"
+        );
 
         _challengeAsC();
 
-        assertTrue(diamond.isReduceChallengePeriodExpired(MATH_CHANNEL, w.forkId), "the replaced result is final");
+        assertTrue(
+            diamond.isReduceChallengePeriodExpired(MATH_CHANNEL, _window().forkId), "the replaced result is final"
+        );
         vm.expectRevert(
             abi.encodeWithSelector(ErrorDisputeChallengePeriodExpired.selector, block.timestamp, block.timestamp)
         );
@@ -63,10 +69,15 @@ contract DisputeReductionChallengeTest is DisputeLifecycleStaging {
 
     // ---- staging ----
 
+    function _window() private view returns (Window memory) {
+        return abi.decode(encodedWindow, (Window));
+    }
+
     /// B commits `reducedForkId`; time moves to the last second of its challenge period
     function _commitAsB(bytes32 reducedForkId) private {
         vm.prank(vm.addr(B_KEY));
-        ChallengePeriodConsumerFacet(address(diamond)).commitChallengeableResult(MATH_CHANNEL, w.forkId, reducedForkId);
+        ChallengePeriodConsumerFacet(address(diamond))
+            .commitChallengeableResult(MATH_CHANNEL, _window().forkId, reducedForkId);
         vm.warp(vm.getBlockTimestamp() + diamond.getEvidenceTime() - 1);
     }
 
@@ -77,9 +88,9 @@ contract DisputeReductionChallengeTest is DisputeLifecycleStaging {
     function _challengeAs(uint256 challengerPk) private {
         vm.prank(vm.addr(challengerPk));
         diamond.challengeDisputeReduction(
-            _disputes(w.first, w.second),
-            w.genesisBase.latestStateSnapshot,
-            w.genesisBase.encodedLatestState,
+            _disputes(_window().first, _window().second),
+            _window().genesisBase.latestStateSnapshot,
+            _window().genesisBase.encodedLatestState,
             new MessageBlock[](0)
         );
     }
@@ -94,14 +105,14 @@ contract DisputeReductionChallengeTest is DisputeLifecycleStaging {
 
     function _assertReducedResult(bytes32 reducedForkId, uint256 timestamp, uint256 reducerPk) private view {
         (bytes32 storedForkId, uint256 storedTimestamp, address reducer) =
-            diamond.getReducedResult(MATH_CHANNEL, w.forkId);
+            diamond.getReducedResult(MATH_CHANNEL, _window().forkId);
         assertEq(storedForkId, reducedForkId, "the stored fork");
         assertEq(storedTimestamp, timestamp, "the start of its challenge period");
         assertEq(reducer, vm.addr(reducerPk), "its reducer");
     }
 
     function _assertDisputesSurvive() private view {
-        assertTrue(_isDisputeSurviving(diamond, w.first), "A's dispute stays");
-        assertTrue(_isDisputeSurviving(diamond, w.second), "B's dispute stays");
+        assertTrue(_isDisputeSurviving(diamond, _window().first), "A's dispute stays");
+        assertTrue(_isDisputeSurviving(diamond, _window().second), "B's dispute stays");
     }
 }

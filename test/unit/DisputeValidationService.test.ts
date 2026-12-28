@@ -222,9 +222,7 @@ describe("Unit: DisputeValidationService", function () {
             // past it (same recipe as the notLatestState e2e)
             const earlierView = await captureEarlierView(h, 0, 2);
             await h.transition.advanceState({ count: 3 });
-            await stubEarlierViewDispute(h, 0, earlierView, {
-                autoRestore: true
-            });
+            await stubEarlierViewDispute(h, 0, earlierView);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
 
             // sanity: the auditor knows a newer block signed by the disputer
@@ -266,7 +264,7 @@ describe("Unit: DisputeValidationService", function () {
             await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(0);
-            expect(dispute.input.selfRemoval).to.equal(true);
+            expect(dispute.input.selfRemovals.length).to.equal(1);
 
             // sanity: exactly at the boundary the strict `>` must not flag
             const disputer = h.getPeer(0).address;
@@ -290,7 +288,7 @@ describe("Unit: DisputeValidationService", function () {
             // self-removal is the dispute's stated reason (see boundary test)
             await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            expect(dispute.input.selfRemoval).to.equal(true);
+            expect(dispute.input.selfRemovals.length).to.equal(1);
 
             const run = await h.dispute.auditDispute(1, dispute);
             expect(run).to.include({ outcome: "returned", isValid: true });
@@ -943,7 +941,7 @@ describe("Unit: DisputeValidationService", function () {
                 "0x0000000000000000000000000000000000000000"
             );
             expect(dispute.input.onChainSlashes).to.have.length(0);
-            expect(dispute.input.selfRemoval).to.equal(false);
+            expect(dispute.input.selfRemovals.length).to.equal(0);
             dispute.input.requireExistingDisputeWindow = true;
             const run = await h.dispute.auditDispute(1, dispute);
             expect(run).to.include({ outcome: "returned", isValid: true });
@@ -960,7 +958,7 @@ describe("Unit: DisputeValidationService", function () {
                 "0x0000000000000000000000000000000000000000"
             );
             expect(dispute.input.onChainSlashes.length).to.equal(0);
-            expect(dispute.input.selfRemoval).to.equal(false);
+            expect(dispute.input.selfRemovals.length).to.equal(0);
 
             const run = await h.dispute.auditDispute(1, dispute);
             expect(run).to.include({ outcome: "returned", isValid: false });
@@ -1009,9 +1007,7 @@ describe("Unit: DisputeValidationService", function () {
             await h.lifecycle.start(3, 2);
             const earlierView = await captureEarlierView(h, 0, 2);
             await h.transition.advanceState({ count: 3 });
-            await stubEarlierViewDispute(h, 0, earlierView, {
-                autoRestore: true
-            });
+            await stubEarlierViewDispute(h, 0, earlierView);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
 
             const first = await h.dispute.auditDispute(1, dispute);
@@ -1454,14 +1450,14 @@ describe("Unit: DisputeValidationService", function () {
                 .request();
             expect(Number(dispute.input.timeout.blockHeight)).to.equal(3);
 
-            // only the block author may post its calldata on-chain
-            const block2Author = h.peers.find(
-                (p) => p.address === block2!.author
-            )!;
-            await h.transition.postBlockCalldataOnChainWait(
-                block2Author,
-                block2!.encodedSignedBlock
-            );
+            // the auditor knows a post of block 2 the dispute does not claim
+            await h
+                .control(h.getPeer(1))
+                .validation.stageBlockCalldata(
+                    block2!.encodedSignedBlock,
+                    block2!.timestamp + wait + 1
+                )
+                .request();
 
             const run = await h.dispute.auditDispute(1, dispute);
             expect(run).to.include({ outcome: "returned", isValid: false });

@@ -68,7 +68,7 @@ describe("E2E: dispute validation / futureBlock", function () {
             if (
                 dispute.input.timeout.participant !== ethers.ZeroAddress ||
                 dispute.input.onChainSlashes.length !== 0 ||
-                !dispute.input.selfRemoval
+                dispute.input.selfRemovals.length === 0
             )
                 throw new Error(
                     "expected a self-removal dispute without a timeout or slashes"

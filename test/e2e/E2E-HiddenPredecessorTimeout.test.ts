@@ -3,10 +3,7 @@ import {
     fireWriterTimeout,
     waitPastWriterDeadline
 } from "@test/fixtures/AcceptedOwnDisputeStaging";
-import {
-    committedDisputeLogs,
-    postedAuditingDataOf
-} from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { postedAuditingDataOf } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
 import { assertHeldWindowOutcome } from "@test/fixtures/HeldWindowReduction";
 import {
@@ -14,7 +11,11 @@ import {
     latestBlockOf,
     stageHiddenPredecessor
 } from "@test/fixtures/HiddenPredecessorStaging";
-import { stageLatePostDuringTimeoutUploads } from "@test/fixtures/LatePostStaging";
+import {
+    expectPostRefused,
+    postRestampedBlock,
+    stageWithheldBlockTimeoutUploads
+} from "@test/fixtures/LatePostStaging";
 import { stageOldBranchTimeout } from "@test/fixtures/OldBranchTimeoutStaging";
 import { stageSharedFinalTimeout } from "@test/fixtures/SharedFinalTimeoutStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -66,10 +67,8 @@ describe("E2E: timeout of a hidden predecessor", function () {
             restoreBobIntake
         } = await stageHiddenPredecessor(h, { isSameTimestamp: false });
         const { p2pTime } = await h.execOnHost(bob, (sm) => sm.timeConfig);
-        // past the response time the block's own timestamp would give Bob
-        await h.event.waitUntilTimestamp(hidden.timestamp + p2pTime + 1);
-
         await restoreBobIntake();
+        await h.event.waitUntilTimestamp(hidden.timestamp + p2pTime - 1);
         const { onChainTimestamp } =
             await h.transition.postBlockCalldataOnChainWait(
                 alice,
@@ -84,6 +83,8 @@ describe("E2E: timeout of a hidden predecessor", function () {
                 hidden.height + 1,
             h.event.protocolEventTimeoutMs()
         );
+        // past the response time the block's own timestamp would give Bob
+        await h.event.waitUntilTimestamp(hidden.timestamp + p2pTime + 1);
         await h.transition.peerWrite({
             peer: bob.index,
             waitForPeers: [bob.index, charlie.index]
@@ -99,48 +100,38 @@ describe("E2E: timeout of a hidden predecessor", function () {
         });
     });
 
-    it("Alice posts the hidden block after her deadline → Bob rejects the block unsigned and forces her timeout at once: the reduction removes her, Bob and Charlie stay, nobody is slashed", async function () {
+    it("Alice posts the hidden block after her deadline → the chain refuses the post and Bob's plain timeout goes through: the reduction removes her, Bob and Charlie stay, nobody is slashed", async function () {
         const h = TestSession.getHarness();
-        const {
-            forkId,
-            alice,
-            bob,
-            charlie,
-            hidden,
-            encodedHiddenBlock,
-            restoreBobIntake
-        } = await stageHiddenPredecessor(h, { isSameTimestamp: false });
-        await waitPastWriterDeadline(h, bob.index);
-        // Bob's own timer already fired while it was held off: the late post
-        // alone triggers his timeout
-        await h.control(bob).stub.restoreSuppressTimeoutCheck().request();
-        await restoreBobIntake();
-        await h.transition.postBlockCalldataOnChainWait(
-            alice,
-            encodedHiddenBlock
-        );
+        const { forkId, alice, bob, charlie, hidden, encodedHiddenBlock } =
+            await stageHiddenPredecessor(h, { isSameTimestamp: false });
+        const deadline = await waitPastWriterDeadline(h, bob.index);
+        await expectPostRefused(h, alice, encodedHiddenBlock);
+        await fireWriterTimeout(h, bob.index, deadline);
         const { input } = await waitForCommittedDisputeOf(
             h,
-            alice.index,
+            charlie.index,
             bob.address
         );
         expect(input.timeout.participant).to.equal(alice.address);
-        expect(input.timeout.isForced).to.equal(true);
+        expect(input.timeout.isForced).to.equal(false);
         expect(Number(input.timeout.blockHeight)).to.equal(hidden.height);
-        expect(
-            await h.control(bob).query.getNextBlockHeight(forkId).request(),
-            "Bob did not accept the late block"
-        ).to.equal(hidden.height);
         await assertHeldWindowOutcome(h, forkId, {
             timedOut: alice.address,
             seated: [bob, charlie]
         });
     });
 
-    it("Alice posts her block after her deadline while the plain timeout uploads of Bob and Charlie are in flight → the chain refuses both, both reject the block and upload forced ones: the reduction removes her, Bob and Charlie stay, nobody is slashed", async function () {
+    it("Alice's block has a timestamp after her turn and she posts it while the plain timeout uploads of Bob and Charlie are in flight → the chain refuses both, and both upload forced ones: the reduction removes her, Bob and Charlie stay and are not slashed", async function () {
         const h = TestSession.getHarness();
-        const { forkId, alice, others, uploads } =
-            await stageLatePostDuringTimeoutUploads(h);
+        const { forkId, alice, others, uploads, authored } =
+            await stageWithheldBlockTimeoutUploads(h);
+        await expectPostRefused(h, alice, authored.encodedSignedBlock);
+        await postRestampedBlock(h, alice, authored.encodedSignedBlock);
+        await h.event.waitUntilEventOccurs(
+            "onBlockCalldataPosted",
+            undefined,
+            others.map(({ index }) => index)
+        );
         for (const upload of uploads) await upload.release();
         for (const [i, peer] of others.entries()) {
             const { input } = await waitForCommittedDisputeOf(
@@ -166,21 +157,12 @@ describe("E2E: timeout of a hidden predecessor", function () {
         });
     });
 
-    it("Alice posts the hidden block after her deadline and after Bob's plain timeout landed → Charlie's audit still accepts Bob's dispute: the reduction removes her, Bob and Charlie stay, nobody is slashed", async function () {
+    it("Alice's block has a timestamp after her turn and she posts it after the plain timeouts of Bob and Charlie → an audit still accepts Bob's dispute: the reduction removes her, Bob and Charlie stay and are not slashed", async function () {
         const h = TestSession.getHarness();
-        const {
-            forkId,
-            alice,
-            bob,
-            charlie,
-            encodedHiddenBlock,
-            restoreBobIntake
-        } = await stageHiddenPredecessor(h, { isSameTimestamp: false });
-        await fireWriterTimeout(
-            h,
-            bob.index,
-            await waitPastWriterDeadline(h, bob.index)
-        );
+        const { forkId, alice, others, uploads, authored } =
+            await stageWithheldBlockTimeoutUploads(h);
+        const [bob, charlie] = others;
+        for (const upload of uploads) await upload.release();
         const dispute = await waitForCommittedDisputeOf(
             h,
             charlie.index,
@@ -188,12 +170,8 @@ describe("E2E: timeout of a hidden predecessor", function () {
         );
         expect(dispute.input.timeout.participant).to.equal(alice.address);
         expect(dispute.input.timeout.isForced).to.equal(false);
-        await restoreBobIntake();
         h.event.resetEventSpies();
-        await h.transition.postBlockCalldataOnChainWait(
-            alice,
-            encodedHiddenBlock
-        );
+        await postRestampedBlock(h, alice, authored.encodedSignedBlock);
         await h.event.waitUntilEventOccurs("onBlockCalldataPosted", undefined, [
             bob.index,
             charlie.index
@@ -218,14 +196,8 @@ describe("E2E: timeout of a hidden predecessor", function () {
         expect(audit).to.include({ outcome: "returned", isValid: true });
         await assertHeldWindowOutcome(h, forkId, {
             timedOut: alice.address,
-            seated: [bob, charlie]
+            seated: others
         });
-        expect(
-            (await committedDisputeLogs(h)).filter(
-                ({ disputer }) => disputer === bob.address
-            ),
-            "the late post makes no second dispute of Bob"
-        ).to.have.length(1);
     });
 
     it("old branch: Alice's side block consumes the JOIN at a height Bob finalized and pruned, and Charlie times Bob out right after it → the reduction continues Bob's final history without Charlie's timeout: Alice, Bob and Charlie stay, and nobody is killed or slashed", async function () {

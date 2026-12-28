@@ -18,7 +18,7 @@ describe("E2E: dispute validation / disputeInputFields / forkId", function () {
             dispute.input.forkId = randomHash();
             dispute.input.timeout.participant = ethers.ZeroAddress;
             dispute.input.onChainSlashes = [];
-            dispute.input.selfRemoval = true;
+            dispute.input.selfRemovals = [dispute.input.disputer];
         });
 
         // 1) Honest peers observe the disputeCommitted event (the junk dispute lands on-chain).

@@ -185,9 +185,9 @@ describe("LoggerUtils", function () {
     });
 
     it("names a selector the SDK contract surface declares", function () {
-        // selector of the manager's postBlockCalldata(SignedBlock,uint256)
+        // selector of the manager's postBlockCalldata(SignedBlock)
         const functionSelector = ethers
-            .id("postBlockCalldata((bytes,bytes),uint256)")
+            .id("postBlockCalldata((bytes,bytes))")
             .slice(0, 10);
 
         expect(

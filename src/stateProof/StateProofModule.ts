@@ -298,7 +298,7 @@ export class StateProofModule {
 
     /**
      * Whether the fork's proof is fixed for the dispute game: this node
-     * casts its view of the fork (the own-upload marker, set under the
+     * disputes the fork or signed a merged dispute of it (set under the
      * validation mutex). No appends, signature merges, finality or
      * compaction; a newer anchor still prunes it (`reRoot`).
      */

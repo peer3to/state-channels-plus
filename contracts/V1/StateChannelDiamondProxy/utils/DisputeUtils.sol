@@ -175,7 +175,7 @@ function _hasDisputeReason(DisputeInput memory input, StateSnapshot memory lates
     }
     bool isForcedInboundMessage =
         input.lastInboundMessageBlockHeight > latestStateSnapshot.snapshotData.latestInboundMessageBlockHeight;
-    return input.timeout.participant != address(0) || input.onChainSlashes.length > 0 || input.selfRemoval
+    return input.timeout.participant != address(0) || input.onChainSlashes.length > 0 || input.selfRemovals.length > 0
         || isForcedInboundMessage || input.requireExistingDisputeWindow;
 }
 

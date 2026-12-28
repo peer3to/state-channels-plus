@@ -44,7 +44,7 @@ describe("E2E: Gas Usage", function () {
             await author.p2pInstance.stateChannelManagerContract.getAddress()
         );
         expect(post!.functionSelector).to.equal(
-            ethers.id("postBlockCalldata((bytes,bytes),uint256)").slice(0, 10)
+            ethers.id("postBlockCalldata((bytes,bytes))").slice(0, 10)
         );
         expect(post!.successCount).to.equal(1);
         expect(post!.revertedCount).to.equal(0);

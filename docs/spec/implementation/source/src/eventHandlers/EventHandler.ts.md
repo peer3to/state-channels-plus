@@ -23,6 +23,7 @@
 - [`REQ-SP-15-MZCRY7` (A newer same-fork chain anchor becomes the start of the maintained proof, also…)](../../../../specification/disputes/state-proofs.md#req-sp-15-mzcry7)
 - [`REQ-DISPUTE-PIPE-15-ZS77M3` (Audit disputes that precede the fork installation)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-15-zs77m3)
 - [`REQ-DISPUTE-PIPE-16-QBR5E3` (Dispute a retained slash on the successor)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-16-qbr5e3)
+- [`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../../../../specification/disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)
 
 ## UNIT-TEST-EVENT-HANDLER-1-RZ2C7W
 

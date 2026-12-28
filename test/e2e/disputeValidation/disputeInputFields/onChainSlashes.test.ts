@@ -41,7 +41,7 @@ describe("E2E: dispute validation / disputeInputFields / onChainSlashes", functi
             async (dispute, sm, args) => {
                 dispute.input.timeout.participant =
                     sm.p2pManager.localRpc.dispute.zeroAddress;
-                dispute.input.selfRemoval = false;
+                dispute.input.selfRemovals = [];
                 dispute.input.requireExistingDisputeWindow = false;
                 dispute.input.onChainSlashes = [args.slashedAddress as string];
                 // the committed list drops peer 1 from the historic set -> final, no auditing data owed

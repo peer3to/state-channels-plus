@@ -15,7 +15,9 @@ import {
 import {
     committedDisputeLogs,
     latestProofBlock,
-    stageSpamAfterOwnDispute
+    stageKillAndReplacement,
+    stageSpamAfterOwnDispute,
+    waitPastKillPeriod
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     killSpamDispute,
@@ -31,6 +33,7 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
+import { ZeroAddress } from "ethers";
 
 // a long evidence period keeps the staged kill and evidence deadlines apart
 const EVIDENCE_TIME = 14;
@@ -38,6 +41,35 @@ const EVIDENCE_PERIOD_EXPIRED = "RaceConditionDisputeEvidencePeriodExpired";
 const WINDOW_NOT_OPEN = "RaceConditionDisputeWindowNotOpen";
 
 describe("Unit: evidence submission when the dispute window opens", function () {
+    it("the chain throttles the upload that goes with a kill, and the evidence period closes before its retry -> nothing more is uploaded and nothing is fatal", async function () {
+        const h = TestSession.getHarness();
+        const {
+            forkId,
+            replacer: auditor,
+            replacement,
+            delayedUpload: retry
+        } = await stageKillAndReplacement(h, {
+            holdReplacement: false,
+            failWith: {
+                customError: "ErrorDisputeThrottled",
+                customErrorArgs: [ZeroAddress, "4", "1"],
+                at: "send",
+                times: 1
+            }
+        });
+        await waitFor(
+            async () => (await retry.heldCount()) > 0,
+            h.event.protocolEventTimeoutMs()
+        );
+        await waitPastKillPeriod(h, forkId, auditor.index);
+
+        await retry.release(true);
+        await h.rpcStub.waitUntilDisputeMutexIdle(auditor.index);
+        await TestSession.settleDetached();
+
+        expect(await replacement.submissions()).to.have.length(1);
+    });
+
     it("U127: the initial dispute names a state below the peer's view -> the first audit finds more evidence and the peer's own dispute lands at once", async function () {
         const h = TestSession.getHarness();
         // peer 2 is away before block one: its view is the genesis
@@ -191,9 +223,10 @@ describe("Unit: evidence that missed the evidence period", function () {
                     ({ revert }) => revert?.name
                 )
             ).to.deep.equal([WINDOW_NOT_OPEN]);
+            // it signed that dispute: the fork stays frozen
             expect(
                 await h.control(late.peer).query.didIDispute(forkId).request()
-            ).to.equal(false);
+            ).to.equal(true);
         } finally {
             errors.remove();
         }
@@ -307,11 +340,11 @@ describe("Unit: evidence that missed the evidence period", function () {
             );
             expect(
                 Codec.decode(submissions[0].encodedDispute, Type.Dispute).input
-                    .selfRemoval
-            ).to.equal(true);
+                    .selfRemovals.length
+            ).to.equal(1);
             expect(
                 await h.control(leaver.peer).query.didIDispute(forkId).request()
-            ).to.equal(false);
+            ).to.equal(true);
         } finally {
             errors.remove();
         }
@@ -477,7 +510,7 @@ describe("Unit: kill then dispute", function () {
         expect(late.storedProof).to.equal(undefined);
     });
 
-    it("a slow auditor's kill and dispute come after another auditor's kill and replacement closed the evidence period → the chain takes the satisfied kill and refuses the upload as the lost evidence race: the marker rolls back, no kill goes alone, and its event pipeline stays alive", async function () {
+    it("a slow auditor's kill and dispute come after another auditor's kill and replacement closed the evidence period → the chain takes the satisfied kill and refuses the upload as the lost evidence race: the marker stays, no kill goes alone, and its event pipeline stays alive", async function () {
         const h = TestSession.getHarness();
         const { forkId, slow, slowKills, slowSubmissions } =
             await stageSlowAuditorPastEvidencePeriod(h);
@@ -497,13 +530,13 @@ describe("Unit: kill then dispute", function () {
         );
         expect(submissions[0].revert?.name).to.equal(EVIDENCE_PERIOD_EXPIRED);
         expect(await slowKills.applies()).to.deep.equal([]);
-        // its dispute did not land, and its marker rolled back
+        // its dispute is not on chain, and the fork stays frozen
         expect(
             (await committedDisputeLogs(h)).map((log) => log.disputer)
         ).to.not.include(slow.address);
         expect(
             await h.control(slow).query.didIDispute(forkId).request()
-        ).to.equal(false);
+        ).to.equal(true);
         // every dispute event the slow auditor handled settled without a
         // pipeline failure, and it was not aborted
         expect(await eventPipelineOutcome(h, slow.index)).to.deep.equal({
@@ -587,7 +620,7 @@ describe("Unit: kill then dispute", function () {
                 (sm, args) => sm.storage.disputes.didIDispute(args.forkId),
                 { forkId }
             )
-        ).to.equal(false);
+        ).to.equal(true);
         expect(await eventPipelineOutcome(h, slow.index)).to.deep.equal({
             failedBlocks: 0,
             isDisposed: false

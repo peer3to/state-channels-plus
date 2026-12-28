@@ -836,6 +836,9 @@ export default class EventSyncService {
             channelId,
             forkId
         )) {
+            // a deleted fork dropped its disputes: a handler of one that waits
+            // for this recovery would wait for itself
+            if (this.isDeletedReducedFork(forkId)) return missing;
             const recovered = found.filter(({ commitment }) =>
                 missing.has(commitment)
             );

@@ -50,11 +50,13 @@ export function protocolEventTimeoutMs(
         settlementMarginSeconds?: number;
     } = {}
 ): number {
-    // After the timeout becomes eligible, allow the full evidence window for
+    // After the timeout becomes eligible, the disputer waits agreementTime for
+    // the members' signatures. Then allow the full evidence window for
     // the dispute upload, audit, fraud-proof transaction, and kill event.
     return (
         // block one, the first produced block, carries the grace
         participantTimeoutWaitMs(timeConfig, withFirstBlockGrace ? 1 : 2, 0) +
+        timeConfig.agreementTime * 1000 +
         evidencePeriodWaitMs(timeConfig, settlementMarginSeconds)
     );
 }

@@ -1,6 +1,6 @@
 import type { ContractExecutionResult } from "@/evm/contractExecutor";
-import type { SyncPayload } from "@/types";
-import { SyncPayloadEthersType } from "@/types";
+import type { DisputeView, SyncPayload } from "@/types";
+import { DisputeViewEthersType, SyncPayloadEthersType } from "@/types";
 import {
     BlockEthersType,
     BlockCommitmentEthersType,
@@ -169,7 +169,8 @@ type StructType =
     | BalanceStruct
     | SignedBlockStruct
     | StateProofStruct
-    | SyncPayload;
+    | SyncPayload
+    | DisputeView;
 
 // Enum for better autocomplete and type safety
 export enum Type {
@@ -194,7 +195,8 @@ export enum Type {
     Balance,
     SignedBlock,
     StateProof,
-    SyncPayload
+    SyncPayload,
+    DisputeView
 }
 
 /** The bytes of one ABI word. */
@@ -229,6 +231,7 @@ export class Codec {
         [Type.SignedBlock, SignedBlockEthersType],
         [Type.StateProof, StateProofEthersType],
         [Type.SyncPayload, SyncPayloadEthersType],
+        [Type.DisputeView, DisputeViewEthersType],
         // Fraud proofs
         [FraudProofType.BlockDoubleSign, BlockDoubleSignProofEthersType],
         [
@@ -449,6 +452,7 @@ export class Codec {
         type: Type.SnapshotData
     ): SnapshotDataStruct;
     public static decode(encoded: Bytes, type: Type.SyncPayload): SyncPayload;
+    public static decode(encoded: Bytes, type: Type.DisputeView): DisputeView;
     public static decode(
         encoded: Bytes,
         type: Type.JoinChannelBlock

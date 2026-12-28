@@ -27,6 +27,7 @@ export class AssertDisputeActions<
         await this.committedWait(options);
     }
 
+    /** Every listed peer uploaded its own dispute, or saw the final dispute that settled the fork without it. */
     async initiatedWait(options?: {
         peersIndices?: number[];
         timeoutMs?: number;
@@ -42,14 +43,10 @@ export class AssertDisputeActions<
 
         const peers = this.harness.getFilteredOrHonestPeers(peersIndices);
 
-        const expectedCounts = peers.map((peer) => ({
-            peerId: peer.index,
-            expectedCount: 1
-        }));
-
-        await this.harness.event.waitForEventCounts(
+        await this.countsOrFinalWait(
             "onInitiatingDispute",
-            expectedCounts,
+            peers.map(({ index }) => index),
+            (count) => count === 1,
             timeoutMs
         );
 
@@ -106,16 +103,14 @@ export class AssertDisputeActions<
 
         const peers = this.harness.getFilteredOrHonestPeers(peersIndices);
 
-        const expectedCounts = peers.map((p) => ({
-            peerId: p.index,
-            expectedCount: expectedCount
-        }));
-
-        await this.harness.event.waitForEventCounts(
+        await this.countsOrFinalWait(
             "onDisputeCommitted",
-            expectedCounts,
-            timeoutMs,
-            { mode }
+            peers.map(({ index }) => index),
+            (count) =>
+                mode === "exact"
+                    ? count === expectedCount
+                    : count >= expectedCount,
+            timeoutMs
         );
     }
 
@@ -280,5 +275,34 @@ export class AssertDisputeActions<
             unexpected,
             `unexpected on-chain slashes: ${unexpected.join(", ")}`
         ).to.have.length(0);
+    }
+
+    /** Waits until the event count of every listed peer is enough. In a co-signed session a final dispute counts as enough: no further upload follows one. */
+    private async countsOrFinalWait(
+        eventName: "onInitiatingDispute" | "onDisputeCommitted",
+        peerIndices: number[],
+        isEnough: (count: number) => boolean,
+        timeoutMs: number
+    ): Promise<void> {
+        const { event } = this.harness;
+        const counts = () =>
+            peerIndices.map((peerIndex) => ({
+                peerIndex,
+                count: event.getEventCallCount(peerIndex, eventName),
+                hasSeenFinal:
+                    this.harness.options.isCosigned === true &&
+                    event.hasSeenFinalDispute(peerIndex)
+            }));
+        await this.harness.eventCountsBarrier.waitFor(
+            () =>
+                counts().every(
+                    ({ count, hasSeenFinal }) => hasSeenFinal || isEnough(count)
+                ),
+            {
+                timeoutMs,
+                timeoutMessageFn: () =>
+                    `${eventName} counts not reached within ${timeoutMs}ms, actual: ${JSON.stringify(counts())}`
+            }
+        );
     }
 }

@@ -14,6 +14,7 @@ import "./StateProofFacet.sol";
 import "../types/DisputeTypes.sol";
 import "../types/MessageTypeHashes.sol";
 import "./utils/GeneralUtils.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import "./UtilityFacet.sol";
 
 /// @dev The proxy implements only the functions that need its own storage and
@@ -181,13 +182,18 @@ contract StateChannelManagerProxy is StateChannelCommon {
      *     If the msg.sender provides junk(an invalid SignedBlock), a fraud proof can slash the msg.sender, by verifying the junk data against the commitment.
      *     If msg.sender is not part of the channel, other peers will ignore emitted events and commitments. The sender will still pay tx fees on-chain.
      */
-    function postBlockCalldata(SignedBlock memory signedBlock, uint256 maxTimestamp) public {
-        //Time is the only race condition we need to take into account
-        require(
-            block.timestamp <= maxTimestamp, RaceConditionBlockCalldataTimestampTooLate(maxTimestamp, block.timestamp)
-        );
+    function postBlockCalldata(SignedBlock memory signedBlock) public {
         bytes32 commitment = keccak256(abi.encode(signedBlock, block.timestamp));
         Block memory _block = UtilityFacet(codeUtilityFacet).decodeBlock(signedBlock.encodedBlock);
+
+        // Time is the only race condition we need to take into account. The limit runs from the block's own timestamp, so
+        // it never ends after the next writer's deadline; a sum that overflows is no limit
+        (bool isBounded, uint256 maxTimestamp) =
+            Math.tryAdd(_block.transaction.header.timestamp, _getAgreementTime() + _getChainFallbackTime());
+        require(
+            !isBounded || block.timestamp <= maxTimestamp,
+            RaceConditionBlockCalldataTimestampTooLate(maxTimestamp, block.timestamp)
+        );
 
         // Extract values for better readability
         bytes32 channelId = _block.transaction.header.channelId;

@@ -27,7 +27,7 @@ The fork scenarios use the shared evidence window. A full-pool run recorded a va
 
 ## Tests
 
-- `unpublished newcomer survives timeout rejection and applies resumed verified history`: REQ-SM-11-VVP01C.T1.P15
+- `unpublished newcomer survives timeout rejection and applies resumed verified history`: REQ-SM-11-VVP01C.T1.P15, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P14
 - `chain-eligible participants still open a real timeout dispute`: REQ-SM-11-VVP01C.T1.P18
 - `a reduce onto a fork disputed while it was pending lands alone; the latest undisputed fork is adopted once that fork reduces`: REQ-ENFSNAP-4-ESP98F.T1.P20
 - `off-chain promotion gains dispute standing only after snapshot publication`: REQ-SM-11-VVP01C.T1.P14

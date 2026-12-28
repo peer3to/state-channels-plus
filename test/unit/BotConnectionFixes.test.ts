@@ -342,8 +342,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await recorder.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 expect(await h.query.getOnChainSnapshotHash()).to.equal(
                     snapshotBefore
                 );
@@ -764,8 +764,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await disputes.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 expect(await comparisons.comparisons()).to.deep.equal([]);
                 // its own dispute does not complete the leave
                 expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
@@ -817,8 +817,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await disputes.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 expect(await comparisons.comparisons()).to.deep.equal([]);
 
                 await h.dispute.resolveDisputeWait({
@@ -864,8 +864,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await disputes.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 // the fork is still disputed and not reduced
                 expect(
                     await h.control(leaver).query.didIDispute(forkId).request()
@@ -938,8 +938,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await disputes.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 expect(submission.revert?.name).to.equal(
                     "ErrorCantParticipateInDispute"
                 );
@@ -1268,8 +1268,8 @@ describe("Unit: bot-connection fixes", function () {
                 const [submission] = await disputes.submissions();
                 expect(
                     Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .selfRemoval
-                ).to.equal(true);
+                        .selfRemovals.length
+                ).to.equal(1);
                 expect(await disputes.submissions()).to.have.length(1);
                 expect(
                     (await h.channelManager.isChannelOpen(h.channelId))[0]

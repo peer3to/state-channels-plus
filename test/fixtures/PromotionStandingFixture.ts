@@ -90,6 +90,16 @@ export async function assertPromotionDisputeStanding() {
     }
 }
 
+/** Whether the peer signed a dispute of its fork, its own or a merged one. */
+function hasSignedDispute(h: MathPeerTestHarness, peerIndex: number) {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        (sm) =>
+            sm.storage.disputes["ownDisputes"].get(sm.forkId)?.hasSigned ??
+            false
+    );
+}
+
 export async function assertUnpublishedPromotionTimeout() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
@@ -140,7 +150,9 @@ export async function assertUnpublishedPromotionTimeout() {
         expect(observed.attempts).to.be.greaterThan(0);
         expect(observed.status).to.equal(Status.PARTICIPATING);
         expect(observed.disposed).to.equal(false);
+        // the chain would refuse its dispute: it signed none and is not frozen
         expect(observed.didDispute).to.equal(false);
+        expect(await hasSignedDispute(h, newcomer.index)).to.equal(false);
         const hasAcceptedDispute = await h.execOnHost(
             h.getPeer(newcomer.index),
             // waits for the dispute mutex a refused attempt must release
@@ -190,6 +202,63 @@ export async function assertUnpublishedPromotionTimeout() {
                 .control(h.getPeer(index))
                 .stub.restoreDisputeInitiation()
                 .request();
+        await publication.release();
+    }
+}
+
+/**
+ * A participant inserted off chain, whose snapshot is not posted, holds the
+ * fraud proof of a double sign: the chain takes proofs from any sender, so it
+ * sends the proof alone, signs no dispute and goes on with the fork. The
+ * other participants dispute nothing.
+ */
+export async function assertUnpublishedPromotionSendsProofAlone() {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(3, 1, { maxChannelParticipants: 4 });
+    const { peer: newcomer } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: [0, 1, 2],
+        minimumBlocks: 2,
+        maximumBlocks: 20
+    });
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+    const publication = await h.rpcStub.holdSnapshotPostSend(newcomer.index);
+    await h.dispute.suppressDisputeInitiation([0, 1, 2]);
+    for (const { index } of h.peers)
+        await h.rpcStub.suppressTimeoutCheck(index);
+    try {
+        await h.transition.insertParticipantOffChain(newcomer.address, 5n, {
+            waitForPeers: [0, 1, 2, newcomer.index],
+            waitForFinalization: true
+        });
+        const uploads = await h.rpcStub.recordDisputeSubmissions(
+            newcomer.index,
+            { forward: true }
+        );
+        const cheater = h.getPeer(0);
+        await h.byzantine.submitDoubleSignBlock(cheater.index);
+        await waitFor(
+            async () =>
+                (
+                    await h
+                        .control(newcomer)
+                        .query.getOnChainSlashedParticipants()
+                        .request()
+                ).includes(cheater.address),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        expect(await uploads.submissions()).to.deep.equal([]);
+        // the slash asks for a dispute again, and that attempt releases too
+        await waitFor(
+            async () =>
+                !(await h.execOnHost(h.getPeer(newcomer.index), (sm) =>
+                    sm.storage.disputes.didIDispute(sm.forkId)
+                )),
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(await hasSignedDispute(h, newcomer.index)).to.equal(false);
+        await uploads.restore();
+    } finally {
         await publication.release();
     }
 }

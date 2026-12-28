@@ -16,12 +16,15 @@ export default class DisputeLatestStateAudit {
     constructor(
         private readonly stateManager: StateManager,
         private readonly disputeFraudProofService: DisputeFraudProofService,
-        private readonly logger: Logger
+        private readonly logger: Logger,
+        /** a peer's view, which is not on chain */
+        isView: boolean
     ) {
         this.timeoutAudit = new DisputeTimeoutAudit(
             stateManager,
             disputeFraudProofService,
-            logger
+            logger,
+            isView
         );
     }
 

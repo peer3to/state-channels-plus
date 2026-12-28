@@ -1,4 +1,5 @@
 import ADiamondStateMachine from "@/ADiamondStateMachine";
+import Clock from "@/Clock";
 import { Block, StateSnapshot } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
@@ -45,7 +46,8 @@ export type EventCoordinate = {
 
 export class EventHandler {
     private logger: Logger;
-    private disputeHandlingPromises = new Map<Hash, Promise<void>>();
+    // by dispute hash and whether the dispute is final
+    private disputeHandlingPromises = new Map<string, Promise<void>>();
     // the channel whose opening event this node handled
     private openedChannel?: ChannelKey;
     // aborted by `dispose`: ends the window reads' chain-head waits
@@ -228,10 +230,11 @@ export class EventHandler {
         coordinate: EventCoordinate,
         disputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<void> {
-        const disputeHash = hash(
+        // a final dispute can have the bytes of an ordinary one in the window
+        const handlingKey = `${hash(
             disputeConfirmation.signedDispute.encodedDispute
-        );
-        const inFlight = this.disputeHandlingPromises.get(disputeHash);
+        )}:${isFinal}`;
+        const inFlight = this.disputeHandlingPromises.get(handlingKey);
         if (inFlight) return inFlight;
 
         const handling = this.handleDisputeCommitted(
@@ -243,11 +246,11 @@ export class EventHandler {
             coordinate,
             disputeAuditingData
         ).finally(() => {
-            if (this.disputeHandlingPromises.get(disputeHash) === handling) {
-                this.disputeHandlingPromises.delete(disputeHash);
+            if (this.disputeHandlingPromises.get(handlingKey) === handling) {
+                this.disputeHandlingPromises.delete(handlingKey);
             }
         });
-        this.disputeHandlingPromises.set(disputeHash, handling);
+        this.disputeHandlingPromises.set(handlingKey, handling);
         return handling;
     }
 
@@ -256,6 +259,7 @@ export class EventHandler {
         this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
             participant
         );
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onChainSlashed();
         await this.disputeIfSlashedParticipant(this.stateManager.forkId, [
             participant
         ]);
@@ -338,6 +342,11 @@ export class EventHandler {
             disputeHash: disputeHash,
             channelId
         });
+        // the merge of a slash waits for the audit or the kill of each dispute
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onWindowChanged(
+            forkId,
+            false
+        );
 
         const commitments =
             await this.stateManager.eventSyncService.readSurvivingCommitments(
@@ -645,7 +654,16 @@ export class EventHandler {
             isFinal,
             coordinate
         );
+        const reducedForkId = dispute.outputSnapshotDataHash as ForkId;
+        // the event of the reduced result installed the fork first
+        if (isFinal && this.stateManager.isActiveFork(reducedForkId))
+            return this.postFinalSnapshot(reducedForkId);
         if (!window) return;
+        // before the audit: nobody waits for signatures once a window is open
+        this.stateManager.p2pManager.localRpc.disputeAgreementService.onWindowChanged(
+            forkId as ForkId,
+            isFinal
+        );
         if (
             !this.stateManager.isActiveFork(forkId) &&
             this.stateManager.reductionManager.isDeletedReducedFork(forkId)
@@ -681,9 +699,10 @@ export class EventHandler {
             }
             await this.stateManager.reductionManager.completeWithGenesis(
                 forkId,
-                dispute.outputSnapshotDataHash as ForkId,
+                reducedForkId,
                 genesis
             );
+            await this.postFinalSnapshot(reducedForkId);
             return;
         }
 
@@ -730,6 +749,17 @@ export class EventHandler {
                 this.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
                     dispute
                 );
+            // a final dispute settled the fork meanwhile: it moved the window's
+            // times the audit reads, and a kill has no effect any more
+            if (
+                await this.stateManager.stateChannelManagerContract.isReduceChallengePeriodExpired(
+                    channelId,
+                    forkId
+                )
+            ) {
+                this.storage.disputeFraudProofs.deleteFraudProof(dispute);
+                return;
+            }
             if (!disputeFraudProof) {
                 throw new Error(
                     `Dispute audit failed without fraud proof: ${disputeMeta.disputeHash}`
@@ -770,6 +800,11 @@ export class EventHandler {
                 disputeConfirmation,
                 disputeCommitments
             );
+            // the merge waits for the audits of the window's disputes
+            this.stateManager.p2pManager.localRpc.disputeAgreementService.onWindowChanged(
+                forkId as ForkId,
+                false
+            );
             await this.stateManager.disputeManager.dispute(forkId, {
                 standing: dispute,
                 evidencePeriodEnd: deadlines.evidencePeriodEnd
@@ -779,6 +814,27 @@ export class EventHandler {
                 Number(killPeriodEnd)
             );
         }
+    }
+
+    /**
+     * The final dispute recorded the reduced fork on chain. Its snapshot,
+     * which pays the leavers, is still to post: by the first participant,
+     * and by the others when the chain has none two blocks later. A lone
+     * leaver posts its own exit.
+     */
+    private async postFinalSnapshot(reducedForkId: ForkId): Promise<void> {
+        const { reductionManager, timeoutManager, signerAddress } =
+            this.stateManager;
+        const [first] = await this.stateManager.getParticipantsCurrent();
+        if (first === undefined) return;
+        const post = () => reductionManager.adoptActiveFork(reducedForkId);
+        if (String(first) === signerAddress) post();
+        else
+            timeoutManager.scheduleTask(
+                post,
+                Clock.getBlockSpanMs(2),
+                `final dispute snapshot - fork ${reducedForkId}`
+            );
     }
 
     /**

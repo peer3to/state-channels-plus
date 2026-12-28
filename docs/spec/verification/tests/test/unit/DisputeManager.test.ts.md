@@ -25,13 +25,13 @@ The gas-limit cases (staging in `test/fixtures/ReplayGasLimitStaging.ts`) send r
 - `an existing-window refusal with no new slashes stops after one attempt`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P16, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P26
 - `repeated existing-window refusals with unchanged slashes do not spin`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P17, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P27
 - `concurrent existing-window refusals release the dispute mutex before recovery`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P18, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P28
-- `a failed authoritative slash read remains visible after marker rollback`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P19, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P29
+- `a failed authoritative slash read remains visible to the caller`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P19, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P29
 - `an unrelated upload error does not enter slash recovery`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P20, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P30
 - `authoring already admitted finishes before a dispute task captures its state`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P11, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P5
 - `a block admitted to commit finishes before a dispute task captures its state`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P12, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P6
 - `a counter-signature already requested finishes before a dispute task captures its state`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P13, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P7
-- `a refused dispute reopens own-turn authoring before a retry`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P14, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P8
-- `a refused dispute reopens counter-signing before a retry`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P15, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P9
+- `a dispute without a reason reopens own-turn authoring`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P14, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P8
+- `a dispute without a reason reopens counter-signing`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P15, REQ-DISPUTE-PIPE-8-BVR8XV.T1.P9
 - `a non-timeout dispute refused as a predecessor mismatch contradicts our input → fatal: one upload, no rebuilt dispute, no mismatch recheck, and the proof stays frozen`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P17, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P45
 - `our own dispute whose state proof has a milestone above the chain's block bound → fatal before upload: nothing is uploaded`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P78
 - `our own encoded dispute is one word above the size cap → fatal before upload: nothing is uploaded`: REQ-DIS-17-YXP422.T1.P6, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P79
@@ -80,21 +80,24 @@ The gas-limit cases (staging in `test/fixtures/ReplayGasLimitStaging.ts`) send r
 - `a retry refused again at the same chain inbound head → fatal, no third upload`: REQ-DIS-2-PKVZ7E.T2.P3, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P36
 - `an inbound refusal naming the dispute's own anchor as the chain head → fatal, no retry`: REQ-DIS-2-PKVZ7E.T2.P4, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P37
 - `an inbound refusal of a kill-carrying dispute → the kill of the refused bundle lands, and the retry uploads our dispute alone and lands`: REQ-DIS-2-PKVZ7E.T2.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P38
-- `RaceConditionDisputeTimeoutWindowCreatedTooEarly → the refused timeout is dropped with no recheck; with no other reason nothing more is sent and the marker is reset`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P7, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P5
+- `RaceConditionDisputeTimeoutWindowCreatedTooEarly → the refused timeout is dropped with no recheck; with no other reason nothing more is sent and the fork stays frozen`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P7, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P5
 - `the chain passes genesis while a WrongGenesis proof and the dispute that lists its slash are in flight → the chain refuses the proof (RaceConditionBlockHeightTooOld) and the upload (RaceConditionOnChainSlashes); one rebuilt dispute without the proof is sent and lands`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P4, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56
-- `RaceConditionDisputeTimeoutCalldataPosted → the refused timeout is dropped and the posted block the freeze held queued is stored, with no recheck`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P31
-- `the writer posts while the plain timeout upload is in flight and a JOIN is pending → the chain refuses the timeout, and the retry lands at once for the JOIN, without a timeout and without the posted block`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P6, REQ-BLOCK-PIPE-15-KAKJ4K.T1.P8
-- `an upload the evidence period closed on while a posted block lands → the attempt ends quietly and the posted block the freeze held queued is stored`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P81
-- `RaceConditionDisputeTimeoutNotMinTimestamp while a posted block lands → the refusal re-arms the check and the posted block the freeze held queued is stored`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P4, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P33
-- `RaceConditionDisputeTimeoutCalldataPosted, then an authentic block failing its state transition → the fraud-proof dispute carries no timeout`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P2, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P32
-- `RaceConditionDisputeEvidencePeriodExpired at send → resolves as a no-op after one upload and the marker rolls back`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P46
-- `RaceConditionDisputeEvidencePeriodExpired at wait → resolves as a no-op after one upload and the marker rolls back`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P47
+- `RaceConditionDisputeTimeoutCalldataPosted → the refused timeout becomes a forced one, and the posted block stays queued on the frozen fork`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P31
+- `the writer posts while the plain timeout upload is in flight and a JOIN is pending → the chain refuses the timeout, and the retry goes out at once for the JOIN with a forced timeout, without the posted block`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P6, REQ-BLOCK-PIPE-15-KAKJ4K.T1.P8
+- `an upload the evidence period closed on while a posted block is stored → the attempt ends quietly and the posted block stays queued on the frozen fork`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P81
+- `RaceConditionDisputeTimeoutNotMinTimestamp while a posted block is stored → the whole dispute waits for the timeout and the posted block stays queued on the frozen fork`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P4, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P33
+- `the chain does not list this participant yet and it holds a fraud proof → the proof goes out alone, nothing is signed and the fork is not frozen`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P15, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P85
+- `RaceConditionDisputeTimeoutWindowCreatedTooEarly of a dispute that also carries our leave → the retry goes out at once with the leave and without the timeout`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P14, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P86
+- `ErrorDisputeThrottled three seconds before the throttle ends → the same dispute goes out again after three seconds`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P23, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P87
+- `RaceConditionDisputeTimeoutCalldataPosted, then an authentic block failing its state transition → the frozen participant forces the timeout without a fraud proof`: REQ-DISPUTE-PIPE-11-HRGJ43.T1.P2, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P32
+- `RaceConditionDisputeEvidencePeriodExpired at send → resolves as a no-op after one upload and the fork stays frozen`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P46
+- `RaceConditionDisputeEvidencePeriodExpired at wait → resolves as a no-op after one upload and the fork stays frozen`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P47
 - `after a late revert on the wait, a retry submits replacement evidence, and the fork is closed to our signing while it holds`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P3, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P7
 - `dispute start closes the fork: our turn produces no block`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P8
 - `dispute start closes the fork: a delivered block gets no signature of ours`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P9, UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P2
 - `an unrecognized send failure → dispute() rejects with it as fatal, the proof stays frozen`: REQ-DISPUTE-PIPE-5-RZZB48.T4.P7, UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P10
 - `an unrecognized wait() failure → dispute() rejects with it as fatal, the proof stays frozen`: REQ-DISPUTE-PIPE-5-RZZB48.T4.P8, UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P11
-- `already-disputed fork → dispute() short-circuits before constructDispute`: none
+- `fork with our accepted dispute → dispute() short-circuits before constructDispute`: none
 - `two concurrent dispute() calls → the mutex serializes them, only the first uploads`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P3
 - `a kill whose counter is no longer stored → nothing is submitted and dispute() resolves`: UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2
 - `a reduced fork's stored dispute fraud proofs outlive its cleanup → no kill goes out once a later same-fork snapshot cleared its window`: UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P3
@@ -134,3 +137,5 @@ The gas-limit cases (staging in `test/fixtures/ReplayGasLimitStaging.ts`) send r
 - `a failed replay requirement read is fatal for the dispute: nothing is sent and it is not read again`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P12
 - `a failed replay requirement read is fatal for the kill: nothing is sent, it is not read again and the disputer stays unslashed`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P13
 - `fraud proof stored while constructDispute is held at getStateProof → lands in fraudProofsToApply and onChainSlashes`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P1, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P8
+- `a refused dispute keeps the fork closed to our authoring`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P83
+- `a refused dispute keeps the fork closed to our counter-signing`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P84

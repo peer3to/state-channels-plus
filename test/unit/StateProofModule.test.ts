@@ -216,7 +216,7 @@ describe("Unit: StateProofModule", function () {
             ).to.equal(finalHeight);
         });
 
-        it("only this node's own dispute upload freezes the proof: another peer's stored dispute does not, the own-upload marker does, and clearing it after a failed upload unfreezes the proof", async function () {
+        it("only this node's own dispute freezes the proof: another peer's stored dispute does not, the freeze for its own dispute does, and its release before a signature opens the proof again", async function () {
             const h = TestSession.getHarness();
             const { forkId } = await stageFinalBlocks(h, {
                 postAnchor: false,

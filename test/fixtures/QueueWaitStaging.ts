@@ -73,7 +73,7 @@ export async function queueThroughFreeze(
     const whileFrozen = (await timeouts()).length;
     const queuedWhileFrozen = await readQueued();
     await h.execOnHost(observer, (sm) =>
-        sm.disputeManager["releaseMarker"](sm.forkId)
+        sm.disputeManager["releaseFreeze"](sm.forkId)
     );
     await waitFor(
         async () => (await timeouts()).length >= whileFrozen + 2,

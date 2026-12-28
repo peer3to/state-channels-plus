@@ -187,7 +187,7 @@ async function assertLeaverDisputeIsLatestState(
     await waitFor(async () => (await findLeaverDispute()) !== undefined);
     const dispute = await findLeaverDispute();
     if (!dispute) throw new Error("Committed self-removal dispute is missing");
-    expect(dispute.input.selfRemoval).to.equal(true);
+    expect(dispute.input.selfRemovals.length).to.equal(1);
     expect(addressesEqual(dispute.input.disputer, leaverAddress)).to.equal(
         true
     );
@@ -529,7 +529,7 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
         );
         if (!selfRemoval)
             throw new Error("Committed self-removal dispute is missing");
-        expect(selfRemoval.input.selfRemoval).to.equal(true);
+        expect(selfRemoval.input.selfRemovals.length).to.equal(1);
 
         // the others contributed their newer state into the leaver's window
         const contributions = settledDisputes.filter(
@@ -541,7 +541,7 @@ export async function assertHonestPeersContributeAfterSelfRemoval(
             expect(contribution.input.requireExistingDisputeWindow).to.equal(
                 true
             );
-            expect(contribution.input.selfRemoval).to.equal(false);
+            expect(contribution.input.selfRemovals.length).to.equal(0);
             expect(contribution.input.latestStateSnapshotHash).to.not.equal(
                 selfRemoval.input.latestStateSnapshotHash
             );

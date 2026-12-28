@@ -4,6 +4,7 @@ import {
     WebRTCSetupService,
     SpectateService,
     IsForkDisputedService,
+    DisputeAgreementService,
     JoinChannelService,
     LobbyMatchingService,
     OpenChannelNegotiationService
@@ -42,6 +43,7 @@ class MainRpcService<
     stateTransitionService: StateTransitionService;
     spectateService: SpectateService;
     isForkDisputedService: IsForkDisputedService;
+    disputeAgreementService: DisputeAgreementService;
     joinChannelService: JoinChannelService;
     lobbyMatchingService: LobbyMatchingService;
     openChannelNegotiationService: OpenChannelNegotiationService;
@@ -55,6 +57,9 @@ class MainRpcService<
         );
         this.spectateService = new SpectateService(this.p2pManager);
         this.isForkDisputedService = new IsForkDisputedService(this.p2pManager);
+        this.disputeAgreementService = new DisputeAgreementService(
+            this.p2pManager
+        );
         this.joinChannelService = new JoinChannelService(this.p2pManager);
         this.lobbyMatchingService = new LobbyMatchingService(this.p2pManager);
         this.openChannelNegotiationService = new OpenChannelNegotiationService(

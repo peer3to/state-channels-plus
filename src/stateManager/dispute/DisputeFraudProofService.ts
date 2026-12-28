@@ -1,6 +1,6 @@
 import { StateSnapshot } from "@/models";
 import type { HeldPoint } from "@/stateProof/StateProofModule";
-import Storage from "@/storage";
+import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
@@ -46,7 +46,7 @@ import { BytesLike } from "ethers";
  */
 export default class DisputeFraudProofService {
     constructor(
-        private readonly storage: Storage,
+        private readonly disputeFraudProofs: DisputeFraudProofStorage,
         private readonly logger: Logger
     ) {
         this.logger = logger.child({ component: "DisputeFraudProofService" });
@@ -356,7 +356,7 @@ export default class DisputeFraudProofService {
         };
 
         const disputeHash =
-            this.storage.disputeFraudProofs.storeFraudProof(disputeFraudProof);
+            this.disputeFraudProofs.storeFraudProof(disputeFraudProof);
 
         this.logger.debug("Stored dispute fraud proof", {
             forkId: dispute.input.forkId,

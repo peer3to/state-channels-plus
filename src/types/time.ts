@@ -30,6 +30,23 @@ export function timeoutWaitTime(
 }
 
 /**
+ * The chain point of the writer at `blockHeight`: `chainFallbackTime` before
+ * its deadline, when it must turn to the chain. The deadline runs from
+ * `previousTimestamp`.
+ */
+export function chainPointTimestamp(
+    timeConfig: TimeConfig,
+    blockHeight: BlockHeight,
+    previousTimestamp: Timestamp
+): Timestamp {
+    return (
+        previousTimestamp +
+        timeoutWaitTime(timeConfig, blockHeight) -
+        timeConfig.chainFallbackTime
+    );
+}
+
+/**
  * The first second a timeout at `blockHeight` is valid. The writer's deadline
  * runs from `previousTimestamp`, and its last second still belongs to the
  * writer; must mirror the on-chain check (DisputeFraudProofFacet._handleTimeoutTooEarly).

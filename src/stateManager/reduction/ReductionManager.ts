@@ -100,6 +100,7 @@ export default class ReductionManager {
         sm.storage.timeout.removeTimeout(forkId);
         sm.storage.disputes.deleteFork(forkId);
         sm.disputeManager.clearCache(forkId);
+        sm.p2pManager.localRpc.disputeAgreementService.dropRound(forkId);
     }
 
     /** Whether `forkId` was deleted at its on-chain cleanup boundary: its reduction is final on chain. */

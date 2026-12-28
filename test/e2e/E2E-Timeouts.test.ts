@@ -1,31 +1,32 @@
-import {
-    MISMATCH_TIMEOUT_RECHECK_REASON,
-    PREDECESSOR_POSTED_RECHECK_REASON
-} from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { PREDECESSOR_POSTED_RECHECK_REASON } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { timeoutWaitTime } from "@/types";
 import type { Hash } from "@/types/types";
-import { Codec, sleep, Type } from "@/utils";
+import { Codec, Type } from "@/utils";
+import { holdReductions } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
-    holdReductions,
-    postedAuditingDataOf
-} from "@test/fixtures/DisputeWindowWorkflowStaging";
+    checkWithUnappliedPost,
+    holdTimeoutCheck,
+    learnPost
+} from "@test/fixtures/EarlyTimeoutRetryStaging";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
 import { assertHeldWindowOutcome } from "@test/fixtures/HeldWindowReduction";
+import {
+    expectPostRefused,
+    postRestampedBlock
+} from "@test/fixtures/LatePostStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { id, ZeroAddress } from "ethers";
 
-// short windows, so the staged parent post and the moved deadline fit one test
+// short windows, so the staged parent post and the deadline fit one test
 const MOVED_DEADLINE_TIME_CONFIG = {
     p2pTime: 2,
     agreementTime: 8,
     chainFallbackTime: 10,
     evidenceTime: 20
 };
-// M9: the dispute window must outlive the post-moved deadline, or the fork is
-// reduced before the claim is ever built
+// M9: the window outlives the deadline the post moved
 const WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG = {
     ...MOVED_DEADLINE_TIME_CONFIG,
     evidenceTime: 60
@@ -181,12 +182,13 @@ describe("E2E: Timeouts", function () {
             }
         });
 
-        it("authentic junk failing its state transition lands while the timeout dispute is in flight → the fraud-proof dispute slashes the writer with no timeout", async function () {
+        it("authentic junk failing its state transition is posted while the timeout dispute is in flight → the frozen disputers force the timeout and prove no fault", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(3, 2);
-            const forkId = h.activeForkId!;
             const writer = h.getPeer(2);
             const disputers = [h.getPeer(0), h.getPeer(1)];
+            // its own node would prove the fault of its block
+            await h.dispute.suppressDisputeInitiation([writer.index]);
             const uploads = await Promise.all(
                 disputers.map((peer) =>
                     h.rpcStub.recordDisputeSubmissions(peer.index, {
@@ -211,127 +213,35 @@ describe("E2E: Timeouts", function () {
                 );
                 for (const upload of uploads) await upload.release();
 
-                await h.assert.dispute.committedWait({
-                    peersIndices: [0, 1],
-                    expectedCount: 1
-                });
-                const slashedOnChain = async () =>
-                    await h
-                        .control(h.getPeer(0))
-                        .query.getOnChainSlashedParticipants()
-                        .request();
-                await waitFor(
-                    async () =>
-                        (await slashedOnChain()).includes(writer.address),
-                    h.event.protocolEventTimeoutMs()
-                );
-                const slashed = await slashedOnChain();
-                expect(slashed).to.not.include(h.getPeer(0).address);
-                expect(slashed).to.not.include(h.getPeer(1).address);
-                const submissions = (
-                    await Promise.all(
-                        uploads.map((upload) => upload.submissions())
-                    )
-                ).flat();
-                // only the refused plain uploads named the writer
-                expect(
-                    submissions
-                        .map(
-                            (submission) =>
-                                Codec.decode(
-                                    submission.encodedDispute,
-                                    Type.Dispute
-                                ).input.timeout.participant
+                const submissions = async () =>
+                    (
+                        await Promise.all(
+                            uploads.map((upload) => upload.submissions())
                         )
-                        .filter((participant) => participant !== ZeroAddress)
-                ).to.deep.equal([writer.address, writer.address]);
+                    ).flat();
+                for (const { index, address } of disputers)
+                    await waitForCommittedDisputeOf(h, index, address);
                 expect(
-                    submissions.some((submission) =>
-                        submission.fraudProofParticipants.includes(
-                            writer.address
-                        )
+                    (await submissions()).flatMap(
+                        ({ fraudProofParticipants }) => fraudProofParticipants
                     )
-                ).to.equal(true);
-                for (const peer of disputers)
-                    expect(
-                        await h.control(peer).query.getTimeout(forkId).request()
-                    ).to.equal(null);
+                ).to.deep.equal([]);
+                // each refused plain timeout is rebuilt as a forced one
+                const timeouts = (await submissions())
+                    .map(
+                        ({ encodedDispute }) =>
+                            Codec.decode(encodedDispute, Type.Dispute).input
+                                .timeout
+                    )
+                    .filter(({ participant }) => participant !== ZeroAddress);
+                for (const { participant } of timeouts)
+                    expect(participant).to.equal(writer.address);
+                expect(
+                    timeouts.map(({ isForced }) => isForced)
+                ).to.have.members([false, true, false, true]);
             } finally {
                 for (const upload of uploads) await upload.restore();
             }
-        });
-
-        it("valid calldata lands while the timeout dispute is in flight → the refused disputer stores the block, never forcing or getting slashed", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.timeoutSetup(3, 2);
-            const disputer = h.getPeer(0);
-            const auditor = h.getPeer(2);
-            // the writer authors in its window but nobody else sees the block yet
-            const { leader, authored, startHeight, forkId } =
-                await h.transition.authorNextBlockOffWireWait({
-                    observerIndex: disputer.index
-                });
-            // an early plain timeout parks at its upload, then really sends
-            const upload = await h.rpcStub.recordDisputeSubmissions(
-                disputer.index,
-                { hold: true, forward: true }
-            );
-            const refused = h
-                .control(disputer)
-                .stub.startTimeoutConstruction(leader.address, startHeight)
-                .request({ timeoutMs: h.event.hostExecTimeoutMs() });
-            await upload.waitUntilHeld();
-            h.event.resetEventSpies();
-            // the valid block is posted in time, while our upload is in flight
-            await h.transition.postBlockCalldataOnChainWait(
-                leader,
-                authored.encodedSignedBlock
-            );
-            // the handler finished: its ingest met the marker and dropped the block
-            await h.event.waitUntilEventOccurs(
-                "onBlockCalldataPosted",
-                undefined,
-                [disputer.index]
-            );
-            expect(
-                await h
-                    .control(disputer)
-                    .query.getBlockByHeight(forkId, startHeight)
-                    .request()
-            ).to.equal(null);
-            await upload.release();
-            await refused;
-
-            const slashed = async () =>
-                await h
-                    .control(auditor)
-                    .query.getOnChainSlashedParticipants()
-                    .request();
-            // no restores: a slashed disputer's runtime is gone, and teardown
-            // discards the session anyway
-            await waitFor(async () => {
-                if ((await slashed()).includes(disputer.address)) return true;
-                try {
-                    return (
-                        (await h
-                            .control(disputer)
-                            .query.getBlockByHeight(forkId, startHeight)
-                            .request()) !== null
-                    );
-                } catch {
-                    return false;
-                }
-            }, h.event.hostExecTimeoutMs() * 2);
-            expect(await slashed()).to.not.include(disputer.address);
-            expect(
-                await h.control(disputer).query.getTimeout(forkId).request()
-            ).to.equal(null);
-            const timeouts = (await upload.submissions()).map(
-                (submission) =>
-                    Codec.decode(submission.encodedDispute, Type.Dispute).input
-                        .timeout
-            );
-            expect(timeouts.map((t) => t.isForced)).to.deep.equal([false]);
         });
 
         it("authentic calldata not linked to the head, posted at the writer's own turn → the forced timeout commits and no honest peer is slashed", async function () {
@@ -446,7 +356,7 @@ describe("E2E: Timeouts", function () {
     });
 
     describe("Previous-Producer Mismatch Recheck", function () {
-        it("M6 a real predecessor post refuses the first upload and the recheck commits rebuilt evidence", async function () {
+        it("M6 the predecessor posts another block at its height while the timeout uploads → the chain refuses the upload, and the rebuilt timeout commits", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.timeoutSetup(3);
             // peer 0 authors height 1 (block zero is the genesis block);
@@ -472,7 +382,13 @@ describe("E2E: Timeouts", function () {
                     .control(predecessor)
                     .query.getBlockByHeight(forkId, 1)
                     .request();
-                await h.transition.postBlockCalldataOnChainWait(
+                await expectPostRefused(
+                    h,
+                    predecessor,
+                    parent!.encodedSignedBlock
+                );
+                await postRestampedBlock(
+                    h,
                     predecessor,
                     parent!.encodedSignedBlock
                 );
@@ -518,13 +434,6 @@ describe("E2E: Timeouts", function () {
                 );
                 expect(committedTimeout.participant).to.equal(writer.address);
                 expect(Number(committedTimeout.blockHeight)).to.equal(2);
-                expect(
-                    (await tasks.tasks()).some((task) =>
-                        task.taskName.startsWith(
-                            MISMATCH_TIMEOUT_RECHECK_REASON
-                        )
-                    )
-                ).to.equal(true);
             } finally {
                 await uploads.release();
                 await uploads.restore();
@@ -533,309 +442,186 @@ describe("E2E: Timeouts", function () {
         });
     });
 
-    describe("Previous-Producer Mismatch Moves The Deadline", function () {
-        it("M7 a real post of a parent the writer never signed refuses the upload, and the recheck waits for the moved deadline", async function () {
+    describe("Previous-Producer Post After The Deadline", function () {
+        it("M7 the predecessor posts its block after the next writer's deadline → the chain refuses the post, and the timeout goes out unchanged", async function () {
             const h = TestSession.getHarness();
-            // the writer never signed the parent, so the parent's on-chain
-            // post really extends the writer's deadline
-            const { observer, author, parentAuthor, previous, postParent } =
+            // the writer never signed the parent: only a post in time would
+            // extend its deadline
+            const { observer, author, parentAuthor, previous, forkId } =
                 await h.scenario.unpostedParentUnsignedByNextWriter({
                     timeConfig: MOVED_DEADLINE_TIME_CONFIG
                 });
-            const height = previous.height + 1;
+            await holdReductions(h);
             await h.dispute.suppressDisputeInitiation([
                 parentAuthor.index,
                 author.index
             ]);
-            const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
             const uploads = await h.rpcStub.recordDisputeSubmissions(
                 observer.index,
                 { hold: true, forward: true }
             );
-            try {
-                // the observer built its claim against the unposted parent
-                await uploads.waitUntilHeld(h.event.hostExecTimeoutMs());
-                const parentPostTimestamp = await postParent();
-                await uploads.release();
-                await h.assert.dispute.committedWait({
-                    peersIndices: [observer.index],
-                    expectedCount: 1,
-                    mode: "atLeast"
-                });
-                await waitFor(
-                    async () =>
-                        (await uploads.submissions()).at(-1)?.waited === true,
-                    h.event.hostExecTimeoutMs()
-                );
-
-                const submissions = await uploads.submissions();
-                expect(submissions[0].revert?.name).to.equal(
-                    "RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch"
-                );
-                const committedTimeout = Codec.decode(
-                    submissions[submissions.length - 1].encodedDispute,
-                    Type.Dispute
-                ).input.timeout;
-                expect(
-                    committedTimeout.previousBlockProducerPostedCalldata
-                ).to.equal(true);
-                expect(committedTimeout.participant).to.equal(author.address);
-                expect(Number(committedTimeout.blockHeight)).to.equal(height);
-                // rebuilt against the parent's post, not its own timestamp
-                expect(Number(committedTimeout.minTimeStamp)).to.be.at.least(
-                    parentPostTimestamp +
-                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height) +
-                        1
-                );
-                // the recheck waited for the moved deadline instead of
-                // resubmitting at once
-                expect(
-                    (await tasks.tasks()).some((task) =>
-                        task.taskName.startsWith("timeoutParticipantDelayed")
-                    )
-                ).to.equal(true);
-            } finally {
-                await uploads.release();
-                await uploads.restore();
-                await tasks.restore();
-            }
+            await uploads.waitUntilHeld();
+            await expectPostRefused(
+                h,
+                parentAuthor,
+                previous.encodedSignedBlock
+            );
+            await uploads.release();
+            const { input } = await waitForCommittedDisputeOf(
+                h,
+                observer.index,
+                observer.address
+            );
+            expect(await uploads.submissions()).to.have.length(1);
+            expect(input.timeout.participant).to.equal(author.address);
+            expect(input.timeout.previousBlockProducerPostedCalldata).to.equal(
+                false
+            );
+            await uploads.restore();
+            await assertHeldWindowOutcome(h, forkId, {
+                timedOut: author.address,
+                seated: [parentAuthor, observer]
+            });
         });
     });
 
-    describe("Previous-Producer Post During Timeout Construction", function () {
-        it("M8 a parent post landing during timeout construction re-runs the check instead of submitting the stale deadline", async function () {
+    describe("Previous-Producer Post Learned Late", function () {
+        it("M8 the observer learns the predecessor's post while it builds the timeout → the check runs again with the moved deadline, and only that timeout goes out", async function () {
             const h = TestSession.getHarness();
-            const { observer, author, parentAuthor, previous, postParent } =
-                await h.scenario.unpostedParentUnsignedByNextWriter({
-                    timeConfig: MOVED_DEADLINE_TIME_CONFIG
-                });
-            const height = previous.height + 1;
+            // the writer never signed the parent, so the post extends its turn
+            const {
+                observer,
+                author,
+                parentAuthor,
+                previous,
+                forkId,
+                postParent
+            } = await h.scenario.unpostedParentUnsignedByNextWriter({
+                timeConfig: MOVED_DEADLINE_TIME_CONFIG
+            });
             await h.dispute.suppressDisputeInitiation([
                 parentAuthor.index,
                 author.index
             ]);
-            // park the observer's check right after it computed its deadline
-            // from the still-unposted parent
-            await h.control(observer).stub.holdTimeoutBuild("slot").request();
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
             const uploads = await h.rpcStub.recordDisputeSubmissions(
                 observer.index,
                 { forward: true }
             );
-            try {
-                await waitFor(
-                    async () =>
-                        (
-                            await h
-                                .control(observer)
-                                .stub.getTimeoutBuildObservation()
-                                .request()
-                        ).entered === 1,
-                    protocolEventTimeoutMs(MOVED_DEADLINE_TIME_CONFIG)
-                );
-                const parentPostTimestamp = await postParent();
-                await h.control(observer).stub.releaseTimeoutBuild().request();
-                await h.assert.dispute.committedWait({
-                    peersIndices: [observer.index],
-                    expectedCount: 1,
-                    mode: "atLeast"
-                });
-                await waitFor(
-                    async () =>
-                        (await uploads.submissions()).at(-1)?.waited === true,
-                    h.event.hostExecTimeoutMs()
-                );
-
-                // the very first claim already follows the post: no claim
-                // pairing the post with the old deadline was ever submitted
-                const [first] = await uploads.submissions();
-                expect(first.revert).to.equal(null);
-                const timeout = Codec.decode(first.encodedDispute, Type.Dispute)
-                    .input.timeout;
-                expect(timeout.previousBlockProducerPostedCalldata).to.equal(
-                    true
-                );
-                expect(Number(timeout.minTimeStamp)).to.be.at.least(
-                    parentPostTimestamp +
-                        timeoutWaitTime(MOVED_DEADLINE_TIME_CONFIG, height) +
-                        1
-                );
-                expect(
-                    (await tasks.tasks()).some((task) =>
-                        task.taskName.startsWith(
-                            PREDECESSOR_POSTED_RECHECK_REASON
-                        )
-                    )
-                ).to.equal(true);
-            } finally {
-                await h.control(observer).stub.releaseTimeoutBuild().request();
-                await h
-                    .control(observer)
-                    .stub.restoreTimeoutBuildRecording()
-                    .request();
-                await uploads.restore();
-                await tasks.restore();
-            }
-        });
-    });
-
-    describe("Previous-Producer Post After The Timeout Landed", function () {
-        it("Alice posts the predecessor after David's timeout of Bob landed → the audit keeps the timeout: Bob is removed, and David is neither killed nor slashed", async function () {
-            const h = TestSession.getHarness();
-            // Bob never signed Alice's block: her post in time would extend his
-            const {
-                observer: david,
-                author: bob,
-                parentAuthor: alice,
-                previous,
-                postParent,
-                forkId
-            } = await h.scenario.unpostedParentUnsignedByNextWriter({
-                timeConfig: MOVED_DEADLINE_TIME_CONFIG
+            // the observer's node lags behind the post until the check is under way
+            const lag = await h.rpcStub.lagChainView(observer.index, {
+                holdLogs: false
             });
-            await holdReductions(h);
-            await h.dispute.suppressDisputeInitiation([alice.index, bob.index]);
-            const dispute = await waitForCommittedDisputeOf(
+            const check = await holdTimeoutCheck(
                 h,
-                alice.index,
-                david.address
+                observer,
+                previous.height + 1
             );
-            const { timeout } = dispute.input;
-            expect(timeout.participant).to.equal(bob.address);
-            expect(timeout.previousBlockProducer).to.equal(alice.address);
-            expect(timeout.previousBlockProducerPostedCalldata).to.equal(false);
+            const onChainTimestamp = await postParent();
+            await check.waitUntilHeld();
+            await lag.release();
+            await learnPost(
+                h,
+                observer,
+                previous.encodedSignedBlock,
+                onChainTimestamp
+            );
+            await check.release();
 
-            const postTimestamp = await postParent();
+            const { input } = await waitForCommittedDisputeOf(
+                h,
+                observer.index,
+                observer.address
+            );
+            expect(await uploads.submissions()).to.have.length(1);
+            expect(input.forkId).to.equal(forkId);
+            expect(input.timeout.participant).to.equal(author.address);
+            expect(input.timeout.previousBlockProducerPostedCalldata).to.equal(
+                true
+            );
+            expect(Number(input.timeout.minTimeStamp)).to.equal(
+                onChainTimestamp +
+                    timeoutWaitTime(
+                        MOVED_DEADLINE_TIME_CONFIG,
+                        previous.height + 1
+                    ) +
+                    1
+            );
+            expect(
+                (await tasks.tasks()).filter(({ taskName }) =>
+                    taskName.startsWith(PREDECESSOR_POSTED_RECHECK_REASON)
+                )
+            ).to.have.length(1);
+            await uploads.restore();
+            await tasks.restore();
+        });
+
+        it("M9 a window opened before the deadline the predecessor's post moved → the observer stores no timeout, checks no more and uploads nothing", async function () {
+            const h = TestSession.getHarness();
+            const { observer, author, parentAuthor, previous, forkId } =
+                await h.scenario.unpostedParentUnsignedByNextWriter({
+                    timeConfig: WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG
+                });
+            const height = previous.height + 1;
+            await holdReductions(h);
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.dispute.suppressDisputeInitiation([
+                author.index,
+                observer.index
+            ]);
+            await h.transition.postBlockCalldataOnChainWait(
+                parentAuthor,
+                previous.encodedSignedBlock
+            );
+            const wait = timeoutWaitTime(
+                WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG,
+                height
+            );
+            // the last second the chain takes the post
+            const lastPost =
+                previous.timestamp +
+                WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG.agreementTime +
+                WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG.chainFallbackTime;
+            await h.event.waitUntilTimestamp(previous.timestamp + wait + 1);
+            await h
+                .control(parentAuthor)
+                .dispute.startSelfRemovalDispute(forkId)
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
             const windowTimestamp = Number(
                 await h.channelManager.getDisputeWindowCreationTimestamp(
                     h.channelId,
                     forkId
                 )
             );
-            expect(
-                windowTimestamp,
-                "premise: a deadline from the post is after the timeout"
-            ).to.be.lessThan(
-                postTimestamp +
-                    timeoutWaitTime(
-                        MOVED_DEADLINE_TIME_CONFIG,
-                        previous.height + 1
-                    )
-            );
-            // an auditor that reaches the dispute only now
-            const audit = await h.dispute.auditDispute(
-                alice.index,
-                dispute,
-                await postedAuditingDataOf(h, dispute)
-            );
-            expect(audit).to.include({ outcome: "returned", isValid: true });
-            expect(audit.disputeFraudProofCount).to.equal(0);
-            await assertHeldWindowOutcome(h, forkId, {
-                timedOut: bob.address,
-                seated: [alice, david]
-            });
-        });
-    });
-
-    describe("Dispute Window Opened Before A Moved Deadline", function () {
-        it("M9 a window opened before the post-moved deadline keeps the observer from storing a claim the chain refuses", async function () {
-            const h = TestSession.getHarness();
-            const { observer, author, parentAuthor, postParent, forkId } =
-                await h.scenario.unpostedParentUnsignedByNextWriter({
-                    timeConfig: WINDOW_OUTLIVES_DEADLINE_TIME_CONFIG
-                });
-            // the parent author must stay free to open the window below
-            await h.dispute.suppressDisputeInitiation([author.index]);
-            // park the observer's check at the parent-based deadline
-            await h.control(observer).stub.holdTimeoutBuild("slot").request();
-            const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
-            // the window's event never reaches the observer, so the observer
-            // stores no window: only the chain knows it opened
-            const restoreDisputeEvents =
-                await h.rpcStub.holdDisputeCommittedEvents(observer.index, {
-                    passFirst: false
-                });
+            expect(windowTimestamp, "premise: between the deadlines")
+                .to.be.greaterThan(previous.timestamp + wait)
+                .and.lessThan(lastPost + wait);
+            await h.control(observer).stub.restoreDisputeInitiation().request();
             const uploads = await h.rpcStub.recordDisputeSubmissions(
-                observer.index,
-                { forward: true }
+                observer.index
             );
-            try {
-                await waitFor(
-                    async () =>
-                        (
-                            await h
-                                .control(observer)
-                                .stub.getTimeoutBuildObservation()
-                                .request()
-                        ).entered === 1,
-                    h.event.hostExecTimeoutMs()
-                );
-                // a window opens after that deadline...
-                await h
-                    .control(parentAuthor)
-                    .dispute.startSelfRemovalDispute(forkId)
-                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-                await waitFor(
-                    async () =>
-                        await h.execOnHost(
-                            observer,
-                            async (sm, args) =>
-                                Number(
-                                    await sm.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
-                                        sm.channelId,
-                                        args.forkId
-                                    )
-                                ) !== 0,
-                            { forkId }
-                        ),
-                    h.event.hostExecTimeoutMs()
-                );
-                // ...and only then does the predecessor post, moving the
-                // writer's deadline past the window
-                await postParent();
-                const scheduledBefore = (await tasks.tasks()).length;
-                await h.control(observer).stub.releaseTimeoutBuild().request();
+            const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
 
-                // the check waits out the post-based deadline...
-                const awaitPost = async () =>
-                    (await tasks.tasks())
-                        .slice(scheduledBefore)
-                        .find(
-                            (task) =>
-                                [
-                                    PREDECESSOR_POSTED_RECHECK_REASON,
-                                    "timeoutParticipantDelayed"
-                                ].some((reason) =>
-                                    task.taskName.startsWith(reason)
-                                ) && task.delayMs > 1000
-                        );
-                await waitFor(
-                    async () => (await awaitPost()) !== undefined,
-                    h.event.hostExecTimeoutMs()
-                );
-                await sleep((await awaitPost())!.delayMs + 5000);
+            const outcome = await checkWithUnappliedPost(h, observer, {
+                forkId,
+                height,
+                writer: author.address,
+                postTimestamp: lastPost
+            });
 
-                // ...then finds the window predates it: nothing stored, and
-                // no claim against the writer ever reaches the chain
-                expect(
-                    await h.control(observer).query.getTimeout(forkId).request()
-                ).to.equal(null);
-                for (const submission of await uploads.submissions()) {
-                    expect(
-                        Codec.decode(submission.encodedDispute, Type.Dispute)
-                            .input.timeout.participant
-                    ).to.not.equal(author.address);
-                }
-            } finally {
-                await restoreDisputeEvents(false);
-                await h.control(observer).stub.releaseTimeoutBuild().request();
-                await h
-                    .control(observer)
-                    .stub.restoreTimeoutBuildRecording()
-                    .request();
-                await uploads.restore();
-                await tasks.restore();
-            }
+            expect(outcome).to.deep.equal({ isPostApplied: false });
+            expect(
+                await h.control(observer).query.getTimeout(forkId).request()
+            ).to.equal(null);
+            expect(
+                (await tasks.tasks()).filter(({ taskName }) =>
+                    taskName.includes(`block ${height} - participant`)
+                )
+            ).to.deep.equal([]);
+            expect(await uploads.submissions()).to.deep.equal([]);
+            await uploads.restore();
+            await tasks.restore();
         });
     });
 

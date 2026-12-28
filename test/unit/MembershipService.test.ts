@@ -1256,7 +1256,7 @@ describe("Unit: MembershipService", function () {
             ).to.equal(false);
             const { dispute } =
                 await h.dispute.fetchConstructedDispute(leaverIndex);
-            expect(dispute.input.selfRemoval).to.equal(false);
+            expect(dispute.input.selfRemovals.length).to.equal(0);
         });
     });
 });

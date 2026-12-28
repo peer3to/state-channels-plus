@@ -41,7 +41,7 @@ export async function assertGasUsageReportedOnceOnDisposal(): Promise<void> {
             "nothing is reported yet"
         ).to.have.length(0);
         const functionSelector = ethers
-            .id("postBlockCalldata((bytes,bytes),uint256)")
+            .id("postBlockCalldata((bytes,bytes))")
             .slice(0, 10);
         const callee = Wallet.createRandom().address;
 

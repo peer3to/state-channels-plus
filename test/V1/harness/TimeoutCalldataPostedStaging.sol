@@ -123,7 +123,7 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         SignedBlock memory signedBlock =
             SignedBlock({encodedBlock: encodedBlock, signature: _signPostedBlock(timedOutPk, encodedBlock)});
         vm.prank(vm.addr(timedOutPk));
-        diamond.postBlockCalldata(signedBlock, block.timestamp);
+        diamond.postBlockCalldata(signedBlock);
 
         TimeoutCalldataPosted memory proof;
         proof.latestStateSnapshot = base.latestStateSnapshot;

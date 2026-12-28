@@ -259,8 +259,8 @@ describe("Unit: DisputeBuilder", function () {
                 forkId
             );
 
-            expect(first.dispute.input.selfRemoval).to.equal(false);
-            expect(second.dispute.input.selfRemoval).to.equal(true);
+            expect(first.dispute.input.selfRemovals.length).to.equal(0);
+            expect(second.dispute.input.selfRemovals.length).to.equal(1);
             // premise: only the flag changed, the latest state did not
             expect(second.dispute.input.latestStateSnapshotHash).to.equal(
                 first.dispute.input.latestStateSnapshotHash

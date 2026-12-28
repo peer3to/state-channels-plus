@@ -58,7 +58,12 @@ contract DisputeManagerFacet is StateChannelCommon {
         returns (bool isFinal, uint256 disputeWindowCreationTimestamp)
     {
         Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
-        require(msg.sender == dispute.input.disputer, ErrorDisputerNotMsgSender(dispute.input.disputer, msg.sender));
+        // any member may upload a dispute the whole threshold signed; an ordinary one only its disputer
+        bool isThresholdFinal = _isDisputeThresholdFinal(disputeConfirmation);
+        require(
+            isThresholdFinal || msg.sender == dispute.input.disputer,
+            ErrorDisputerNotMsgSender(dispute.input.disputer, msg.sender)
+        );
         require(
             _canParticipateInDisputesNow(dispute.input.channelId, msg.sender),
             ErrorCantParticipateInDispute(dispute.input.channelId, msg.sender)
@@ -91,10 +96,15 @@ contract DisputeManagerFacet is StateChannelCommon {
         mapping(bytes32 forkId => DisputeWindow) storage disputeWindowMap = disputeData.disputeWindowMap;
         bytes32 forkId = _getDisputeFork(dispute);
         DisputeWindow storage disputeWindow = disputeWindowMap[forkId];
-        bool isThresholdFinal = _isDisputeThresholdFinal(disputeConfirmation);
 
         // A threshold-final upload neither checks nor consumes the throttle: the threshold agreed to it.
         if (!isThresholdFinal) {
+            // each leaver signs a final dispute; an ordinary one can remove only its disputer
+            address[] memory selfRemovals = dispute.input.selfRemovals;
+            require(
+                selfRemovals.length == 0 || (selfRemovals.length == 1 && selfRemovals[0] == dispute.input.disputer),
+                ErrorSelfRemovalNotDisputer(dispute.input.disputer)
+            );
             uint256 throttleExpiry = disputerThrottle[dispute.input.channelId][msg.sender];
             require(
                 throttleExpiry == 0 || block.timestamp >= throttleExpiry,
@@ -120,8 +130,9 @@ contract DisputeManagerFacet is StateChannelCommon {
                 RaceConditionDisputeEvidencePeriodExpired(evidencePeriodEnd, block.timestamp)
             );
 
+            // a final dispute can follow its members' own uploads in the window
             require(
-                !_hadParticipantPostedEvidence(disputeWindow, dispute.input.disputer),
+                isThresholdFinal || !_hadParticipantPostedEvidence(disputeWindow, dispute.input.disputer),
                 ErrorDisputeAlreadyPosted(forkId, dispute.input.disputer)
             );
 

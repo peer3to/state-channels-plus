@@ -31,7 +31,7 @@ export async function stubEarlierViewDispute(
     h: MathPeerTestHarness,
     peerIndex: number,
     view: EarlierView,
-    options?: { autoRestore?: boolean; markMalicious?: boolean }
+    options?: { markMalicious?: boolean }
 ): Promise<void> {
     await h.tamper.stubConstructDispute(
         peerIndex,
@@ -43,7 +43,6 @@ export async function stubEarlierViewDispute(
             );
         },
         {
-            autoRestore: options?.autoRestore,
             markMalicious: options?.markMalicious,
             args: view
         }

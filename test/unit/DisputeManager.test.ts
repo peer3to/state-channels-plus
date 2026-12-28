@@ -1,8 +1,5 @@
+import { DELAYED_UPLOAD_REASON } from "@/disputeManager/DisputeManager";
 import StateSnapshot from "@/models/StateSnapshot";
-import {
-    EARLY_TIMEOUT_RECHECK_REASON,
-    MISMATCH_TIMEOUT_RECHECK_REASON
-} from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { Status } from "@/types";
 import {
     DisputeFraudProofType,
@@ -39,7 +36,8 @@ import {
 import { assertDisputedForkDoesNotSign } from "@test/fixtures/DisputeSigningStaging";
 import {
     assertAdmittedBlockPrecedesDispute,
-    assertBlockWorkAfterDisputeRollback
+    assertBlockWorkAfterReasonlessDispute,
+    assertRefusedDisputeStaysFrozen
 } from "@test/fixtures/DisputeSigningStaging";
 import {
     holdReductions,
@@ -66,6 +64,7 @@ import {
 } from "@test/fixtures/OwnDisputeBoundStaging";
 import { constructOwnDispute } from "@test/fixtures/OwnDisputeConstruction";
 import { runTimeoutRefusedWithPendingJoin } from "@test/fixtures/PendingJoinRetryStaging";
+import { assertUnpublishedPromotionSendsProofAlone } from "@test/fixtures/PromotionStandingFixture";
 import {
     findCarrier,
     stagePrunedGenuineInbound,
@@ -148,7 +147,7 @@ describe("Unit: DisputeManager", function () {
             "concurrent"
         );
     });
-    it("a failed authoritative slash read remains visible after marker rollback", async function () {
+    it("a failed authoritative slash read remains visible to the caller", async function () {
         await assertDisputeRefreshPolicy(
             TestSession.getHarness(),
             "read-failure"
@@ -176,14 +175,20 @@ describe("Unit: DisputeManager", function () {
             "signature"
         );
     });
-    it("a refused dispute reopens own-turn authoring before a retry", async function () {
-        await assertBlockWorkAfterDisputeRollback(
+    it("a refused dispute keeps the fork closed to our authoring", async function () {
+        await assertRefusedDisputeStaysFrozen(TestSession.getHarness(), true);
+    });
+    it("a refused dispute keeps the fork closed to our counter-signing", async function () {
+        await assertRefusedDisputeStaysFrozen(TestSession.getHarness(), false);
+    });
+    it("a dispute without a reason reopens own-turn authoring", async function () {
+        await assertBlockWorkAfterReasonlessDispute(
             TestSession.getHarness(),
             true
         );
     });
-    it("a refused dispute reopens counter-signing before a retry", async function () {
-        await assertBlockWorkAfterDisputeRollback(
+    it("a dispute without a reason reopens counter-signing", async function () {
+        await assertBlockWorkAfterReasonlessDispute(
             TestSession.getHarness(),
             false
         );
@@ -222,7 +227,7 @@ describe("Unit: DisputeManager", function () {
             ).to.equal(ZeroAddress);
             expect(
                 (await tasks.tasks()).filter((task) =>
-                    task.taskName.startsWith(MISMATCH_TIMEOUT_RECHECK_REASON)
+                    task.taskName.startsWith(DELAYED_UPLOAD_REASON)
                 )
             ).to.have.length(0);
             await TestSession.settleDetached({
@@ -408,7 +413,7 @@ describe("Unit: DisputeManager", function () {
             );
             expect(input.timeout.participant).to.equal(ZeroAddress);
             expect(Number(input.timeout.blockHeight)).to.equal(0);
-            expect(input.selfRemoval).to.equal(false);
+            expect(input.selfRemovals.length).to.equal(0);
             expect(input.onChainSlashes).to.deep.equal([]);
             // the channel-open join already left an inbound head - the dispute
             // copies it verbatim rather than defaulting to zero
@@ -1695,7 +1700,7 @@ describe("Unit: DisputeManager", function () {
             );
         });
 
-        it("RaceConditionDisputeTimeoutWindowCreatedTooEarly → the refused timeout is dropped with no recheck; with no other reason nothing more is sent and the marker is reset", async function () {
+        it("RaceConditionDisputeTimeoutWindowCreatedTooEarly → the refused timeout is dropped with no recheck; with no other reason nothing more is sent and the fork stays frozen", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const peer = h.getPeer(0);
@@ -1726,8 +1731,8 @@ describe("Unit: DisputeManager", function () {
 
             expect(await disputeOnHostObserved(h, peer, forkId)).to.deep.equal({
                 error: null,
-                disputed: false,
-                stopped: false
+                disputed: true,
+                stopped: true
             });
             expect(await uploads.submissions()).to.have.length(1);
             expect(
@@ -1735,10 +1740,108 @@ describe("Unit: DisputeManager", function () {
             ).to.equal(null);
             expect(
                 (await scheduled.tasks()).filter((task) =>
-                    task.taskName.startsWith(EARLY_TIMEOUT_RECHECK_REASON)
+                    task.taskName.startsWith(DELAYED_UPLOAD_REASON)
                 )
             ).to.deep.equal([]);
             await scheduled.restore();
+        });
+
+        it("the chain does not list this participant yet and it holds a fraud proof → the proof goes out alone, nothing is signed and the fork is not frozen", async function () {
+            await assertUnpublishedPromotionSendsProofAlone();
+        });
+
+        it("RaceConditionDisputeTimeoutWindowCreatedTooEarly of a dispute that also carries our leave → the retry goes out at once with the leave and without the timeout", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const peer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            const writer = await h
+                .control(peer)
+                .query.getNextToWrite()
+                .request();
+            await h
+                .control(peer)
+                .dispute.plantFreshTimeout(forkId, writer)
+                .request();
+            await h.control(peer).dispute.setForceExit(true).request();
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                peer.index,
+                {
+                    failWith: {
+                        customError:
+                            "RaceConditionDisputeTimeoutWindowCreatedTooEarly",
+                        at: "wait",
+                        times: 1
+                    }
+                }
+            );
+
+            expect(await disputeOnHostObserved(h, peer, forkId)).to.include({
+                error: null
+            });
+
+            const inputs = (await uploads.submissions()).map(
+                ({ encodedDispute }) =>
+                    Codec.decode(encodedDispute, Type.Dispute).input
+            );
+            expect(
+                inputs.map(({ timeout }) => timeout.participant)
+            ).to.deep.equal([writer, ZeroAddress]);
+            for (const { selfRemovals } of inputs)
+                expect(selfRemovals).to.deep.equal([peer.address]);
+            await uploads.restore();
+        });
+
+        it("ErrorDisputeThrottled three seconds before the throttle ends → the same dispute goes out again after three seconds", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const peer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.control(peer).dispute.setForceExit(true).request();
+            const retry = await h.rpcStub.holdScheduledTasks(
+                peer.index,
+                DELAYED_UPLOAD_REASON
+            );
+            const tasks = await h.rpcStub.recordScheduledTasks(peer.index);
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                peer.index,
+                {
+                    failWith: {
+                        customError: "ErrorDisputeThrottled",
+                        customErrorArgs: [peer.address, "4", "1"],
+                        at: "send",
+                        times: 1
+                    }
+                }
+            );
+
+            expect(await disputeOnHostObserved(h, peer, forkId)).to.deep.equal({
+                error: null,
+                disputed: true,
+                stopped: true
+            });
+            expect(await uploads.submissions()).to.have.length(1);
+            expect(
+                (await tasks.tasks())
+                    .filter(({ taskName }) =>
+                        taskName.startsWith(DELAYED_UPLOAD_REASON)
+                    )
+                    .map(({ delayMs }) => delayMs)
+            ).to.deep.equal([3000]);
+
+            await retry.release(true);
+            await waitFor(
+                async () => (await uploads.submissions()).length === 2,
+                h.event.protocolEventTimeoutMs()
+            );
+            const [refused, sent] = await uploads.submissions();
+            expect(sent.encodedDispute).to.equal(refused.encodedDispute);
+            await uploads.restore();
+            await tasks.restore();
         });
 
         it("the chain passes genesis while a WrongGenesis proof and the dispute that lists its slash are in flight → the chain refuses the proof (RaceConditionBlockHeightTooOld) and the upload (RaceConditionOnChainSlashes); one rebuilt dispute without the proof is sent and lands", async function () {
@@ -1800,7 +1903,7 @@ describe("Unit: DisputeManager", function () {
             await probe.restore();
         });
 
-        it("RaceConditionDisputeTimeoutCalldataPosted → the refused timeout is dropped and the posted block the freeze held queued is stored, with no recheck", async function () {
+        it("RaceConditionDisputeTimeoutCalldataPosted → the refused timeout becomes a forced one, and the posted block stays queued on the frozen fork", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -1811,7 +1914,7 @@ describe("Unit: DisputeManager", function () {
                 .request();
             // the other participant must not gossip its copy to the observer
             await h.byzantine.stubBroadcast(1);
-            // no timeout check runs -> only the unfreeze can run the block
+            // no timeout check runs -> only an unfreeze could run the block
             await h.rpcStub.suppressTimeoutCheck(observer.index);
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
             const recorder = await h.rpcStub.recordDisputeSubmissions(
@@ -1865,28 +1968,9 @@ describe("Unit: DisputeManager", function () {
                 await refused;
                 expect(
                     await h.control(observer).query.getTimeout(forkId).request()
-                ).to.equal(null);
-                // the unfreeze resumes the queue. Timeout checks are suppressed
-                // and any chain redelivery is seconds away, so this short
-                // bound is the attribution.
-                await waitFor(isStored, 3000);
-                const timeouts = (await recorder.submissions()).map(
-                    (submission) =>
-                        Codec.decode(submission.encodedDispute, Type.Dispute)
-                            .input.timeout
-                );
-                expect(timeouts.map((t) => t.isForced)).to.deep.equal([false]);
-                expect(
-                    (await tasks.tasks()).filter(
-                        (task) =>
-                            task.taskName.startsWith(
-                                EARLY_TIMEOUT_RECHECK_REASON
-                            ) ||
-                            task.taskName.startsWith(
-                                "timeoutParticipantAfterPostedBlockRejected"
-                            )
-                    )
-                ).to.deep.equal([]);
+                ).to.deep.equal({ isForced: true, participant: writer });
+                expect(await isQueued()).to.equal(true);
+                expect(await isStored()).to.equal(false);
             } finally {
                 await recorder.release();
                 await recorder.restore();
@@ -1894,7 +1978,7 @@ describe("Unit: DisputeManager", function () {
             }
         });
 
-        it("the writer posts while the plain timeout upload is in flight and a JOIN is pending → the chain refuses the timeout, and the retry lands at once for the JOIN, without a timeout and without the posted block", async function () {
+        it("the writer posts while the plain timeout upload is in flight and a JOIN is pending → the chain refuses the timeout, and the retry goes out at once for the JOIN with a forced timeout, without the posted block", async function () {
             const { uploads, own, forkId, bob, hidden } =
                 await runTimeoutRefusedWithPendingJoin(
                     TestSession.getHarness()
@@ -1906,7 +1990,10 @@ describe("Unit: DisputeManager", function () {
             );
             expect(uploads[0].timeout).to.include({ isForced: false });
             expect(uploads[1].revert).to.equal(null);
-            expect(uploads[1].timeout.participant).to.equal(ZeroAddress);
+            expect(uploads[1].timeout).to.include({
+                isForced: true,
+                participant: uploads[0].timeout.participant
+            });
             // a reason of its own: the pending JOIN
             expect(own.input.requireExistingDisputeWindow).to.equal(false);
             expect(own.input.forkId).to.equal(forkId);
@@ -1914,7 +2001,7 @@ describe("Unit: DisputeManager", function () {
             expect(latestProofBlock(own).height).to.equal(hidden.height - 1);
         });
 
-        it("an upload the evidence period closed on while a posted block lands → the attempt ends quietly and the posted block the freeze held queued is stored", async function () {
+        it("an upload the evidence period closed on while a posted block is stored → the attempt ends quietly and the posted block stays queued on the frozen fork", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -1924,7 +2011,7 @@ describe("Unit: DisputeManager", function () {
                 .request();
             // the other participant must not gossip its copy to the observer
             await h.byzantine.stubBroadcast(1);
-            // no timeout check runs -> only the unfreeze can run the block
+            // no timeout check runs -> only an unfreeze could run the block
             await h.rpcStub.suppressTimeoutCheck(observer.index);
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
             const recorder = await h.rpcStub.recordDisputeSubmissions(
@@ -1972,16 +2059,12 @@ describe("Unit: DisputeManager", function () {
 
                 await recorder.release();
                 await refused;
-                // the unfreeze resumes the queue. Timeout checks are suppressed
-                // and any chain redelivery is seconds away, so this short
-                // bound is the attribution.
-                await waitFor(isStored, 3000);
+                expect(await isQueued()).to.equal(true);
+                expect(await isStored()).to.equal(false);
                 expect(
                     (await tasks.tasks()).filter(
                         (task) =>
-                            task.taskName.startsWith(
-                                EARLY_TIMEOUT_RECHECK_REASON
-                            ) ||
+                            task.taskName.startsWith(DELAYED_UPLOAD_REASON) ||
                             task.taskName.startsWith(
                                 "timeoutParticipantAfterPostedBlockRejected"
                             )
@@ -1994,9 +2077,7 @@ describe("Unit: DisputeManager", function () {
             }
         });
 
-        it("RaceConditionDisputeTimeoutNotMinTimestamp while a posted block lands → the refusal re-arms the check and the posted block the freeze held queued is stored", async function () {
-            // the unfreeze runs the queued block; the re-arm task assertion
-            // below shows the timeout's own flow went on
+        it("RaceConditionDisputeTimeoutNotMinTimestamp while a posted block is stored → the whole dispute waits for the timeout and the posted block stays queued on the frozen fork", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -2046,14 +2127,12 @@ describe("Unit: DisputeManager", function () {
 
                 await recorder.release();
                 await refused;
-                await waitFor(
-                    async () =>
-                        (await h
-                            .control(observer)
-                            .query.getBlockByHeight(forkId, startHeight)
-                            .request()) !== null,
-                    h.event.hostExecTimeoutMs()
-                );
+                expect(
+                    await h
+                        .control(observer)
+                        .query.getBlockByHeight(forkId, startHeight)
+                        .request()
+                ).to.equal(null);
                 expect(
                     (await recorder.submissions()).map(
                         (submission) =>
@@ -2063,10 +2142,10 @@ describe("Unit: DisputeManager", function () {
                             ).input.timeout.isForced
                     )
                 ).to.deep.equal([false]);
-                // the early-refusal re-arm is what carries this fork forward
+                // the delayed upload carries this fork forward
                 expect(
                     (await tasks.tasks()).filter((task) =>
-                        task.taskName.startsWith(EARLY_TIMEOUT_RECHECK_REASON)
+                        task.taskName.startsWith(DELAYED_UPLOAD_REASON)
                     )
                 ).to.not.have.length(0);
             } finally {
@@ -2076,7 +2155,7 @@ describe("Unit: DisputeManager", function () {
             }
         });
 
-        it("RaceConditionDisputeTimeoutCalldataPosted, then an authentic block failing its state transition → the fraud-proof dispute carries no timeout", async function () {
+        it("RaceConditionDisputeTimeoutCalldataPosted, then an authentic block failing its state transition → the frozen participant forces the timeout without a fraud proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -2121,23 +2200,26 @@ describe("Unit: DisputeManager", function () {
                     async () => (await recorder.submissions()).length === 2,
                     h.event.protocolEventTimeoutMs()
                 );
-                const [plain, fraud] = await recorder.submissions();
+                const [plain, forced] = await recorder.submissions();
                 expect(
                     Codec.decode(plain.encodedDispute, Type.Dispute).input
                         .timeout.participant
                 ).to.equal(writer);
-                expect(
-                    Codec.decode(fraud.encodedDispute, Type.Dispute).input
-                        .timeout.participant
-                ).to.equal(ZeroAddress);
-                expect(fraud.fraudProofParticipants).to.deep.equal([writer]);
+                const { timeout } = Codec.decode(
+                    forced.encodedDispute,
+                    Type.Dispute
+                ).input;
+                expect(timeout.participant).to.equal(writer);
+                expect(timeout.isForced).to.equal(true);
+                // a frozen fork judges no block, so this node proves nothing
+                expect(forced.fraudProofParticipants).to.deep.equal([]);
             } finally {
                 await recorder.release();
                 await recorder.restore();
             }
         });
 
-        it("RaceConditionDisputeEvidencePeriodExpired at send → resolves as a no-op after one upload and the marker rolls back", async function () {
+        it("RaceConditionDisputeEvidencePeriodExpired at send → resolves as a no-op after one upload and the fork stays frozen", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const peer = h.getPeer(0);
@@ -2157,11 +2239,11 @@ describe("Unit: DisputeManager", function () {
 
             expect(
                 await disputeOnHostObserved(h, peer, h.activeForkId!)
-            ).to.deep.equal({ error: null, disputed: false, stopped: false });
+            ).to.deep.equal({ error: null, disputed: true, stopped: true });
             expect(await uploads.submissions()).to.have.length(1);
         });
 
-        it("RaceConditionDisputeEvidencePeriodExpired at wait → resolves as a no-op after one upload and the marker rolls back", async function () {
+        it("RaceConditionDisputeEvidencePeriodExpired at wait → resolves as a no-op after one upload and the fork stays frozen", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const peer = h.getPeer(0);
@@ -2181,7 +2263,7 @@ describe("Unit: DisputeManager", function () {
 
             expect(
                 await disputeOnHostObserved(h, peer, h.activeForkId!)
-            ).to.deep.equal({ error: null, disputed: false, stopped: false });
+            ).to.deep.equal({ error: null, disputed: true, stopped: true });
             expect(await uploads.submissions()).to.have.length(1);
         });
 
@@ -2195,9 +2277,8 @@ describe("Unit: DisputeManager", function () {
             await h.control(peer).dispute.setForceExit(true).request();
 
             // The kill of a winning commitment retries dispute() on the same
-            // fork. The rolled-back marker lets the retry submit, and the
-            // marker it leaves behind keeps this peer's block work off the
-            // fork.
+            // fork. The freeze does not stop the retry, and keeps this peer's
+            // block work off the fork.
             const failing = await h.rpcStub.recordDisputeSubmissions(
                 peer.index,
                 {
@@ -2228,7 +2309,7 @@ describe("Unit: DisputeManager", function () {
                 }
             );
             expect(first.rejected).to.equal("");
-            expect(first.disputed).to.equal(false);
+            expect(first.disputed).to.equal(true);
             await failing.restore();
 
             const retry = await h.rpcStub.recordDisputeSubmissions(peer.index);
@@ -2369,7 +2450,7 @@ describe("Unit: DisputeManager", function () {
     });
 
     describe("dispute", function () {
-        it("already-disputed fork → dispute() short-circuits before constructDispute", async function () {
+        it("fork with our accepted dispute → dispute() short-circuits before constructDispute", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
@@ -2377,9 +2458,8 @@ describe("Unit: DisputeManager", function () {
             const r = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) => {
-                    // mark the fork disputed via the same setter dispute() uses,
-                    // then re-enter: the didIDispute guard must skip everything
-                    sm.storage.disputes.storeDisputedFork(args.forkId, true);
+                    // our dispute is on chain: a second call skips everything
+                    sm.storage.disputes.storeAcceptedDispute(args.forkId);
                     const builder = sm.disputeManager["disputeBuilder"];
                     const construct = builder.constructDispute;
                     let constructCalls = 0;

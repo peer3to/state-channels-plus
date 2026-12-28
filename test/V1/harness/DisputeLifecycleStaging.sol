@@ -55,7 +55,7 @@ abstract contract DisputeLifecycleStaging is BlockTransitionStaging {
         vm.warp(block.timestamp + 1);
         w.second.input.stateProof = _genesisProof(MATH_CHANNEL, w.genesisBase.latestStateSnapshot);
         w.second.input.requireExistingDisputeWindow = true;
-        w.second.input.selfRemoval = isSecondSelfRemoval;
+        if (isSecondSelfRemoval) w.second.input.selfRemovals = _toSet(vm.addr(B_KEY));
         w.second = _uploadAs(B_KEY, w.second);
         if (withInvalidSurvivor) {
             vm.warp(block.timestamp + 1);

@@ -223,10 +223,9 @@ as calldata on-chain
   `keccak256(signedBlock, block.timestamp)`, never overwritable, and requires
   `msg.sender == block author`. It does **not** validate the block; a posted block that breaks an objective rule is provable
   against the commitment and slashable against the poster. A late post alone is not slashable; it does not stop the timeout.
-- **Race-condition guard.** The post carries `maxTimestamp` = previous relevant timestamp +
-  `p2pTime + agreementTime + chainFallbackTime` (+ grace); the chain rejects later posts, which
-  protects the author from posting a block that is already late. Another author's client can choose a later value, so
-  peers still check the posting time themselves ([time.md §5.2](./time.md)).
+- **Posting window.** The chain accepts a post only until the block's own timestamp + `agreementTime` +
+  `chainFallbackTime` ([`REQ-DA-2-KYZ70M`](../security/data-availability.md#req-da-2-kyz70m)). An author that signed a later timestamp than it may use gets a
+  longer window, so peers still check the posting time themselves ([time.md §5.2](./time.md)).
 - **Extra time granted.** A post moves the reference time of the next writer to the posting time, unless that
   writer signed the posted block ([time.md §5.2 and §5.3](./time.md)). `evidenceTime` is not part of this: it is the
   extra time of a fork's first block only. An ordinary timeout dispute against an author who posted calldata for
@@ -237,7 +236,7 @@ as calldata on-chain
   protocol design.
   A disputer refused for that reason releases its timeout claim for the slot and puts the posted
   block through ordinary validation instead; only a validation rejection it cannot prove on chain
-  turns into a forced timeout ([`REQ-DISPUTE-PIPE-11-HRGJ43` (Release a timeout refused for posted calldata)](../disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43),
+  turns into a forced timeout ([`REQ-DISPUTE-PIPE-11-HRGJ43` (Force a timeout refused for posted calldata)](../disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43),
   [`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2)).
 
 If the threshold still never arrives, route 3 applies: any eligible participant disputes with the

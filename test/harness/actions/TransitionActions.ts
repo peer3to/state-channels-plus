@@ -410,6 +410,8 @@ export class TransitionActions<
             this.harness.event.protocolEventTimeoutMs()
         );
         if (!receipt) throw new Error("postBlockCalldata produced no receipt");
+        if (receipt.status !== 1)
+            throw new Error("the chain refused postBlockCalldata");
         const chainBlock = await receipt.getBlock();
         return {
             blockNumber: receipt.blockNumber,

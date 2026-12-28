@@ -70,9 +70,8 @@ export async function killStoredDispute(
             if (args.isCounterLost)
                 sm.storage.disputeFraudProofs.deleteFraudProof(dispute);
             const disputes = sm.storage.disputes;
-            const wasAccepted = disputes.didIDispute(forkId);
             if (args.isOwnDisputeAccepted)
-                disputes.storeDisputedFork(forkId, true);
+                disputes.isOwnDisputeAccepted = () => true;
             let rejected = "";
             try {
                 await sm.disputeManager.dispute(forkId, {
@@ -87,8 +86,9 @@ export async function killStoredDispute(
                 rejected =
                     error instanceof Error ? error.message : String(error);
             } finally {
+                // the prototype's method again
                 if (args.isOwnDisputeAccepted)
-                    disputes.storeDisputedFork(forkId, wasAccepted);
+                    Reflect.deleteProperty(disputes, "isOwnDisputeAccepted");
             }
             return { rejected, disputed: disputes.didIDispute(forkId) };
         },

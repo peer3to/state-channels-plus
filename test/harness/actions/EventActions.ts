@@ -50,6 +50,16 @@ export class EventActions<
         return count;
     }
 
+    /** Whether a dispute with every required signature reached the peer since its spies were last reset. */
+    hasSeenFinalDispute(peerIndex: number): boolean {
+        return (
+            this.harness
+                .getPeer(peerIndex)
+                .eventSpies.onDisputeCommitted?.getCalls()
+                .some(({ args: [, , , isFinal] }) => isFinal === true) ?? false
+        );
+    }
+
     /** The summed call counts of several event spies of one peer. */
     getEventCallCounts(
         peerIndex: number,

@@ -1,4 +1,3 @@
-import Clock from "@/Clock";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { FraudProofType } from "@/types/sol-enums";
 import { Codec, tryDecodeCustomError, Type } from "@/utils";
@@ -103,8 +102,7 @@ describe("E2E: Block Fraud Proofs", function () {
 
             const tx =
                 await author!.p2pInstance.stateChannelManagerContract.postBlockCalldata(
-                    Codec.decode(block.encodedSignedBlock, Type.SignedBlock),
-                    Clock.getTimeInSeconds() + 1000
+                    Codec.decode(block.encodedSignedBlock, Type.SignedBlock)
                 );
             const receipt = await tx.wait();
             const minedBlock = await h.provider.getBlock(receipt!.blockNumber);
@@ -621,8 +619,7 @@ describe("E2E: Block Fraud Proofs", function () {
                     {
                         encodedBlock: noncanonicalBytes,
                         signature
-                    },
-                    Clock.getTimeInSeconds() + 1000
+                    }
                 );
             await tx.wait();
             expect.fail("expected noncanonical calldata to revert");

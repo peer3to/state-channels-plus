@@ -336,7 +336,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        // no selfRemoval, no timeout, no onChainSlashes
+        // no selfRemovals, no timeout, no onChainSlashes
 
         (DisputeOutputState memory out, MathState memory result) = _computeDisputeOutputState(participants, input);
 
@@ -416,7 +416,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        input.selfRemoval = true;
+        input.selfRemovals = new address[](1);
+        input.selfRemovals[0] = input.disputer;
 
         (DisputeOutputState memory out, MathState memory result) = _computeDisputeOutputState(participants, input);
 
@@ -591,12 +592,13 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        input.selfRemoval = true;
+        input.selfRemovals = new address[](1);
+        input.selfRemovals[0] = input.disputer;
         input.timeout.participant = participants[1];
 
         (DisputeOutputState memory out, MathState memory result) = _computeDisputeOutputState(participants, input);
 
-        // removal order: selfRemoval first, then timeout
+        // removal order: selfRemovals first, then timeout
         assertEq(result.participants.length, 2);
         assertEq(result.participants[0], participants[2]);
         assertEq(result.participants[1], address(0));
@@ -675,7 +677,8 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = address(0xDEAD);
-        input.selfRemoval = true;
+        input.selfRemovals = new address[](1);
+        input.selfRemovals[0] = input.disputer;
         (DisputeOutputState memory out, MathState memory result) = _computeDisputeOutputState(participants, input);
         assertEq(abi.encode(result.participants), abi.encode(participants));
         assertEq(abi.encode(result.balances), abi.encode(_participantBalances(participants.length)));
@@ -1522,7 +1525,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             SignedBlock({encodedBlock: encodedPostedBlock, signature: _sign(1, encodedPostedBlock)});
 
         vm.prank(participants[0]);
-        diamond.postBlockCalldata(signedPostedBlock, block.timestamp);
+        diamond.postBlockCalldata(signedPostedBlock);
 
         dispute.input.channelId = CHANNEL_ID;
         dispute.input.forkId = latestSnapshot.forkId;

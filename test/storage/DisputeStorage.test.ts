@@ -199,6 +199,46 @@ describe("DisputeStorage", () => {
         });
     });
 
+    describe("our own dispute of a fork", () => {
+        const forkId = ethers.id("fork");
+        const outcome = ethers.id("outcome");
+
+        it("a freeze without a signature is released; after our signature it is permanent", () => {
+            storage.storeDisputedFork(forkId, true);
+            expect(storage.didIDispute(forkId)).to.equal(true);
+            storage.storeDisputedFork(forkId, false);
+            expect(storage.didIDispute(forkId)).to.equal(false);
+
+            storage.storeSignedDispute(forkId);
+            storage.storeDisputedFork(forkId, false);
+            expect(storage.didIDispute(forkId)).to.equal(true);
+        });
+
+        it("a signed outcome is kept: the same one is stored again, another one throws", () => {
+            storage.storeSignedDispute(forkId, outcome);
+            storage.storeSignedDispute(forkId, outcome);
+            storage.storeSignedDispute(forkId);
+
+            expect(() =>
+                storage.storeSignedDispute(forkId, ethers.id("another"))
+            ).to.throw("another outcome");
+            expect(storage.getSignedOutcome(forkId)).to.equal(outcome);
+        });
+
+        it("an accepted dispute keeps the signed outcome, and deleting the fork drops all of it", () => {
+            storage.storeSignedDispute(forkId, outcome);
+            expect(storage.isOwnDisputeAccepted(forkId)).to.equal(false);
+            storage.storeAcceptedDispute(forkId);
+            expect(storage.isOwnDisputeAccepted(forkId)).to.equal(true);
+            expect(storage.getSignedOutcome(forkId)).to.equal(outcome);
+
+            storage.deleteFork(forkId);
+            expect(storage.didIDispute(forkId)).to.equal(false);
+            expect(storage.isOwnDisputeAccepted(forkId)).to.equal(false);
+            expect(storage.getSignedOutcome(forkId)).to.equal(undefined);
+        });
+    });
+
     describe("Edge cases and behavior", () => {
         it("should handle multiple different disputes", () => {
             const dispute1 = factory.signedDispute();

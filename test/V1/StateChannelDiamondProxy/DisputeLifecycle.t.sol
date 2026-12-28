@@ -71,7 +71,7 @@ contract DisputeLifecycleTest is DisputeLifecycleStaging {
 
         Dispute memory second;
         second.input.stateProof = _genesisProof(MATH_CHANNEL, genesisBase.latestStateSnapshot);
-        second.input.selfRemoval = true;
+        second.input.selfRemovals = _toSet(vm.addr(D_KEY));
         _expectUploadRefusal(
             D_KEY, second, abi.encodeWithSelector(ErrorCantParticipateInDispute.selector, MATH_CHANNEL, vm.addr(D_KEY))
         );

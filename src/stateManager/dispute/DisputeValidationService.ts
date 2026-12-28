@@ -6,6 +6,7 @@ import type StateManager from "../StateManager";
 import { type StateProofEvidence } from "@/agreementManager/AgreementManager";
 import { Block, StateSnapshot } from "@/models";
 import type { HeldPoint } from "@/stateProof/StateProofModule";
+import type { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import { ForkId } from "@/types/types";
 import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
@@ -27,12 +28,23 @@ export default class DisputeValidationService {
     private readonly disputeReplay: DisputeReplay;
     private readonly latestStateAudit: DisputeLatestStateAudit;
     private readonly logger: Logger;
-    constructor(private readonly stateManager: StateManager) {
+    private readonly disputeFraudProofs: DisputeFraudProofStorage;
+
+    /**
+     * `viewProofs` is given for a peer's view, which is not on chain: its
+     * counters stay there and never reach the kill of a committed dispute.
+     */
+    constructor(
+        private readonly stateManager: StateManager,
+        viewProofs?: DisputeFraudProofStorage
+    ) {
+        this.disputeFraudProofs =
+            viewProofs ?? stateManager.storage.disputeFraudProofs;
         this.logger = stateManager.logger.child({
             component: "DisputeValidationService"
         });
         this.disputeFraudProofService = new DisputeFraudProofService(
-            this.stateManager.storage,
+            this.disputeFraudProofs,
             this.logger
         );
         this.invalidStateProofCounter = new InvalidStateProofCounter(
@@ -43,13 +55,15 @@ export default class DisputeValidationService {
         this.disputeReplay = new DisputeReplay(
             stateManager,
             this.disputeFraudProofService,
+            this.disputeFraudProofs,
             this.invalidStateProofCounter,
             this.logger
         );
         this.latestStateAudit = new DisputeLatestStateAudit(
             stateManager,
             this.disputeFraudProofService,
-            this.logger
+            this.logger,
+            viewProofs !== undefined
         );
     }
 
@@ -180,11 +194,7 @@ export default class DisputeValidationService {
         if (!(await this.latestStateAudit.check(dispute, audited)))
             return false;
         if (!audited.latest) return true;
-        if (
-            this.stateManager.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
-                dispute
-            )
-        )
+        if (this.disputeFraudProofs.getDisputeFraudProofForDispute(dispute))
             return false;
         this.keepReductionState(audited.latest);
         return true;

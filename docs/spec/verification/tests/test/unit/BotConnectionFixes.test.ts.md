@@ -65,7 +65,7 @@ the leaver's chain nonce is unchanged two seconds later, and after the teardown 
 follows. The build-race case lets the watchdog's own check find the exit pending, so the
 self-removal dispute starts and its construction is parked at the state-proof read; the remaining participants
 then post the exit snapshot, which becomes the blind leaver's anchor and settles the leave, and the
-construction is released. Its oracles are no submission, the marker rolled back, one `onLeftChannel` and no
+construction is released. Its oracles are no submission, the freeze released, one `onLeftChannel` and no
 host error. The refusal and failure cases record the leave's own logger
 entries, make the post fail with an error that is no chain refusal, and settle detached work: a
 refusal leaves no detached error, the failure surfaces as one. The pending-join case gives a leave of

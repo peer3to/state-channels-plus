@@ -351,7 +351,7 @@ Specification cases tested: 11/12. Untested: T1.P12.
 Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5.
 
 [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../specification/security/data-availability.md#req-da-2-kyz70m)
-Specification cases tested: 0/6.
+Specification cases tested: 4/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
 
 [`REQ-DA-3-G6TJ90` (This griefing exposure is a deliberate version-one limitation and MUST be…)](../specification/security/data-availability.md#req-da-3-g6tj90)
 Specification cases tested: 0/5.
@@ -380,8 +380,8 @@ Specification cases tested: 0/9.
 [`REQ-DIS-1-XAJ1VA` (A dispute MUST state at least one of the five valid inputs)](../specification/disputes/disputes.md#req-dis-1-xaj1va)
 Specification cases tested: 4/15. Untested: T1.P2, T1.P4, T1.P6, T1.P7, T1.P8, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
-[`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)
-Specification cases tested: 22/38. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P42.
+[`REQ-DIS-2-PKVZ7E` (Upload is limited to dispute-eligible senders)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)
+Specification cases tested: 29/45. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P42.
 
 [`REQ-DIS-3-C4KYSF` (An uploaded dispute records its commitment immediately)](../specification/disputes/disputes.md#req-dis-3-c4kysf)
 Specification cases tested: 9/28. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P17, T1.P18, T1.P20, T1.P21, T1.P27, T1.P29.
@@ -410,6 +410,21 @@ Specification cases tested: 5/6. Untested: T1.P5.
 [`REQ-DIS-18-46V55N` (Reduction ranks the surviving views by the highest final block, then by the…)](../specification/disputes/disputes.md#req-dis-18-46v55n)
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
+[`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
+Specification cases tested: 23/23.
+
+[`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
+Specification cases tested: 12/12.
+
+[`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](../specification/disputes/dispute-processing.md#req-dispute-agree-3-w2g7hf)
+Specification cases tested: 17/17.
+
+[`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../specification/disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)
+Specification cases tested: 19/19.
+
+[`REQ-DISPUTE-AGREE-5-B0A2G6` (The negotiation never delays the chain process)](../specification/disputes/dispute-processing.md#req-dispute-agree-5-b0a2g6)
+Specification cases tested: 16/16.
+
 [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
 Specification cases tested: 3/8. Untested: T1.P1, T1.P2, T1.P3, T1.P7, T1.P8.
 
@@ -432,19 +447,19 @@ Specification cases tested: 17/21. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 Specification cases tested: 3/3.
 
 [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
-Specification cases tested: 9/11. Untested: T1.P12, T1.P13.
+Specification cases tested: 11/13. Untested: T1.P12, T1.P13.
 
 [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
 Specification cases tested: 41/43. Untested: T1.P37, T1.P39.
 
-[`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
-Specification cases tested: 22/23. Untested: T1.P26.
+[`REQ-DISPUTE-PIPE-10-BT8YAR` (Resubmit an early or outdated timeout)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
+Specification cases tested: 25/25.
 
-[`REQ-DISPUTE-PIPE-11-HRGJ43` (Release a timeout refused for posted calldata)](../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43)
+[`REQ-DISPUTE-PIPE-11-HRGJ43` (Force a timeout refused for posted calldata)](../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43)
 Specification cases tested: 5/5.
 
 [`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../specification/disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2)
-Specification cases tested: 9/10. Untested: T1.P10.
+Specification cases tested: 10/10.
 
 [`REQ-DISPUTE-PIPE-13-R2QJZN` (Time out only the next height)](../specification/disputes/dispute-processing.md#req-dispute-pipe-13-r2qjzn)
 Specification cases tested: 6/6.
@@ -459,13 +474,13 @@ Specification cases tested: 5/6. Untested: T1.P6.
 Specification cases tested: 5/6. Untested: T1.P2.
 
 [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)
-Specification cases tested: 14/21. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
+Specification cases tested: 17/24. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
 
 [`REQ-DSTORE-1-5AQYJX` (Dispute confirmation merge)](../specification/storage/dispute-evidence.md#req-dstore-1-5aqyjx)
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
 
 [`REQ-DSTORE-2-H1DAGX` (Own-dispute guard)](../specification/storage/dispute-evidence.md#req-dstore-2-h1dagx)
-Specification cases tested: 0/5.
+Specification cases tested: 2/6. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 
 [`REQ-DSTORE-3-ZNXSTM` (Content-addressed proofs with stable indexes)](../specification/storage/dispute-evidence.md#req-dstore-3-znxstm)
 Specification cases tested: 6/6.

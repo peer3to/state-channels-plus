@@ -95,7 +95,8 @@ export async function assertDisputeRefreshPolicy(
                 .stub.getSlashRecoveryCount()
                 .request()
         };
-        expect(result.marker).to.equal(false);
+        // its signature on the refused dispute is public
+        expect(result.marker).to.equal(true);
         expect(result.recoveries).to.equal(
             mode === "unrelated"
                 ? 0
@@ -307,13 +308,13 @@ export async function assertInboundHeadMovedDuringUpload(
         });
 
         if (staging === "unrecoverable") {
-            // the run cannot be applied -> a fatal error, no re-upload, and
-            // the marker rolled back
+            // the run cannot be applied -> a fatal error and no re-upload;
+            // the disputer signed, so it stays frozen
             expect(result.error).to.equal(
                 "dispute - the inbound run up to the chain's head is unavailable"
             );
             expect(submissions).to.have.length(1);
-            expect(result.disputed).to.equal(false);
+            expect(result.disputed).to.equal(true);
             expect(await localHead()).to.equal(
                 stale.latestInboundMessageBlockHash
             );

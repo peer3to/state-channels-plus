@@ -1,4 +1,3 @@
-import Clock from "@/Clock";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
@@ -286,8 +285,7 @@ describe("E2E: dispute validation / stateProof / milestone block content integri
                     Codec.decode(
                         postedBlock.encodedSignedBlock,
                         Type.SignedBlock
-                    ),
-                    Clock.getTimeInSeconds() + 1000
+                    )
                 );
             const receipt = await tx.wait();
             const minedBlock = await h.provider.getBlock(receipt!.blockNumber);

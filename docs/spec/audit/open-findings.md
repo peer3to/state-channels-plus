@@ -1381,7 +1381,7 @@ watchdog that fires as the exit lands; the cases of [`FIND-LEAVE-5-7071C7`](open
 **Defect:** _Resolved (2026-09-05)._ The slash came from a signature the leaver added after its
 dispute started;
 [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
-orders admitted signing and storage before setting the single dispute marker, then closes new
+orders admitted signing and storage before the freeze of the proof, then closes new
 signing, so the fallback dispute stays the leaver's latest state and is accepted (the self-removal
 suite covers both a later block and an already-pending incoming signature). The exit is now owned by
 [`LeaveChannelService`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md):
@@ -1774,14 +1774,14 @@ for a proxy must seed it; no production path reaches a facet without the constru
 
 ### FIND-TIMEOUT-1-3KH429
 
-**Defect:** _Resolved (2026-09-17)._ A timeout dispute that loses the calldata race is no longer
-abandoned. The upload handler set now classifies `RaceConditionDisputeTimeoutCalldataPosted`: it
-drops the stored candidate by identity and, once the signing marker is released, hands the posted
-block for that slot back to the block pipeline exactly once
-([`REQ-DISPUTE-PIPE-11-HRGJ43` (Release a timeout refused for posted calldata)](../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43),
+**Defect:** _Resolved (2026-09-17, reworked 2026-12-28)._ A timeout dispute that loses the calldata
+race is no longer abandoned. The node stores a timeout only once no post can refute it, so a refusal
+with `RaceConditionDisputeTimeoutCalldataPosted` means a late post: the frozen node rebuilds the same
+timeout as a forced one and submits it again, unless its audit finds the writer's post in time
+([`REQ-DISPUTE-PIPE-11-HRGJ43` (Force a timeout refused for posted calldata)](../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43),
 [DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md),
-[TimeoutStorage](../implementation/source/src/storage/TimeoutStorage.ts.md)). The response to junk
-no longer depends on re-arming a check: the chain-committed validation context asks for one forced
+[TimeoutStorage](../implementation/source/src/storage/TimeoutStorage.ts.md)). A node that is not
+frozen judges the posted block: the chain-committed validation context asks for one forced
 check when it rejects the posted block for a fault it cannot prove on chain, and a plain check that
 meets a posted commitment hands the calldata back instead of forcing
 ([`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../specification/disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2),
@@ -1789,11 +1789,11 @@ meets a posted commitment hands the calldata back instead of forcing
 [CalldataCommittedStrategy](../implementation/source/src/stateManager/validationStrategy/CalldataCommittedStrategy.ts.md)).
 A chain-committed copy keeps that context through queue merges and restores
 ([`REQ-BLOCK-PIPE-3-WW2SB7` (Strategy-complete deviations)](../specification/block-progression/block-processing.md#req-block-pipe-3-ww2sb7)),
-so the unlinked-junk case reaches the same response, and provable junk needs no timeout at all: its
-fraud-proof dispute lands once the stale candidate is gone. The stale entry no longer poisons later
-disputes on the fork
+so the unlinked-junk case reaches the same response, and provable junk that a node judges before it is
+frozen needs no timeout at all: its fraud proof is enough. A refused candidate the chain never takes
+is dropped, so it does not enter later disputes on the fork
 ([`REQ-TOSTORE-2-WX7VMH` (Drop a refused candidate by identity)](../specification/storage/calldata-and-timeouts.md#req-tostore-2-wx7vmh)).
-Evidence: end-to-end junk, unlinked, future-turn and valid-calldata races in
+Evidence: end-to-end junk, unlinked and future-turn races in
 [E2E-Timeouts](../verification/tests/test/e2e/E2E-Timeouts.test.ts.md), plus the component cases in
 [DisputeManager](../verification/tests/test/unit/DisputeManager.test.ts.md),
 [ParticipantTimeoutService](../verification/tests/test/unit/ParticipantTimeoutService.test.ts.md),
@@ -1855,20 +1855,15 @@ commitment, a strict superset of what is forced now.
 **Defect:** _Resolved (2026-10-06)._
 `RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch` now has a handler in the
 dispute upload path
-([DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md)): the selected
-existing timeout owner re-arms through `ParticipantTimeoutService.scheduleCheck` as the
-not-min-timestamp refusal does. Either boolean direction drops the refused claim from timeout
-storage while the mutex is held (so no later dispute on the fork carries it), sets the shared fixed
-one-second delay under its distinct reason, rolls back the marker, releases the mutex and schedules
-once after rollback; a submission with no nonzero timeout participant schedules nothing. The rebuilt
-claim reads the previous producer's posting state from the chain, so a local view that disagrees
-with the chain cannot make the recheck rebuild a refused claim
-([`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar),
+([DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md)): the refused
+timeout stays the reason of the frozen node. It is rebuilt from the posting slots as the chain holds
+them, with the deadline a post of the predecessor moved, and sent again when the chain takes it, or
+after one second when the slots are unchanged. The slots are read from the chain, so a local view that
+disagrees with it cannot rebuild a refused claim
+([`REQ-DISPUTE-PIPE-10-BT8YAR` (Resubmit an early or outdated timeout)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar),
 [ParticipantTimeoutService](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md)).
-Evidence: the send, local-only posted state, receipt, consecutive, disposal, block-before (with the
-refused claim gone) and validation-retry delay cases in
-[ParticipantTimeoutService](../verification/tests/test/unit/ParticipantTimeoutService.test.ts.md),
-the ZeroAddress no-rearm case in
+Evidence: the certainty and refusal cases in
+[ParticipantTimeoutService](../verification/tests/test/unit/ParticipantTimeoutService.test.ts.md) and
 [DisputeManager](../verification/tests/test/unit/DisputeManager.test.ts.md), and real races in
 [E2E-Timeouts](../verification/tests/test/e2e/E2E-Timeouts.test.ts.md): a predecessor post refusing
 the first upload, a post that moves the writer's deadline, a post landing during timeout
@@ -1942,7 +1937,7 @@ because a disputer could forge it (PR #503 review SR1/SR2). The chain set cannot
 can land: a successor-fork update may only target the latest undisputed fork, a disputed fork
 advances only by reduction, and joins and top-ups are refused on a disputed fork. Upload admits only
 a dispute anchored exactly at the chain's inbound head, hash and height
-([`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e));
+([`REQ-DIS-2-PKVZ7E` (Upload is limited to dispute-eligible senders)](../specification/disputes/disputes.md#req-dis-2-pkvz7e));
 a dispute anchored behind it is refused by the contract. The SDK loads an advanced head, rebuilds
 and retries without a fixed cap; missing load, repeated head or head equal to its own anchor is
 fatal. Both adoption rules are

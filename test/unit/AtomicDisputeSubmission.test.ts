@@ -9,8 +9,8 @@ import { expect } from "chai";
 import { ZeroAddress } from "ethers";
 
 /**
- * Every submission has a reason; a refused timeout goes back to its
- * own flow and the dispute is built again from current storage.
+ * Every submission has a reason; a dispute with a too-early timeout waits,
+ * frozen, for the time the chain takes it.
  */
 describe("Unit: dispute submission reasons", function () {
     it("a dispute without a reason of its own and no known window is not sent, and cooperation resumes", async function () {
@@ -56,17 +56,17 @@ describe("Unit: dispute submission reasons", function () {
 
     // plan "Too-early timeout and dispute construction", "A submission
     // requires a dispute reason"
-    it("a too-early timeout refusal drops the timeout and re-arms its check; the rebuilt dispute has no reason left and is not sent", async function () {
+    it("a too-early timeout refusal keeps the timeout and the freeze; the same dispute waits for the time the chain names", async function () {
         const h = TestSession.getHarness();
-        const { peer, forkId, nextWriter, uploads, tasks, rechecks } =
+        const { peer, forkId, nextWriter, uploads, tasks, delayedUploads } =
             await stageTooEarlyTimeoutRefusal(h, { selfRemoval: false });
         try {
             const result = await disputeOnHostObserved(h, peer, forkId);
 
             expect(result).to.deep.equal({
                 error: null,
-                disputed: false,
-                stopped: false
+                disputed: true,
+                stopped: true
             });
             const submissions = await uploads.submissions();
             expect(submissions).to.have.length(1);
@@ -76,8 +76,8 @@ describe("Unit: dispute submission reasons", function () {
             ).to.equal(nextWriter);
             expect(
                 await h.control(peer).query.getTimeout(forkId).request()
-            ).to.equal(null);
-            expect(await rechecks()).to.have.length(1);
+            ).to.deep.equal({ isForced: false, participant: nextWriter });
+            expect(await delayedUploads()).to.have.length(1);
         } finally {
             await uploads.restore();
             await tasks.restore();
@@ -86,9 +86,9 @@ describe("Unit: dispute submission reasons", function () {
 
     // plan "Dispute retries read current storage", "Too-early timeout and
     // dispute construction"
-    it("a too-early timeout refusal of a dispute with another reason → the dispute is rebuilt at once without the timeout and sent", async function () {
+    it("a too-early timeout refusal of a dispute with another reason → the whole dispute waits, its timeout included", async function () {
         const h = TestSession.getHarness();
-        const { peer, forkId, nextWriter, uploads, tasks, rechecks } =
+        const { peer, forkId, nextWriter, uploads, tasks, delayedUploads } =
             await stageTooEarlyTimeoutRefusal(h, { selfRemoval: true });
         try {
             const result = await disputeOnHostObserved(h, peer, forkId);
@@ -96,15 +96,18 @@ describe("Unit: dispute submission reasons", function () {
             expect(result.error).to.equal(null);
             expect(result.disputed).to.equal(true);
             expect(result.stopped).to.equal(true);
-            const [refused, retried, ...rest] = await uploads.submissions();
-            expect(rest).to.deep.equal([]);
-            const first = Codec.decode(refused.encodedDispute, Type.Dispute);
-            const second = Codec.decode(retried.encodedDispute, Type.Dispute);
-            expect(first.input.timeout.participant).to.equal(nextWriter);
-            expect(second.input.timeout.participant).to.equal(ZeroAddress);
-            expect(second.input.selfRemoval).to.equal(true);
-            expect(retried.waited).to.equal(true);
-            expect(await rechecks()).to.have.length(1);
+            const submissions = await uploads.submissions();
+            expect(submissions).to.have.length(1);
+            const { input } = Codec.decode(
+                submissions[0].encodedDispute,
+                Type.Dispute
+            );
+            expect(input.timeout.participant).to.equal(nextWriter);
+            expect(input.selfRemovals).to.deep.equal([peer.address]);
+            expect(
+                await h.control(peer).query.getTimeout(forkId).request()
+            ).to.deep.equal({ isForced: false, participant: nextWriter });
+            expect(await delayedUploads()).to.have.length(1);
         } finally {
             await uploads.restore();
             await tasks.restore();

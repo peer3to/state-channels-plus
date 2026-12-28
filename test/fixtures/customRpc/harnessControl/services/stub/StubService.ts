@@ -43,6 +43,7 @@ import {
     SyncVerdict
 } from "@/rpc/network/services/spectate/syncVerdict";
 import { deserializeRpcFrame } from "@/rpc/Rpc";
+import type ParticipantTimeoutService from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type MembershipService from "@/stateManager/membership/MembershipService";
 import type StateManager from "@/stateManager/StateManager";
@@ -630,7 +631,7 @@ function recordedRevert(error: unknown): RecordedRevert | null {
 
 export type DisputeSubmissionFailureSpec = {
     /** Solidity custom error to revert with (its selector is the revert data). */
-    customError?: RaceConditionErrorName;
+    customError?: RaceConditionErrorName | "ErrorDisputeThrottled";
     customErrorArgs?: factory.CustomErrorArg[];
     /** Fail only this many submissions; later submissions follow `forward`. */
     times?: number;
@@ -887,6 +888,7 @@ export class StubService extends ANetworkRpcService<
     private slashRecoveryCount = 0;
     private restoreSlashRecovery?: () => void;
     private restoreOnChainSlashesRecovery?: () => void;
+    skipsDisputeAgreement = false;
     readonly stubOriginals = new Map<StubKey, unknown>();
     /** Set by the record-dispute-ack stub when its method fires. */
     disputeAckRequestCalled = false;
@@ -3275,6 +3277,13 @@ export class StubService extends ANetworkRpcService<
     ): Promise<boolean> {
         const { forkId, stateProof, timeConfig } = this.sm;
         const previousBlock = stateProof.getPrevious({ forkId, height }).block;
+        const service: Partial<ParticipantTimeoutService> =
+            this.sm.participantTimeoutService;
+        // a staged claim goes out before the writer's deadline
+        service.isTimeoutCertain = async () => {
+            delete service.isTimeoutCertain;
+            return true;
+        };
         await this.sm.participantTimeoutService["createTimeOutDispute"](
             forkId,
             height,
@@ -6027,18 +6036,41 @@ export class StubService extends ANetworkRpcService<
         ).length;
     }
 
+    /** Our posts carry a block timestamp whose posting window has ended. */
     public expireCalldataPost(): void {
         const contract = this.sm.stateChannelManagerContract;
         if (this.stubOriginals.has("expiredCalldataPost")) return;
         const original = contract.postBlockCalldata;
         this.stubOriginals.set("expiredCalldataPost", original);
         contract.postBlockCalldata = new Proxy(original, {
-            apply: async (target, receiver, parameters) =>
-                Reflect.apply(target, receiver, [
-                    parameters[0],
-                    (await Clock.getBlockchainTime()).timestamp - 1,
+            apply: async (target, receiver, [signedBlock]) => {
+                const { blockStruct } = Block.fromSignedBlock(signedBlock);
+                const { agreementTime, chainFallbackTime } = this.sm.timeConfig;
+                const { timestamp } = await Clock.getBlockchainTime();
+                return Reflect.apply(target, receiver, [
+                    {
+                        ...signedBlock,
+                        encodedBlock: Codec.encode(
+                            {
+                                ...blockStruct,
+                                transaction: {
+                                    ...blockStruct.transaction,
+                                    header: {
+                                        ...blockStruct.transaction.header,
+                                        timestamp:
+                                            timestamp -
+                                            agreementTime -
+                                            chainFallbackTime -
+                                            1
+                                    }
+                                }
+                            },
+                            Type.Block
+                        )
+                    },
                     { gasLimit: 1_000_000 }
-                ])
+                ]);
+            }
         });
     }
 

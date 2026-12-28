@@ -8,6 +8,7 @@
 - [`REQ-DSTORE-2-H1DAGX` (Own-dispute guard)](../../../../specification/storage/dispute-evidence.md#req-dstore-2-h1dagx)
 - [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](../../../../specification/storage/durability.md#req-stor-4-mf6ft6)
 - [`REQ-SP-14-AECZR6` (The proof freezes when this peer stops signing on the fork to submit its own…)](../../../../specification/disputes/state-proofs.md#req-sp-14-aeczr6)
+- [`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](../../../../specification/disputes/dispute-processing.md#req-dispute-agree-3-w2g7hf)
 
 ## UNIT-TEST-DISPUTE-STORAGE-1-82MB79
 
@@ -34,3 +35,4 @@ Fork flags and fork deletion
 - [ ] `UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P4` — set/read own-dispute flag
 - [ ] `UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P5` — a stored dispute is found by its fork, and a fork with none has none
 - [ ] `UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P6` — a fork deletion removes its disputes and its own-dispute flag and keeps those of another fork
+- [x] `UNIT-TEST-DISPUTE-STORAGE-2-94R6XV.P7` — an accepted dispute keeps the signed outcome, and a fork deletion drops both

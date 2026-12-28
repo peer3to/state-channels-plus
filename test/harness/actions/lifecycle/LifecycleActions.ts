@@ -10,7 +10,6 @@ import type {
     HarnessControlRpcShape
 } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
-import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { HarnessOptions } from "@test/harness/core/types";
 import { createOpenChannelTestObject } from "@test/test_utils/testHelpers";
 import { OpenChannelStruct } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -69,16 +68,17 @@ export class LifecycleActions<
             stateMachineGasLimit?: number;
             rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
             rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
+            isCosigned?: boolean;
         }
     ) {
-        const timeConfig = resolveTestTimeConfig(options?.timeConfig);
         await this.start(peerCount, transitionCount, {
-            timeConfig,
+            timeConfig: options?.timeConfig,
             configOverrides: options?.configOverrides,
             stateMachineGasLimit: options?.stateMachineGasLimit,
             rpcNodeProxiesByPeer: options?.rpcNodeProxiesByPeer,
             rpcNodeProxiesWithoutLightClient:
-                options?.rpcNodeProxiesWithoutLightClient
+                options?.rpcNodeProxiesWithoutLightClient,
+            isCosigned: options?.isCosigned
         });
     }
 

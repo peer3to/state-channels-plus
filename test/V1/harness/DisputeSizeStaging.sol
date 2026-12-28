@@ -69,6 +69,7 @@ abstract contract DisputeSizeStaging is BlockTransitionStaging {
         dispute.input.lastInboundMessageBlockHeight = inboundHead.latestInboundMessageBlockHeight;
         dispute.input.stateProof = _genesisRunTo(sizeGenesisBase, _signedBy(A_KEY, one));
         dispute.input.latestStateSnapshotHash = one.stateSnapshotHash;
-        dispute.input.selfRemoval = true;
+        dispute.input.selfRemovals = new address[](1);
+        dispute.input.selfRemovals[0] = dispute.input.disputer;
     }
 }

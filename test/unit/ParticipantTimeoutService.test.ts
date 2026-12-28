@@ -1,22 +1,24 @@
-import { EARLY_TIMEOUT_RECHECK_REASON } from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { DELAYED_UPLOAD_REASON } from "@/disputeManager/DisputeManager";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import { disputeOnHostObserved } from "@test/fixtures/AtomicDisputeSubmissionStaging";
 import {
     assertEarlyTimeoutRetry,
-    assertMismatchRetryAfterForkSwitch,
+    assertDelayedUploadAfterForkSwitch,
     assertTimeoutRetryAfterForkSwitch,
-    assertObsoleteEarlyTimeoutRetry,
-    assertConsecutiveMismatchRetry,
+    assertHeldEarlyTimeoutRetry,
+    assertMismatchRetry,
     assertSignedPredecessorPostGrantsNoTime,
     assertSkippedHeightNotTimedOut,
     assertUnsignedPredecessorPostDelaysCheck,
+    buildTimeoutAfterDeadline,
     checkTimeoutAfterDeadline,
     assertFailingTimeoutCheckRead,
     assertForcedCheckFollowsMovedDeadline,
     skipHeightOnObserver,
     stageWindowBeforeTimeoutDeadline
 } from "@test/fixtures/EarlyTimeoutRetryStaging";
+import { postRestampedBlock } from "@test/fixtures/LatePostStaging";
 import { assertTimeoutCheckWaitsForSyncInstall } from "@test/fixtures/PinnedSyncStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
@@ -199,7 +201,7 @@ describe("Unit: ParticipantTimeoutService", function () {
             ).to.equal(ZeroAddress);
             expect(
                 (await tasks.tasks()).filter((task) =>
-                    task.taskName.startsWith(EARLY_TIMEOUT_RECHECK_REASON)
+                    task.taskName.startsWith(DELAYED_UPLOAD_REASON)
                 )
             ).to.have.length(0);
             await TestSession.settleDetached({
@@ -213,15 +215,15 @@ describe("Unit: ParticipantTimeoutService", function () {
     });
 
     describe("early chain timestamp refusal", function () {
-        it("send refused once → rechecks and commits the timeout", async function () {
+        it("send refused once → the frozen dispute goes out again and commits the timeout", async function () {
             await assertEarlyTimeoutRetry(TestSession.getHarness(), "send", 1);
         });
 
-        it("receipt refused once → rolls back and commits the retry", async function () {
+        it("receipt refused once → the frozen dispute goes out again and commits the timeout", async function () {
             await assertEarlyTimeoutRetry(TestSession.getHarness(), "wait", 1);
         });
 
-        it("two early refusals → re-arms each time and commits", async function () {
+        it("two early refusals → waits each time and commits", async function () {
             await assertEarlyTimeoutRetry(TestSession.getHarness(), "send", 2);
         });
     });
@@ -249,14 +251,17 @@ describe("Unit: ParticipantTimeoutService", function () {
         it("verified sync replaces the fork → queued retry and later schedules do nothing", async function () {
             await assertTimeoutRetryAfterForkSwitch(TestSession.getHarness());
         });
-        it("the writer block arrives before retry → no second submission", async function () {
-            await assertObsoleteEarlyTimeoutRetry(
+        it("the writer block arrives before the retry → it stays out of the frozen proof and the same timeout goes out again", async function () {
+            await assertHeldEarlyTimeoutRetry(
                 TestSession.getHarness(),
                 "block"
             );
         });
+        it("a verified fork replacement during a delayed upload → the released upload and later timeout checks of the old fork do nothing", async function () {
+            await assertDelayedUploadAfterForkSwitch(TestSession.getHarness());
+        });
         it("runtime disposed before retry → no second submission", async function () {
-            await assertObsoleteEarlyTimeoutRetry(
+            await assertHeldEarlyTimeoutRetry(
                 TestSession.getHarness(),
                 "disposed"
             );
@@ -377,14 +382,14 @@ describe("Unit: ParticipantTimeoutService", function () {
             }
         });
 
-        it("the chain refuses the forced timeout as too early → it is dropped, the check waits the remaining time, and the next forced timeout is committed", async function () {
+        it("the chain refuses the forced timeout as too early → it stays stored, the upload waits the remaining time, and the same forced timeout is committed", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
             const recheck = await h.rpcStub.holdScheduledTasks(
                 observer.index,
-                EARLY_TIMEOUT_RECHECK_REASON
+                DELAYED_UPLOAD_REASON
             );
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index, {
                 // block two arms no check of its own: the posted block's check is the only one
@@ -428,15 +433,13 @@ describe("Unit: ParticipantTimeoutService", function () {
                 expect(
                     (await tasks.tasks())
                         .filter((task) =>
-                            task.taskName.startsWith(
-                                EARLY_TIMEOUT_RECHECK_REASON
-                            )
+                            task.taskName.startsWith(DELAYED_UPLOAD_REASON)
                         )
                         .map((task) => task.delayMs)
                 ).to.deep.equal([3000]);
                 expect(
                     await h.control(observer).query.getTimeout(forkId).request()
-                ).to.equal(null);
+                ).to.deep.equal({ isForced: true, participant: writer });
                 expect(await forcedFlags()).to.deep.equal([true]);
 
                 await recheck.release(true);
@@ -917,18 +920,18 @@ describe("Unit: ParticipantTimeoutService", function () {
     });
 
     describe("previous-producer mismatch refusal", function () {
-        it("M1 send mismatch false to true rechecks and commits", async function () {
+        it("M1 send mismatch false to true → the committed timeout is rebuilt and commits", async function () {
             const h = TestSession.getHarness();
-            await assertEarlyTimeoutRetry(h, "send", 1, 1, {
+            await assertMismatchRetry(h, "send", 1, {
                 expectedPosted: false,
                 foundPosted: true
             });
         });
 
-        it("M1 a refusal reporting the true-to-false direction re-arms the same way", async function () {
+        it("M1 a refusal reporting the true-to-false direction rebuilds the timeout the same way", async function () {
             const h = TestSession.getHarness();
             // the handler must not branch on the refusal's direction arguments
-            await assertEarlyTimeoutRetry(h, "send", 1, 1, {
+            await assertMismatchRetry(h, "send", 1, {
                 expectedPosted: true,
                 foundPosted: false
             });
@@ -976,38 +979,19 @@ describe("Unit: ParticipantTimeoutService", function () {
             }
         });
 
-        it("M2 receipt mismatch rolls back and commits the retry", async function () {
+        it("M2 receipt mismatch → the committed timeout is rebuilt and commits", async function () {
             const h = TestSession.getHarness();
-            await assertEarlyTimeoutRetry(h, "wait", 1, 1, {
+            await assertMismatchRetry(h, "wait", 1, {
                 expectedPosted: false,
                 foundPosted: true
             });
         });
 
-        it("M3 consecutive mismatches each rearm and then commit", async function () {
-            await assertConsecutiveMismatchRetry(TestSession.getHarness());
-        });
-    });
-
-    describe("obsolete mismatch retry", function () {
-        it("M4 an injected mismatch refusal before a verified fork replacement leaves its re-arm nothing to do", async function () {
-            await assertMismatchRetryAfterForkSwitch(TestSession.getHarness());
-        });
-
-        it("M4 writer block obsoletes mismatch retry", async function () {
-            await assertObsoleteEarlyTimeoutRetry(
-                TestSession.getHarness(),
-                "block",
-                "mismatch"
-            );
-        });
-
-        it("M4 disposal obsoletes mismatch retry", async function () {
-            await assertObsoleteEarlyTimeoutRetry(
-                TestSession.getHarness(),
-                "disposed",
-                "mismatch"
-            );
+        it("M3 consecutive mismatches each rebuild the timeout and then commit", async function () {
+            await assertMismatchRetry(TestSession.getHarness(), "send", 2, {
+                expectedPosted: false,
+                foundPosted: true
+            });
         });
     });
 
@@ -1245,6 +1229,111 @@ describe("Unit: ParticipantTimeoutService", function () {
                 await releaseLogs();
                 await recorder.restore();
                 await tasks.restore();
+            }
+        });
+    });
+
+    // the last read before the freeze: `isTimeoutCertain`
+    describe("a timeout the writer can still refute", function () {
+        const UNCERTAIN = {
+            recheckDelays: [1000],
+            stored: null,
+            isFrozen: false
+        };
+
+        it("the writer's block is posted and its event is not handled → nothing stored, no freeze, a check one second later", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            // nobody learns the post, so no peer signs the block and gossips it
+            for (const { index } of h.peers)
+                await h.rpcStub.holdContractLogs(index);
+            const recorder = await h.rpcStub.recordDisputeSubmissions(
+                observer.index
+            );
+            try {
+                const { leader, startHeight, forkId } =
+                    await h.transition.postNextBlockOnlyOnChainWait({
+                        observerIndex: observer.index
+                    });
+
+                const outcome = await buildTimeoutAfterDeadline(h, observer, {
+                    forkId,
+                    height: startHeight,
+                    writer: leader.address
+                });
+
+                expect(outcome).to.deep.equal(UNCERTAIN);
+                expect(await recorder.submissions()).to.deep.equal([]);
+            } finally {
+                await recorder.restore();
+            }
+        });
+
+        it("the predecessor posts another block between the claim's read of its slot and the last read → nothing stored, no freeze, a check one second later", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            // the slot's second block is a double sign, and nobody learns it
+            for (const { index } of h.peers) {
+                await h.rpcStub.suppressTimeoutCheck(index);
+                await h.rpcStub.holdContractLogs(index);
+            }
+            const { query } = h.control(observer);
+            const previous = (await query
+                .getBlockByHeight(forkId, 2)
+                .request())!;
+            const predecessor = h.peers.find(
+                ({ address }) => address === previous.author
+            )!;
+            const recorder = await h.rpcStub.recordDisputeSubmissions(
+                observer.index
+            );
+            try {
+                const outcome = await buildTimeoutAfterDeadline(
+                    h,
+                    observer,
+                    {
+                        forkId,
+                        height: 3,
+                        writer: await query.getNextToWrite().request()
+                    },
+                    () =>
+                        postRestampedBlock(
+                            h,
+                            predecessor,
+                            previous.encodedSignedBlock
+                        )
+                );
+
+                expect(outcome).to.deep.equal(UNCERTAIN);
+                expect(await recorder.submissions()).to.deep.equal([]);
+            } finally {
+                await recorder.restore();
+            }
+        });
+
+        it("a dispute window older than the deadline → nothing stored, no freeze, a check one second later", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageWindowBeforeTimeoutDeadline(h);
+            try {
+                const outcome = await buildTimeoutAfterDeadline(
+                    h,
+                    staged.observer,
+                    {
+                        forkId: staged.forkId,
+                        height: staged.height,
+                        writer: staged.writer.address
+                    }
+                );
+
+                expect(outcome).to.deep.equal(UNCERTAIN);
+                expect(await staged.recorder.submissions()).to.deep.equal([]);
+            } finally {
+                await staged.restore();
             }
         });
     });

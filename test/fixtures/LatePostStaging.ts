@@ -2,8 +2,12 @@
 import { waitPastWriterDeadline } from "./AcceptedOwnDisputeStaging";
 import { holdReductions } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { Block } from "@/models";
 import { timeoutWaitTime } from "@/types";
 import type { ForkId } from "@/types/types";
+import { Codec, Type } from "@/utils";
+import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
+import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -91,15 +95,57 @@ export async function stageLatePostOf(
     return block;
 }
 
+/** The chain takes no block later than `agreementTime + chainFallbackTime` after its own timestamp. */
+export async function expectPostRefused(
+    h: MathPeerTestHarness,
+    author: Peer,
+    encodedSignedBlock: string
+): Promise<void> {
+    const signedBlock = Codec.decode(encodedSignedBlock, Type.SignedBlock);
+    let refusal: string | undefined;
+    try {
+        await h.channelManager
+            .connect(author.signer)
+            .postBlockCalldata.staticCall(signedBlock);
+    } catch (error) {
+        refusal = tryDecodeCustomError(error)?.name;
+    }
+    expect(refusal).to.equal("RaceConditionBlockCalldataTimestampTooLate");
+}
+
+/**
+ * `author` posts its block again with the chain's time as timestamp, which
+ * the posting limit allows but no writer's turn does.
+ */
+export async function postRestampedBlock(
+    h: MathPeerTestHarness,
+    author: Peer,
+    encodedSignedBlock: string
+): Promise<number> {
+    const block = Codec.decode(
+        Codec.decode(encodedSignedBlock, Type.SignedBlock).encodedBlock,
+        Type.Block
+    );
+    block.transaction.header.timestamp = BigInt(
+        (await h.provider.getBlock("latest"))!.timestamp
+    );
+    const signed = await (
+        await Block.fromBlockStruct(block, author.signer)
+    ).signBlock(author.signer);
+    const { onChainTimestamp } =
+        await h.transition.postBlockCalldataOnChainWait(
+            author,
+            Codec.encode(signed, Type.SignedBlock) as string
+        );
+    return onChainTimestamp;
+}
+
 /**
  * The next of three writers, `alice`, authors in time but sends nobody her
- * block. The plain timeout uploads of the `others` are held in flight when
- * she posts it, after her deadline; both handled the post when this returns.
- * Reductions and Alice's own disputes are held off.
+ * block, and her deadline passed: the plain timeout uploads of the `others`
+ * are held in flight. Reductions and Alice's own disputes are held off.
  */
-export async function stageLatePostDuringTimeoutUploads(
-    h: MathPeerTestHarness
-) {
+export async function stageWithheldBlockTimeoutUploads(h: MathPeerTestHarness) {
     await h.lifecycle.timeoutSetup(3, 2);
     await holdReductions(h);
     const {
@@ -122,14 +168,5 @@ export async function stageLatePostDuringTimeoutUploads(
     await waitPastWriterDeadline(h, observer.index);
     for (const upload of uploads) await upload.waitUntilHeld();
     h.event.resetEventSpies();
-    await h.transition.postBlockCalldataOnChainWait(
-        alice,
-        authored.encodedSignedBlock
-    );
-    await h.event.waitUntilEventOccurs(
-        "onBlockCalldataPosted",
-        undefined,
-        others.map(({ index }) => index)
-    );
-    return { forkId, alice, others, uploads };
+    return { forkId, alice, others, uploads, authored };
 }

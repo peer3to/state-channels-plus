@@ -60,6 +60,7 @@ import type {
 import { Block, BlockCoordinates } from "@/models";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
+import type DisputeAgreementService from "@/rpc/network/services/disputeAgreement/DisputeAgreementService";
 import InitHandshakeRpcMethods from "@/rpc/network/services/initHandshake/InitHandshakeRpcMethods";
 import type IsForkDisputedRpcMethods from "@/rpc/network/services/isForkDisputedService/IsForkDisputedRpcMethods";
 import type JoinChannelRpcMethods from "@/rpc/network/services/joinChannel/JoinChannelRpcMethods";
@@ -2606,7 +2607,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    /** Broadcast a real calldata post with an expired deadline; its receipt reverts. */
+    /** Broadcast a real calldata post whose posting window has ended; its receipt reverts. */
     public stubExpireCalldataPost(): boolean {
         this.service.expireCalldataPost();
         return true;
@@ -3843,7 +3844,26 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
                       refusedCalls
                   )
                 : Promise.resolve(undefined);
+        return this.stubSilentDisputeAgreement();
+    }
+
+    /** The peer answers no view and signs no merged dispute: the others run the on-chain process. */
+    public stubSilentDisputeAgreement(): boolean {
+        const agreement =
+            this.service.p2pManager.localRpc.disputeAgreementService;
+        agreement.takeView = async () => undefined;
+        agreement.takeSignature = async () => undefined;
         return true;
+    }
+
+    /** This peer takes no part in dispute rounds and waits for none: its disputes go straight to the window. */
+    public stubSkipDisputeAgreement(): boolean {
+        const agreement =
+            this.service.p2pManager.localRpc.disputeAgreementService;
+        agreement.share = async () => undefined;
+        agreement.negotiate = async () => false;
+        this.service.skipsDisputeAgreement = true;
+        return this.stubSilentDisputeAgreement();
     }
 
     public restoreDisputeInitiation(): boolean {
@@ -3853,6 +3873,11 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         disputeManager["attempt"] =
             original as (typeof disputeManager)["attempt"];
         this.service.stubOriginals.delete("disputeInitiation");
+        if (this.service.skipsDisputeAgreement) return true;
+        const agreement: Partial<DisputeAgreementService> =
+            this.service.p2pManager.localRpc.disputeAgreementService;
+        delete agreement.takeView;
+        delete agreement.takeSignature;
         return true;
     }
 

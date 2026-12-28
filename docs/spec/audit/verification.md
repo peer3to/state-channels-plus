@@ -569,6 +569,16 @@ the staging's 4 to 10. On the parachain, observing the dispute, building the sel
 landing it spans two or three 2 s blocks, so 4 s let the chain refuse it with
 `RaceConditionDisputeEvidencePeriodExpired`. No oracle changed.
 
+## Test timing inputs — 2026-12-28
+
+Decided during the build of the co-signed final dispute, under Luke's instruction of 2026-12-28 to decide without
+asking; Luke has not confirmed these values one by one. A test with `isCosigned: true` gets `agreementTime` 10 (harness
+default 3) in `test/fixtures/PeerTestHarness.ts`: each member audits every view, and under farm load three audits and a
+merge took longer than 3 s, so the members fell back to the window. In `E2E-CosignedFinalDispute.test.ts` the case of the
+withheld signature uses `evidenceTime` 20, because the slash and the final dispute must fit one window, and the case of the
+frozen next writer uses `agreementTime` 14 and `chainFallbackTime` 6, because its oracle is that the upload comes at the
+chain point and not at the end of the wait. No existing test changed its time config.
+
 ## Test timing inputs — 2026-11-20
 
 Engineer decision (Luke, 2026-11-20, PR #606): `disputerThrottle.test.ts` widens its active-window

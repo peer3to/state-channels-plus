@@ -8,8 +8,8 @@ A peer has at most one accepted dispute per fork. The cases find work after the 
 
 ## Tests
 
-- `the writer's timeout timer fires after our dispute was accepted for another reason → the timeout is stored, nothing more is uploaded and the accepted dispute claims no timeout`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P73
-- `the writer's timeout timer fires while our upload is in flight and the chain refuses that upload → the rebuilt dispute claims the timeout and lands; nothing more is uploaded`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P74
+- `the writer's timeout timer fires after our dispute was accepted for another reason → the frozen node starts no timeout, nothing more is uploaded and the accepted dispute claims no timeout`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P73
+- `the writer's timeout timer fires while our upload is in flight and the chain refuses that upload → the check starts no timeout on the frozen fork, and the rebuilt dispute is uploaded without one; nothing more is uploaded`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P74
 - `a top-up is pending on chain when the writer times out → our dispute names the chain's inbound head, but the timeout follows the latest block at its old inbound height, and an auditor accepts it`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P75
 - `the latest block consumed the top-up → the timeout of the next writer follows it at the new inbound height, and an auditor accepts it`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P76
 - `the chain refuses our upload and we hold neither participant role by the time of its retry → no second upload and no fatal error`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P77

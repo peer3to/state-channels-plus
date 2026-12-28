@@ -1,7 +1,6 @@
 import type StateManager from "../StateManager";
 import Clock from "@/Clock";
 
-import { timeoutWaitTime } from "@/types";
 import { Hash } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
 import {
@@ -27,10 +26,9 @@ export default class CalldataPostingService {
 
     /**
      * The proof owner decides first: a block that is pruned, of a fork no
-     * longer active, or at or below the final point needs no post. A
-     * retained block above the final point has its predecessor (the previous
-     * tail block or the final block, block zero at the genesis) for the
-     * timing.
+     * longer active, or at or below the final point needs no post. The
+     * chain calculates the posting limit from the block's own timestamp; a
+     * post it refuses as late is only logged.
      */
     public maybePostBlockOnChain(blockHash: Hash): void {
         const sm = this.stateManager;
@@ -47,21 +45,8 @@ export default class CalldataPostingService {
             block.stateSnapshotHash
         );
 
-        // TODO - this can be race conditioned and we could be granted extra time, but we don't care to check that on-chain and will assume we're not granted extra time for this
-        const previousRelevantTimestamp = stateProof
-            .getPrevious(block.coordinates)
-            .block?.getRelevantTimestamp(block.author);
-        if (previousRelevantTimestamp === undefined)
-            throw new Error(
-                `CalldataPosting - block ${block.height} of fork ${block.forkId} is above the final point without its predecessor`
-            );
-
         if (!block.didEveryoneSign(participants)) {
             sm.p2pEventHooks.onPostingCalldata?.();
-
-            const maxTimestamp =
-                previousRelevantTimestamp +
-                timeoutWaitTime(sm.timeConfig, block.height);
 
             const blockMetadata = LoggerUtils.getBlockMetadata(
                 block,
@@ -72,14 +57,13 @@ export default class CalldataPostingService {
                 `Posting block calldata on-chain #${blockMetadata.blockHeight}`,
                 {
                     block: blockMetadata,
-                    maxTimestamp,
                     currentTime
                 }
             );
 
             let txResponse: TransactionResponse;
             const txResponsePromise = sm.stateChannelManagerContract
-                .postBlockCalldata(block.signedBlock, maxTimestamp)
+                .postBlockCalldata(block.signedBlock)
                 .then((tx) => {
                     txResponse = tx;
                     // The outer operation owns receipt recovery before collection.
@@ -101,9 +85,7 @@ export default class CalldataPostingService {
                                         "RaceConditionBlockCalldataTimestampTooLate",
                                         {
                                             localErrorTimestamp,
-                                            maxTimestamp,
                                             currentOnChainTimestamp,
-                                            previousRelevantTimestamp,
                                             block: blockMetadata
                                         }
                                     );

@@ -25,7 +25,8 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     StateChannelManagerInterface internal diamond;
     // The case under sweep, read by the verdict checks.
     address[] internal sweepParticipants;
-    Dispute internal sweepDispute;
+    /// the staged `Dispute`, encoded: solc cannot copy a dispute out of storage
+    bytes internal encodedSweepDispute;
 
     enum SignatureFault {
         None,
@@ -1022,6 +1023,19 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         }
     }
 
+    function _sweepDispute() internal view returns (Dispute memory) {
+        return abi.decode(encodedSweepDispute, (Dispute));
+    }
+
+    function _stageSweep(address[] memory participants, bytes memory data)
+        internal
+        returns (bytes memory encodedDispute, bytes memory call)
+    {
+        Dispute memory dispute;
+        (dispute, call) = _stageTimeoutRefutation(participants, data);
+        encodedDispute = abi.encode(dispute);
+    }
+
     function _honestAuthorKept(bool) internal view {
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, sweepParticipants[0]));
     }
@@ -1031,12 +1045,12 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     }
 
     function _honestRefutationKillsOrNoVerdict(bool ok) internal view {
-        if (ok) _assertTimeoutKilled(sweepDispute, sweepParticipants);
-        else _assertNoVerdict(sweepDispute, sweepParticipants);
+        if (ok) _assertTimeoutKilled(_sweepDispute(), sweepParticipants);
+        else _assertNoVerdict(_sweepDispute(), sweepParticipants);
     }
 
     function _overBudgetRefutationNeverKills(bool ok) internal view {
-        assertTrue(_isDisputeSurviving(diamond, sweepDispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, _sweepDispute()), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, sweepParticipants[1]), "disputer kept standing");
         assertEq(diamond.isParticipantSlashedOnChain(CHANNEL_ID, sweepParticipants[0]), ok);
     }
@@ -1066,8 +1080,8 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     function test_applyDisputeFraudProofs_sweepAcrossRequirementKeepsHonestPostedCalldata() public {
         sweepParticipants = _deployGuarded();
         bytes memory call;
-        (sweepDispute, call) =
-            _stageTimeoutRefutation(sweepParticipants, abi.encodeCall(GasHungryMathStateMachine.guardedAdd, ()));
+        (encodedSweepDispute, call) =
+            _stageSweep(sweepParticipants, abi.encodeCall(GasHungryMathStateMachine.guardedAdd, ()));
         _sweepAcrossRequirement(call, GUARDED_FUNDED_GAS, true, _honestRefutationKillsOrNoVerdict);
     }
 
@@ -1075,8 +1089,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     function test_applyDisputeFraudProofs_sweepAcrossRequirementNeverAcceptsOverBudgetPostedCalldata() public {
         sweepParticipants = _deploy(true);
         bytes memory call;
-        (sweepDispute, call) =
-            _stageTimeoutRefutation(sweepParticipants, abi.encodeCall(GasHungryMathStateMachine.burn, ()));
+        (encodedSweepDispute, call) = _stageSweep(sweepParticipants, abi.encodeCall(GasHungryMathStateMachine.burn, ()));
         _sweepAcrossRequirement(call, FUNDED_GAS, true, _overBudgetRefutationNeverKills);
     }
 }

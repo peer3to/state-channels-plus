@@ -266,7 +266,7 @@ export function dispute(
                 )
             },
             requireExistingDisputeWindow: false,
-            selfRemoval: false
+            selfRemovals: []
         },
 
         outputSnapshotDataHash: ethers.hexlify(ethers.randomBytes(32)),

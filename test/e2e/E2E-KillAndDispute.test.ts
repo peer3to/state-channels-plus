@@ -125,9 +125,10 @@ describe("E2E: kill then dispute, and challenge timing", function () {
                 forkId
             ))
         ]).to.deep.equal([commitmentOf(spam)]);
+        // the replacer signed that dispute: it stays frozen
         expect(
             await h.control(replacer).query.didIDispute(forkId).request()
-        ).to.equal(false);
+        ).to.equal(true);
     });
 
     it("E22: an audit that completes inside the kill window kills the invalid dispute in time: the challenge lands before the period ends and slashes the submitter", async function () {

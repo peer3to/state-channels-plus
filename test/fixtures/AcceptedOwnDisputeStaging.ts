@@ -111,6 +111,24 @@ export async function fireWriterTimeout(
     );
 }
 
+/** The real timeout check of `due` runs on `peerIndex` and returns, whatever it decides. */
+export async function runWriterTimeoutCheck(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    due: DueWriter
+): Promise<void> {
+    await h.execOnHost(
+        h.getPeer(peerIndex),
+        (sm, args) =>
+            sm.participantTimeoutService["tryTimeoutParticipant"](
+                args.forkId,
+                args.height,
+                args.writer
+            ),
+        { forkId: h.activeForkId!, ...due }
+    );
+}
+
 /** The method of each transaction that slashed on chain, with its sender and the address slashed, in chain order. */
 export async function readSlashingCalls(
     h: MathPeerTestHarness

@@ -900,6 +900,14 @@ export class LoggerUtils {
         };
     }
 
+    /** A shared dispute view: its dispute and its size on the wire. */
+    static getDisputeViewMetadata(encodedView: Bytes, dispute: DisputeStruct) {
+        return {
+            dispute: this.getDisputeMetadata(dispute),
+            viewBytes: ethers.dataLength(encodedView)
+        };
+    }
+
     static getDisputeInputMetadata(disputeInput: DisputeInputStruct) {
         return {
             channelId: String(disputeInput.channelId),
@@ -920,7 +928,7 @@ export class LoggerUtils {
                 disputeInput.disputeAuditingDataHash
             ),
             disputer: String(disputeInput.disputer),
-            selfRemoval: disputeInput.selfRemoval,
+            selfRemovals: disputeInput.selfRemovals,
             requireExistingDisputeWindow:
                 disputeInput.requireExistingDisputeWindow,
             timeout: this.getTimeoutStructMetadata(disputeInput.timeout),

@@ -304,9 +304,11 @@ export class PeerTestHarness<
         const configOverrides = flowBenchConfig(options?.configOverrides || {});
         this.harnessConfig = createConfig(configOverrides, testConfig);
 
-        const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig(
-            options?.timeConfig
-        );
+        const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig({
+            // under load a round of audits takes longer than the default
+            ...(options?.isCosigned && { agreementTime: 10 }),
+            ...options?.timeConfig
+        });
 
         this.options = {
             logLevel:
@@ -335,7 +337,8 @@ export class PeerTestHarness<
             ),
             rpcNodeProxiesCutAtStart: options?.rpcNodeProxiesCutAtStart,
             rpcNodeProxiesWithoutLightClient:
-                options?.rpcNodeProxiesWithoutLightClient
+                options?.rpcNodeProxiesWithoutLightClient,
+            isCosigned: options?.isCosigned
         };
         if (
             !this.options.timeConfig?.agreementTime ||
@@ -932,6 +935,9 @@ export class PeerTestHarness<
                     !!this.harnessConfig.VM_DEDICATED_THREAD
                 )
                 .request();
+
+        if (!this.options.isCosigned)
+            await this.control(peer).stub.stubSkipDisputeAgreement().request();
 
         // Register the p2p-hook listeners (built above) and the EventHandler
         // spy/barrier listeners on the runtime. All events are forwarded over the

@@ -13,6 +13,7 @@ import {
     type HeldPoint,
     type StateProofModule
 } from "@/stateProof/StateProofModule";
+import type { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import { isHigher, type ChannelHeight } from "@/types/channelHeight";
 import { Bytes, ForkId, Hash } from "@/types/types";
 import { hash, Logger } from "@/utils";
@@ -46,6 +47,7 @@ export default class DisputeReplay {
     constructor(
         private readonly stateManager: StateManager,
         private readonly disputeFraudProofService: DisputeFraudProofService,
+        private readonly disputeFraudProofs: DisputeFraudProofStorage,
         private readonly invalidStateProofCounter: InvalidStateProofCounter,
         private readonly logger: Logger
     ) {}
@@ -334,7 +336,7 @@ export default class DisputeReplay {
             if (!isOk) {
                 if (
                     doesEstablishFault &&
-                    !this.stateManager.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
+                    !this.disputeFraudProofs.getDisputeFraudProofForDispute(
                         dispute
                     )
                 )

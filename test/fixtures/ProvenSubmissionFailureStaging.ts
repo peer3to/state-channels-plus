@@ -1,6 +1,5 @@
 // @spec-test-coverage-ignore: proven-submission-failure staging for mapped runtime cases
 import { MathTestSession as TestSession } from "@test/harness";
-import { ethers } from "ethers";
 
 /** A founder's own channel manager and chain signer on the test chain. */
 export async function founderSubmitter() {
@@ -11,8 +10,4 @@ export async function founderSubmitter() {
         manager: founder.p2pInstance.stateChannelManagerContract,
         signer: founder.p2pInstance.chainSigner
     };
-}
-
-export async function maxTimestamp(signer: ethers.Signer): Promise<number> {
-    return (await signer.provider!.getBlock("latest"))!.timestamp + 100;
 }
