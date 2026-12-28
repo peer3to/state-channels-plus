@@ -82,15 +82,18 @@ The audit is today's [`audit`](../../src/stateManager/dispute/DisputeValidationS
 - The audit does not check listed slashes, because the upload refuses a slash that is not on chain. The member therefore checks the fraud proofs that come with the view, with a read-only call at the latest block.
 - The audit compares the view only with blocks that the disputer signed ([`tryCreateDisputeNotLatestStateProof`](../../src/stateManager/dispute/DisputeLatestStateAudit.ts#L250-L273)). Each signer also checks that the view contains the latest block the signer itself signed.
 - The audit checks a timeout against the creation time of the window ([`getDisputeWindowCreationTimestamp`](../../src/stateManager/dispute/DisputeTimeoutAudit.ts#L86-L96)). Without a window it checks the timeout against the timestamp of the latest block: `minTimeStamp` must not be after it. The contract makes the same check for an upload into no window ([`RaceConditionDisputeTimeoutNotMinTimestamp`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L203-L205)).
-- The audit throws when required local data is missing. For a peer's view this is not fatal: the member asks for the data or abstains. An exhausted chain read stays fatal.
+- The audit throws when required local data is missing. For a peer's view this is not fatal: the member abstains. An exhausted chain read stays fatal.
 
 **The merge rule.** Members that hold the same valid views must build the same bytes, so the merge follows one fixed rule:
 
+- The slashes are computed first, from all valid views. The view of a member in this slash list is then left out of the base, the timeout and the leaves, because its signature is not needed and it must not be able to block the others. A valid dispute that this member already has in the window still counts, because every member sees the same bytes.
 - The base is the most advanced valid view by the ranking that reduction uses ([`_reduceLatestBlock`](../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol#L169-L222)). Among several views at the winning block, the base is the view of the author with the lowest address. Its bytes are copied unchanged.
-- The slashes are the sorted union of the proven slashes of all valid views.
+- The slashes are the sorted union of the proven slashes of all valid views. The merged view lists only slashed members that are participants of the base view's latest state.
 - The leaves are the sorted union of the leaves of all valid views, without the members in the slash list. A view may list no leave or only its own author; any other list makes the view invalid. Leaves play no part in choosing the base or the disputer.
 - The timeout is the base view's, otherwise the timeout of the lowest-address view that has one. A timeout is kept only if its height is the base tip + 1, because only the next writer at the tip can be timed out. Any other timeout is dropped. Its owner still uploads it in its own dispute if the negotiation fails.
 - The disputer is the author of the base view. Fields derived from these, such as the output hash, are computed again.
+
+A member merges as soon as it has audited or dropped a view of every required member that is not in the slash list.
 
 A member signs only bytes it built itself, and the final dispute needs every required signature. So a member that does not follow the merge rule only forces today's process. The process on chain then applies the slashes and the timeout as today.
 
@@ -102,26 +105,30 @@ Example: Alice has block 11 and Bob has only block 10. Bob replays block 11 from
 
 A member whose proof is already frozen can still sign a merged view that ends above its frozen tip, after it audits that view. Its own proof stays frozen. Example: Bob froze at block 10 when he started his dispute, and Alice's view ends at block 11. Bob audits the merged view at 11 and signs it. If the negotiation fails, Bob uploads his own dispute at block 10, and reduction on chain still picks block 11. This upload does not contradict his signature: an ordinary dispute is evidence for the window, and reduction joins it with the others. Bob signed no block 11, so no proof can kill it. A dispute often starts while a block is in flight, so without this most disputes would take today's process. Dropping block 11 instead would let a member undo its last loss by disputing quickly.
 
-**Cache.** A member keeps the intermediate results of audits and merges. When another view or more data arrives, it reuses each result that is still valid. A result stays valid while the bytes it was made from and the chain facts it read are unchanged.
+**One audit per view.** A member audits a view once and keeps the verdict for the round. When another view arrives, it builds the merged view again from the audited ones. The chain facts that can change meanwhile are read again before the signature and before the upload.
 
 ## Sharing data
 
 A member needs the data behind a view to audit it. The signatures in the state proof show who has it:
 
 - The signers of the first block of the state proof and of the last milestone already have the corresponding data.
-- The required members that are missing from those signatures get the data over RPC. A pending joiner is the usual case.
+- The required members that are missing from those signatures need the data over RPC. A pending joiner is the usual case.
 
-Members share as much as is needed, up to the full auditing calldata. RPC costs no fees on chain. A member that still lacks data can ask for it.
+Every view carries its full auditing data, also when the upload would omit it. RPC costs no fees on chain.
 
 A member that cannot complete the audit abstains. Without its signature there is no final dispute. This protects a joiner that lacks data: it keeps all protections of today's process, where in the worst case the data is posted on chain.
 
-**Messages.** One network RPC service carries three messages: a view with its data, a request for missing data, and a signature. Only required members can send them. The work per sender and round is bounded. A view that fails the audit is dropped without a penalty, because a member with old data can send it honestly. Views carry no signature of their own, and no member is blacklisted for a bad view. A fraud proof that the audit finds against a block, for example two signed blocks at one height, is kept and used as today.
+**Messages.** One network RPC service carries two messages: a view with its full auditing data, and a signature. Only required members can send them. Before the audit, a member drops a view that is larger than the size limit of a sync answer, that holds a block above the block size limit, or whose data does not match its `disputeAuditingDataHash`. A member sends one view and at most one replacement per fork: when the merged view lacks a block it signed, or when its own view gained a reason. A view that fails the audit is dropped without a penalty, because a member with old data can send it honestly. Views carry no signature of their own, and no member is blacklisted for a bad view. A fraud proof that the audit finds against a block, for example two signed blocks at one height, is kept and used as today.
 
 ## Freeze
 
 A member freezes its state proof of the fork as soon as it initiates its own dispute, submits its view to an open window or signs a dispute, also the dispute of another member. From then on it signs no more blocks on that fork and does not advance its state there. Sharing or replaying a view does not freeze the proof, because the member has not agreed to an outcome yet.
 
-The freeze is permanent for that fork. It stays when an upload is refused, and also when the chain can no longer accept the signed dispute. The member follows the dispute process until the fork is settled. The freeze must survive a restart of the node, and so must the stored outcome.
+Once the member has signed a dispute of the fork, its own or a merged view, the freeze is permanent for that fork. It stays when an upload is refused, because the signature is already public and the other members can still complete that dispute into a final one. The member follows the dispute process until the fork is settled.
+
+A member that has signed nothing releases the freeze when its attempt finds no reason to dispute and the fork has no window. Example: the block of the late writer arrives just before the freeze. A view is not signed, so a member can drop its dispute after it shared one.
+
+The freeze and the stored outcome are written before the signature is sent. They must survive a restart of the node. Today all storage of a node is in memory, so a restart loses them, as it loses the state proof. They become durable with the persistence of the other dispute data. Until then this protection does not cover a restart.
 
 This makes a signature safe. Without the freeze, the members could sign a dispute at block 10 and then sign blocks 11 to 30. An upload of the old dispute would then finalize block 10 at once, and nobody could kill it.
 
@@ -156,13 +163,17 @@ An ordinary upload sets the sender's throttle for `evidenceTime`. If a final dis
 
 The disputer named in the final dispute uploads it at once. Any other member that holds all signatures uploads the same bytes only if the chain shows no final `DisputeCommitted` event for the fork two blocks after the member got the full set. An ordinary `DisputeCommitted` does not stop it: a complete final dispute is uploaded also when the window already holds ordinary disputes, and it overrides them.
 
-The wait costs nothing when the disputer uploads, and about two to four seconds when it does not. That is small next to `evidenceTime` and the writer's turn. Without the wait every member would upload: a duplicate is included in a block and reverts, and costs about half of a real upload, so a dispute would cost 1.5 times the gas at 2 seats and 5.3 times at 9.
+The final upload does not wait for the member's own upload; whichever is second is refused or overridden.
+
+The wait of two blocks costs nothing when the disputer uploads, and about two to four seconds when it does not. That is small next to `evidenceTime` and the writer's turn. Without the wait every member would upload: a duplicate is included in a block and reverts, and costs about half of a real upload, so a dispute would cost 1.5 times the gas at 2 seats and 5.3 times at 9.
 
 **Contract change.** A threshold-final upload may come from any member that can participate in disputes. The check that the sender is the disputer and the check that the disputer has not posted in the window stay for ordinary disputes only ([`_uploadDispute`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L56-L126)). So a disputer that withholds the final dispute after all members froze cannot block it, a final dispute can follow its members' own uploads in an open window, and a final dispute whose named disputer was slashed can still be uploaded by another member.
 
 A dispute lists its leaves: `bool selfRemoval` becomes `address[] selfRemovals`. An ordinary upload is refused unless the list is empty or holds only the disputer. A final dispute is not checked, because the chain reads only its output hash.
 
 **Client change.** Once a member has seen the final dispute on chain, any refusal of its own copy means the fork is settled. A copy can be refused with `RaceConditionDisputeEvidencePeriodExpired`, or earlier with a timeout check. Today the first of these can end fatally ([`interpretUploadRefusal`](../../src/disputeManager/UploadRefusal.ts#L127-L130)).
+
+**Snapshot.** The chain pays the leavers and forgets the removed members only when it takes the snapshot of the new fork. After a final dispute the first participant of the new fork posts this snapshot. Any other member posts it two blocks later if the chain still holds the old fork.
 
 **Auditing data.** A final dispute omits its auditing data. An ordinary dispute must post it unless the chain allows the omission ([`isAuditingDataOmissionAllowed`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L717-L719)), and the contract does not check this for a final dispute. Every signer audited the data off chain, and nobody can challenge a final dispute, so posting the data buys nothing. Spectators are out of scope of this design: they abort on any dispute today, whether its data is on chain or not, and that is tracked separately.
 
@@ -190,6 +201,8 @@ After that the deadline is fixed ([Posting window](#posting-window)). If the mem
 A member makes the same check before it freezes for its own ordinary timeout. So it never freezes for a timeout that the writer can still refute with a post.
 
 After the deadline the contract refuses a block of the writer with a valid timestamp. The writer can still fill its slot with another block, for example one with an invalid timestamp. The chain then refuses the ordinary timeout ([`_disputeRaceConditionCheck`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L168-L226)). The members then submit the timeout again as a forced timeout, in a revised view that all sign or in their own ordinary disputes. The writer cannot refute it with this post, because the proof accepts only a post up to the deadline ([`_validateTimeoutCalldataPostedProof`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L566-L640)). So a member that froze for a timeout keeps its reason, and no exception from the [freeze](#freeze) is needed.
+
+A frozen member may also rebuild a timeout it committed to, for the same writer and height, when the chain refuses it because a post at the previous height changed. If the member reads the posts again and they are as the refused timeout states, its node is behind the chain, and it sends the same upload again after one second. If the chain refuses a timeout as too early and no window is open, the whole dispute waits the remaining seconds. An opening window ends the wait.
 
 A block of the writer that all block participants signed also refutes a timeout ([`_handleTimeoutThreshold`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L451-L493)). A signer that is a block participant excludes this itself: it did not sign such a block, and after the freeze it signs none.
 
