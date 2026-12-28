@@ -128,6 +128,8 @@ Once the member has signed a dispute of the fork, its own or a merged view, the 
 
 A member that has signed nothing releases the freeze when its attempt finds no reason to dispute and the fork has no window. Example: the block of the late writer arrives just before the freeze. A view is not signed, so a member can drop its dispute after it shared one.
 
+A member that only an off-chain insertion seats, and that the chain does not list yet, signs no dispute of its own. The chain would refuse it, so the member releases the freeze and goes on with the fork. It sends any fraud proof it holds alone.
+
 The freeze and the stored outcome are written before the signature is sent. They must survive a restart of the node. Today all storage of a node is in memory, so a restart loses them, as it loses the state proof. They become durable with the persistence of the other dispute data. Until then this protection does not cover a restart.
 
 This makes a signature safe. Without the freeze, the members could sign a dispute at block 10 and then sign blocks 11 to 30. An upload of the old dispute would then finalize block 10 at once, and nobody could kill it.
@@ -144,7 +146,7 @@ If the members that signed do not observe finality in time, each submits its own
 
 ## Timers
 
-**The negotiation** is bounded by `agreementTime` alone. When it ends without a final dispute, today's process runs.
+**The negotiation** is bounded by `agreementTime` alone. The time runs from the moment a member with a reason starts to wait for signatures, so an early message from another member cannot use it up. When it ends without a final dispute, today's process runs.
 
 **In an open window** the negotiation never delays an upload that the chain already waits for. Each member uploads its own view, as today, and negotiates alongside. A final dispute, if the members reach one, ends the window early. It must be on chain within the evidence period, and a negotiation of `agreementTime` fits. Its disputer has usually posted in the window already, so this relies on the [upload](#upload) rule for a final dispute.
 
@@ -202,7 +204,7 @@ After that the deadline is fixed ([Posting window](#posting-window)). If the mem
 
 A member makes the same check before it freezes for its own ordinary timeout. So it never freezes for a timeout that the writer can still refute with a post.
 
-After the deadline the contract refuses a block of the writer with a valid timestamp. The writer can still fill its slot with another block, for example one with an invalid timestamp. The chain then refuses the ordinary timeout ([`_disputeRaceConditionCheck`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L168-L226)). The members then submit the timeout again as a forced timeout, in a revised view that all sign or in their own ordinary disputes. The writer cannot refute it with this post, because the proof accepts only a post up to the deadline ([`_validateTimeoutCalldataPostedProof`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L566-L640)). So a member that froze for a timeout keeps its reason, and no exception from the [freeze](#freeze) is needed.
+After the deadline the contract refuses a block of the writer with a valid timestamp. The writer can still fill its slot with another block, for example one with an invalid timestamp. The chain then refuses the ordinary timeout ([`_disputeRaceConditionCheck`](../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol#L168-L226)). The members then submit the timeout again as a forced timeout, in a revised view that all sign or in their own ordinary disputes. The writer cannot refute it with this post, because the proof accepts only a post up to the deadline ([`_validateTimeoutCalldataPostedProof`](../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol#L566-L640)). So a member that froze for a timeout keeps its reason, and no exception from the [freeze](#freeze) is needed. A frozen member does not judge that block, so its writer is removed by the timeout and is slashed only if a member that is not frozen proves the fault. This is accepted: the block came after the deadline, is in no dispute and gains the writer nothing over staying silent.
 
 A frozen member may also rebuild a timeout it committed to, for the same writer and height, when the chain refuses it because a post at the previous height changed. If the member reads the posts again and they are as the refused timeout states, its node is behind the chain, and it sends the same upload again after one second. If the chain refuses a timeout as too early and no window is open, the whole dispute waits the remaining seconds. An opening window ends the wait.
 
