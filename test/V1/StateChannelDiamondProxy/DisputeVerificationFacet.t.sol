@@ -1629,7 +1629,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         for (uint256 i = 0; i < participants.length; i++) {
             signatures[i] = _sign(i + 1, encodedOpenChannel);
         }
-        diamond.open(OpenChannelConfirmation({encodedOpenChannel: encodedOpenChannel, signatures: signatures}));
+        _open(OpenChannelConfirmation({encodedOpenChannel: encodedOpenChannel, signatures: signatures}));
     }
 
     function _participants() internal pure returns (address[] memory participants) {

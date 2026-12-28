@@ -29,7 +29,7 @@ export type LocalUtilityChecks = Pick<
     (typeof LOCAL_UTILITY_CHECKS)[number]
 >;
 
-/** The consumer facet's pure genesis hook, run on a local copy of its code. */
+/** The consumer facet's genesis hook, run on a local copy of its code. */
 export type LocalGenesisHook = Pick<
     StateChannelManagerInterface,
     "openChannelGenesis"
@@ -121,7 +121,7 @@ abstract class ADiamondStateMachine {
     }
 
     /**
-     * The genesis state the consumer facet's pure hook derives from these
+     * The genesis state the consumer facet's hook derives from these
      * joins, run on a local copy of the facet's code (no chain call).
      * `undefined` when the hook fails inside the EVM: no genesis derives from
      * the joins. Any other failure is a local one and rejects.

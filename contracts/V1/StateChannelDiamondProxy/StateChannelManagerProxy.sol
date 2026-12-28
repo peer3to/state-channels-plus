@@ -151,8 +151,13 @@ contract StateChannelManagerProxy is StateChannelCommon {
         codeMaxChannelParticipants = maxChannelParticipants;
     }
 
+    /// @dev The custody hooks (deposit, withdraw) are for the manager, which delegatecalls
+    ///     them directly. An outside call that would fall through to one of them is refused
+    ///     like any `onlySelf` op. The genesis hook only reads, so it stays callable.
     fallback() external {
-        bytes memory result = _delegatecall(_facetForSelector(msg.sig), msg.data);
+        bytes4 sig = msg.sig;
+        if (sig == AConsumerFacet.deposit.selector || sig == AConsumerFacet.withdraw.selector) _requireSelf();
+        bytes memory result = _delegatecall(_facetForSelector(sig), msg.data);
         assembly ("memory-safe") {
             return(add(result, 0x20), mload(result))
         }
@@ -228,8 +233,21 @@ contract StateChannelManagerProxy is StateChannelCommon {
             ErrorAtLeastTwoParticipantsRequired(openChannelData.participants.length)
         );
 
-        // reject duplicate participants
+        // a negotiated ID belongs to its participants: no other set can open it first
+        if (UtilityFacet(codeUtilityFacet).isNegotiatedChannelId(openChannelData.channelId)) {
+            bytes32 expectedChannelId = UtilityFacet(codeUtilityFacet)
+                .computeNegotiatedChannelId(openChannelData.participants, openChannelData.salt);
+            require(
+                openChannelData.channelId == expectedChannelId,
+                ErrorNegotiatedChannelIdMismatch(expectedChannelId, openChannelData.channelId)
+            );
+        }
+
+        // reject zero-address and duplicate participants
+        bool isSubmitterParticipant = false;
         for (uint256 i = 0; i < openChannelData.participants.length; i++) {
+            require(openChannelData.participants[i] != address(0), ErrorZeroAddressParticipant());
+            if (openChannelData.participants[i] == msg.sender) isSubmitterParticipant = true;
             for (uint256 j = i + 1; j < openChannelData.participants.length; j++) {
                 require(
                     openChannelData.participants[i] != openChannelData.participants[j],
@@ -237,6 +255,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
                 );
             }
         }
+        // an outsider that copies a public confirmation cannot open with it
+        require(isSubmitterParticipant, ErrorOpenChannelInvalidSubmitter(msg.sender));
 
         // set zero balance for on-chain deposits/withdrawals
         Balance memory zeroBalance = codeStateMachine.getZeroBalance();
@@ -267,8 +287,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
             });
         }
 
-        (MessageBlock memory inboundBlock, Balance memory newTotalDeposits) =
-            StateChannelManagerProxy(address(this)).depositAssetsComposable(joinChannels);
+        (MessageBlock memory inboundBlock, Balance memory newTotalDeposits) = _creditJoins(joinChannels);
 
         // the participants agreed the genesis off-chain; the chain records its signed hash
         SnapshotData memory genesisSnapshotData = SnapshotData({
@@ -293,6 +312,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _appendOpenChannel(openChannelData.channelId);
 
         emit ChannelOpened(openChannelData.channelId, genesisStateSnapshot, openChannelData.data);
+        // last: a depositor's code may call the manager, which must already hold the open channel
+        StateChannelManagerProxy(address(this)).takeDepositsComposable(joinChannels);
     }
 
     // ********** public/external DIAMOND functions **********
@@ -305,22 +326,24 @@ contract StateChannelManagerProxy is StateChannelCommon {
         returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
     {
         require(joinChannels.length > 0, ErrorNoJoinChannelProvided());
-        bytes32 channelId = joinChannels[0].channelId;
+        (messageBlock, newTotalDeposits) = _creditJoins(joinChannels);
+        takeDepositsComposable(joinChannels);
+    }
 
-        // Build message block representing the inbound joins; any failed deposit reverts the whole batch
-        Message[] memory messages = new Message[](joinChannels.length);
+    /// @dev Callable only by the manager itself, so the consumer's hook sees the manager as its caller. Takes the
+    /// deposit of every credited join; one that fails reverts the whole batch and its credit, and names its
+    /// participant. A hook that ran out of gas names nobody.
+    function takeDepositsComposable(JoinChannel[] memory joinChannels) public onlySelf {
         for (uint256 i = 0; i < joinChannels.length; i++) {
-            bytes memory result =
-                _delegatecall(codeConsumerFacet, abi.encodeCall(AConsumerFacet.deposit, (joinChannels[i])));
-            if (!abi.decode(result, (bool))) revert ErrorJoinChannelAtomicFailure(i, joinChannels[i].participant);
-            messages[i] = Message({
-                messageType: MESSAGE_TYPE_JOIN,
-                participant: joinChannels[i].participant,
-                balance: joinChannels[i].balance,
-                data: abi.encode(joinChannels[i])
-            });
+            (bool success, bytes memory result) =
+                codeConsumerFacet.delegatecall(abi.encodeCall(AConsumerFacet.deposit, (joinChannels[i])));
+            if (!success) {
+                if (result.length == 0) revert(DELEGATECALL_FAILED);
+                _requireFundedCall(result);
+                revert ErrorJoinChannelAtomicFailure(i, joinChannels[i].participant, result);
+            }
+            if (!abi.decode(result, (bool))) revert ErrorJoinChannelAtomicFailure(i, joinChannels[i].participant, "");
         }
-        return _appendInboundMessages(channelId, messages);
     }
 
     /// @dev Callable only by diamond facets - performs the withdrawal of the specific assets by interpreting `exitChannel` - returns bool success
@@ -335,13 +358,9 @@ contract StateChannelManagerProxy is StateChannelCommon {
         returns (bool, bytes memory encodedModifiedState, Message[] memory outboundMessages)
     {
         //channelId not used currently since all channels have the same SM - later they can be mapped to different ones
+        bool success;
         codeStateMachine.setState(encodedState);
-        (bool success, bytes memory response) =
-            address(codeStateMachine).call(abi.encodeCall(AStateMachine.stateTransition, _tx));
-        if (!success) _requireFundedReplay(response);
-        if (success && response.length > 0) {
-            (, outboundMessages) = abi.decode(response, (bool, Message[]));
-        }
+        (success, outboundMessages) = _runStateTransition(codeStateMachine, _tx);
         return (success, codeStateMachine.getState(), outboundMessages);
     }
 
@@ -398,6 +417,24 @@ contract StateChannelManagerProxy is StateChannelCommon {
         }
     }
 
+    /// Appends the inbound JOIN block of `joinChannels` and counts its balances; the caller takes the deposits
+    /// after it stored every other effect.
+    function _creditJoins(JoinChannel[] memory joinChannels)
+        internal
+        returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
+    {
+        Message[] memory messages = new Message[](joinChannels.length);
+        for (uint256 i = 0; i < joinChannels.length; i++) {
+            messages[i] = Message({
+                messageType: MESSAGE_TYPE_JOIN,
+                participant: joinChannels[i].participant,
+                balance: joinChannels[i].balance,
+                data: abi.encode(joinChannels[i])
+            });
+        }
+        return _appendInboundMessages(joinChannels[0].channelId, messages);
+    }
+
     function _appendInboundMessages(bytes32 channelId, Message[] memory messages)
         internal
         returns (MessageBlock memory messageBlock, Balance memory newTotalDeposits)
@@ -423,24 +460,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
         channelBalance.latestInboundMessageBlockHeight = uint128(nextBlockHeight);
         channelBalance.totalDeposits = newTotalDeposits;
         emit InboundMessagesProcessed(channelId, messageBlock);
-    }
-
-    /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
-    /// the caller. A machine frame that refused to run without its full stipend, or that ran out
-    /// of gas outright (empty returndata), is no verdict at all: the sender under-funded the
-    /// transaction, and adjudicating on it would let the gas attached decide a fraud proof.
-    /// Fail the whole call instead so the sender retries with enough gas.
-    function _requireFundedReplay(bytes memory response) internal pure {
-        if (response.length == 0) revert ErrorStateTransitionFrameOutOfGas();
-        bytes4 selector;
-        assembly ("memory-safe") {
-            selector := mload(add(response, 32))
-        }
-        if (selector == ErrorInsufficientGasForStateTransition.selector) {
-            assembly ("memory-safe") {
-                revert(add(response, 32), mload(response))
-            }
-        }
     }
 
     /// @dev Registers a compiler-derived selector once during construction.

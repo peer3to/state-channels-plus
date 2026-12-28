@@ -19,7 +19,9 @@ import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { assertLeaverCanBeForceJoinedBackAfterExit } from "@test/fixtures/LeaverRelayFixture";
 import { stageLoneLeaverSelfRemoval } from "@test/fixtures/LoneLeaverStaging";
 import { MathTestSession as TestSession } from "@test/harness";
+import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import { createOpenChannelTestObject } from "@test/test_utils/testHelpers";
+import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -165,13 +167,13 @@ describe("E2E: Participant Lifecycle", function () {
                     { channelId: "participant-registry-extra-second" }
                 )
             ];
-            for (const channel of extraChannels) {
+            for (const [index, channel] of extraChannels.entries()) {
                 const signed = await Promise.all(
                     h.peers.map((peer) =>
                         SignatureUtils.signOpenChannel(channel, peer.signer)
                     )
                 );
-                await h.channelManager.open({
+                await h.channelManager.connect(h.peers[index].signer).open({
                     encodedOpenChannel: signed[0].encoded,
                     signatures: signed.map((entry) => entry.signature as Bytes)
                 });
@@ -359,9 +361,14 @@ describe("E2E: Participant Lifecycle", function () {
                 // the empty snapshot closes the channel.
                 await h.transition.participantLeaveStateTransition();
                 await h.transition.participantLeaveStateTransition();
+                // The post reads the joiner's own chain view, which can be a
+                // block behind the harness's.
                 await waitFor(
                     async () =>
-                        !(await h.channelManager.isChannelOpen(h.channelId))[0],
+                        !(await h
+                            .control(joiner)
+                            .query.isChannelOpen(String(h.channelId))
+                            .request()),
                     h.event.protocolEventTimeoutMs()
                 );
                 expect(
@@ -575,6 +582,21 @@ describe("E2E: Participant Lifecycle", function () {
             expect(
                 (await h.channelManager.getParticipants(h.channelId)).length
             ).to.equal(0);
+            // conservation: the leaver's exit took every deposit (a Math leaver takes its whole balance, so no residual)
+            // the close deletes the totals, so they are read from the last events
+            const { filters } = h.channelManager;
+            const inbound = await h.channelManager.queryFilter(
+                filters.InboundMessagesProcessed(h.channelId)
+            );
+            const withdrawals = await h.channelManager.queryFilter(
+                filters.WithdrawalsUpdated(h.channelId)
+            );
+            const deposited =
+                inbound.at(-1)!.args.messageBlock.totalBalance.amount;
+            expect(deposited > 0n).to.equal(true);
+            expect(withdrawals.at(-1)!.args.totalWithdrawals.amount).to.equal(
+                deposited
+            );
             // the channel close lands after the membership drop that reports the leave
             await h.event.waitUntilPeerStatus(lone.index, Status.NOT_OPENED);
             expect(lone.eventSpies.onLeftChannel?.callCount).to.equal(1);
@@ -754,6 +776,74 @@ describe("E2E: Participant Lifecycle", function () {
                 Status.PARTICIPATING,
                 "Joiner should be PARTICIPATING after the first block that includes them"
             );
+        });
+
+        it("a join and an open that name the zero address revert on the chain with ErrorZeroAddressParticipant, and the live channel keeps its members and its block production", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(2);
+            const participantsBefore = await h.channelManager.getParticipants(
+                h.channelId
+            );
+            // the on-chain threshold countersigns and peer 0 signs the joiner slot,
+            // which the zero address cannot; the zero-address check runs before the
+            // submitter and signature checks
+            const prepared = await h.join.buildJoinChannelConfirmation({
+                joiner: h.peers[0],
+                channelId: h.channelId,
+                jcOverrides: { participant: ethers.ZeroAddress }
+            });
+            const joinRevert = await rejectionOf(
+                h.channelManager.joinChannel(
+                    prepared.confirmation,
+                    prepared.expectedSnapshotHash,
+                    prepared.expectedForkId
+                )
+            );
+            expectDecodedError(
+                joinRevert,
+                "ErrorZeroAddressParticipant",
+                "a join for the zero address must be refused by name"
+            );
+
+            // the zero-address slot carries a signature from a key outside the list
+            const zeroOpen = await createOpenChannelTestObject(
+                h.channelManager,
+                [...h.peers.map((peer) => peer.address), ethers.ZeroAddress],
+                { channelId: "zero-address-participant-open" }
+            );
+            const openSigners = [
+                ...h.peers.map((peer) => peer.signer),
+                ethers.Wallet.createRandom()
+            ];
+            const openSignatures = await Promise.all(
+                openSigners.map((signer) =>
+                    SignatureUtils.signOpenChannel(zeroOpen, signer)
+                )
+            );
+            const openRevert = await rejectionOf(
+                h.channelManager.connect(h.peers[0].signer).open({
+                    encodedOpenChannel: openSignatures[0].encoded,
+                    signatures: openSignatures.map(
+                        (entry) => entry.signature as Bytes
+                    )
+                })
+            );
+            expectDecodedError(
+                openRevert,
+                "ErrorZeroAddressParticipant",
+                "an open listing the zero address must be refused by name"
+            );
+
+            const [isZeroOpenChannelOpen] =
+                await h.channelManager.isChannelOpen(zeroOpen.channelId);
+            expect(isZeroOpenChannelOpen).to.equal(false);
+            expect(
+                await h.channelManager.getParticipants(h.channelId)
+            ).to.deep.equal(participantsBefore);
+            expect(
+                await h.channelManager.getPendingParticipants(h.channelId)
+            ).to.deep.equal([]);
+            await h.transition.advanceState({ count: 1 });
         });
 
         it("a spectator joins after a timeout reduction that followed a snapshot post pruning the inbound history: the reduced fork keeps the chain's inbound height and the joiner is seated", async function () {

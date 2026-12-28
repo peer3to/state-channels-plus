@@ -3,12 +3,14 @@ import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
 } from "./node/SdkExecutorFixture";
+import { createWatchedChain, type WatchedChain } from "./node/ZeroGenesisChain";
 import { TestClockProvider } from "./TestClockProvider";
 import Clock from "@/Clock";
 import type AContractExecutor from "@/evm/contractExecutor/AContractExecutor";
 import { createRoot } from "@/rpc/internal/createRoot";
 import { ContractExecutorRoot } from "@/rpc/internal/roots/ContractExecutorRoot";
 import { sleep } from "@/utils";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import type { Provider } from "ethers";
 
@@ -22,6 +24,18 @@ export async function timestampReader(executor: AContractExecutor) {
     const address = deployed.createdAddress.toString();
     return async () =>
         Number(BigInt((await executor.executeCall("0x", address)).returnValue));
+}
+
+/** The executor's time lies between two host readings, however long its answer takes. */
+async function assertReadsBetween(
+    read: () => Promise<number>,
+    hostTime: () => number | Promise<number>
+): Promise<number> {
+    const before = await hostTime();
+    const actual = await read();
+    expect(actual).to.be.at.least(before - 1);
+    expect(actual).to.be.at.most((await hostTime()) + 1);
+    return actual;
 }
 
 export async function deployTimestampStorage(
@@ -58,8 +72,9 @@ export async function assertRuntimeClock(
             Clock.init(shifted)
         );
         const read = await timestampReader(executor);
-        const first = await read();
-        expect(Math.abs(first - Clock.getTimeInSeconds())).to.be.at.most(1);
+        const first = await assertReadsBetween(read, () =>
+            Clock.getTimeInSeconds()
+        );
         const capturedAdjustment = Clock.getClockAdjustmentSeconds();
         if (dedicatedThread) {
             inline = await createSdkOwnedExecutor(
@@ -79,9 +94,7 @@ export async function assertRuntimeClock(
                 }
             );
             const inlineRead = await timestampReader(inline);
-            expect(
-                Math.abs((await inlineRead()) - (await read()))
-            ).to.be.at.most(1);
+            await assertReadsBetween(read, inlineRead);
         }
         expect(Clock.getClockAdjustmentSeconds()).to.be.greaterThan(500);
         // Cross a whole-second clock tick; elapsed time is the oracle here.
@@ -97,6 +110,72 @@ export async function assertRuntimeClock(
     }
 }
 
+/**
+ * A runtime's dedicated executor stays on the host Clock: forward onto a new
+ * block and onto a replacement Clock's own time; a closed executor stops
+ * following.
+ */
+export async function assertDedicatedExecutorFollowsClock(
+    change: "forward" | "replacement" | "closed",
+    provider: Provider
+): Promise<void> {
+    const chains: WatchedChain[] = [];
+    try {
+        const executor = await createSdkOwnedExecutor(
+            { dedicatedThread: true },
+            {},
+            async () => {
+                // 1 s blocks, the last at the wall clock: adjustment 0
+                const chain = await createWatchedChain([
+                    1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+                ]);
+                chains.push(chain);
+                await Clock.init(chain);
+            }
+        );
+        const [chain] = chains;
+        if (!chain) throw new Error("Executor configured without the chain");
+        const read = await timestampReader(executor);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+        if (change === "forward") {
+            await chain.mineAt(wallSeconds() + 60);
+            await waitFor(
+                () => Clock.getClockAdjustmentSeconds() > 0,
+                5_000,
+                50
+            );
+        } else if (change === "replacement") {
+            // a head 8 s old with no new block: the replacement keeps it
+            const stale = await createWatchedChain([
+                2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+            ]);
+            chains.push(stale);
+            await sleep(8_000);
+            const before = await read();
+            await Clock.init(stale);
+            expect(Clock.getClockAdjustmentSeconds()).to.be.at.most(-7);
+            // the new Clock's time is behind the executor's last read
+            expect(Clock.getTimeInSeconds()).to.be.below(before - 1);
+        } else {
+            await executor.dispose();
+            await chain.mineAt(wallSeconds() + 60);
+            await waitFor(
+                () => Clock.getClockAdjustmentSeconds() > 0,
+                5_000,
+                50
+            );
+            // a replacement announces too; nothing is sent to the closed executor
+            await Clock.init(provider);
+            return;
+        }
+        await assertReadsBetween(read, () => Clock.getTimeInSeconds());
+    } finally {
+        await disposeSdkExecutorFixtures();
+        await Clock.init(provider);
+        for (const chain of chains) chain.destroy();
+    }
+}
+
 export async function assertLiveInlineClock(provider: Provider): Promise<void> {
     await Clock.init(provider);
     // Keep the adjustment larger than setup latency under distributed load.
@@ -106,9 +185,10 @@ export async function assertLiveInlineClock(provider: Provider): Promise<void> {
         const read = await timestampReader(executor);
         const before = await read();
         await Clock.init(shifted);
-        const after = await read();
+        const after = await assertReadsBetween(read, () =>
+            Clock.getTimeInSeconds()
+        );
         expect(after - before).to.be.greaterThan(500);
-        expect(Math.abs(after - Clock.getTimeInSeconds())).to.be.at.most(1);
     } finally {
         await executor.dispose();
         await disposeSdkExecutorFixtures();

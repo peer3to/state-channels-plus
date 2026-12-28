@@ -34,7 +34,7 @@ signed hash, so `open` never calls the hook. One open signs non-empty opening da
 `ChannelOpened` log: the data is the signed data and the snapshot equals storage. A one-participant
 open with a zero amount reverts with `ErrorAtLeastTwoParticipantsRequired(1)`, not the deposit
 failure the etched consumer would raise, so the count check runs before any deposit. A two-party open
-whose second amount is zero reverts with `ErrorJoinChannelAtomicFailure(1, bob)`.
+whose second amount is zero reverts with `ErrorJoinChannelAtomicFailure(1, bob, "")`.
 
 The file was named `StateChannelManagerProxyOpen.test.sol` until this change. Forge ran it either
 way, but specification test discovery matches `*.t.sol`, so the case produced no discoverable
@@ -59,7 +59,14 @@ deadline check.
 The duplicate-participant, participant-count, deposit-failure, genesis-commitment and deadline gates are exercised here. The other `open()`
 gates — zero channel id, threshold shortfall, deposit composition — are covered by the Hardhat suite
 [OpenChannel.test.ts](../DiamondProxy/StateChannelManager/OpenChannel.test.ts.md). The
-`DEF-1-92NTAG` short-balances and zero-address reverts are planned but not yet tested.
+`DEF-1-92NTAG` short-balances revert is planned but not yet tested.
+
+Two cases cover the zero-address participant. The first lists `address(0)` beside a real
+participant; the real participant signs and the zero slot carries a signature from a key outside the
+list, and `open()` must revert with `ErrorZeroAddressParticipant` rather than at the signature
+check. The second lists one real
+participant and the zero address twice, each slot signed by a distinct key, and must revert with
+`ErrorZeroAddressParticipant` rather than `ErrorDuplicateParticipant`.
 
 A genesis-record case opens the same two-party channel, decodes the emitted genesis inbound block and
 asserts the chain finds it under the hash of that full block, the snapshot's inbound head is that
@@ -70,9 +77,23 @@ count); into a list position a closed channel freed, with another channel still 
 configuration storage words 5, 6 and 14 while the channel opens with its deposits; that case first reads
 those words and requires the configured participant maximum, state machine and utility facet there; the consumer facet has no storage word.
 
+Six cases cover who can open an ID. An outsider submits a valid confirmation, directly and in a `multicall`, and is refused
+by name; the last participant submits it and the channel opens with its deposits. Every other case opens as the first
+participant of its terms. For an ID the contract computes from the terms, the terms open; the same ID with one participant
+exchanged, with the participants swapped, or with another salt reverts naming the expected and the given ID, although every
+listed participant signed.
+
 ## Tests
 
 - `test_open_duplicateParticipants_reverts`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P12
+- `test_open_zeroAddressParticipant_reverts`: REQ-ENFADM-5-4BC624.T1.P1, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11
+- `test_open_twoZeroAddressParticipants_revertsAsZeroAddress`: REQ-ENFADM-5-4BC624.T1.P2, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P38
+- `test_open_outsiderSubmitter_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P1, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P40
+- `test_open_lastParticipantSubmits_opensChannel`: REQ-ENFADM-6-3XP7ZE.T1.P2, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P41
+- `test_open_negotiatedId_opensForItsParticipants`: REQ-ENFADM-6-3XP7ZE.T1.P3, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P42
+- `test_open_negotiatedIdOfOtherParticipants_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P4, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P43
+- `test_open_negotiatedIdInAnotherParticipantOrder_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P5, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P44
+- `test_open_negotiatedIdWithAnotherSalt_reverts`: REQ-ENFADM-6-3XP7ZE.T1.P6, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P45
 - `test_open_inboundJoinMessageDataIsCanonicalJoinEncoding`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P24, REQ-DATA-1-1KNRQS.T1.P15
 - `test_open_oneParticipant_revertsBeforeAnyDeposit`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P26, REQ-LIF-11-KEEN0N.T1.P4
 - `test_open_failingDeposit_revertsTheWholeOpen`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P4, REQ-LIF-11-KEEN0N.T1.P5

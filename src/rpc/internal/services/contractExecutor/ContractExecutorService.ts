@@ -20,7 +20,8 @@ export type ContractExecutorInitialization = {
 /** What a runtime reads from the chain before its first call; it may arrive after the start. */
 export type ContractExecutorConfiguration = {
     // The host Clock's adjustment from wall time to estimated chain
-    // time; the worker keeps the same perception as ambient block time.
+    // time; the worker keeps the same perception as ambient block time and
+    // follows later changes (setClockAdjustment).
     // Absent for a host without a Clock (time zero, as before).
     clockAdjustmentSeconds?: number;
     // Decimal gas granted to every local EVM call (see localEvmCallGasLimit); the
@@ -34,6 +35,8 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
         "Contract executor is shutting down",
         "Contract executor shut down before the operation finished"
     );
+
+    private configuration: ContractExecutorConfiguration = {};
 
     constructor(
         router: InternalRpcRouter,
@@ -98,7 +101,13 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
 
     /** Sets the chain-read configuration a runtime sends once it has it, before any call. */
     public configure(request: ContractExecutorConfiguration): void {
+        this.configuration = request;
         this.getExecutor().configure(executorOptions(request));
+    }
+
+    /** Takes the host Clock's adjustment for later calls. */
+    public setClockAdjustment(clockAdjustmentSeconds: number): void {
+        this.configure({ ...this.configuration, clockAdjustmentSeconds });
     }
 
     /**

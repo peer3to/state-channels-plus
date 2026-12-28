@@ -106,6 +106,46 @@ describe("Light client read comparison", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
+    it("compares the latest block's header with the node's block of the same hash", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
+        const { provider, proxy } = fixture;
+
+        const block = await provider.getBlock("latest");
+
+        const asked = proxy.forwardedRequests.filter(
+            ({ method }) => method === "eth_getBlockByHash"
+        );
+        expect(asked.map(({ params }) => params)).to.deep.equal([
+            [block!.hash, false]
+        ]);
+        expect(provider.readComparisons).to.deep.equal({
+            matched: 1,
+            differed: 0,
+            notCompared: 0
+        });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("counts the latest block's header as not compared, with a warning, when the node no longer has the block", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
+        const { provider, proxy } = fixture;
+        proxy.answerRequests("eth_getBlockByHash", null);
+
+        expect(await provider.getBlock("latest")).to.not.equal(null);
+
+        expect(provider.readComparisons).to.deep.equal({
+            matched: 0,
+            differed: 0,
+            notCompared: 1
+        });
+        expect(fixture.loggedWarningMessages()).to.include(NOT_ANSWERED);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
     it("logs an error and counts a read the node answers otherwise at the same block, and keeps the proven answer", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true

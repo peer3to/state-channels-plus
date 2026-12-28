@@ -23,6 +23,8 @@ contract StateChannelManagerProxyMulticallTest is DiamondHarness {
 
     function setUp() public {
         diamond = deployDiamond();
+        // every bundle opens channels, which only a participant can do
+        vm.startPrank(vm.addr(SIGNER_PK));
     }
 
     function test_multicall_lastCallReverts_revertsWholeWithItsRevertData() public {

@@ -8,7 +8,7 @@ import { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { channelIdToDiscoveryKey, Codec, SignatureUtils, Type } from "@/utils";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
-import { ethers, NonceManager } from "ethers";
+import { ethers } from "ethers";
 
 /**
  * One page hosts one SDK runtime (SDK in its own worker, WebRTC on this main
@@ -77,7 +77,7 @@ globalThis.__transportE2E = {
         return { scmAddress: stack.scmAddress };
     },
 
-    /** Opens `channelId` on chain with the given wallets as participants. */
+    /** Opens `channelId` on chain with the given wallets as participants; the first one sends it. */
     async openChannel({ scmAddress, channelId, participantIndices }) {
         const provider = new ethers.JsonRpcProvider(pageConfig.providerUrl);
         try {
@@ -85,10 +85,11 @@ globalThis.__transportE2E = {
             const latestBlock = await provider.getBlock("latest");
             const manager = connectStateChannelManager(
                 scmAddress,
-                new NonceManager(hardhatWallet(0).connect(provider))
+                participants[0].connect(provider)
             );
             const terms = {
                 channelId,
+                salt: ethers.ZeroHash,
                 participants: participants.map((wallet) => wallet.address),
                 balances: participants.map(() => ({
                     amount: 500n,

@@ -45,12 +45,8 @@ contract OutboundMessageApplyHarness is StateSnapshotFacet {
         failingParticipant = participantWhoseWithdrawalFails;
     }
 
-    function applyOutboundMessageBlocks(
-        bytes32 channelId,
-        MessageBlock[] memory outboundMessageBlocks,
-        SnapshotData memory newSnapshotData
-    ) external {
-        _applyOutboundMessageBlocks(channelId, outboundMessageBlocks, newSnapshotData);
+    function applyOutboundMessageBlocks(MessageBlock[] memory outboundMessageBlocks) external {
+        _applyOutboundMessageBlocks(outboundMessageBlocks);
     }
 
     function _processCustomOutboundMessage(Message memory message) internal view override returns (bool) {
@@ -151,12 +147,10 @@ contract StateSnapshotFacetSameForkTest is DiamondHarness {
         outboundMessageBlocks[1].messages[1] = _zeroValueMessage(bob);
         outboundMessageBlocks[1].messages[2] = _zeroValueMessage(failingParticipant);
 
-        SnapshotData memory newSnapshotData;
-
         vm.expectRevert(
             abi.encodeWithSelector(ErrorWithdrawalFailed.selector, uint256(1), uint256(2), failingParticipant)
         );
-        harness.applyOutboundMessageBlocks(CHANNEL_ID, outboundMessageBlocks, newSnapshotData);
+        harness.applyOutboundMessageBlocks(outboundMessageBlocks);
     }
 
     /// Carries no value, so every message that succeeds leaves total

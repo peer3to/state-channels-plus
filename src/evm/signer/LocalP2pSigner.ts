@@ -10,7 +10,10 @@ import type {
 } from "@/rpc/network/services";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
 import { validateMatchTimeout } from "@/rpc/network/services/lobbyMatching/LobbyMatchingValidation";
-import { DEFAULT_JOIN_AMOUNT } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
+import {
+    DEFAULT_JOIN_AMOUNT,
+    isNegotiatedChannelId
+} from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import type {
     MatchedNegotiationOptions,
     NegotiationOutcome
@@ -342,11 +345,15 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
         stateManager.leaveChannelService.assertOperationAllowed(
             "connectToChannel"
         );
+        // the chain lets only its own participants open a negotiated ID
+        const canOpen =
+            options.autoOpen === true &&
+            !isNegotiatedChannelId(normalizedChannelId);
         let openedGenesis = false;
         const matching = this.p2pManager.localRpc.lobbyMatchingService;
         const topic = channelIdToTargetedJoinTopic(normalizedChannelId);
         const connect: TargetedConnect = { topic, cancelled: false };
-        if (options.autoOpen) this.targetedConnects.add(connect);
+        if (canOpen) this.targetedConnects.add(connect);
         let isTargetUnopened: boolean;
         let match: LobbyMatch | undefined;
         try {
@@ -360,7 +367,7 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
             }
             await stateManager.refreshOpenedStatusFromChain();
             isTargetUnopened = stateManager.status === Status.NOT_OPENED;
-            if (isTargetUnopened && options.autoOpen && !connect.cancelled) {
+            if (isTargetUnopened && canOpen && !connect.cancelled) {
                 match = await matching.match(
                     topic,
                     options.timeoutMs,
@@ -373,7 +380,7 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
         }
         if (connect.cancelled) return false;
         if (isTargetUnopened) {
-            if (!options.autoOpen) return false;
+            if (!canOpen) return false;
             if (!match) {
                 if (!matching.takeObservedTargetOpen(normalizedChannelId))
                     return false;
@@ -393,6 +400,9 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
                         openedGenesis = true;
                         await matching.completeLobby(topic);
                     } else if (outcome.status !== "observed-target-open") {
+                        // Our own opening reverted while the target stayed
+                        // unopened: the caller gets the original error.
+                        if (outcome.error !== undefined) throw outcome.error;
                         return false;
                     }
                 } else {

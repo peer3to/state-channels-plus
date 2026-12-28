@@ -10,18 +10,20 @@
 - [`REQ-CONTRACT-ARCH-4-FZ3CJE` (Upgrade and deployment integrity)](../../../../../specification/enforcement/contracts.md#req-contract-arch-4-fz3cje)
   Partial: the constructor rejects only a codeless route target in `_registerRoute`; an incompatible code-bearing module is accepted ([`FIND-DEPLOY-1-T2XFRK`](../../../../../audit/open-findings.md#find-deploy-1-t2xfrk)).
 - [`REQ-CONTRACT-ARCH-5-QT17P1` (Complete operation ownership)](../../../../../specification/enforcement/contracts.md#req-contract-arch-5-qt17p1)
-  Partial: `_facetForSelector` sends every unregistered selector to the consumer facet by delegatecall, so keeping unowned operations off channel state is integrator-owned and not enforced ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../../../../open-questions.md#oq-17-6z5q0j)).
+  Partial: `fallback` refuses the `AConsumerFacet` hooks to outside callers but sends every other unregistered selector to the consumer facet by delegatecall, so keeping an integrator's own operations off channel state is integrator-owned and not enforced ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../../../../open-questions.md#oq-17-6z5q0j)).
 - [`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)
 - [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
 - [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)
+- [`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
 - [`REQ-LIF-11-KEEN0N` (Open records the agreed commitment)](../../../../../specification/settlement/lifecycle.md#req-lif-11-keen0n)
+- [`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../../../../../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
-  Contradicts: `fallback` delegatecalls every unregistered selector to the consumer facet, so its `deposit`/`withdraw` are externally callable ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../../../../open-questions.md#oq-17-6z5q0j)).
 - [`INV-HIST-4-DSMGGT` (forkId = keccak256)](../../../../../specification/protocol-model/history-and-commitments.md#inv-hist-4-dsmggt)
 - [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - [`REQ-SM-4-Z32M0W` (Ordering/encoding/round-trip defined explicitly)](../../../../../specification/protocol-model/state-machines.md#req-sm-4-z32m0w)
+- [`REQ-ENFADM-6-3XP7ZE` (Who can open a channel ID)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-6-3xp7ze)
 - [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../../../../../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 - [`REQ-LIF-6-VG861M` (Four protocol windows are configured on the manager at deployment and mirrored…)](../../../../../specification/settlement/lifecycle.md#req-lif-6-vg861m)
 - [`REQ-TIME-3-MT1MMF` (Window values and skew bound are explicit configuration trade-offs)](../../../../../specification/protocol-model/time.md#req-time-3-mt1mmf)
@@ -32,8 +34,8 @@
 
 Opening and calldata posting
 
-- Setup: Open with valid/dup/zero ids, unanimous and short signatures, one participant, succeeding and failing deposits, a consumer whose genesis hook reverts, non-empty opening data, terms at and past their opening deadline, a duplicate open after the deadline and a reopen after a full close; record a state diff of a valid two-seat open; post calldata within/after the window, as non-author, and twice
-- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32`, and an `address(0)` participant slot reverts at the unanimous signature check; either way no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag)); a two-seat open writes exactly 19 fresh manager slots on an empty list and 17 into a freed list position, and reads none of the configuration words the proxy holds as immutables
+- Setup: Open with valid/dup/zero ids, a zero-address participant in the terms, unanimous and short signatures, one participant, succeeding and failing deposits, a consumer whose genesis hook reverts, non-empty opening data, terms at and past their opening deadline, a duplicate open after the deadline and a reopen after a full close; record a state diff of a valid two-seat open; post calldata within/after the window, as non-author, and twice
+- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; a zero-address participant in the terms reverts with `ErrorZeroAddressParticipant`; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32` and no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag)); a two-seat open writes exactly 19 fresh manager slots on an empty list and 17 into a freed list position, and reads none of the configuration words the proxy holds as immutables
 
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P1` — valid open
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P2` — duplicate channel id
@@ -44,7 +46,7 @@ Opening and calldata posting
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P7` — zero channel id
 - [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P9` — overwrite post revert
 - [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P10` — post-deadline post revert
-- [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11` — every real participant signs and the `address(0)` slot carries a signature from a key outside the list: the open reverts at the unanimous signature check and no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag))
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11` — every real participant signs and the `address(0)` slot carries a signature from a key outside the list: the open reverts with `ErrorZeroAddressParticipant` before the unanimous signature check
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P12` — duplicate participants rejected
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P14` — overwrite post revert carries the fork id, transaction count, posting participant and the stored commitment
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P15` — non-author post revert carries the block author and the actual sender
@@ -66,16 +68,25 @@ Opening and calldata posting
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P32` — an open reads none of the configuration words its own code uses (participant maximum, state machine, utility facet) from manager storage
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P34` — a two-seat open into a freed list position, with another channel listed, writes exactly 17 fresh manager slots
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P35` — an open calls the consumer's deposit hook with the manager itself as the caller
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P37` — the zero address in the first slot of the terms reverts with `ErrorZeroAddressParticipant` and the channel stays closed
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P38` — terms listing the zero address twice revert with `ErrorZeroAddressParticipant`, not `ErrorDuplicateParticipant`
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P39` — the channel is open when the first deposit hook of its open runs
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P40` — an outsider that submits every signature reverts with `ErrorOpenChannelInvalidSubmitter` naming it, directly and in a `multicall`
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P41` — the last participant of the terms opens
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P42` — an ID computed from the participants and salt of the terms opens
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P43` — a computed ID with another participant set reverts with `ErrorNegotiatedChannelIdMismatch` naming both IDs
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P44` — a computed ID with the participants in another order reverts the same way
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P45` — a computed ID with another salt reverts the same way
 
 ## UNIT-TEST-MANAGER-PROXY-2-KJRMB8
 
 Selector routing, interface agreement and confinement
 
-- Setup: Resolve every function of each facet's compiled ABI through `facetAddressForSelector` on a deployed diamond; reconcile the proxy ABI, the routed facet ABIs and the `StateChannelManagerInterface` ABI against each other; call routed operations, each `onlySelf` op directly and via composition, and multicall compositions with a failing leg
-- Oracle: Each facet's routed selectors resolve to that facet's deployed address and nowhere else; deliberately excluded facet functions and unknown selectors resolve to the consumer facet; no routed selector is shadowed by a proxy-implemented function; the interface declares exactly the callable surface, with the implementor's mutability and signature; routed calls execute against one state; direct internal calls revert; multicall is all-or-nothing
+- Setup: Resolve every function of each facet's compiled ABI through `facetAddressForSelector` on a deployed diamond; reconcile the proxy ABI, the routed facet ABIs and the `StateChannelManagerInterface` ABI against each other; call routed operations, each `onlySelf` op directly and via composition, and multicall compositions with a failing leg; with a token-custody consumer facet, open, join, exit and close a channel, and call each `AConsumerFacet` hook as an outsider directly, as a `multicall` leg and as a `multicallIndependent` final leg
+- Oracle: Each facet's routed selectors resolve to that facet's deployed address and nowhere else; deliberately excluded facet functions and unknown selectors resolve to the consumer facet; no routed selector is shadowed by a proxy-implemented function; the interface declares exactly the callable surface, with the implementor's mutability and signature; routed calls execute against one state; direct internal calls revert; multicall is all-or-nothing; the manager's own open, join, exit and close move the exact token amounts through the hooks; an outsider's hook call reverts with the `onlySelf` reason and leaves every token balance unchanged, while a consumer-defined selector still routes
 
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P1` — every routed dispute-manager selector resolves to that facet
-- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P2` — depositAssetsComposable direct revert
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P2` — depositAssetsComposable and takeDepositsComposable direct revert
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P3` — `multicall` whose last call reverts reverts whole with the exact revert data of that call
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P4` — every routed dispute-verification selector resolves to that facet
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P5` — every routed fraud-proof selector resolves to that facet
@@ -111,6 +122,18 @@ Selector routing, interface agreement and confinement
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P38` — `multicall` with an empty list returns no results
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P39` — `multicall` whose sole call reverts reverts with its exact revert data
 - [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P40` — a deposit batch whose deposits all succeed appends one JOIN message per deposit and advances the inbound head and totals
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P41` — an atomic open reaches the deposit hook and pulls every opening deposit into custody
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P42` — a join reaches the deposit hook and pulls the join deposit into custody
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P43` — a same-fork snapshot update carrying an exit reaches the withdraw hook and pays the exiting participant, leaving the rest in custody
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P44` — a final close pays every exiting participant and empties custody
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P45` — an outsider's direct call to each custody hook (`withdraw`, `deposit` of an approved wallet) reverts with the `onlySelf` reason and moves no funds
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P46` — an outsider's `multicall` with a `withdraw` leg reverts with the `onlySelf` reason and moves no funds
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P47` — an outsider's `multicallIndependent` with a `withdraw` call reports the `onlySelf` revert in `MulticallCallFailed` and moves no funds
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P48` — a consumer operation that calls the `withdraw` hook on the diamond itself passes the fallback and pays out, so only outside callers are refused
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P49` — every function of the compiled `AConsumerFacet` ABI that can change state, called by an outsider with its bare selector, reverts with the `onlySelf` reason
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P50` — a deposit whose token reverts fails the open with the participant's index, address and the token's revert data, and moves no funds
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P51` — a deposit whose token uses all the gas fails the open without naming a participant
+- [x] `UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P52` — a deposit hook whose module runs out of gas behind the manager's delegatecall helper fails an independent batch with that reason and names no participant
 
 ## UNIT-TEST-MANAGER-PROXY-3-C3NY4X
 

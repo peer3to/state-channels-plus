@@ -27,6 +27,7 @@ import type AProvenStateReader from "./proof/AProvenStateReader";
 import type {
     AccountStateRead,
     BlockEnvironment,
+    BlockHeader,
     ProvenAccountState,
     ProvenBlock
 } from "./proof/AProvenStateReader";
@@ -605,6 +606,15 @@ export class LightClient {
             },
             blockNumber
         );
+    }
+
+    /** The header of the latest block. */
+    async getLatestHeader(): Promise<ProvenAnswer<BlockHeader>> {
+        return await this.run({
+            kind: "evm",
+            isAnswer: () => true,
+            read: async (environment) => environment.header
+        });
     }
 
     /**

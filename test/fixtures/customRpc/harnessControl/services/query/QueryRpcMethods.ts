@@ -176,6 +176,20 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         ).map(String);
     }
 
+    /** The open channels `participant` takes part in, on a chain other tests may use too. */
+    public async getOpenChannelIdsOf(participant: string): Promise<string[]> {
+        const contract = this.service.sm.stateChannelManagerContract;
+        const channelIds = await this.getOpenChannelIds();
+        const isTheirs = await Promise.all(
+            channelIds.map(async (channelId) =>
+                (await contract.getParticipants(channelId)).includes(
+                    participant
+                )
+            )
+        );
+        return channelIds.filter((_, index) => isTheirs[index]);
+    }
+
     public getForkId(): string {
         return this.service.sm.forkId as string;
     }
