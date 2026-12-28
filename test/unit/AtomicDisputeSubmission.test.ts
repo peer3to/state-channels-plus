@@ -3,8 +3,10 @@ import {
     disputeOnHostObserved,
     stageTooEarlyTimeoutRefusal
 } from "@test/fixtures/AtomicDisputeSubmissionStaging";
+import { postOwnDispute } from "@test/fixtures/CosignedDisputeStaging";
 import { storeStandingDispute } from "@test/fixtures/OwnDisputeConstruction";
 import { MathTestSession as TestSession } from "@test/harness";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroAddress } from "ethers";
 
@@ -108,6 +110,32 @@ describe("Unit: dispute submission reasons", function () {
                 await h.control(peer).query.getTimeout(forkId).request()
             ).to.deep.equal({ isForced: false, participant: nextWriter });
             expect(await delayedUploads()).to.have.length(1);
+        } finally {
+            await uploads.restore();
+            await tasks.restore();
+        }
+    });
+
+    it("a window opens while a dispute with a too-early timeout waits → the dispute goes out at once", async function () {
+        const h = TestSession.getHarness();
+        const { peer, forkId, nextWriter, uploads, tasks, delayedUploads } =
+            await stageTooEarlyTimeoutRefusal(h, { selfRemoval: true });
+        const opener = h.peers.find(
+            ({ address }) => address !== peer.address && address !== nextWriter
+        )!;
+        try {
+            await disputeOnHostObserved(h, peer, forkId);
+            expect(await delayedUploads()).to.have.length(1);
+            expect(await uploads.submissions()).to.have.length(1);
+
+            await h.control(opener).dispute.setForceExit(true).request();
+            await postOwnDispute(h, opener, forkId);
+
+            // the recorded delayed upload never runs
+            await waitFor(
+                async () => (await uploads.submissions()).length === 2,
+                h.event.protocolEventTimeoutMs()
+            );
         } finally {
             await uploads.restore();
             await tasks.restore();

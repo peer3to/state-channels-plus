@@ -12,3 +12,4 @@ Four cases check when `dispute()` sends a dispute. Without a reason of its own, 
 - `a dispute without a reason of its own joins a window this node knows of: it is sent as a counter-view`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P28
 - `a too-early timeout refusal keeps the timeout and the freeze; the same dispute waits for the time the chain names`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P66
 - `a too-early timeout refusal of a dispute with another reason → the whole dispute waits, its timeout included`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P22, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P67
+- `a window opens while a dispute with a too-early timeout waits → the dispute goes out at once`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P25

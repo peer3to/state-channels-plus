@@ -411,7 +411,7 @@ Specification cases tested: 5/6. Untested: T1.P5.
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
 [`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
-Specification cases tested: 40/40.
+Specification cases tested: 42/42.
 
 [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
 Specification cases tested: 18/18.
@@ -474,7 +474,7 @@ Specification cases tested: 5/6. Untested: T1.P6.
 Specification cases tested: 5/6. Untested: T1.P2.
 
 [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)
-Specification cases tested: 17/24. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
+Specification cases tested: 18/25. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P7, T1.P8, T1.P10.
 
 [`REQ-DSTORE-1-5AQYJX` (Dispute confirmation merge)](../specification/storage/dispute-evidence.md#req-dstore-1-5aqyjx)
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.

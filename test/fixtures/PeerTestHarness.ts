@@ -304,9 +304,9 @@ export class PeerTestHarness<
         const configOverrides = flowBenchConfig(options?.configOverrides || {});
         this.harnessConfig = createConfig(configOverrides, testConfig);
 
-        const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig({
-            ...options?.timeConfig
-        });
+        const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig(
+            options?.timeConfig
+        );
 
         this.options = {
             logLevel:

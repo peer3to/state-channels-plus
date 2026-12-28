@@ -25,6 +25,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `with an output its state proof does not give → judged invalid without a penalty and without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P8
 - `that lists a slash with no fraud proof for it → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P9
 - `with a timeout before the writer's deadline while the fork has no window → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P12
+- `with a timeout before the writer's deadline, uploaded with the same bytes after it → the receiver kept no counter-proof, accepts the dispute, and nobody is slashed`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P45
 - `with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P23
 - `whose invalid fraud proof names the receiver itself → judged invalid, and the receiver keeps no proof that would slash it`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P13
 - `whose fraud proof names only a member slashed before → the unjudged proof is not kept`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P14
@@ -54,6 +55,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `answered long before the member has a reason → its own negotiation still waits the whole time`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P8
 - `of a fork the member leaves settled while it waits → the wait ends and the fork counts as settled`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P9
 - `of a fork the receiver has not installed yet, from an outsider, above the size limit or older than another one of its sender → not kept`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P30
+- `from many senders that are no required members while no round runs → no round opens, and the chain's members are not read`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P44
 - `from many senders that are no required members of a running round → none is kept, and the chain's members are not read again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P31
 - `not started, whose joiner sent its view before our node saw its join → the joiner answers our first view with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
 - `not started, whose joiner joins while the members are read for its view → the view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P39

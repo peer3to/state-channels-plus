@@ -2,6 +2,7 @@ import Clock from "@/Clock";
 import { Codec, hash, sleep, Type } from "@/utils";
 import { config } from "@/utils/config";
 import { fraudProof } from "@test/factory";
+import { waitPastWriterDeadline } from "@test/fixtures/AcceptedOwnDisputeStaging";
 import {
     byAddress,
     holdDisputeAudits,
@@ -208,6 +209,15 @@ describe("Unit: DisputeAgreementService", function () {
             await install.release();
         });
 
+        it("from many senders that are no required members while no round runs → no round opens, and the chain's members are not read", async function () {
+            const { h, receiver, view } = await stageRound();
+
+            const reads = await countMemberReads(h, receiver, encodeView(view));
+
+            expect(reads).to.equal(0);
+            expect(await roundFork(h, receiver)).to.equal(undefined);
+        });
+
         it("from many senders that are no required members of a running round → none is kept, and the chain's members are not read again", async function () {
             const { h, receiver, sender, view } = await stageRound();
             await deliverView(h, receiver, sender.address, encodeView(view));
@@ -358,6 +368,52 @@ describe("Unit: DisputeAgreementService", function () {
                     ({ author }) => author === sender.address
                 )
             ).to.include({ sent: 2, isValid: false });
+        });
+
+        it("with a timeout before the writer's deadline, uploaded with the same bytes after it → the receiver kept no counter-proof, accepts the dispute, and nobody is slashed", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, { isCosigned: true });
+            const [receiver, sender, writer] = h.peers;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.dispute.silenceInDisputeRounds([
+                sender.index,
+                writer.index
+            ]);
+            await h.dispute.suppressDisputeInitiation([writer.index]);
+            await h
+                .control(sender)
+                .dispute.plantFreshTimeout(h.activeForkId!, writer.address)
+                .request();
+            const view = await viewOf(h, sender);
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            expect(
+                slotOf(await readRound(h, receiver), sender.address)
+            ).to.include({ isValid: false });
+            await waitPastWriterDeadline(h, sender.index);
+            await waitFor(
+                async () =>
+                    (await h.provider.getBlock("latest"))!.timestamp >
+                    Number(view.dispute.input.timeout.minTimeStamp),
+                h.event.protocolEventTimeoutMs()
+            );
+            const audits = await holdDisputeAudits(h, receiver);
+
+            const { dispute } = await postOwnDispute(
+                h,
+                sender,
+                h.activeForkId!
+            );
+            expect(dispute.input.timeout.participant).to.equal(writer.address);
+            await audits.release();
+
+            expect(await audits.verdict()).to.equal(true);
+            expect(
+                await h
+                    .control(receiver)
+                    .query.getOnChainSlashedParticipants()
+                    .request()
+            ).to.deep.equal([]);
         });
 
         it("with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof", async function () {
