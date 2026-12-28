@@ -411,19 +411,19 @@ Specification cases tested: 5/6. Untested: T1.P5.
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
 [`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
-Specification cases tested: 39/39.
+Specification cases tested: 37/37.
 
 [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
-Specification cases tested: 13/13.
+Specification cases tested: 18/18.
 
 [`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](../specification/disputes/dispute-processing.md#req-dispute-agree-3-w2g7hf)
 Specification cases tested: 17/17.
 
 [`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../specification/disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)
-Specification cases tested: 20/20.
+Specification cases tested: 21/21.
 
 [`REQ-DISPUTE-AGREE-5-B0A2G6` (The negotiation never delays the chain process)](../specification/disputes/dispute-processing.md#req-dispute-agree-5-b0a2g6)
-Specification cases tested: 23/23.
+Specification cases tested: 24/24.
 
 [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
 Specification cases tested: 3/8. Untested: T1.P1, T1.P2, T1.P3, T1.P7, T1.P8.

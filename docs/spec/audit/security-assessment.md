@@ -936,8 +936,9 @@ the chain does not audit a final dispute, so the audit of each signer is the onl
 - **A false view.** Every member audits every view and signs only the bytes it built. One honest required member is enough to stop a false final dispute.
 - **A false fraud proof.** The chain slashes the sender of an invalid proof. A member therefore keeps a proof from a view only when a simulated call slashes every address the proof names, at least one of them was not slashed
   before, and the member itself is none of them.
+- **A hidden block.** A writer can hide its block from the next writer, so that a view with the newer block states a timeout of that next writer. The merge takes the timeout that reduction applies, and merges nothing when a dispute cannot state it.
 - **Two outcomes.** A member stores the outcome of the first merged dispute it signs and never signs another one on that fork. Its proof stays frozen, so a dispute it signed can never roll back a block it signs later.
-- **Work.** Only required members are heard; an unknown sender costs one read of the members until the set changes, and one view of it is kept, for at most as many senders as the channel has seats. Each member has two views and two signatures per fork, malformed views included, and size limits are checked before the audit.
+- **Work.** Only required members are heard; a message of anyone else is ignored, keeps nothing and causes no read of the members. Each member has two views and two signatures per fork, malformed views included, and size limits are checked before the audit.
   For a fork that is not installed yet, one view of each known member is kept, up to the size limit of a sync answer.
 - **A final dispute without an audit.** A participant that lacks its latest state replays the dispute's own proof on a detached copy. The signatures of all required members vouch for that proof.
 - **Refusal to take part.** One member can always stop the final dispute. The window process then gives the same outcome, at most `agreementTime` later.

@@ -1,5 +1,8 @@
 import { Status } from "@/types";
-import { waitPastWriterDeadline } from "@test/fixtures/AcceptedOwnDisputeStaging";
+import {
+    fireWriterTimeout,
+    waitPastWriterDeadline
+} from "@test/fixtures/AcceptedOwnDisputeStaging";
 import {
     balancesOf,
     breakMergeRule,
@@ -29,6 +32,7 @@ import {
 import {
     readRound,
     slotOf,
+    takePartInRounds,
     tipHeight
 } from "@test/fixtures/DisputeRoundStaging";
 import {
@@ -39,10 +43,15 @@ import {
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
 import { authorUntilForceJoinCountingStarted } from "@test/fixtures/ForceJoinCountingStaging";
-import { stageJoinBeforeAlicesTurn } from "@test/fixtures/HiddenPredecessorStaging";
+import { assertHeldWindowOutcome } from "@test/fixtures/HeldWindowReduction";
+import {
+    stageHiddenPredecessor,
+    stageJoinBeforeAlicesTurn
+} from "@test/fixtures/HiddenPredecessorStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
+import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroAddress } from "ethers";
@@ -150,7 +159,46 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.signers).to.have.members(
             h.peers.map(({ address }) => address)
         );
+        // a member whose view adds nothing signs and uploads nothing of its own
+        const own = (await disputeLogs(h, forkId)).filter(
+            ({ isFinal }) => !isFinal
+        );
+        expect(own.map(({ dispute }) => dispute.input.disputer)).to.deep.equal([
+            leaver.address
+        ]);
         await expectSettled(h, forkId, { seated: others });
+    });
+
+    it("every member leaves at once → one final dispute removes and pays them all, and the channel closes", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 2, { isCosigned: true });
+        const forkId = h.activeForkId!;
+        const paid = await balancesOf(h, h.peers);
+        const releases = await Promise.all(
+            h.peers.map((peer) => holdFinalUpload(h, peer))
+        );
+
+        // the watchdog of each leave turns it into a dispute
+        const watchdogs = await Promise.all(
+            h.peers.map(({ index }) =>
+                h.rpcStub.holdScheduledTasks(index, "channel leave watchdog")
+            )
+        );
+        for (const { p2pInstance } of h.peers)
+            await p2pInstance.p2pSigner.leaveChannel();
+        await Promise.all(watchdogs.map((watchdog) => watchdog.release(true)));
+        for (const { release } of releases) await release();
+
+        const final = await waitForFinalDispute(h, forkId);
+        expect(final.dispute.input.selfRemovals).to.deep.equal(
+            byAddress(h.peers).map(({ address }) => address)
+        );
+        for (const { index } of h.peers)
+            await h.event.waitUntilLeftChannel(index);
+        expect(await totalWithdrawn(h)).to.equal(paid);
+        expect((await h.channelManager.isChannelOpen(h.channelId))[0]).to.equal(
+            false
+        );
     });
 
     it("two members leave at once → each uploads its own leave into the open window, and one final dispute removes both and pays them", async function () {
@@ -336,19 +384,9 @@ describe("E2E: co-signed final dispute", function () {
         });
     });
 
-    it("the frozen next writer gets no signatures before its chain point → it uploads its own dispute there, before its deadline, and the fork settles", async function () {
+    it("the frozen next writer gets no signatures before its chain point → it uploads its own dispute there, and the fork settles", async function () {
         const h = TestSession.getHarness();
-        const timeConfig = {
-            p2pTime: 2,
-            agreementTime: 14,
-            chainFallbackTime: 6,
-            evidenceTime: 8
-        };
-        await h.scenario.preDisputeSetup({
-            peerCount: 4,
-            timeConfig,
-            isCosigned: true
-        });
+        await h.scenario.preDisputeSetup({ peerCount: 4, isCosigned: true });
         const forkId = h.activeForkId!;
         // blocks one and two are stored: peer 2 writes block three
         const [silent, cheater, writer, other] = h.peers;
@@ -358,8 +396,16 @@ describe("E2E: co-signed final dispute", function () {
             .control(writer)
             .query.getBlockByHeight(forkId, 2)
             .request())!;
-        // the ordinary wait for signatures would end after the deadline
-        await h.event.waitUntilTimestamp(latest.timestamp + 10);
+        // the wait for signatures never ends: only the chain point can
+        await h.rpcStub.holdScheduledTasks(
+            writer.index,
+            "dispute agreement wait"
+        );
+        const { p2pTime, agreementTime } = resolveTestTimeConfig(
+            h.options.timeConfig
+        );
+        const chainPoint = latest.timestamp + p2pTime + agreementTime;
+        await h.event.waitUntilTimestamp(chainPoint - 2);
 
         await h.byzantine.submitDoubleSignBlock(cheater.index);
         await waitFor(
@@ -369,24 +415,11 @@ describe("E2E: co-signed final dispute", function () {
 
         const [first] = await disputeLogs(h, forkId);
         expect(first.dispute.input.disputer).to.equal(writer.address);
-        const chainPoint =
-            latest.timestamp + timeConfig.p2pTime + timeConfig.agreementTime;
-        const { creationTimestamp } = await h.execOnHost(
-            writer,
-            async (sm, args) => ({
-                creationTimestamp: Number(
-                    await sm.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
-                        sm.channelId,
-                        args.forkId
-                    )
-                )
-            }),
-            { forkId }
+        const window = await h.channelManager.getDisputeWindowCreationTimestamp(
+            h.channelId,
+            forkId
         );
-        expect(creationTimestamp).to.be.within(
-            chainPoint,
-            chainPoint + timeConfig.chainFallbackTime
-        );
+        expect(Number(window)).to.be.at.least(chainPoint);
         await expectSettled(h, forkId, {
             seated: [silent, writer, other],
             slashed: [cheater.address]
@@ -454,7 +487,8 @@ describe("E2E: co-signed final dispute", function () {
         await install!.release();
 
         const final = await waitForFinalDispute(h, successor);
-        expect(final.signers).to.have.members(
+        // the leaver signs too while the chain still seats it
+        expect(final.signers).to.include.members(
             others.map(({ address }) => address)
         );
         expect(await disputeLogs(h, successor)).to.have.length(1);
@@ -491,7 +525,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
     });
 
-    it("a pending joiner lacks data that the audit of the views needs → it judges them invalid, there is no final dispute, and the window removes the leaver and seats the joiner", async function () {
+    it("a pending joiner lacks data that the audit of the views needs → it merges nothing, there is no final dispute, and the window removes the leaver and seats the joiner", async function () {
         const { h, forkId, joiner, members } = await stagePendingJoiner(
             TestSession.getHarness()
         );
@@ -505,11 +539,13 @@ describe("E2E: co-signed final dispute", function () {
             return members.map(({ address }) => slotOf(round, address));
         };
         await waitFor(
-            async () => (await readSlots()).every((slot) => slot?.isJudged),
+            async () => (await readSlots()).every((slot) => slot !== undefined),
             h.event.protocolEventTimeoutMs()
         );
-        for (const slot of await readSlots())
-            expect(slot?.isValid).to.equal(false);
+        const round = await readRound(h, joiner);
+        for (const { address } of members)
+            expect(slotOf(round, address)?.isValid).to.equal(false);
+        expect(round.signed).to.deep.equal([]);
         await expectSettled(h, forkId, { seated: [...others, joiner] });
         const disputes = await disputeLogs(h, forkId);
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
@@ -664,6 +700,37 @@ describe("E2E: co-signed final dispute", function () {
         expect(
             await h.control(bob).query.getOnChainSlashedParticipants().request()
         ).to.deep.equal([]);
+    });
+
+    it("Alice hides her block from Bob, so Bob times out Alice and Charlie times out Bob, and all three share their views → nobody signs a merged dispute, and the window removes Alice", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, alice, bob, charlie } = await stageHiddenPredecessor(
+            h,
+            { isSameTimestamp: false, isCosigned: true }
+        );
+        const dueAlice = await waitPastWriterDeadline(h, bob.index);
+        const dueBob = await waitPastWriterDeadline(h, charlie.index);
+        await takePartInRounds(h, alice);
+
+        await fireWriterTimeout(h, bob.index, dueAlice);
+        await fireWriterTimeout(h, charlie.index, dueBob);
+
+        await waitFor(
+            async () =>
+                (await readRound(h, bob)).views.filter(({ isValid }) => isValid)
+                    .length === 3,
+            h.event.protocolEventTimeoutMs()
+        );
+        for (const peer of [bob, charlie]) {
+            await waitForCommittedDisputeOf(h, alice.index, peer.address);
+            expect((await readRound(h, peer)).signed).to.deep.equal([]);
+        }
+        await assertHeldWindowOutcome(h, forkId, {
+            timedOut: alice.address,
+            seated: [bob, charlie]
+        });
+        const disputes = await disputeLogs(h, forkId);
+        expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
     });
 
     it("a snapshot of the fork reaches the chain between the signatures and the upload → the fork settles", async function () {

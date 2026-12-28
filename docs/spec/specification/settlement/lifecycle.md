@@ -239,7 +239,7 @@ standalone withdrawal call. `_updateStateSnapshot`:
 
 **<a id="req-lif-14-a6exf8"></a>`REQ-LIF-14-A6EXF8` — Automatic snapshot posting.** Growth of the maintained proof triggers a snapshot post ([`REQ-SP-13-HDX4ZE`](../disputes/state-proofs.md#req-sp-13-hdx4ze)
 defines the thresholds and when a dispute starts instead). A participant or pending participant on the active fork posts.
-Posting is asynchronous: block progression MUST NOT wait for it. No peer is the designated poster.
+Posting is asynchronous: block progression MUST NOT wait for it. No peer is the designated poster. After a final dispute the members post in turn only to save gas ([`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)), and any peer's post stays valid.
 Several peers can post the same snapshot, and the result MUST NOT depend on which post lands first. When the chain refuses a post, the node checks the
 resulting chain state and continues only when its invariants hold. The error name alone does not prove a harmless race.
 

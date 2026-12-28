@@ -38,10 +38,10 @@ Two complementary properties are deliberately kept distinct and both required:
 ## Service model
 
 The required service families are: mutual identity handshake; channel-term negotiation; unanimous join
-authorization; block-confirmation ingress; dispute acknowledgement; verifiable state synchronization; and
+authorization; block-confirmation ingress; dispute acknowledgement; dispute agreement; verifiable state synchronization; and
 post-authentication transport upgrade/signaling. Implementations may combine or split services, but must
 preserve their state machines, authorization, ordering, and failure outcomes. **Each family has its own
-specification** defining its algorithm, system interactions, failure outcomes, and test plan; this document
+specification**, for the dispute agreement a part of the disputes system, defining its algorithm, system interactions, failure outcomes, and test plan; this document
 owns only the shared communication model they all run on.
 
 Service resolution follows the declared public service contract. A service loaded from an application
@@ -63,15 +63,16 @@ silent no-op; a request to an unresolvable peer fails locally. An endpoint is th
 every delivery mode its declaration admits ([`REQ-RPC-1-FF89Z0`](rpc.md#req-rpc-1-ff89z0)). Application extensions add entry points only as declared
 services carrying their own guards and payload validation; there is no way to expose a bare function.
 
-| Family                      | Specification                                            | Session precondition          | Delivery shape              |
-| --------------------------- | -------------------------------------------------------- | ----------------------------- | --------------------------- |
-| Identity handshake          | [handshake.md](./handshake.md)                           | None — it _is_ authentication | Challenge/response exchange |
-| Channel-term negotiation    | [channel-negotiation.md](./channel-negotiation.md)       | Authenticated                 | One-way signaling rounds    |
-| Join authorization          | [join-authorization.md](./join-authorization.md)         | Authenticated                 | Request/response            |
-| Block-confirmation ingress  | [block-gossip.md](./block-gossip.md)                     | Authenticated                 | One-way gossip              |
-| Dispute acknowledgement     | [dispute-acknowledgment.md](./dispute-acknowledgment.md) | Authenticated                 | Request/response            |
-| State synchronization       | [synchronization.md](./synchronization.md)               | Authenticated                 | Request/response            |
-| Transport upgrade/signaling | [transport-upgrade.md](./transport-upgrade.md)           | Authenticated                 | One-way signaling           |
+| Family                      | Specification                                                                                                              | Session precondition          | Delivery shape               |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ---------------------------- |
+| Identity handshake          | [handshake.md](./handshake.md)                                                                                             | None — it _is_ authentication | Challenge/response exchange  |
+| Channel-term negotiation    | [channel-negotiation.md](./channel-negotiation.md)                                                                         | Authenticated                 | One-way signaling rounds     |
+| Join authorization          | [join-authorization.md](./join-authorization.md)                                                                           | Authenticated                 | Request/response             |
+| Block-confirmation ingress  | [block-gossip.md](./block-gossip.md)                                                                                       | Authenticated                 | One-way gossip               |
+| Dispute acknowledgement     | [dispute-acknowledgment.md](./dispute-acknowledgment.md)                                                                   | Authenticated                 | Request/response             |
+| Dispute agreement           | [`REQ-DISPUTE-AGREE-1-FRWRTH`](../disputes/dispute-processing.md#req-dispute-agree-1-frwrth) and the requirements after it | Authenticated                 | One-way views and signatures |
+| State synchronization       | [synchronization.md](./synchronization.md)                                                                                 | Authenticated                 | Request/response             |
+| Transport upgrade/signaling | [transport-upgrade.md](./transport-upgrade.md)                                                                             | Authenticated                 | One-way signaling            |
 
 ## Ingress dispatch algorithm
 

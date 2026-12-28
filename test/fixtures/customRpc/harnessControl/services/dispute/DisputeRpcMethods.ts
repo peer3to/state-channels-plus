@@ -284,6 +284,29 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         return merged ? { encodedDispute: merged.encodedDispute } : null;
     }
 
+    /** The outcome reduction gives the disputes, at the inbound head of the first; null when this peer cannot compute it. */
+    public async reducedOutcome(encodedViews: Bytes[]): Promise<ForkId | null> {
+        const { sm } = this.service;
+        const views = encodedViews.map((view) =>
+            Codec.decode(view, Type.Dispute)
+        );
+        const { input } = views[0];
+        const output =
+            await sm.stateChannelManagerContract.reduce.staticCall(views);
+        const reduced = await sm.reductionManager[
+            "reductionComputationService"
+        ]["computeFromOutput"](sm.forkId, {
+            latestBlock: output.latestBlock,
+            slashedParticipants: output.slashedParticipants,
+            timeout: output.timeout,
+            selfRemovals: output.selfRemovals,
+            // without a window the chain names no head
+            latestInboundMessageBlockHash: input.latestInboundMessageBlockHash,
+            latestInboundMessageBlockHeight: input.lastInboundMessageBlockHeight
+        });
+        return reduced?.reducedForkId ?? null;
+    }
+
     /** This peer's last check of a merged dispute; null once it is committed to it. */
     public async commitToMerged(encodedDispute: Bytes): Promise<{
         reason: string;

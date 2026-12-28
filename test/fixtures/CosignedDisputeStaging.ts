@@ -475,9 +475,7 @@ export async function stageSlashMissedByFinal(
 ) {
     await h.scenario.preDisputeSetup({
         peerCount,
-        isCosigned: true,
-        // the slash and the final dispute still fit the window
-        timeConfig: { evidenceTime: 20 }
+        isCosigned: true
     });
     const forkId = h.activeForkId!;
     const [leaver, cheater, ...others] = h.peers;

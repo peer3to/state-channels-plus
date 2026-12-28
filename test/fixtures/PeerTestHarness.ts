@@ -305,8 +305,6 @@ export class PeerTestHarness<
         this.harnessConfig = createConfig(configOverrides, testConfig);
 
         const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig({
-            // under load a round of audits takes longer than the default
-            ...(options?.isCosigned && { agreementTime: 10 }),
             ...options?.timeConfig
         });
 

@@ -1,5 +1,9 @@
 import { byAddress } from "@test/fixtures/CosignedDisputeStaging";
-import { mergeOn, viewOf } from "@test/fixtures/DisputeRoundStaging";
+import {
+    mergeOn,
+    reducedOutcome,
+    viewOf
+} from "@test/fixtures/DisputeRoundStaging";
 import { commitmentOf } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     addFreshSpectator,
@@ -19,6 +23,30 @@ async function stageViews() {
     const views: DisputeStruct[] = [];
     for (const member of members) views.push((await viewOf(h, member)).dispute);
     return { h, members, views };
+}
+
+/** Two members' views at blocks two and three, and the two next writers after block two. */
+async function stageTwoTips() {
+    const h = TestSession.getHarness();
+    await h.lifecycle.start(4, 2, { isCosigned: true });
+    await h.assert.sync.peersInSyncWait();
+    const [member, other, ...rest] = byAddress(h.peers);
+    const nextWriter = () => h.control(member).query.getNextToWrite().request();
+    const writers = [await nextWriter()];
+    const older = (await viewOf(h, member)).dispute;
+    // one signature stays missing: the newer block is not final, so the older view still counts
+    const silent = rest.find(({ address }) => address !== writers[0])!;
+    await h.rpcStub.dropNetworkConfirmations(silent.index);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: h.peers
+            .filter((peer) => peer !== silent)
+            .map(({ index }) => index),
+        waitForFinalization: false
+    });
+    writers.push(await nextWriter());
+    const newer = (await viewOf(h, other)).dispute;
+    return { h, member, cheater: rest[0].address, older, newer, writers };
 }
 
 /** `view` with a timeout of `participant` at `blockHeight`. */
@@ -158,12 +186,81 @@ describe("Unit: merged dispute", function () {
         expect(merged!.input.timeout.isForced).to.equal(true);
     });
 
-    it("a timeout at any other height is dropped", async function () {
+    it("a view a block behind times out the writer of that block → that timeout wins the reduction and no dispute can state it: nothing is merged", async function () {
+        const { h, member, older, newer, writers } = await stageTwoTips();
+        withTimeout(older, writers[0], 3);
+        withTimeout(newer, writers[1], 4);
+
+        const merged = await mergeOn(h, member, [older, newer]);
+
+        expect(merged).to.equal(undefined);
+    });
+
+    it("a view a block behind has a timeout and another lists a slash → the slash cancels the timeout, and the merged outcome is the reduction's", async function () {
+        const { h, member, cheater, older, newer, writers } =
+            await stageTwoTips();
+        withTimeout(older, writers[0], 3);
+        newer.input.onChainSlashes = [cheater];
+
+        const merged = await mergeOn(h, member, [older, newer]);
+
+        expect(merged!.input.timeout.participant).to.equal(ZeroAddress);
+        expect(merged!.outputSnapshotDataHash).to.equal(
+            await reducedOutcome(h, member, [older, newer])
+        );
+    });
+
+    it("a timeout of the next writer next to a slash → the merged dispute states no timeout, and its outcome is the reduction's", async function () {
         const { h, members, views } = await stageViews();
-        withTimeout(views[2], members[1].address, 2);
+        withTimeout(views[1], members[3].address, 3);
+        views[2].input.onChainSlashes = [members[0].address];
+
+        const merged = await mergeOn(h, members[1], views);
+
+        expect(merged!.input.onChainSlashes).to.deep.equal([
+            members[0].address
+        ]);
+        expect(merged!.input.timeout.participant).to.equal(ZeroAddress);
+        expect(merged!.outputSnapshotDataHash).to.equal(
+            await reducedOutcome(h, members[1], views)
+        );
+    });
+
+    it("two leaves in views at different blocks → the merged outcome is the reduction's", async function () {
+        const { h, member, older, newer } = await stageTwoTips();
+        for (const { input } of [older, newer])
+            input.selfRemovals = [input.disputer];
+
+        const merged = await mergeOn(h, member, [older, newer]);
+
+        expect(merged!.input.selfRemovals).to.have.length(2);
+        expect(merged!.outputSnapshotDataHash).to.equal(
+            await reducedOutcome(h, member, [older, newer])
+        );
+    });
+
+    it("two views time out the next writer → the merged outcome is the reduction's", async function () {
+        const { h, members, views } = await stageViews();
+        withTimeout(views[1], members[3].address, 3);
+        withTimeout(views[2], members[3].address, 3);
+        views[2].input.timeout.minTimeStamp = 1;
 
         const merged = await mergeOn(h, members[0], views);
 
-        expect(merged!.input.timeout.participant).to.equal(ZeroAddress);
+        expect(merged!.input.timeout.participant).to.equal(members[3].address);
+        expect(merged!.outputSnapshotDataHash).to.equal(
+            await reducedOutcome(h, members[0], views)
+        );
+    });
+
+    it("a base whose author has no reason → the merged dispute needs no open window", async function () {
+        const { h, members, views } = await stageViews();
+        views[3].input.selfRemovals = [members[3].address];
+
+        const merged = await mergeOn(h, members[0], views);
+
+        expect(merged!.input.disputer).to.equal(members[0].address);
+        expect(views[0].input.requireExistingDisputeWindow).to.equal(true);
+        expect(merged!.input.requireExistingDisputeWindow).to.equal(false);
     });
 });

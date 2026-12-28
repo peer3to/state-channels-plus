@@ -33,7 +33,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `beyond the second of one member → ignored`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P10, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P3
 - `of another channel → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P15
 - `with a block above the size limit of a block → dropped`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P16
-- `whose auditing data does not hold the state it claims → judged invalid without a penalty`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P17
+- `whose auditing data does not hold the state it claims → it does not count, and there is no penalty`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P17
 - `that proves a newer block than the receiver holds → the block enters the receiver's open proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P18
 - `that proves a newer block than a frozen receiver holds → valid, and the frozen proof stays as it is`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P19
 - `with the fraud proof of a slash the receiver does not know → valid, and the receiver keeps the proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P11
@@ -44,7 +44,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `in which a member is slashed on chain after it sent its view → the merged dispute is built without that view`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P9
 - `with a listed slash while a dispute of the window is still audited → the member merges only after that audit`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P10
 - `with a listed slash while an invalid dispute of a member slashed before stands in the window → the member merges once that dispute is killed, before its own audit ended`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P11
-- `in which one member's only view is dropped → the others' views are merged without it, and the member signs`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P12
+- `in which one member's only view is dropped → nothing is merged until its replacement counts, then the member signs`: REQ-DISPUTE-AGREE-2-3QNJ30.T1.P12
 - `whose complete final dispute the chain refuses → our own dispute is due, and another merge of the same outcome completes and is sent`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P19
 - `in which the member only signed the timeout of another view and no final dispute comes → its own dispute goes out without another wait`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P16
 - `in which the member only signed and no final dispute comes → its own dispute goes out once, agreementTime after its signature`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P12
@@ -54,11 +54,9 @@ A real channel. The cases hand views and signatures to the service of one member
 - `answered long before the member has a reason → its own negotiation still waits the whole time`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P8
 - `of a fork the member leaves settled while it waits → the wait ends and the fork counts as settled`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P9
 - `of a fork the receiver has not installed yet, from an outsider, above the size limit or older than another one of its sender → not kept`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P30
-- `many at once from a sender that is no required member of a running round → the chain's members are read once`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P31
-- `that is running when a joiner's view comes before the event of its join → the view counts, and the joiner gets the member's view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P32
-- `in which a member is slashed while the members are read for an unknown sender → the older read does not bring the slashed member back`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P33
-- `not started, whose joiner sent its view before our node saw its join → the join event takes that view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
+- `from many senders that are no required members of a running round → none is kept, and the chain's members are not read again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P31
+- `not started, whose joiner sent its view before our node saw its join → the joiner answers our first view with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
 - `not started, whose joiner joins while the members are read for its view → the view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P39
-- `that is running, whose joiner sent its view before our node saw its join → the join event takes that view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P36
-- `not started, with a view of an outsider above the size limit and views of more outsiders than a channel has seats → keeps one view a seat`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P37
+- `that is running, whose joiner sent its view before our node saw its join → the join event sends our view, and the joiner answers with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P36
+- `with views our node lacks data to audit → we merge and sign nothing until the data comes, then the views count and we sign`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P40
 - `that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P38

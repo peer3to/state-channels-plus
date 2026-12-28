@@ -11,6 +11,8 @@ import {
 import {
     completeRound,
     countMemberReads,
+    dropViewBeforeJoin,
+    loseGenesisInViewAudits,
     deliverView,
     earlyViews,
     encodeView,
@@ -28,10 +30,8 @@ import {
     signedLeavers,
     signForOthers,
     slotOf,
-    membersAfterRacedRead,
-    outsiderViewsKept,
     requiredMembers,
-    sendViewBeforeJoin,
+    showJoin,
     sendViewDuringJoin,
     stageHeldSuccessor,
     stageLoneSignature,
@@ -58,9 +58,9 @@ import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { type BytesLike, ethers } from "ethers";
 
-/** The slot of a sender whose only view was dropped before its audit: it counts, and the merge does not wait for it. */
+/** The slot of a sender whose only view was dropped before its audit: it uses up one message. */
 function droppedView({ address }: { address: string }) {
-    return { author: address, sent: 1, isJudged: true, isValid: false };
+    return { author: address, sent: 1, isValid: false };
 }
 
 describe("Unit: DisputeAgreementService", function () {
@@ -73,7 +73,6 @@ describe("Unit: DisputeAgreementService", function () {
             const round = await readRound(h, receiver);
             expect(slotOf(round, sender.address)).to.include({
                 sent: 1,
-                isJudged: true,
                 isValid: true
             });
             expect(slotOf(round, receiver.address)).to.include({ sent: 1 });
@@ -205,18 +204,17 @@ describe("Unit: DisputeAgreementService", function () {
             await install.release();
         });
 
-        it("many at once from a sender that is no required member of a running round → the chain's members are read once", async function () {
+        it("from many senders that are no required members of a running round → none is kept, and the chain's members are not read again", async function () {
             const { h, receiver, sender, view } = await stageRound();
             await deliverView(h, receiver, sender.address, encodeView(view));
+            const before = await readRound(h, receiver);
 
-            const reads = await countMemberReads(
-                h,
-                receiver,
-                ethers.Wallet.createRandom().address,
-                encodeView(view)
+            const reads = await countMemberReads(h, receiver, encodeView(view));
+
+            expect(reads).to.equal(0);
+            expect((await readRound(h, receiver)).views).to.deep.equal(
+                before.views
             );
-
-            expect(reads).to.equal(1);
         });
 
         it("of a fork the receiver left → ignored: it takes no slot in the round of the active fork", async function () {
@@ -266,7 +264,7 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), sender.address)
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ isValid: false });
             expect(
                 await h
                     .control(receiver)
@@ -291,7 +289,7 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), sender.address)
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ isValid: false });
         });
 
         it("whose invalid fraud proof names the receiver itself → judged invalid, and the receiver keeps no proof that would slash it", async function () {
@@ -303,7 +301,7 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), sender.address)
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ isValid: false });
             expect(await keptProofs(h, receiver, receiver.address)).to.equal(0);
         });
 
@@ -347,11 +345,15 @@ describe("Unit: DisputeAgreementService", function () {
 
             await deliverView(h, receiver, sender.address, encodeView(view));
 
+            // the deadline comes from the evidence, not from what the view claims
+            view.dispute.input.timeout.minTimeStamp = 0;
+            await deliverView(h, receiver, sender.address, encodeView(view));
+
             expect(
                 (await readRound(h, receiver)).views.find(
                     ({ author }) => author === sender.address
                 )
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ sent: 2, isValid: false });
         });
 
         it("with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof", async function () {
@@ -372,7 +374,7 @@ describe("Unit: DisputeAgreementService", function () {
                 (await readRound(h, receiver)).views.find(
                     ({ author }) => author === sender.address
                 )
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ isValid: false });
             expect(
                 await h.execOnHost(
                     receiver,
@@ -422,7 +424,7 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), sender.address)
-            ).to.include({ isJudged: true, isValid: true });
+            ).to.include({ isValid: true });
             await TestSession.settleDetached({
                 expectedErrorIncludes: "staged build failure"
             });
@@ -473,7 +475,7 @@ describe("Unit: DisputeAgreementService", function () {
             ]);
         });
 
-        it("whose auditing data does not hold the state it claims → judged invalid without a penalty", async function () {
+        it("whose auditing data does not hold the state it claims → it does not count, and there is no penalty", async function () {
             const { h, receiver, sender, view } = await stageRound();
             view.auditingData.latestStateSnapshot.snapshotData.stateMachineStateHash =
                 ethers.id("another state");
@@ -485,7 +487,7 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), sender.address)
-            ).to.include({ isJudged: true, isValid: false });
+            ).to.include({ isValid: false });
             expect(
                 await h
                     .control(receiver)
@@ -784,7 +786,7 @@ describe("Unit: DisputeAgreementService", function () {
             await restoreIntake();
         });
 
-        it("in which one member's only view is dropped → the others' views are merged without it, and the member signs", async function () {
+        it("in which one member's only view is dropped → nothing is merged until its replacement counts, then the member signs", async function () {
             const { h, receiver, sender, view } = await stageRound();
             const silent = h.getPeer(2);
             const uploads = await h.rpcStub.recordDisputeSubmissions(
@@ -796,11 +798,24 @@ describe("Unit: DisputeAgreementService", function () {
             dropped.dispute.input.channelId = ethers.id("another channel");
 
             await deliverView(h, receiver, silent.address, encodeView(dropped));
+            await waitFor(
+                async () => !(await readRound(h, receiver)).isAdvancing,
+                h.event.protocolEventTimeoutMs()
+            );
+            const round = await readRound(h, receiver);
+            expect(slotOf(round, silent.address)).to.deep.equal(
+                droppedView(silent)
+            );
+            expect(round.signed).to.deep.equal([]);
+
+            await deliverView(
+                h,
+                receiver,
+                silent.address,
+                encodeView(await viewOf(h, silent))
+            );
 
             await waitForSigned(h, receiver);
-            expect(
-                slotOf(await readRound(h, receiver), silent.address)
-            ).to.deep.equal(droppedView(silent));
             await uploads.restore();
         });
 
@@ -808,6 +823,20 @@ describe("Unit: DisputeAgreementService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2, { isCosigned: true });
             const [disputer, receiver, other] = byAddress(h.peers);
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            const nextWriter = () =>
+                h.control(receiver).query.getNextToWrite().request();
+            if ((await nextWriter()) === disputer.address)
+                await h.transition.advanceState({ count: 1 });
+            const older = await viewOf(h, disputer);
+            // the disputer never signs the newer block: its older view stays valid
+            await h.rpcStub.dropNetworkConfirmations(disputer.index);
+            await h.transition.advanceState({
+                count: 1,
+                waitForPeers: [receiver.index, other.index],
+                waitForFinalization: false
+            });
             await h.dispute.silenceInDisputeRounds([
                 disputer.index,
                 other.index
@@ -825,23 +854,27 @@ describe("Unit: DisputeAgreementService", function () {
                     }
                 }
             );
+            // only the refusal makes our own dispute due
+            await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute agreement fallback"
+            );
             const requests = await recordDisputeRequests(h, receiver);
-            const refused = await completeRound(h, receiver);
+            // a view a block behind: the next address is the base
+            const refused = await completeRound(h, receiver, [
+                older,
+                await viewOf(h, other)
+            ]);
             await waitFor(
-                async () => !(await readRound(h, receiver)).hasFinal,
+                async () => (await readRound(h, receiver)).refused === 1,
                 h.event.protocolEventTimeoutMs()
             );
             expect(await requests()).to.equal(1);
 
-            // the first disputer's view counts no more: the next address is the base
-            const invalid = await viewOf(h, disputer);
-            invalid.dispute.outputSnapshotDataHash = ethers.id("another");
-            await deliverView(
-                h,
-                receiver,
-                disputer.address,
-                encodeView(invalid)
-            );
+            // its replacement proves the newer block: the lowest address is the base
+            const newer = await viewOf(h, other);
+            newer.dispute.input.disputer = disputer.address;
+            await deliverView(h, receiver, disputer.address, encodeView(newer));
             await waitForSigned(h, receiver, 2);
             const second = await signForOthers(h, receiver, 1);
 
@@ -1031,74 +1064,13 @@ describe("Unit: DisputeAgreementService", function () {
             );
         });
 
-        it("that is running when a joiner's view comes before the event of its join → the view counts, and the joiner gets the member's view", async function () {
+        it("not started, whose joiner sent its view before our node saw its join → the joiner answers our first view with its own again", async function () {
             const { h, receiver, sender, view } = await stageRound();
+            const joiner = h.getPeer(2);
+            await dropViewBeforeJoin(h, receiver, joiner, sender.address);
+
+            await showJoin(h, receiver);
             await deliverView(h, receiver, sender.address, encodeView(view));
-            // the round read its members before this one was listed
-            await h.execOnHost(
-                receiver,
-                (sm, args) => {
-                    const round =
-                        sm.p2pManager.localRpc.disputeAgreementService[
-                            "round"
-                        ]!;
-                    round.members = round.members!.then((members) =>
-                        members.filter((member) => member !== args.joiner)
-                    );
-                    round.ours!.recipients.delete(args.joiner);
-                },
-                { joiner: h.getPeer(2).address }
-            );
-            const joiner = h.getPeer(2);
-
-            await deliverView(
-                h,
-                receiver,
-                joiner.address,
-                encodeView(await viewOf(h, joiner))
-            );
-
-            expect(
-                slotOf(await readRound(h, receiver), joiner.address)
-            ).to.include({ isValid: true });
-            expect(
-                await h.execOnHost(
-                    receiver,
-                    (sm, args) =>
-                        sm.p2pManager.localRpc.disputeAgreementService[
-                            "round"
-                        ]!.ours!.recipients.has(args.joiner),
-                    { joiner: joiner.address }
-                )
-            ).to.equal(true);
-        });
-
-        it("in which a member is slashed while the members are read for an unknown sender → the older read does not bring the slashed member back", async function () {
-            const { h, receiver, sender, view } = await stageRound();
-            await deliverView(h, receiver, sender.address, encodeView(view));
-            const joiner = h.getPeer(2);
-
-            const members = await membersAfterRacedRead(
-                h,
-                receiver,
-                { address: joiner.address, view: await viewOf(h, joiner) },
-                sender.address
-            );
-
-            expect(members).to.include(joiner.address);
-            expect(members).to.not.include(sender.address);
-        });
-
-        it("not started, whose joiner sent its view before our node saw its join → the join event takes that view", async function () {
-            const { h, receiver } = await stageRound();
-            const joiner = h.getPeer(2);
-
-            await sendViewBeforeJoin(
-                h,
-                receiver,
-                joiner.address,
-                encodeView(await viewOf(h, joiner))
-            );
 
             await waitFor(
                 async () =>
@@ -1124,17 +1096,16 @@ describe("Unit: DisputeAgreementService", function () {
             ).to.include({ isValid: true });
         });
 
-        it("that is running, whose joiner sent its view before our node saw its join → the join event takes that view", async function () {
+        it("that is running, whose joiner sent its view before our node saw its join → the join event sends our view, and the joiner answers with its own again", async function () {
             const { h, receiver, sender, view } = await stageRound();
-            await deliverView(h, receiver, sender.address, encodeView(view));
             const joiner = h.getPeer(2);
+            await dropViewBeforeJoin(h, receiver, joiner, sender.address);
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            expect(
+                slotOf(await readRound(h, receiver), joiner.address)
+            ).to.equal(undefined);
 
-            await sendViewBeforeJoin(
-                h,
-                receiver,
-                joiner.address,
-                encodeView(await viewOf(h, joiner))
-            );
+            await showJoin(h, receiver);
 
             await waitFor(
                 async () =>
@@ -1144,16 +1115,40 @@ describe("Unit: DisputeAgreementService", function () {
             );
         });
 
-        it("not started, with a view of an outsider above the size limit and views of more outsiders than a channel has seats → keeps one view a seat", async function () {
-            const { h, receiver, view } = await stageRound();
+        it("with views our node lacks data to audit → we merge and sign nothing until the data comes, then the views count and we sign", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            const silent = h.getPeer(2);
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                receiver.index
+            );
+            await h.control(receiver).dispute.setForceExit(true).request();
+            const restore = await loseGenesisInViewAudits(h, receiver);
+            const audits = await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute view audit"
+            );
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            await deliverView(
+                h,
+                receiver,
+                silent.address,
+                encodeView(await viewOf(h, silent))
+            );
+            const round = await readRound(h, receiver);
+            for (const { address } of [sender, silent])
+                expect(slotOf(round, address)).to.include({ isValid: false });
+            expect(round.signed).to.deep.equal([]);
 
-            const kept = await outsiderViewsKept(h, receiver, encodeView(view));
+            await restore();
+            await audits.release(true);
 
-            expect(kept.afterTooLarge).to.equal(0);
-            expect(kept.sent).to.be.greaterThan(kept.seats);
-            expect(kept.afterMany).to.equal(kept.seats);
-            expect(kept.isLatestKept).to.equal(true);
-            expect(kept.afterReplacement).to.equal(kept.seats);
+            await waitForSigned(h, receiver);
+            expect(
+                (await readRound(h, receiver)).views.every(
+                    ({ isValid }) => isValid
+                )
+            ).to.equal(true);
+            await uploads.restore();
         });
 
         it("that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts", async function () {

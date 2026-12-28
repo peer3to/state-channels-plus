@@ -571,13 +571,12 @@ landing it spans two or three 2 s blocks, so 4 s let the chain refuse it with
 
 ## Test timing inputs — 2026-12-28
 
-Decided during the build of the co-signed final dispute, under Luke's instruction of 2026-12-28 to decide without
-asking; Luke has not confirmed these values one by one. A test with `isCosigned: true` gets `agreementTime` 10 (harness
-default 3) in `test/fixtures/PeerTestHarness.ts`: each member audits every view. In failed farm runs of the build, a round took 2.1 s at the median, 4.4 s at the 90th percentile and 9.1 s at most
-(139 rounds), and one audit 1.0 s at the median and 4.4 s at most (382 audits), so with 3 s many rounds ended in the window. The parts of an audit were not measured apart. In `E2E-CosignedFinalDispute.test.ts` the two cases with a
-withheld signature and a late slash (`stageSlashMissedByFinal`) use `evidenceTime` 20, because the slash and the final dispute must fit one window, and the case of the
-frozen next writer uses `agreementTime` 14 and `chainFallbackTime` 6, because its oracle is that the upload comes at the
-chain point and not at the end of the wait. No existing test changed its time config.
+The co-signed tests use the default test times; no test of the co-signed final dispute sets its own. Longer
+values (`agreementTime` 10 and 14, `evidenceTime` 20) were tried during the build and removed: Luke did not approve
+them, because a longer time can hide a slow path. A profile of the audit on the farm (952 audits, median 0.7 s) showed that
+almost all its time went to chain reads sent one after another. The reads that depend on the dispute alone now go out
+together. The case of the frozen next writer holds the wait for signatures, so only the chain point can start the
+upload.
 
 ## Test timing inputs — 2026-11-20
 

@@ -214,12 +214,13 @@ export default class DisputeBuilder {
      *   reach the chain after the base's author shared its view.
      * - the slashes are the union, limited to participants of the base state.
      * - the leaves are the union without the slashed members.
-     * - the timeout is the base view's, else that of the lowest address that
-     *   has one, kept only at the height after the base's latest block. It is
-     *   always forced: each signer audited that no post came in time, so a
+     * - the timeout is the one reduction applies to the same views, as the
+     *   lowest address that has it states it. It is always forced: each signer audited that no post came in time, so a
      *   later post in the writer's slot cannot refuse the final dispute.
-     * undefined when no view counts or this node does not hold the base's
-     * latest state.
+     *   A slash that takes effect cancels it.
+     * undefined when no view counts, when this node does not hold the base's
+     * latest state, or when reduction applies a timeout below the base's
+     * latest block: a dispute cannot state it, so the window decides.
      */
     public async buildMerged(
         forkId: ForkId,
@@ -240,7 +241,7 @@ export default class DisputeBuilder {
             compareAddresses(String(a.input.disputer), String(b.input.disputer))
         );
         if (counted.length === 0) return undefined;
-        const { latestBlock } = await this.reduce(counted);
+        const { latestBlock, timeout: reduced } = await this.reduce(counted);
         const encodedLatestBlock = Codec.encode(latestBlock, Type.Block);
         const base = counted.find(
             ({ input }) =>
@@ -254,13 +255,22 @@ export default class DisputeBuilder {
                 base.input.latestStateSnapshotHash as Hash
             );
         if (!latest) return undefined;
-        const timeout = [base, ...counted]
+        const onChainSlashes = slashes.filter((address) =>
+            latest.snapshot.snapshotData.participants.includes(address)
+        );
+        const timeout = counted
             .map(({ input }) => input.timeout)
-            .find(({ participant }) => participant !== ethers.ZeroAddress);
+            .find(
+                ({ participant, blockHeight }) =>
+                    participant !== ethers.ZeroAddress &&
+                    participant === reduced.participant &&
+                    BigInt(blockHeight) === reduced.blockHeight
+            );
         const isTimeoutNext =
-            timeout !== undefined &&
-            BigInt(timeout.blockHeight) ===
-                BigInt(latest.snapshot.blockHeight + 1);
+            reduced.blockHeight === BigInt(latest.snapshot.blockHeight + 1);
+        // a slash that takes effect cancels every timeout
+        const isTimedOut = timeout && onChainSlashes.length === 0;
+        if (isTimedOut && !isTimeoutNext) return undefined;
         const { latestInboundMessageBlockHash, lastInboundMessageBlockHeight } =
             counted
                 .map(({ input }) => input)
@@ -283,10 +293,8 @@ export default class DisputeBuilder {
                 ...base.input,
                 latestInboundMessageBlockHash,
                 lastInboundMessageBlockHeight,
-                onChainSlashes: slashes.filter((address) =>
-                    latest.snapshot.snapshotData.participants.includes(address)
-                ),
-                timeout: isTimeoutNext
+                onChainSlashes,
+                timeout: isTimedOut
                     ? { ...timeout, isForced: true }
                     : this.getEmptyTimeoutStruct(),
                 selfRemovals: sortedUnion(
