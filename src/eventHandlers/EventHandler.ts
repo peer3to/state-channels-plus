@@ -778,8 +778,7 @@ export class EventHandler {
                 disputeCommitments
             );
             await this.stateManager.disputeManager.dispute(forkId, {
-                standing: dispute,
-                evidencePeriodEnd: deadlines.evidencePeriodEnd
+                standing: dispute
             });
             this.stateManager.reductionManager.schedule(
                 forkId,

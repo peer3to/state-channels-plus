@@ -57,18 +57,12 @@ export type KillEvidence = {
 
 /**
  * What our dispute of the fork is for: `kill` a committed dispute our audit
- * found invalid, join the window of a `standing` one as evidence while
- * its evidence period (ending at `evidencePeriodEnd`) is open, or force our
+ * found invalid, join the window of a `standing` one as evidence, or force our
  * pending join in (`isForceJoin`).
  */
 export type DisputeOptions =
     | { kill: KillEvidence; standing?: never; isForceJoin?: never }
-    | {
-          standing: DisputeStruct;
-          evidencePeriodEnd: Timestamp;
-          kill?: never;
-          isForceJoin?: never;
-      }
+    | { standing: DisputeStruct; kill?: never; isForceJoin?: never }
     | { isForceJoin: true; kill?: never; standing?: never };
 
 /**
@@ -206,11 +200,7 @@ class DisputeManager {
         options?: DisputeOptions
     ): Promise<void> {
         if (options?.standing) {
-            await this.addEvidence(
-                forkId,
-                options.standing,
-                options.evidencePeriodEnd
-            );
+            await this.addEvidence(forkId, options.standing);
             return;
         }
         const kill = options?.kill;
@@ -286,33 +276,15 @@ class DisputeManager {
      * Uploads our dispute of `forkId` as evidence in the window of the
      * standing `dispute` when ours adds evidence. The check waits for an
      * attempt in flight: a landed upload adds nothing, a failed one is
-     * checked again here. Once the evidence period closed (`evidencePeriodEnd`
-     * at the block the kill period is read at) or the window is gone, no
-     * evidence lands and nothing is uploaded: fatal when the window's
-     * reduction would miss our view, as for an upload refused then.
+     * checked again here. The attempt's own check ends an upload whose
+     * evidence period closed.
      */
     private async addEvidence(
         forkId: ForkId,
-        dispute: DisputeStruct,
-        evidencePeriodEnd: Timestamp
+        dispute: DisputeStruct
     ): Promise<void> {
         // our dispute of the fork has committed its evidence
         if (await this.hasAcceptedDispute(forkId)) return;
-        if (
-            isEvidencePeriodClosed(
-                await this.readKillPeriod(forkId),
-                evidencePeriodEnd
-            )
-        ) {
-            const ours = await this.disputeBuilder.constructDispute(forkId);
-            this.endWithoutUpload(
-                forkId,
-                ours !== undefined &&
-                    (await this.isMissingInWindow(forkId, ours.dispute)),
-                "the evidence period closed before our evidence was sent"
-            );
-            return;
-        }
         if (await this.disputeBuilder.canAddEvidence(forkId, dispute))
             await this.attempt(forkId, {});
     }
@@ -463,14 +435,6 @@ class DisputeManager {
         return pending.resend;
     }
 
-    /** The chain's kill period of the window of `forkId`, at `latest`. */
-    private readKillPeriod(forkId: ForkId): Promise<KillPeriodRead> {
-        return this.stateManager.stateChannelManagerContract.isKillPeriodExpired(
-            this.stateManager.channelId,
-            forkId
-        );
-    }
-
     /**
      * What is left of the kill of `dispute` in the window of `forkId`, from
      * one chain state at `latest`. Its stored proof is outstanding while the
@@ -598,16 +562,18 @@ class DisputeManager {
                 this.stateManager.storage.disputes.dropWindowCreation(forkId);
                 return this.attempt(forkId, options);
             }
+            // read outside the mutex (the window's recovery can audit a
+            // dispute) and before the proofs' send, while the fork is active
+            const isRequired = await this.isMissedDeadlineRequired(
+                forkId,
+                options,
+                attempt.dispute
+            );
             // the fraud proofs it would have carried still slash
             await this.sendUnappliedFraudProofs(forkId);
-            // read outside the mutex: the window's recovery can audit a dispute
             this.endWithoutUpload(
                 forkId,
-                await this.isMissedDeadlineRequired(
-                    forkId,
-                    options,
-                    attempt.dispute
-                ),
+                isRequired,
                 "the evidence period closed before our evidence was sent"
             );
             return undefined;

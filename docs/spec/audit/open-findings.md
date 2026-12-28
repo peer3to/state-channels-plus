@@ -481,7 +481,7 @@ under the missed-deadline rule and the remaining fraud proofs go alone. A missed
 for force joins only when every joined attempt is one. Declined as outside this PR: making the event handler schedule
 the reduction before a refused required upload or kill settles, and releasing the reduction
 executor's attempt mutex while one waits; until the sender can pay, both wait for it. Mapped:
-[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26)–`.P29`,
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P26`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p26)–`.P30`,
 [`REQ-DISPUTE-PIPE-17-F8JXF8.T1.P22`](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8.t1.p22),
 [`REQ-LIF-14-A6EXF8.T1.P6`](../specification/settlement/lifecycle.md#req-lif-14-a6exf8.t1.p6),
 `.P7`,
@@ -643,8 +643,8 @@ compaction prunes the unexecuted block. No test covers this case.
 **Defect:** _Resolved._ A node that found the evidence period already closed before it sent its own view ended quietly, also when no surviving
 dispute covered that view. A reduction could then drop a higher state that this node held, and the node did not report it.
 
-**Fix:** when an audit ends after the evidence period, `addEvidence` in
-[DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md) builds the node's own dispute and makes the same check as after a refused upload.
+**Fix:** when an audit ends after the evidence period, the upload attempt in
+[DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md) finds the period closed from the event-synced window, sends nothing but the fraud proofs and makes the same check as after a refused upload.
 A missing view is fatal before any upload; it ends quietly when the surviving disputes carry the view
 ([`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)).
 

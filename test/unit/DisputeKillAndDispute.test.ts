@@ -229,6 +229,43 @@ describe("Unit: evidence that missed the evidence period", function () {
         }
     });
 
+    it("the audit of the only standing dispute, with a lower state, ends after the evidence period while the auditor holds a stored fraud proof → no upload is sent: the fraud proof goes alone and slashes its offender, and the missed deadline is fatal", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageHeldAudit(h, { isFraudProofStored: true });
+        const { forkId, auditor, auditorUploads, otherUploads, lower } = staged;
+        const errors = recordHostErrors(auditor);
+        try {
+            await h.event.waitUntilTimestamp(staged.evidenceEnd + 1);
+            const fatal = `dispute - our required dispute of fork ${forkId} cannot be submitted: the evidence period closed before our evidence was sent`;
+            await expect(staged.startAudit()).to.be.rejectedWith(fatal);
+            await waitFor(
+                () => errors.errors.length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(errors.errors[0]).to.equal(fatal);
+            expect(await readSlashingCalls(h)).to.deep.include({
+                method: "applyFraudProofs",
+                from: auditor.address,
+                slashed: lower.address
+            });
+            const submissions = await auditorUploads.submissions();
+            expect(
+                submissions.filter(({ method, innerMethods }) =>
+                    [method, ...innerMethods].some((name) =>
+                        /^upload/.test(name)
+                    )
+                )
+            ).to.deep.equal([]);
+            // the other peer's upload is just as late: it must not stay held
+            await otherUploads.release();
+            await TestSession.settleDetached({
+                expectedErrorIncludes: "our required dispute of fork"
+            });
+        } finally {
+            errors.remove();
+        }
+    });
+
     it("the evidence upload of the only higher view is refused at submission, the auditor unable to pay its fee, and its resend runs after the evidence period → the resend uploads nothing and is fatal: the reduction would miss the auditor's higher view", async function () {
         const h = TestSession.getHarness();
         const staged = await stageHeldAudit(h);
