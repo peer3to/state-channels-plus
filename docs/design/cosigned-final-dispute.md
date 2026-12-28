@@ -228,7 +228,7 @@ A member's signature on a merged view commits it to that view's outcome. On that
 
 It can sign other bytes with the same outcome: a forced timeout after the chain refused the ordinary one, or the same merge with another base author. Two final disputes can then exist. They create the same fork, the first one the chain accepts settles it, and the other is refused.
 
-A member's own ordinary dispute is not a commitment. It is built from the frozen proof and is evidence for the window. The chain accepts one per member and window ([`_hadParticipantPostedEvidence`](../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol#L161-L167)), so a member cannot replace it. A dispute already in the window counts as its author's view in the merge.
+A member's own ordinary dispute is not a commitment. It is built from the frozen proof and is evidence for the window. The chain accepts one per member and window ([`_hadParticipantPostedEvidence`](../../contracts/V1/StateChannelDiamondProxy/utils/DisputeUtils.sol#L161-L167)), so a member cannot replace it. In the merge, a dispute in the window counts only for a slashed member, whose shared view does not.
 
 The contract has no rule against a member that signs a final dispute and uploads a contradicting ordinary dispute. It needs none: any holder uploads the final dispute into that window, and it overrides every dispute there. A signature on a view that never becomes final has no effect on chain.
 
