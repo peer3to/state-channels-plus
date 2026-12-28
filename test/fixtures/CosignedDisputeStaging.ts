@@ -351,21 +351,16 @@ export async function stagePendingJoiner(h: MathPeerTestHarness) {
     return { h, forkId, joiner, members: h.peers.slice(0, 3) };
 }
 
-/**
- * Four members, and a newcomer that an off-chain insertion seats while no
- * snapshot on chain lists it. A member double-signs the last block; the
- * complete final dispute of the others is held on each of them. With
- * `isLastBlockWithheld` the newcomer never got that block, on chain neither.
- */
-export async function stageFinalOverUnpublishedMember(
+/** Members, and a newcomer that an off-chain insertion seats while the snapshot that lists it is held. */
+export async function stageUnpublishedMember(
     h: MathPeerTestHarness,
-    { isLastBlockWithheld }: { isLastBlockWithheld: boolean }
+    memberCount: number
 ) {
-    await h.lifecycle.start(4, 1, {
-        maxChannelParticipants: 5,
+    await h.lifecycle.start(memberCount, 1, {
+        maxChannelParticipants: memberCount + 1,
         isCosigned: true
     });
-    const members = h.peers.slice(0, 4);
+    const members = h.peers.slice(0, memberCount);
     const forkId = h.activeForkId!;
     const { peer } = await h.join.addSpectatorAuthoring({
         authoringPeerIndices: members.map(({ index }) => index),
@@ -389,7 +384,27 @@ export async function stageFinalOverUnpublishedMember(
         await h.channelManager.getOnChainThresholdSet(h.channelId),
         "premise - the chain does not list the newcomer"
     ).to.not.include(newcomer.address);
+    return {
+        members,
+        newcomer,
+        forkId,
+        releasePublication: publication.release
+    };
+}
 
+/**
+ * Four members, and a newcomer that an off-chain insertion seats while no
+ * snapshot on chain lists it. A member double-signs the last block; the
+ * complete final dispute of the others is held on each of them. With
+ * `isLastBlockWithheld` the newcomer never got that block, on chain neither.
+ */
+export async function stageFinalOverUnpublishedMember(
+    h: MathPeerTestHarness,
+    { isLastBlockWithheld }: { isLastBlockWithheld: boolean }
+) {
+    const { members, newcomer, forkId, releasePublication } =
+        await stageUnpublishedMember(h, 4);
+    const everyone = h.peers.map(({ index }) => index);
     const cheater = h.getPeer((await h.query.getNextPeerToWrite()).index);
     const honest = members.filter(({ index }) => index !== cheater.index);
     let restoreIntake: (() => Promise<void>) | undefined;
@@ -421,7 +436,7 @@ export async function stageFinalOverUnpublishedMember(
         releaseFinal: async () => {
             for (const hold of holds) await hold.release();
         },
-        releasePublication: publication.release
+        releasePublication
     };
 }
 

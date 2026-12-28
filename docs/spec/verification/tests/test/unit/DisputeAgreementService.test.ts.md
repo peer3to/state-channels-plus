@@ -57,4 +57,8 @@ A real channel. The cases hand views and signatures to the service of one member
 - `many at once from a sender that is no required member of a running round → the chain's members are read once`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P31
 - `that is running when a joiner's view comes before the event of its join → the view counts, and the joiner gets the member's view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P32
 - `in which a member is slashed while the members are read for an unknown sender → the older read does not bring the slashed member back`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P33
-- `not started, whose joiner sent a view before our node saw its join → after the join its next view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
+- `not started, whose joiner sent its view before our node saw its join → the join event takes that view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
+- `not started, whose joiner joins while the members are read for its view → the view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P39
+- `that is running, whose joiner sent its view before our node saw its join → the join event takes that view`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P36
+- `not started, with a view of an outsider above the size limit and views of more outsiders than a channel has seats → keeps one view a seat`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P37
+- `that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P38

@@ -6,6 +6,7 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 import type { DisputeView } from "@/types";
 import type { Address, Bytes, ForkId, Signature } from "@/types/types";
 import { Codec, hash, SignatureUtils, Type } from "@/utils";
+import { config } from "@/utils/config";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -845,8 +846,8 @@ export function membersAfterRacedRead(
     );
 }
 
-/** `joiner` hands `peer` a view while the chain read lacks it, and again once its join came. */
-export async function sendViewAroundJoin(
+/** `joiner` hands `peer` its view once, while the chain read lacks it; then its join comes. */
+export async function sendViewBeforeJoin(
     h: MathPeerTestHarness,
     peer: Peer,
     joiner: Address,
@@ -857,15 +858,103 @@ export async function sendViewAroundJoin(
         async (sm, args) => {
             const agreement = sm.p2pManager.localRpc.disputeAgreementService;
             const read = agreement["readMembers"].bind(agreement);
-            const deliver = () =>
-                agreement.takeView(args.joiner, sm.forkId, args.encodedView);
-            agreement["readMembers"] = async () =>
+            const readWithout = async () =>
                 (await read()).filter((member) => member !== args.joiner);
-            await deliver();
+            agreement["readMembers"] = readWithout;
+            const round = agreement["round"];
+            if (round) round.members = readWithout();
+            await agreement.takeView(args.joiner, sm.forkId, args.encodedView);
             agreement["readMembers"] = read;
             agreement.onMembersChanged();
-            await deliver();
         },
         { joiner, encodedView }
+    );
+}
+
+/** `joiner` hands `peer` its view once; its join comes while `peer` reads the members for it. */
+export async function sendViewDuringJoin(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    joiner: Address,
+    encodedView: Bytes
+): Promise<void> {
+    await h.execOnHost(
+        peer,
+        async (sm, args) => {
+            const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+            const read = agreement["readMembers"].bind(agreement);
+            agreement["readMembers"] = async () => {
+                agreement["readMembers"] = read;
+                const older = (await read()).filter(
+                    (member) => member !== args.joiner
+                );
+                agreement.onMembersChanged();
+                return older;
+            };
+            await agreement.takeView(args.joiner, sm.forkId, args.encodedView);
+        },
+        { joiner, encodedView }
+    );
+}
+
+/** The required members `peer`'s round works with. */
+export function requiredMembers(
+    h: MathPeerTestHarness,
+    peer: Peer
+): Promise<Address[]> {
+    return h.execOnHost(
+        peer,
+        (sm) =>
+            sm.p2pManager.localRpc.disputeAgreementService["round"]!.members!
+    );
+}
+
+/** How many views of senders that are no members `peer` keeps after one above the size limit, and after more than the channel has seats. */
+export async function outsiderViewsKept(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    encodedView: Bytes
+) {
+    const outsiders = Array.from(
+        { length: 40 },
+        () => ethers.Wallet.createRandom().address
+    );
+    return h.execOnHost(
+        peer,
+        async (sm, args) => {
+            const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+            const countKept = () =>
+                [...agreement["round"]!.outsiders.values()].filter(
+                    (view) => view !== undefined
+                ).length;
+            await agreement.takeView(
+                args.outsiders[0],
+                sm.forkId,
+                args.tooLarge
+            );
+            const afterTooLarge = countKept();
+            for (const outsider of args.outsiders)
+                await agreement.takeView(outsider, sm.forkId, args.encodedView);
+            const afterMany = countKept();
+            // a sender that is kept already replaces its view, also when full
+            await agreement.takeView(args.outsiders[0], sm.forkId, "0x01");
+            return {
+                afterTooLarge,
+                sent: args.outsiders.length,
+                afterMany,
+                isLatestKept:
+                    agreement["round"]!.outsiders.get(args.outsiders[0]) ===
+                    "0x01",
+                afterReplacement: countKept(),
+                seats: sm.storage.queues.maxChannelParticipants
+            };
+        },
+        {
+            outsiders,
+            encodedView,
+            tooLarge: ethers.hexlify(
+                new Uint8Array(config.MAX_SYNC_ANSWER_BYTES + 1)
+            )
+        }
     );
 }

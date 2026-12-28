@@ -26,6 +26,8 @@ Three members at one block, one of them leaving. The cases offer a merged disput
 - `a final dispute settles the fork while the member holds a fraud proof it lacks → the proof goes out alone`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P17
 - `the dispute cannot be built again after a negotiation without signatures → fatal, and nothing is sent`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P15
 - `that passed before the freeze → its dispute goes out without the wait for signatures`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P10
+- `that comes before the negotiation opens its round → its dispute goes out without the wait for signatures`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P22
+- `whose fork gets a window before the negotiation opens its round → its dispute goes out without the wait for signatures`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P23
 - `while the fork has a window → nothing is sent`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P11
 - `a final dispute that lacks a required member's signature is not sent: our own dispute stays due`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P7
 - `while the chain holds a newer snapshot of the fork → nothing is sent and our own dispute stays due`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P16

@@ -352,6 +352,61 @@ describe("Unit: signing a merged dispute", function () {
             await uploads.restore();
         });
 
+        it("that comes before the negotiation opens its round → its dispute goes out without the wait for signatures", async function () {
+            const { h, writer } = await stageFrozenWriter();
+            // neither the wait nor the scheduled chain point ends the negotiation
+            for (const name of [
+                "dispute agreement wait",
+                "frozen writer's chain point"
+            ])
+                await h.rpcStub.holdScheduledTasks(writer.index, name);
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                writer.index,
+                { hold: true, forward: true }
+            );
+            await h.execOnHost(writer, (sm) =>
+                sm.p2pManager.localRpc.disputeAgreementService.onChainPoint(
+                    sm.forkId
+                )
+            );
+
+            const dispute = disputeOnHost(h, writer.index);
+
+            await uploads.waitUntilHeld();
+            await uploads.release();
+            await dispute;
+            expect(await uploads.submissions()).to.have.length(1);
+            await uploads.restore();
+        });
+
+        it("whose fork gets a window before the negotiation opens its round → its dispute goes out without the wait for signatures", async function () {
+            const { h, writer } = await stageFrozenWriter();
+            // neither the wait nor the scheduled chain point ends the negotiation
+            for (const name of [
+                "dispute agreement wait",
+                "frozen writer's chain point"
+            ])
+                await h.rpcStub.holdScheduledTasks(writer.index, name);
+            const uploads = await h.rpcStub.recordDisputeSubmissions(
+                writer.index,
+                { hold: true, forward: true }
+            );
+            await h.execOnHost(writer, (sm) =>
+                sm.p2pManager.localRpc.disputeAgreementService.onWindowChanged(
+                    sm.forkId,
+                    false
+                )
+            );
+
+            const dispute = disputeOnHost(h, writer.index);
+
+            await uploads.waitUntilHeld();
+            await uploads.release();
+            await dispute;
+            expect(await uploads.submissions()).to.have.length(1);
+            await uploads.restore();
+        });
+
         it("while the fork has a window → nothing is sent", async function () {
             const { h, forkId, leaver, others } = await stageLeave();
             await disputeOnHost(h, leaver.index, forkId);

@@ -5,7 +5,8 @@ import { fraudProof } from "@test/factory";
 import {
     byAddress,
     holdDisputeAudits,
-    postOwnDispute
+    postOwnDispute,
+    stageUnpublishedMember
 } from "@test/fixtures/CosignedDisputeStaging";
 import {
     completeRound,
@@ -28,7 +29,10 @@ import {
     signForOthers,
     slotOf,
     membersAfterRacedRead,
-    sendViewAroundJoin,
+    outsiderViewsKept,
+    requiredMembers,
+    sendViewBeforeJoin,
+    sendViewDuringJoin,
     stageHeldSuccessor,
     stageLoneSignature,
     stageNewerView,
@@ -47,6 +51,7 @@ import {
     addFreshSpectator,
     joinAsPendingParticipant
 } from "@test/fixtures/OlderDisputeStaging";
+import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -1084,11 +1089,30 @@ describe("Unit: DisputeAgreementService", function () {
             expect(members).to.not.include(sender.address);
         });
 
-        it("not started, whose joiner sent a view before our node saw its join → after the join its next view counts", async function () {
+        it("not started, whose joiner sent its view before our node saw its join → the join event takes that view", async function () {
             const { h, receiver } = await stageRound();
             const joiner = h.getPeer(2);
 
-            await sendViewAroundJoin(
+            await sendViewBeforeJoin(
+                h,
+                receiver,
+                joiner.address,
+                encodeView(await viewOf(h, joiner))
+            );
+
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, receiver), joiner.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
+        });
+
+        it("not started, whose joiner joins while the members are read for its view → the view counts", async function () {
+            const { h, receiver } = await stageRound();
+            const joiner = h.getPeer(2);
+
+            await sendViewDuringJoin(
                 h,
                 receiver,
                 joiner.address,
@@ -1097,7 +1121,78 @@ describe("Unit: DisputeAgreementService", function () {
 
             expect(
                 slotOf(await readRound(h, receiver), joiner.address)
-            ).to.include({ sent: 1 });
+            ).to.include({ isValid: true });
+        });
+
+        it("that is running, whose joiner sent its view before our node saw its join → the join event takes that view", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            const joiner = h.getPeer(2);
+
+            await sendViewBeforeJoin(
+                h,
+                receiver,
+                joiner.address,
+                encodeView(await viewOf(h, joiner))
+            );
+
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, receiver), joiner.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
+        });
+
+        it("not started, with a view of an outsider above the size limit and views of more outsiders than a channel has seats → keeps one view a seat", async function () {
+            const { h, receiver, view } = await stageRound();
+
+            const kept = await outsiderViewsKept(h, receiver, encodeView(view));
+
+            expect(kept.afterTooLarge).to.equal(0);
+            expect(kept.sent).to.be.greaterThan(kept.seats);
+            expect(kept.afterMany).to.equal(kept.seats);
+            expect(kept.isLatestKept).to.equal(true);
+            expect(kept.afterReplacement).to.equal(kept.seats);
+        });
+
+        it("that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts", async function () {
+            const h = TestSession.getHarness();
+            const { members, newcomer, releasePublication } =
+                await stageUnpublishedMember(h, 3);
+            const [receiver, sender, silent] = members;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.dispute.silenceInDisputeRounds([
+                sender.index,
+                silent.index
+            ]);
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(await viewOf(h, sender))
+            );
+            expect(await requiredMembers(h, receiver)).to.not.include(
+                newcomer.address
+            );
+
+            await releasePublication();
+            // any participant can post the snapshot that lists the newcomer
+            expect(await postSnapshotFrom(h, silent.index)).to.equal("posted");
+
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, newcomer), receiver.address) !==
+                    undefined,
+                h.event.protocolEventTimeoutMs()
+            );
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, receiver), newcomer.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
         });
 
         it("of a fork this member left → sharing a view of it sends nothing and leaves the active fork's round as it is", async function () {

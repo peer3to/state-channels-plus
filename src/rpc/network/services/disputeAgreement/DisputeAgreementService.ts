@@ -58,8 +58,8 @@ type Round = {
     forkId: ForkId;
     /** the required members, read when the round starts and again when they can have changed */
     members?: Promise<Address[]>;
-    /** senders that were no required member: ignored without another chain read */
-    outsiders: Set<Address>;
+    /** senders the chain does not list as required, with their latest view: it is taken again when the members change */
+    outsiders: Map<Address, Bytes | undefined>;
     /** by sender: its membership check in progress */
     memberChecks: Map<Address, Promise<boolean>>;
     startedAtMs?: number;
@@ -188,8 +188,9 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
      * killed. Nobody waits for signatures; a final dispute settles the fork.
      */
     public onWindowChanged(forkId: ForkId, isFinal: boolean): void {
-        const round = this.roundOf(forkId);
-        if (!round) return;
+        // it can come before our negotiation opens the round
+        if (!this.isNegotiable(forkId)) return;
+        const round = this.openRound(forkId);
         round.isWaitOver = true;
         if (isFinal) round.isFinalOnChain = true;
         this.wake(round);
@@ -198,15 +199,25 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     /**
      * The chain's required members can have changed: a slash, a join or a
-     * snapshot. A new member gets our view.
+     * snapshot. A new member gets our view, and a view it sent before we knew
+     * it is taken again.
      */
     public onMembersChanged(): void {
         const { round } = this;
-        round?.outsiders.clear();
-        if (!round?.members) return;
-        round.members = this.readMembers();
-        DetachedPromises.observeFatal(this.sendView(round));
-        this.requestAdvance(round);
+        if (!round) return;
+        const outsiders = [...round.outsiders];
+        round.outsiders.clear();
+        // a check in progress reads the older set: a new list makes it start again
+        if (round.members || round.memberChecks.size > 0) {
+            round.members = this.readMembers();
+            DetachedPromises.observeFatal(this.sendView(round));
+            this.requestAdvance(round);
+        }
+        for (const [sender, encodedView] of outsiders)
+            if (encodedView !== undefined)
+                DetachedPromises.observeFatal(
+                    this.takeView(sender, round.forkId, encodedView)
+                );
     }
 
     /** The active fork is installed: the views of it that came before are taken. */
@@ -221,8 +232,9 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     /** Our chain point as the next writer of `forkId` came: our upload waits for nobody. */
     public onChainPoint(forkId: ForkId): void {
-        const round = this.roundOf(forkId);
-        if (!round) return;
+        // it can come before our negotiation opens the round
+        if (!this.isNegotiable(forkId)) return;
+        const round = this.openRound(forkId);
         round.isWaitOver = true;
         round.isChainPointReached = true;
         this.wake(round);
@@ -276,11 +288,9 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             return this.keepEarlyView(sender, forkId, encodedView);
         if (!this.isNegotiable(forkId)) return;
         const round = this.openRound(forkId);
-        if (
-            !this.hasViewLeft(round, sender) ||
-            !(await this.isMember(round, sender))
-        )
-            return;
+        if (!this.hasViewLeft(round, sender)) return;
+        if (!(await this.isMember(round, sender)))
+            return this.keepOutsiderView(round, sender, encodedView);
         const viewHash = hash(encodedView);
         const earlier = round.views.get(sender);
         const taken = earlier?.viewHashes ?? [];
@@ -359,6 +369,24 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         this.earlyViews.set(sender, { forkId, encodedView });
     }
 
+    /** Keeps one view a sender, of as many senders as a channel has seats. */
+    private keepOutsiderView(
+        round: Round,
+        sender: Address,
+        encodedView: Bytes
+    ): void {
+        const { outsiders } = round;
+        const { maxChannelParticipants } = this.stateManager.storage.queues;
+        if (
+            dataLength(encodedView) > config.MAX_SYNC_ANSWER_BYTES ||
+            (outsiders.get(sender) === undefined &&
+                [...outsiders.values()].filter((view) => view !== undefined)
+                    .length >= maxChannelParticipants)
+        )
+            return;
+        outsiders.set(sender, encodedView);
+    }
+
     private get stateManager(): StateManager {
         return this.p2pManager.stateManager;
     }
@@ -381,7 +409,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         if (this.round) this.dropRound(this.round.forkId);
         return (this.round = {
             forkId,
-            outsiders: new Set(),
+            outsiders: new Map(),
             memberChecks: new Map(),
             isWaitOver: false,
             isChainPointReached: false,
@@ -420,7 +448,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     private hasViewLeft(round: Round, sender: Address): boolean {
         const sent = round.views.get(sender)?.viewHashes.length ?? 0;
-        return !round.outsiders.has(sender) && sent < MAX_MESSAGES_PER_MEMBER;
+        return sent < MAX_MESSAGES_PER_MEMBER;
     }
 
     private get agreementTimeMs(): number {
@@ -458,7 +486,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         // a slash or join came during our read: the newer list decides
         if (round.members !== kept) return this.checkMember(round, sender);
         if (!(await members).includes(sender)) {
-            round.outsiders.add(sender);
+            round.outsiders.set(sender, undefined);
             return false;
         }
         round.members = members;

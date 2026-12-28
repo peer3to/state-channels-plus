@@ -574,8 +574,8 @@ landing it spans two or three 2 s blocks, so 4 s let the chain refuse it with
 Decided during the build of the co-signed final dispute, under Luke's instruction of 2026-12-28 to decide without
 asking; Luke has not confirmed these values one by one. A test with `isCosigned: true` gets `agreementTime` 10 (harness
 default 3) in `test/fixtures/PeerTestHarness.ts`: each member audits every view. In failed farm runs of the build, a round took 2.1 s at the median, 4.4 s at the 90th percentile and 9.1 s at most
-(139 rounds), and one audit 1.0 s at the median and 4.4 s at most (382 audits), so with 3 s many rounds ended in the window. The parts of an audit were not measured apart. In `E2E-CosignedFinalDispute.test.ts` the case of the
-withheld signature uses `evidenceTime` 20, because the slash and the final dispute must fit one window, and the case of the
+(139 rounds), and one audit 1.0 s at the median and 4.4 s at most (382 audits), so with 3 s many rounds ended in the window. The parts of an audit were not measured apart. In `E2E-CosignedFinalDispute.test.ts` the two cases with a
+withheld signature and a late slash (`stageSlashMissedByFinal`) use `evidenceTime` 20, because the slash and the final dispute must fit one window, and the case of the
 frozen next writer uses `agreementTime` 14 and `chainFallbackTime` 6, because its oracle is that the upload comes at the
 chain point and not at the end of the wait. No existing test changed its time config.
 
