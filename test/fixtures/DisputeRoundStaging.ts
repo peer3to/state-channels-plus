@@ -868,6 +868,52 @@ export async function showJoin(
     });
 }
 
+/** The leaves the counted view of `author` lists at `peer`. */
+export function keptViewLeaves(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    author: Address
+) {
+    return h.execOnHost(
+        peer,
+        (sm, args) =>
+            sm.p2pManager.localRpc.disputeAgreementService["round"]?.views
+                .get(args.author)
+                ?.dispute?.input.selfRemovals.map(String),
+        { author }
+    );
+}
+
+/** `peer` has not handled the join of `member`, which the chain lists; returns how the event comes. */
+export async function hideMember(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    member: Address
+): Promise<() => Promise<void>> {
+    await h.execOnHost(
+        peer,
+        (sm, args) => {
+            const { membershipService } = sm;
+            const read =
+                membershipService.getCachedSourceEligibility.bind(
+                    membershipService
+                );
+            membershipService.getCachedSourceEligibility = (source) =>
+                // an address no channel seats
+                read(source === args.member ? args.absent : source);
+        },
+        { member, absent: ethers.ZeroAddress }
+    );
+    return () =>
+        h.execOnHost(peer, (sm) => {
+            Reflect.deleteProperty(
+                sm.membershipService,
+                "getCachedSourceEligibility"
+            );
+            sm.p2pManager.localRpc.disputeAgreementService.onMembersChanged();
+        });
+}
+
 /** The audits of `peer` lack the fork's genesis; returns how it comes. */
 export async function loseGenesisInViewAudits(
     h: MathPeerTestHarness,

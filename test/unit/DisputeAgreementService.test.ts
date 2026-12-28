@@ -12,12 +12,14 @@ import {
     completeRound,
     countMemberReads,
     dropViewBeforeJoin,
+    hideMember,
     loseGenesisInViewAudits,
     deliverView,
     earlyViews,
     encodeView,
     keepToAnswers,
     keptProofs,
+    keptViewLeaves,
     negotiateOn,
     reachChainPoint,
     readRound,
@@ -32,6 +34,7 @@ import {
     slotOf,
     requiredMembers,
     showJoin,
+    takePartInRounds,
     sendViewDuringJoin,
     stageHeldSuccessor,
     stageLoneSignature,
@@ -54,6 +57,7 @@ import {
 import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
 import { recordSelfSlashOnChain } from "@test/fixtures/RetainedSlashStaging";
 import { MathTestSession as TestSession } from "@test/harness";
+import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { type BytesLike, ethers } from "ethers";
@@ -1143,12 +1147,82 @@ describe("Unit: DisputeAgreementService", function () {
             await audits.release(true);
 
             await waitForSigned(h, receiver);
-            expect(
-                (await readRound(h, receiver)).views.every(
-                    ({ isValid }) => isValid
-                )
-            ).to.equal(true);
+            // the views of before the data, no newer ones
+            const judged = await readRound(h, receiver);
+            for (const { address } of [sender, silent])
+                expect(slotOf(judged, address)).to.include({
+                    isValid: true,
+                    sent: 1
+                });
             await uploads.restore();
+        });
+
+        it("with a view our node lacks data to audit → the audits stop after agreementTime", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            const { agreementTime } = resolveTestTimeConfig(
+                h.options.timeConfig
+            );
+            await loseGenesisInViewAudits(h, receiver);
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            await sleep((agreementTime + 1) * 1000);
+
+            const audits = await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute view audit"
+            );
+            await sleep(2000);
+
+            expect(await audits.heldCount()).to.equal(0);
+        });
+
+        it("with a view our node lacks data to audit, replaced by a newer one of its sender → the newer view counts, also after the old one is due again", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            const restore = await loseGenesisInViewAudits(h, receiver);
+            const audits = await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute view audit"
+            );
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            await restore();
+            await h.control(sender).dispute.setForceExit(true).request();
+            await deliverView(
+                h,
+                receiver,
+                sender.address,
+                encodeView(await viewOf(h, sender))
+            );
+
+            await audits.release(true);
+
+            expect(
+                await keptViewLeaves(h, receiver, sender.address)
+            ).to.deep.equal([sender.address]);
+        });
+
+        it("that starts before our node saw a join the chain already lists → the joiner gets our view with the join event, and its answer counts", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            const joiner = h.getPeer(2);
+            await takePartInRounds(h, joiner);
+            const showMember = await hideMember(h, receiver, joiner.address);
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            expect(
+                slotOf(await readRound(h, receiver), joiner.address)
+            ).to.equal(undefined);
+
+            // our node would drop the joiner's answer now, so it sends nothing yet
+            await sleep(2000);
+            expect(
+                slotOf(await readRound(h, joiner), receiver.address)
+            ).to.equal(undefined);
+
+            await showMember();
+
+            await waitFor(
+                async () =>
+                    slotOf(await readRound(h, receiver), joiner.address)
+                        ?.isValid === true,
+                h.event.protocolEventTimeoutMs()
+            );
         });
 
         it("that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts", async function () {

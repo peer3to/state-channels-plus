@@ -573,10 +573,13 @@ landing it spans two or three 2 s blocks, so 4 s let the chain refuse it with
 
 The co-signed tests use the default test times; no test of the co-signed final dispute sets its own. Longer
 values (`agreementTime` 10 and 14, `evidenceTime` 20) were tried during the build and removed: Luke did not approve
-them, because a longer time can hide a slow path. A profile of the audit on the farm (952 audits, median 0.7 s) showed that
-almost all its time went to chain reads sent one after another. The reads that depend on the dispute alone now go out
-together. The case of the frozen next writer holds the wait for signatures, so only the chain point can start the
-upload.
+them, because a longer time can hide a slow path. The path was then measured. With one test at a time on 16 cores
+a round completed in 0.9 s at the median (12 rounds, one of them 2.4 s), inside the default 3 s. On the farm one 8-core worker runs
+several tests with four or five members each, and a round took up to 3.5 s: almost all of it is the simulation of contract calls in each member's own
+light client. Sending the independent calls of an audit together did not make it faster, so they stay in order. A case
+that requires a final dispute without an ordinary one before it holds the wait for signatures and the writer's chain point
+(`waitForSignaturesOnly`); the end of that wait and the chain point have their own cases. The case of the frozen next writer holds the wait too, so only the chain point can
+start the upload.
 
 ## Test timing inputs — 2026-11-20
 

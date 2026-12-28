@@ -337,7 +337,12 @@ describe("ReductionManager", function () {
             // handler documents. The chain already records that fork from the
             // final dispute's upload: the attempt converges on it and writes
             // nothing, so the chain's snapshot stays where the dispute found
-            // it until a snapshot post walks the fork.
+            // it until the commit handler of the first participant posts it.
+            for (const { index } of h.peers)
+                await h.rpcStub.holdScheduledTasks(
+                    index,
+                    "final dispute snapshot"
+                );
             const rebuild = await h.rpcStub.holdAuditingDataRebuild(0);
             // The attempt starts on the same upload: parked before its
             // dispute read until the commit handler has stored the final
@@ -360,6 +365,12 @@ describe("ReductionManager", function () {
                         staged.finalResolution.forkId,
                     timeoutMs
                 );
+                // the attempt has converged, and the handlers' own snapshot posts are parked
+                await sleep(1_000);
+                expect(
+                    (await h.channelManager.getStateSnapshot(h.channelId))
+                        .forkId
+                ).to.equal(staged.forkId);
             } finally {
                 await attempt.release();
                 await rebuild.release();
@@ -367,11 +378,13 @@ describe("ReductionManager", function () {
                     staged!.suppressedPeerIndices
                 );
             }
-            // Observe that releasing the held rebuild causes no later chain snapshot write.
-            await sleep(1_000);
-            expect(
-                (await h.channelManager.getStateSnapshot(h.channelId)).forkId
-            ).to.equal(staged!.forkId);
+            // the released commit handler posts the reduced fork's snapshot
+            await waitFor(
+                async () =>
+                    (await h.channelManager.getStateSnapshot(h.channelId))
+                        .forkId === staged!.finalResolution.forkId,
+                h.event.protocolEventTimeoutMs()
+            );
             expect(
                 await query
                     .getCompletedReductionForkId(staged!.forkId)

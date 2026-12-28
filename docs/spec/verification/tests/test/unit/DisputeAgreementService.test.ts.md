@@ -59,4 +59,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `not started, whose joiner joins while the members are read for its view → the view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P39
 - `that is running, whose joiner sent its view before our node saw its join → the join event sends our view, and the joiner answers with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P36
 - `with views our node lacks data to audit → we merge and sign nothing until the data comes, then the views count and we sign`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P40
+- `with a view our node lacks data to audit → the audits stop after agreementTime`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P41
+- `with a view our node lacks data to audit, replaced by a newer one of its sender → the newer view counts, also after the old one is due again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P42
+- `that starts before our node saw a join the chain already lists → the joiner gets our view with the join event, and its answer counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P43
 - `that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P38

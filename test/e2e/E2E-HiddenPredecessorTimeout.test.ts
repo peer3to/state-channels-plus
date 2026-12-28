@@ -68,7 +68,7 @@ describe("E2E: timeout of a hidden predecessor", function () {
         } = await stageHiddenPredecessor(h, { isSameTimestamp: false });
         const { p2pTime } = await h.execOnHost(bob, (sm) => sm.timeConfig);
         await restoreBobIntake();
-        await h.event.waitUntilTimestamp(hidden.timestamp + p2pTime - 1);
+        await h.event.waitUntilTimestamp(hidden.timestamp + 2);
         const { onChainTimestamp } =
             await h.transition.postBlockCalldataOnChainWait(
                 alice,

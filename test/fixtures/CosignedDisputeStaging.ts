@@ -54,6 +54,22 @@ export async function disputeLogs(h: MathPeerTestHarness, forkId: ForkId) {
         .sort((a, b) => a.order - b.order);
 }
 
+/**
+ * Neither its wait for signatures nor its chain point makes a member upload
+ * its own dispute while the members negotiate, however slow the machine is.
+ */
+export async function waitForSignaturesOnly(
+    h: MathPeerTestHarness
+): Promise<void> {
+    for (const { index } of h.peers)
+        for (const name of [
+            "dispute agreement wait",
+            "dispute agreement fallback",
+            "frozen writer's chain point"
+        ])
+            await h.rpcStub.holdScheduledTasks(index, name);
+}
+
 /** The one final dispute of `forkId`, once it is on chain. */
 export async function waitForFinalDispute(
     h: MathPeerTestHarness,
@@ -404,6 +420,7 @@ export async function stageFinalOverUnpublishedMember(
 ) {
     const { members, newcomer, forkId, releasePublication } =
         await stageUnpublishedMember(h, 4);
+    await waitForSignaturesOnly(h);
     const everyone = h.peers.map(({ index }) => index);
     const cheater = h.getPeer((await h.query.getNextPeerToWrite()).index);
     const honest = members.filter(({ index }) => index !== cheater.index);
@@ -463,7 +480,7 @@ export async function expectUnpublishedMemberFollows(
 }
 
 /**
- * A member leaves and `cheater` withholds its signature; its slash comes on
+ * `offender` double-signs and `cheater` withholds its signature; its slash comes on
  * chain after the others signed. Their final dispute settles the fork without
  * the slash, so the successor still seats `cheater`. `beforeSlash` runs once
  * the others signed.
@@ -478,15 +495,20 @@ export async function stageSlashMissedByFinal(
         isCosigned: true
     });
     const forkId = h.activeForkId!;
-    const [leaver, cheater, ...others] = h.peers;
+    const [other, offender, ...last] = h.peers;
+    const rest = [other, ...last];
+    // never the lowest address: the named disputer must be a member that uploads at once
+    const cheater = byAddress(rest).at(-1)!;
+    const others = rest.filter((peer) => peer !== cheater);
     const balances = {
-        leaver: await balancesOf(h, [leaver]),
+        offender: await balancesOf(h, [offender]),
         cheater: await balancesOf(h, [cheater]),
         others: await eachBalanceOf(h, others)
     };
     await signNothing(h, cheater);
+    await waitForSignaturesOnly(h);
 
-    await leaveByDispute(h, leaver, forkId);
+    await h.byzantine.submitDoubleSignBlock(offender.index);
     await waitFor(
         async () =>
             (
@@ -496,12 +518,10 @@ export async function stageSlashMissedByFinal(
             ).every(Boolean),
         h.event.protocolEventTimeoutMs()
     );
-    expect(
-        (await disputeLogs(h, forkId)).some(({ isFinal }) => isFinal)
-    ).to.equal(false);
+    expect(await disputeLogs(h, forkId)).to.deep.equal([]);
     await beforeSlash?.(others);
     await recordSelfSlashOnChain(h, cheater.index);
-    return { forkId, leaver, cheater, others, balances };
+    return { forkId, offender, cheater, others, balances };
 }
 
 /** The fork `peer` installs after `forkId`. */

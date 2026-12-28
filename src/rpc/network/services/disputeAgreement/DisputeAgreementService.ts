@@ -240,7 +240,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         await this.waitUntil(
             round,
             () => round.isFinalOnChain || round.isChainPointReached,
-            delayMs
+            delayMs,
+            "final dispute wait"
         );
     }
 
@@ -267,12 +268,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     ): Promise<void> {
         if (!isHexString(forkId, 32) || !isBytesLike(encodedView)) return;
         // a stranger opens no round and causes no chain read
-        if (
-            this.stateManager.membershipService.getCachedSourceEligibility(
-                sender
-            ) !== SourceEligibility.ELIGIBLE
-        )
-            return;
+        if (!this.isKnownMember(sender)) return;
         if (!this.stateManager.isActiveFork(forkId))
             return this.keepEarlyView(sender, forkId, encodedView);
         if (!this.isNegotiable(forkId)) return;
@@ -394,11 +390,22 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         const { ours } = round;
         if (!ours || !this.isNegotiable(round.forkId)) return;
         const receivers = members.filter(
-            (member) => !ours.recipients.has(member)
+            // the chain read can list a member whose join event has not come:
+            // we would drop its answer, so it gets our view with that event
+            (member) =>
+                !ours.recipients.has(member) && this.isKnownMember(member)
         );
         if (receivers.length === 0) return;
         for (const receiver of receivers) ours.recipients.add(receiver);
         this.sendOurs(round, receivers);
+    }
+
+    private isKnownMember(address: Address): boolean {
+        return (
+            this.stateManager.membershipService.getCachedSourceEligibility(
+                address
+            ) === SourceEligibility.ELIGIBLE
+        );
     }
 
     private sendOurs({ forkId, ours }: Round, receivers: Address[]): void {
@@ -457,7 +464,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     private waitUntil(
         round: Round,
         isDone: () => boolean,
-        delayMs?: number
+        delayMs?: number,
+        taskName = "dispute agreement wait"
     ): Promise<void> {
         return new Promise((resolve) => {
             const { timeoutManager } = this.stateManager;
@@ -475,7 +483,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
                     : timeoutManager.scheduleTask(
                           finish,
                           delayMs,
-                          `dispute agreement wait - fork ${round.forkId}`
+                          `${taskName} - fork ${round.forkId}`
                       );
             round.waiters.add(check);
             check();

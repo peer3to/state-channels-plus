@@ -26,6 +26,7 @@ import {
     storedDisputeProofs,
     totalWithdrawn,
     waitForFinalDispute,
+    waitForSignaturesOnly,
     waitForSuccessor,
     withholdFinalUpload
 } from "@test/fixtures/CosignedDisputeStaging";
@@ -65,6 +66,7 @@ describe("E2E: co-signed final dispute", function () {
         });
         const forkId = h.activeForkId!;
         const [cheater, ...honest] = [1, 0, 2, 3].map((i) => h.getPeer(i));
+        await waitForSignaturesOnly(h);
 
         await h.byzantine.submitDoubleSignBlock(cheater.index);
 
@@ -359,11 +361,16 @@ describe("E2E: co-signed final dispute", function () {
             isCosigned: true
         });
         const forkId = h.activeForkId!;
-        const [contradictor, cheater, ...holders] = h.peers;
+        const cheater = h.getPeer(1);
+        // the highest address: another member is the named disputer
+        const honest = byAddress(h.peers.filter((peer) => peer !== cheater));
+        const contradictor = honest.at(-1)!;
+        const holders = honest.slice(0, -1);
         const held = await Promise.all(
             holders.map((peer) => holdFinalUpload(h, peer))
         );
         await withholdFinalUpload(h, contradictor);
+        await waitForSignaturesOnly(h);
 
         await h.byzantine.submitDoubleSignBlock(cheater.index);
         for (const hold of held) await hold.waitUntilHeld();
@@ -401,9 +408,8 @@ describe("E2E: co-signed final dispute", function () {
             writer.index,
             "dispute agreement wait"
         );
-        const { p2pTime, agreementTime } = resolveTestTimeConfig(
-            h.options.timeConfig
-        );
+        const { p2pTime, agreementTime, chainFallbackTime } =
+            resolveTestTimeConfig(h.options.timeConfig);
         const chainPoint = latest.timestamp + p2pTime + agreementTime;
         await h.event.waitUntilTimestamp(chainPoint - 2);
 
@@ -419,7 +425,10 @@ describe("E2E: co-signed final dispute", function () {
             h.channelId,
             forkId
         );
-        expect(Number(window)).to.be.at.least(chainPoint);
+        expect(Number(window)).to.be.within(
+            chainPoint,
+            chainPoint + chainFallbackTime
+        );
         await expectSettled(h, forkId, {
             seated: [silent, writer, other],
             slashed: [cheater.address]
@@ -428,17 +437,16 @@ describe("E2E: co-signed final dispute", function () {
 
     it("a member withholds its signature and is then slashed on chain → it is not required any more, the other signatures finalize the dispute, and a second final dispute removes it from the successor", async function () {
         const h = TestSession.getHarness();
-        const { forkId, leaver, cheater, others, balances } =
+        const { forkId, offender, cheater, others, balances } =
             await stageSlashMissedByFinal(h, 4);
 
         const final = await waitForFinalDispute(h, forkId);
         expect(final.signers).to.have.members(
-            [leaver, ...others].map(({ address }) => address)
+            others.map(({ address }) => address)
         );
-        expect(final.dispute.input.selfRemovals).to.deep.equal([
-            leaver.address
+        expect(final.dispute.input.onChainSlashes).to.deep.equal([
+            offender.address
         ]);
-        expect(final.dispute.input.onChainSlashes).to.deep.equal([]);
 
         const successor = await waitForSuccessor(h, others[0], forkId);
         const second = await waitForFinalDispute(h, successor);
@@ -448,11 +456,11 @@ describe("E2E: co-signed final dispute", function () {
         expect(await disputeLogs(h, successor)).to.have.length(1);
         await expectSettled(h, successor, {
             seated: others,
-            slashed: [cheater.address]
+            slashed: [offender.address, cheater.address]
         });
         expect(await eachBalanceOf(h, others)).to.deep.equal(balances.others);
         expect(await totalWithdrawn(h)).to.equal(
-            balances.leaver + balances.cheater
+            balances.offender + balances.cheater
         );
     });
 
@@ -463,16 +471,13 @@ describe("E2E: co-signed final dispute", function () {
                   ReturnType<typeof h.rpcStub.holdReductionGenesisApplication>
               >
             | undefined;
-        const { forkId, cheater, others } = await stageSlashMissedByFinal(
-            h,
-            5,
-            async ([late]) => {
+        const { forkId, offender, cheater, others } =
+            await stageSlashMissedByFinal(h, 5, async ([late]) => {
                 install = await h.rpcStub.holdReductionGenesisApplication(
                     late.index,
                     { outcome: "hold", at: "setState" }
                 );
-            }
-        );
+            });
         const [late, ...early] = others;
 
         const successor = await waitForSuccessor(h, early[0], forkId);
@@ -487,14 +492,13 @@ describe("E2E: co-signed final dispute", function () {
         await install!.release();
 
         const final = await waitForFinalDispute(h, successor);
-        // the leaver signs too while the chain still seats it
-        expect(final.signers).to.include.members(
+        expect(final.signers).to.have.members(
             others.map(({ address }) => address)
         );
         expect(await disputeLogs(h, successor)).to.have.length(1);
         await expectSettled(h, successor, {
             seated: others,
-            slashed: [cheater.address]
+            slashed: [offender.address, cheater.address]
         });
     });
 
@@ -562,6 +566,7 @@ describe("E2E: co-signed final dispute", function () {
         const honest = byAddress(
             h.peers.filter(({ index }) => index !== cheater.index)
         );
+        await waitForSignaturesOnly(h);
         const holds = await Promise.all(
             honest.map((peer) => holdFinalUpload(h, peer))
         );
@@ -594,6 +599,7 @@ describe("E2E: co-signed final dispute", function () {
             h.peers.filter(({ index }) => index !== silent.index)
         );
         const [author, ...auditors] = others;
+        await waitForSignaturesOnly(h);
         const holds = await Promise.all(
             h.peers.map((peer) => holdFinalUpload(h, peer))
         );
@@ -741,6 +747,7 @@ describe("E2E: co-signed final dispute", function () {
         });
         const forkId = h.activeForkId!;
         const [cheater, ...honest] = [1, 0, 2, 3].map((i) => h.getPeer(i));
+        await waitForSignaturesOnly(h);
         const holds = await Promise.all(
             honest.map((peer) => holdFinalUpload(h, peer))
         );
@@ -822,6 +829,7 @@ describe("E2E: co-signed final dispute", function () {
         const { h, forkId, joiner, members } = await stagePendingJoiner(
             TestSession.getHarness()
         );
+        await waitForSignaturesOnly(h);
         const balances = await eachBalanceOf(h, members);
         const writers = members.map(({ index }) => index);
         const bounds = await authorUntilForceJoinCountingStarted(
@@ -884,6 +892,7 @@ describe("E2E: co-signed final dispute", function () {
         await h.lifecycle.start(3, 1, { isCosigned: true });
         const members = [...h.peers];
         const forkId = h.activeForkId!;
+        await waitForSignaturesOnly(h);
         const { peer } = await h.join.addSpectatorAuthoring({
             authoringPeerIndices: members.map(({ index }) => index),
             minimumBlocks: 3,

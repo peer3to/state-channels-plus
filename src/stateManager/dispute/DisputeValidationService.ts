@@ -166,29 +166,11 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        const { stateChannelManagerContract } = this.stateManager;
-        const data = onChainDisputeAuditingData;
-        const sentAtOnce = <T>(read: Promise<T>): Promise<T> => {
-            // an earlier fault ends the audit: a later read can revert on that dispute
-            read.catch(() => undefined);
-            return read;
-        };
-        // reads of the dispute's bytes alone go out together and are judged in order
-        const isInboundHashValid =
-            stateChannelManagerContract.isDisputeInboundHashValid.staticCall(
+        if (
+            !(await this.stateManager.stateChannelManagerContract.isDisputeInboundHashValid.staticCall(
                 dispute
-            );
-        const isBelowAnchor = sentAtOnce(
-            stateChannelManagerContract.isStateProofBelowOnChainAnchor.staticCall(
-                dispute
-            )
-        );
-        const hasHeaderMismatch = sentAtOnce(
-            stateChannelManagerContract.hasStateProofHeaderMismatch.staticCall(
-                dispute
-            )
-        );
-        if (!(await isInboundHashValid)) {
+            ))
+        ) {
             this.logger.warn("Dispute inbound hash not in chain", {
                 dispute: LoggerUtils.getDisputeMetadata(dispute)
             });
@@ -201,14 +183,8 @@ export default class DisputeValidationService {
         // the checks the chain judges on the proof's blocks alone come
         // first: a latest block on another channel or fork, not authentic or
         // not linked is countered here, never by a counter that reads it
-        if (await isBelowAnchor) {
-            this.createBelowOnChainAnchorProof(dispute);
-            return false;
-        }
-        if (await hasHeaderMismatch) {
-            this.createHeaderMismatchProof(dispute);
-            return false;
-        }
+        if (await this.tryCreateBelowOnChainAnchorProof(dispute)) return false;
+        if (await this.tryCreateHeaderMismatchProof(dispute)) return false;
         if (await this.tryCreateInvalidBlockStructureProof(dispute))
             return false;
 
@@ -217,6 +193,7 @@ export default class DisputeValidationService {
         if (!(await this.latestStateAudit.checkWithoutState(dispute)))
             return false;
 
+        const data = onChainDisputeAuditingData;
         if (dispute.postedAuditingData && !data)
             throw new Error(
                 "Dispute posted with auditing data, but auditing data missing"
@@ -243,21 +220,7 @@ export default class DisputeValidationService {
                   dispute.input.forkId,
                   dispute.input.stateProof
               );
-        const isLatestStateCorrect = sentAtOnce(
-            stateChannelManagerContract.isCorrectLatestState.staticCall(dispute)
-        );
-        const isFinalizedStateInvalid =
-            data &&
-            sentAtOnce(
-                stateChannelManagerContract.isDisputeFinalizedStateInvalid.staticCall(
-                    dispute,
-                    { auditingData: data }
-                )
-            );
-        if (
-            !this.isPostedLatestSnapshot(dispute, data) ||
-            !(await isLatestStateCorrect)
-        )
+        if (!(await this.isLatestStateCommitted(dispute, data)))
             return this.invalidStateProofCounter.reject(
                 dispute,
                 evidence,
@@ -268,10 +231,11 @@ export default class DisputeValidationService {
         // is not killed for conflicting: reduction ranks it
         await this.tryCreateConflictingHistoriesProofs(dispute);
 
-        if (data && (await isFinalizedStateInvalid)) {
-            this.createInvalidFinalizedStateProof(dispute, data);
+        if (
+            data &&
+            (await this.tryCreateInvalidFinalizedStateProof(dispute, data))
+        )
             return false;
-        }
 
         const audited = await this.disputeReplay.replay(
             dispute,
@@ -319,17 +283,33 @@ export default class DisputeValidationService {
      * The dispute's latest state is strictly below the chain's same-fork
      * anchor. Decided from the chain's anchor.
      */
-    private createBelowOnChainAnchorProof(dispute: DisputeStruct): void {
+    private async tryCreateBelowOnChainAnchorProof(
+        dispute: DisputeStruct
+    ): Promise<boolean> {
+        if (
+            !(await this.stateManager.stateChannelManagerContract.isStateProofBelowOnChainAnchor.staticCall(
+                dispute
+            ))
+        )
+            return false;
         this.logger.warn("Dispute claims a state below the on-chain anchor", {
             dispute: LoggerUtils.getDisputeMetadata(dispute)
         });
         this.disputeFraudProofService.createDisputeStateProofBelowOnChainAnchor(
             dispute
         );
+        return true;
     }
 
     /** A block after the protected boundary names another channel or fork. */
-    private createHeaderMismatchProof(dispute: DisputeStruct): void {
+    private async tryCreateHeaderMismatchProof(
+        dispute: DisputeStruct
+    ): Promise<boolean> {
+        const hasHeaderMismatch =
+            await this.stateManager.stateChannelManagerContract.hasStateProofHeaderMismatch.staticCall(
+                dispute
+            );
+        if (!hasHeaderMismatch) return false;
         this.logger.warn(
             "DisputeStateProofHeaderMismatch: a challengeable block names another channel or fork",
             { dispute: LoggerUtils.getDisputeMetadata(dispute) }
@@ -337,6 +317,7 @@ export default class DisputeValidationService {
         this.disputeFraudProofService.createDisputeStateProofHeaderMismatch(
             dispute
         );
+        return true;
     }
 
     /**
@@ -379,18 +360,22 @@ export default class DisputeValidationService {
     }
 
     /**
-     * Posted data carries the dispute's latest snapshot. That the proof's last
-     * block commits it (block zero: the genesis; an empty proof has none) is
-     * the chain's check.
+     * The dispute's latest state is the proof's: its last block commits it
+     * (block zero: the genesis; an empty proof has none), and posted data
+     * carries that same snapshot.
      */
-    private isPostedLatestSnapshot(
+    private async isLatestStateCommitted(
         dispute: DisputeStruct,
         data?: DisputeAuditingDataStruct
-    ): boolean {
-        return (
-            !data ||
-            StateSnapshot.from(data.latestStateSnapshot).hash ===
+    ): Promise<boolean> {
+        if (
+            data &&
+            StateSnapshot.from(data.latestStateSnapshot).hash !==
                 dispute.input.latestStateSnapshotHash
+        )
+            return false;
+        return this.stateManager.stateChannelManagerContract.isCorrectLatestState.staticCall(
+            dispute
         );
     }
 
@@ -451,18 +436,27 @@ export default class DisputeValidationService {
      * block. The chain decides it from the committed data alone, so a peer
      * that never held that state proves it too.
      */
-    private createInvalidFinalizedStateProof(
+    private async tryCreateInvalidFinalizedStateProof(
         dispute: DisputeStruct,
         data: DisputeAuditingDataStruct
-    ): void {
+    ): Promise<boolean> {
+        const proof = { auditingData: data };
+        if (
+            !(await this.stateManager.stateChannelManagerContract.isDisputeFinalizedStateInvalid.staticCall(
+                dispute,
+                proof
+            ))
+        )
+            return false;
         this.logger.warn(
             "Dispute posted state bytes other than its final block's state",
             { dispute: LoggerUtils.getDisputeMetadata(dispute) }
         );
         this.disputeFraudProofService.createDisputeInvalidFinalizedState(
             dispute,
-            { auditingData: data }
+            proof
         );
+        return true;
     }
 
     /**

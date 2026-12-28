@@ -411,7 +411,7 @@ Specification cases tested: 5/6. Untested: T1.P5.
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
 [`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
-Specification cases tested: 37/37.
+Specification cases tested: 40/40.
 
 [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
 Specification cases tested: 18/18.
