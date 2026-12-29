@@ -62,4 +62,4 @@
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P51` — the dispute window is older than the deadline at that read: nothing stored, no freeze, a recheck at the next chain block
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P52` — the check comes due while the fork is frozen without a signed dispute: it runs when the freeze ends and times the writer out
 - [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P53` — the check comes due while the fork is frozen by a signed dispute: no further check
-- [ ] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P54` — under a freeze without a signed dispute, a check of an accepted height comes due after the live one: the live one is kept and times the writer out
+- [x] `UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P54` — under a freeze without a signed dispute, a check of an accepted height comes due after the live one: the live one is kept and times the writer out
