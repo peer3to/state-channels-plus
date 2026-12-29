@@ -23,6 +23,7 @@ Full sessions negotiate over the real transport and upload to the real chain. Th
 - `the frozen next writer gets no signatures before its chain point → it uploads its own dispute there, and the fork settles`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P4
 - `a member withholds its signature and is then slashed on chain → it is not required any more, the other signatures finalize the dispute, and a second final dispute removes it from the successor`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P6
 - `a pending joiner audits the views and signs → the final dispute removes the leaver and seats the joiner`: REQ-DISPUTE-AGREE-3-W2G7HF.T1.P7
+- `the next writer lets its turn pass while a joiner is pending → the joiner signs the dispute with the timeout, and it removes the writer and seats the joiner`: REQ-DISPUTE-AGREE-3-W2G7HF.T1.P18
 - `a pending joiner signs nothing → no final dispute, and the window removes the leaver and seats the joiner`: REQ-DISPUTE-AGREE-5-B0A2G6.T1.P5
 - `the final dispute has the bytes of an ordinary dispute already in the window → it still settles the fork and the snapshot is posted`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P12
 - `the final dispute settles the fork while an ordinary dispute with a timeout is audited → no fraud proof is kept, nobody is killed or slashed`: REQ-DISPUTE-AGREE-4-VCDWEK.T1.P13

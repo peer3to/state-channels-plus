@@ -515,6 +515,23 @@ describe("E2E: co-signed final dispute", function () {
         await expectSettled(h, forkId, { seated: [...others, joiner] });
     });
 
+    it("the next writer lets its turn pass while a joiner is pending → the joiner signs the dispute with the timeout, and it removes the writer and seats the joiner", async function () {
+        const { h, forkId, joiner, members } = await stagePendingJoiner(
+            TestSession.getHarness()
+        );
+        const { index } = await h.query.getNextPeerToWrite();
+        const writer = h.getPeer(index);
+
+        const final = await waitForFinalDispute(h, forkId);
+        expect(final.signers).to.include(joiner.address);
+        expect(final.dispute.input.timeout.participant).to.equal(
+            writer.address
+        );
+        await expectSettled(h, forkId, {
+            seated: [...members.filter((peer) => peer !== writer), joiner]
+        });
+    });
+
     it("a pending joiner signs nothing → no final dispute, and the window removes the leaver and seats the joiner", async function () {
         const { h, forkId, joiner, members } = await stagePendingJoiner(
             TestSession.getHarness()

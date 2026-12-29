@@ -149,7 +149,7 @@ The last check of the view, the freeze and the signature run under the validatio
 
 A frozen member starts no new timeout on that fork ([`tryTimeoutParticipant`](https://github.com/peer3to/state-channels-plus/blob/4cbf74da72396e6627e9d4496d5cd8a831f6cb76/src/stateManager/chainFallback/ParticipantTimeoutService.ts#L81-L302)). A writer that really disappears during the round is timed out by a member that is not frozen, or on the next fork. A frozen member may still rebuild a timeout it already committed to, for the same writer and height, as a plain or a forced one ([Timeouts](#timeouts)). That is the same timeout, not a new one.
 
-If a member that signed sees no final dispute on chain within `agreementTime` after its signature, it submits its own ordinary dispute from its frozen proof and waits for the challenge period.
+A member that holds every signature sends the final dispute as described in [Upload](#upload) and submits its own only after a refusal. If a member that signed still lacks a signature `agreementTime` after its own, it submits its own ordinary dispute from its frozen proof and waits for the challenge period.
 
 ## Timers
 

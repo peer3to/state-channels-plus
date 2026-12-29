@@ -2,6 +2,7 @@
 import { waitPastWriterDeadline } from "./AcceptedOwnDisputeStaging";
 import { leaveByDispute } from "./CosignedDisputeStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import Clock from "@/Clock";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { DisputeView } from "@/types";
 import type { Address, Bytes, ForkId, Signature } from "@/types/types";
@@ -449,12 +450,7 @@ export async function stageTimeoutView(
         .request();
     const view = await viewOf(h, sender);
     // the audit judges the timeout at the time of the chain's latest block
-    await waitFor(
-        async () =>
-            (await h.provider.getBlock("latest"))!.timestamp >
-            Number(view.dispute.input.timeout.minTimeStamp),
-        h.event.protocolEventTimeoutMs()
-    );
+    await waitUntilChainReachesNow(h);
     return { h, forkId, receiver, sender, writer, view };
 }
 
@@ -866,6 +862,29 @@ export async function showJoin(
         Reflect.deleteProperty(agreement, "readMembers");
         agreement.onMembersChanged();
     });
+}
+
+/** The chain's latest block is later than the clock of this call. */
+export function waitUntilChainReachesNow(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const now = Clock.getTimeInSeconds();
+    return waitFor(
+        async () => (await h.provider.getBlock("latest"))!.timestamp > now,
+        h.event.protocolEventTimeoutMs()
+    );
+}
+
+/** The one view `author` sent passed the audit of `peer`. */
+export function waitUntilViewCounts(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    author: Address
+): Promise<void> {
+    return waitFor(async () => {
+        const slot = slotOf(await readRound(h, peer), author);
+        return slot?.isValid === true && slot.sent === 1;
+    }, h.event.protocolEventTimeoutMs());
 }
 
 /** The leaves the counted view of `author` lists at `peer`. */

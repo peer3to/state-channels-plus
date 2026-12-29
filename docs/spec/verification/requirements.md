@@ -411,13 +411,13 @@ Specification cases tested: 5/6. Untested: T1.P5.
 Specification cases tested: 9/11. Untested: T1.P4, T1.P10.
 
 [`REQ-DISPUTE-AGREE-1-FRWRTH` (Share and audit views)](../specification/disputes/dispute-processing.md#req-dispute-agree-1-frwrth)
-Specification cases tested: 42/42.
+Specification cases tested: 44/44.
 
 [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
 Specification cases tested: 18/18.
 
 [`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](../specification/disputes/dispute-processing.md#req-dispute-agree-3-w2g7hf)
-Specification cases tested: 17/17.
+Specification cases tested: 18/18.
 
 [`REQ-DISPUTE-AGREE-4-VCDWEK` (Upload the final dispute)](../specification/disputes/dispute-processing.md#req-dispute-agree-4-vcdwek)
 Specification cases tested: 21/21.

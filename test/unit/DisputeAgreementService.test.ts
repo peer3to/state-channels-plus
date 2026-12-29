@@ -7,7 +7,8 @@ import {
     byAddress,
     holdDisputeAudits,
     postOwnDispute,
-    stageUnpublishedMember
+    stageUnpublishedMember,
+    stagePendingJoiner
 } from "@test/fixtures/CosignedDisputeStaging";
 import {
     completeRound,
@@ -47,6 +48,8 @@ import {
     tipHeight,
     viewOf,
     waitForSigned,
+    waitUntilChainReachesNow,
+    waitUntilViewCounts,
     waitUntilCounterStored,
     waitUntilNotRequired,
     writeHiddenBlock
@@ -391,12 +394,7 @@ describe("Unit: DisputeAgreementService", function () {
                 slotOf(await readRound(h, receiver), sender.address)
             ).to.include({ isValid: false });
             await waitPastWriterDeadline(h, sender.index);
-            await waitFor(
-                async () =>
-                    (await h.provider.getBlock("latest"))!.timestamp >
-                    Number(view.dispute.input.timeout.minTimeStamp),
-                h.event.protocolEventTimeoutMs()
-            );
+            await waitUntilChainReachesNow(h);
             const audits = await holdDisputeAudits(h, receiver);
 
             const { dispute } = await postOwnDispute(
@@ -404,7 +402,10 @@ describe("Unit: DisputeAgreementService", function () {
                 sender,
                 h.activeForkId!
             );
-            expect(dispute.input.timeout.participant).to.equal(writer.address);
+            expect(
+                Codec.encode(dispute, Type.Dispute),
+                "premise - the same bytes"
+            ).to.equal(Codec.encode(view.dispute, Type.Dispute));
             await audits.release();
 
             expect(await audits.verdict()).to.equal(true);
@@ -414,6 +415,83 @@ describe("Unit: DisputeAgreementService", function () {
                     .query.getOnChainSlashedParticipants()
                     .request()
             ).to.deep.equal([]);
+        });
+
+        it("with a timeout before the writer's deadline → the same view counts at the audit after the deadline", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, { isCosigned: true });
+            const [receiver, sender, writer] = h.peers;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.dispute.silenceInDisputeRounds([
+                sender.index,
+                writer.index
+            ]);
+            await h
+                .control(sender)
+                .dispute.plantFreshTimeout(h.activeForkId!, writer.address)
+                .request();
+            const view = await viewOf(h, sender);
+            const repeated = await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute view audit"
+            );
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            expect(
+                slotOf(await readRound(h, receiver), sender.address)
+            ).to.include({ sent: 1, isValid: false });
+            await waitPastWriterDeadline(h, sender.index);
+            await waitUntilChainReachesNow(h);
+
+            expect(await repeated.heldCount()).to.equal(1);
+            await repeated.release(true);
+
+            await waitUntilViewCounts(h, receiver, sender.address);
+        });
+
+        it("that names a join the receiver's chain read does not show yet → the same view counts once the read shows it", async function () {
+            const { h, members } = await stagePendingJoiner(
+                TestSession.getHarness()
+            );
+            const [receiver, sender] = members;
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            await h.dispute.silenceInDisputeRounds(
+                h.peers
+                    .filter((peer) => peer !== receiver)
+                    .map(({ index }) => index)
+            );
+            const view = await viewOf(h, sender);
+            expect(
+                view.dispute.input.latestInboundMessageBlockHash,
+                "premise - the view names the join"
+            ).to.equal(
+                (await h.channelManager.getChannelBalance(h.channelId))
+                    .latestInboundMessageBlockHash
+            );
+            const reads = await h.chainReads.observe(
+                receiver.index,
+                "isDisputeInboundHashValid"
+            );
+            await h.chainReads.serveChainReadsBefore(
+                receiver.index,
+                "isDisputeInboundHashValid",
+                "InboundMessagesProcessed"
+            );
+            const repeated = await h.rpcStub.holdScheduledTasks(
+                receiver.index,
+                "dispute view audit"
+            );
+            await deliverView(h, receiver, sender.address, encodeView(view));
+            expect(
+                slotOf(await readRound(h, receiver), sender.address)
+            ).to.include({ sent: 1, isValid: false });
+
+            await reads.restore();
+            expect(await repeated.heldCount()).to.equal(1);
+            await repeated.release(true);
+
+            await waitUntilViewCounts(h, receiver, sender.address);
         });
 
         it("with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof", async function () {

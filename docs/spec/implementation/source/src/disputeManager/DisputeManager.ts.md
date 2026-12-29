@@ -106,7 +106,7 @@ Own upload: once per fork, retry or end after a refusal, fatal on an unknown fai
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P83` — a refused dispute keeps the fork closed to our authoring
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P84` — a refused dispute keeps the fork closed to our counter-signing
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P85` — a participant the chain does not list yet sends its fraud proof alone, signs nothing and releases the marker
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P86` — a too-early timeout refusal of a dispute that also carries our leave: the retry goes out at once without the timeout
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P86` — a timeout refused because the window was created before it became valid, in a dispute that also carries our leave: the retry goes out at once without the timeout
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P87` — a throttle refusal: the same dispute goes out again when the throttle ends
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T

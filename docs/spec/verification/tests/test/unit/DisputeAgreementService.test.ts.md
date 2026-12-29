@@ -25,6 +25,8 @@ A real channel. The cases hand views and signatures to the service of one member
 - `with an output its state proof does not give → judged invalid without a penalty and without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P8
 - `that lists a slash with no fraud proof for it → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P9
 - `with a timeout before the writer's deadline while the fork has no window → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P12
+- `that names a join the receiver's chain read does not show yet → the same view counts once the read shows it`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P47
+- `with a timeout before the writer's deadline → the same view counts at the audit after the deadline`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P46
 - `with a timeout before the writer's deadline, uploaded with the same bytes after it → the receiver kept no counter-proof, accepts the dispute, and nobody is slashed`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P45
 - `with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P23
 - `whose invalid fraud proof names the receiver itself → judged invalid, and the receiver keeps no proof that would slash it`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P13

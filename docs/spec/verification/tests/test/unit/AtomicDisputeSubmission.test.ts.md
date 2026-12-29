@@ -4,7 +4,7 @@ Test file: [test/unit/AtomicDisputeSubmission.test.ts](../../../../../../test/un
 
 ## Overview
 
-Four cases check when `dispute()` sends a dispute. Without a reason of its own, a dispute is sent only when this node knows a dispute window of the fork: with no known window nothing is uploaded and the peer cooperates again, with a known window the dispute goes out as a counter-view. A timeout that the chain refuses as too early is dropped from the next dispute and its check is armed again. The rebuilt dispute is sent when it has another reason and is not sent when it has none. The oracles read the recorded uploads, the decoded dispute input and the peer's own disputed state.
+Five cases check when `dispute()` sends a dispute. Without a reason of its own, a dispute is sent only when this node knows a dispute window of the fork: with no known window nothing is uploaded and the peer cooperates again, with a known window the dispute goes out as a counter-view. A dispute whose timeout the chain refuses as too early keeps the timeout and the freeze and waits as a whole, also when it has another reason; a window that opens meanwhile ends the wait. The oracles read the recorded uploads and scheduled uploads, the stored timeout, the decoded dispute input and the peer's freeze.
 
 ## Tests
 

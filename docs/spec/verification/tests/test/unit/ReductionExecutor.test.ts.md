@@ -7,7 +7,7 @@ Exercises: [ReductionExecutor.ts](../../../../implementation/source/src/stateMan
 
 The suite runs reductions on real channels, holds the reduction entry points and starts one attempt by hand through `execOnHost` or releases one peer's reduction task.
 
-Missing-data cases: a participant that lacks the reduced head's state or its inbound run fails fatally and schedules no retry, while the others still reduce. A spectator in the same condition ends without a throw. Neither case challenges another peer's reduction. A dispute committed on chain but missing locally is recovered through event replay before the reduction. An unreadable dispute window defers the attempt, and a re-dispatched dispute log that fails makes the attempt reject with that failure.
+Missing-data cases: a participant that lacks the reduced head's state replays it from the selected dispute's own proof and reduces like the others; one that lacks the inbound run fails fatally and schedules no retry. A spectator in the same condition ends without a throw. Neither case challenges another peer's reduction. A dispute committed on chain but missing locally is recovered through event replay before the reduction. An unreadable dispute window defers the attempt, and a re-dispatched dispute log that fails makes the attempt reject with that failure.
 
 Send cases: the reduce is sent alone and the adopt-only post follows. A reduce mined out of gas is sent again and lands (receipt statuses `[0, 1]`). A failed adopt-only post is sent one more time; a second failure surfaces and the reduction stays recorded. A held adopt-only post that the chain refuses because a later reduction is final, or because the successor is disputed, is settled with no retry.
 
