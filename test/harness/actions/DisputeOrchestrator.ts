@@ -628,6 +628,21 @@ export class DisputeOrchestrator<
         }
     }
 
+    /**
+     * The peers (every one by default) answer no dispute view and sign no
+     * merged dispute, so no final dispute forms and the window process runs.
+     * Their own disputes still go out.
+     */
+    public async silenceInDisputeRounds(
+        peerIndices: number[] = this.harness.peers.map(({ index }) => index)
+    ): Promise<void> {
+        for (const index of peerIndices)
+            await this.harness
+                .control(this.harness.getPeer(index))
+                .stub.stubSilentDisputeAgreement()
+                .request();
+    }
+
     /** Restore dispute initiation on the peers a final-dispute staging suppressed. */
     public async restoreDisputeInitiation(
         peerIndices: number[]

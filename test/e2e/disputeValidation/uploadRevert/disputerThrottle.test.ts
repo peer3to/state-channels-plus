@@ -25,7 +25,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                 dispute.input.forkId = randomHash();
                 dispute.input.timeout.participant = ethers.ZeroAddress;
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = true;
+                dispute.input.selfRemovals = [dispute.input.disputer];
             });
 
             // Second dispute from the same peer — throttle should block it
@@ -34,7 +34,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                     dispute.input.forkId = randomHash();
                     dispute.input.timeout.participant = ethers.ZeroAddress;
                     dispute.input.onChainSlashes = [];
-                    dispute.input.selfRemoval = true;
+                    dispute.input.selfRemovals = [dispute.input.disputer];
                 });
                 expect.fail("expected revert");
             } catch (error: unknown) {
@@ -68,7 +68,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                 dispute.input.forkId = randomHash();
                 dispute.input.timeout.participant = ethers.ZeroAddress;
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = true;
+                dispute.input.selfRemovals = [dispute.input.disputer];
             });
             await sleep((expiryEvidenceTime + 1) * 1000);
 
@@ -76,7 +76,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                 dispute.input.forkId = randomHash();
                 dispute.input.timeout.participant = ethers.ZeroAddress;
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = true;
+                dispute.input.selfRemovals = [dispute.input.disputer];
             });
         });
     });
@@ -98,7 +98,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                 dispute.input.forkId = sharedForkId;
                 dispute.input.timeout.participant = ethers.ZeroAddress;
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = true;
+                dispute.input.selfRemovals = [dispute.input.disputer];
             });
 
             // Peer 2 opens window-B on the same channel — sets peer-2 throttle
@@ -106,7 +106,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                 dispute.input.forkId = randomHash();
                 dispute.input.timeout.participant = ethers.ZeroAddress;
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = true;
+                dispute.input.selfRemovals = [dispute.input.disputer];
             });
 
             // Peer 2 now JOINS window-A (already opened by peer 1).
@@ -117,7 +117,7 @@ describe("E2E: dispute validation / uploadRevert / disputerThrottle", function (
                     dispute.input.forkId = sharedForkId;
                     dispute.input.timeout.participant = ethers.ZeroAddress;
                     dispute.input.onChainSlashes = [];
-                    dispute.input.selfRemoval = true;
+                    dispute.input.selfRemovals = [dispute.input.disputer];
                 });
                 expect.fail("expected revert");
             } catch (error: unknown) {

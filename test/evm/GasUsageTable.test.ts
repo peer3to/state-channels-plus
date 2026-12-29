@@ -5,7 +5,7 @@ import { ethers } from "ethers";
 
 // Real manager selectors, so name and selector agree in every row below.
 const POST_SELECTOR = ethers
-    .id("postBlockCalldata((bytes,bytes),uint256)")
+    .id("postBlockCalldata((bytes,bytes))")
     .slice(0, 10);
 const OPEN_SELECTOR = ethers.id("open((bytes,bytes[]))").slice(0, 10);
 // Code-unit order decides the row order, and both are real checksummed

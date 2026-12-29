@@ -4,6 +4,7 @@ pragma solidity ^0.8.8;
 import {BlockTransitionStaging} from "../harness/BlockTransitionStaging.sol";
 import {TimeoutCalldataPosted, TimeoutTooEarly} from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import {
+    RaceConditionBlockCalldataTimestampTooLate,
     RaceConditionDisputeTimeoutNotMinTimestamp,
     RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch,
     RaceConditionDisputeTimeoutWindowCreatedTooEarly
@@ -13,7 +14,7 @@ import "../../../contracts/V1/types/DisputeTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 /// A signs block one at `signedAt`; C times out B at block two with an upload one second after the deadline that runs
-/// from A's signed timestamp. A posts block one `POST_DELAY` later, or only after the upload; B posts block two one
+/// from A's signed timestamp. A posts block one `POST_DELAY` later, or not at all; B posts block two one
 /// second after the upload, before the deadline that runs from A's early post. D submits the two timeout proofs.
 /// Both proofs must give the same answer: whether A's post extends B's time.
 contract TimeoutDeadlineTest is BlockTransitionStaging {
@@ -21,9 +22,7 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
 
     enum Post {
         None,
-        BeforeUpload,
-        /// in the second of the upload, after it
-        AfterUpload
+        BeforeUpload
     }
 
     struct Scenario {
@@ -85,31 +84,6 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         _assertNotExtended(s);
     }
 
-    // ---- the post of block one after the upload ----
-
-    function test_aPostAfterTheUploadChangesNothing() public {
-        _assertNotExtended(_scenario(Post.AfterUpload));
-    }
-
-    function test_aPostAfterAForcedUploadChangesNothing() public {
-        Scenario memory s = _scenario(Post.AfterUpload);
-        s.isForced = true;
-        _assertNotExtended(s);
-    }
-
-    function test_aPostAfterTheUploadChangesNothingForAWriterThatSignedThePredecessor() public {
-        Scenario memory s = _scenario(Post.AfterUpload);
-        s.isPredecessorSigned = true;
-        _assertNotExtended(s);
-    }
-
-    function test_aPostAfterAForcedUploadChangesNothingForAWriterThatSignedThePredecessor() public {
-        Scenario memory s = _scenario(Post.AfterUpload);
-        s.isPredecessorSigned = true;
-        s.isForced = true;
-        _assertNotExtended(s);
-    }
-
     function test_withoutAPostTheTimeRunsFromTheSignedTimestamp() public {
         _assertNotExtended(_scenario(Post.None));
     }
@@ -135,12 +109,6 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         s.producer = vm.addr(D_KEY);
         s.isPostClaimed = false;
         s.isForced = true;
-        _assertExtended(s);
-    }
-
-    function test_aPostAfterTheUploadStillCountsAgainstAMisnamedProducer() public {
-        Scenario memory s = _scenario(Post.AfterUpload);
-        s.producer = vm.addr(D_KEY);
         _assertExtended(s);
     }
 
@@ -254,19 +222,9 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         postedOneAt = signedAt - 1;
         vm.warp(postedOneAt);
         vm.prank(vm.addr(A_KEY));
-        diamond.postBlockCalldata(postedOne, postedOneAt);
+        diamond.postBlockCalldata(postedOne);
 
         vm.warp(signedAt + window);
-        Dispute memory dispute = _uploadAs(C_KEY, _timeoutDispute(_scenario(Post.BeforeUpload)));
-        _assertVerdict(
-            dispute, DisputeFraudProofType.TimeoutTooEarly, abi.encode(TimeoutTooEarly(postedOneAt, postedOne)), true
-        );
-    }
-
-    // a post in the upload's second, one transaction before it: the verified status decides, not the time
-    function test_aPostInTheUploadsSecondBeforeItCounts() public {
-        vm.warp(signedAt + window + 1);
-        _postBlockOne(block.timestamp);
         Dispute memory dispute = _uploadAs(C_KEY, _timeoutDispute(_scenario(Post.BeforeUpload)));
         _assertVerdict(
             dispute, DisputeFraudProofType.TimeoutTooEarly, abi.encode(TimeoutTooEarly(postedOneAt, postedOne)), true
@@ -353,6 +311,77 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         }
     }
 
+    // ---- the posting window ----
+
+    // block one's author has until its timestamp + agreementTime + chainFallbackTime, that second included
+    function test_blockOneIsPostedInTheLastSecondOfItsWindowAndRefusedOneSecondLater() public {
+        _assertPostingWindow(A_KEY, one);
+    }
+
+    function test_aLaterBlockIsPostedInTheLastSecondOfItsWindowAndRefusedOneSecondLater() public {
+        (Block memory blockTwo,) = _replayedBlock(B_KEY, oneBase, 2);
+        _assertPostingWindow(B_KEY, _signedBy(B_KEY, blockTwo));
+    }
+
+    // an invalid timestamp near the maximum overflows the limit, which is then no limit
+    function test_aBlockWhosePostingLimitOverflowsIsPosted() public {
+        Block memory other = abi.decode(one.encodedBlock, (Block));
+        other.transaction.header.timestamp = type(uint256).max;
+        SignedBlock memory posted = _signedBy(A_KEY, other);
+        vm.prank(vm.addr(A_KEY));
+        diamond.postBlockCalldata(posted);
+        (bool isFound,) =
+            diamond.getBlockCallDataCommitment(MATH_CHANNEL, oneBase.latestStateSnapshot.forkId, 1, vm.addr(A_KEY));
+        assertTrue(isFound, "the slot holds the post");
+    }
+
+    // after the writer's deadline its predecessor cannot be posted any more, so the deadline is fixed; another block at
+    // the predecessor's slot is accepted by its later timestamp, and the timeout, which states no post, stands
+    function test_afterTheWritersDeadlineNoPostOfThePredecessorRefutesTheTimeout() public {
+        vm.warp(signedAt + window + 1);
+        Dispute memory dispute = _uploadAs(C_KEY, _timeoutDispute(_scenario(Post.None)));
+        vm.expectPartialRevert(RaceConditionBlockCalldataTimestampTooLate.selector);
+        vm.prank(vm.addr(A_KEY));
+        diamond.postBlockCalldata(one);
+
+        Block memory other = abi.decode(one.encodedBlock, (Block));
+        other.transaction.header.timestamp = block.timestamp;
+        postedOne = _signedBy(A_KEY, other);
+        _postBlockOne(block.timestamp);
+        _assertVerdict(
+            dispute, DisputeFraudProofType.TimeoutTooEarly, abi.encode(TimeoutTooEarly(postedOneAt, postedOne)), false
+        );
+    }
+
+    // ---- a window opened at the writer's chain point ----
+
+    // the paused writer B opens the window chainFallbackTime before its deadline
+    function test_aWindowOpenedAtTheWritersChainPointRefusesAnHonestTimeoutAndKillsAFalseMinimum() public {
+        vm.warp(signedAt + window - diamond.getChainFallbackTime());
+        Dispute memory paused;
+        paused.input.stateProof = _genesisRunTo(mathGenesis, one);
+        paused.input.selfRemovals = _toSet(vm.addr(B_KEY));
+        _uploadAs(B_KEY, paused);
+
+        vm.warp(signedAt + window + 1);
+        Dispute memory timedOut = _timeoutDispute(_scenario(Post.None));
+        timedOut.input.timeout.minTimeStamp = signedAt + window + 1;
+        _expectUploadRefusal(
+            C_KEY,
+            timedOut,
+            abi.encodeWithSelector(
+                RaceConditionDisputeTimeoutWindowCreatedTooEarly.selector,
+                signedAt + window - diamond.getChainFallbackTime(),
+                signedAt + window + 1
+            )
+        );
+        vm.warp(signedAt + window - 1);
+        timedOut.input.timeout.minTimeStamp = 0;
+        timedOut = _uploadAs(C_KEY, timedOut);
+        TimeoutTooEarly memory early;
+        _assertVerdict(timedOut, DisputeFraudProofType.TimeoutTooEarly, abi.encode(early), true);
+    }
+
     // ---- staging ----
 
     /// an honest status for A as the named producer
@@ -409,7 +438,6 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         if (s.post == Post.BeforeUpload) _postBlockOne(signedAt + POST_DELAY);
         vm.warp(signedAt + window + 1);
         dispute = _uploadAs(C_KEY, _timeoutDispute(s));
-        if (s.post == Post.AfterUpload) _postBlockOne(block.timestamp);
         vm.warp(block.timestamp + 1);
         proof.postedBlock = _postBlockTwo();
         proof.onChainTimestamp = block.timestamp;
@@ -434,10 +462,25 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         if (s.isPredecessorSigned) timeout.participantSignatureOnPreviousBlock = _sign(B_KEY, one.encodedBlock);
     }
 
+    /// `posted` is accepted in the last second of its author's window and refused one second later
+    function _assertPostingWindow(uint256 authorPk, SignedBlock memory posted) internal {
+        Block memory postedBlock = abi.decode(posted.encodedBlock, (Block));
+        uint256 last =
+            postedBlock.transaction.header.timestamp + diamond.getAgreementTime() + diamond.getChainFallbackTime();
+        vm.warp(last + 1);
+        vm.expectRevert(abi.encodeWithSelector(RaceConditionBlockCalldataTimestampTooLate.selector, last, last + 1));
+        vm.prank(vm.addr(authorPk));
+        diamond.postBlockCalldata(posted);
+
+        vm.warp(last);
+        vm.prank(vm.addr(authorPk));
+        diamond.postBlockCalldata(posted);
+    }
+
     function _postBlockOne(uint256 at) internal {
         vm.warp(at);
         vm.prank(vm.addr(A_KEY));
-        diamond.postBlockCalldata(postedOne, at);
+        diamond.postBlockCalldata(postedOne);
         postedOneAt = at;
     }
 
@@ -445,7 +488,7 @@ contract TimeoutDeadlineTest is BlockTransitionStaging {
         (Block memory blockTwo,) = _replayedBlock(B_KEY, oneBase, 2);
         two = _signedBy(B_KEY, blockTwo);
         vm.prank(vm.addr(B_KEY));
-        diamond.postBlockCalldata(two, block.timestamp);
+        diamond.postBlockCalldata(two);
     }
 
     function _expectStatusMismatch(Scenario memory s, bool isPosted) internal {

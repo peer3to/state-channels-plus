@@ -372,8 +372,8 @@ export async function assertExitForcedByDispute(
         expect(submissions[0].waited).to.equal(true);
         expect(
             Codec.decode(submissions[0].encodedDispute, Type.Dispute).input
-                .selfRemoval
-        ).to.equal(true);
+                .selfRemovals.length
+        ).to.equal(1);
         // the exit never became final: the leaver posted no snapshot of it
         expect(await posts.results()).to.not.include("posted");
         expect(await readLeaverView(h, leaver)).to.include({

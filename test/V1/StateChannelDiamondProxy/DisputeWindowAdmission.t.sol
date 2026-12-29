@@ -311,19 +311,22 @@ contract DisputeWindowAdmissionTest is Test {
 
     // ---- one dispute per participant and window, also after its kill (the kill slashes nobody here) ----
 
-    function _expectSecondUploadRefused(bool withCalldata, bool isFinal) internal {
+    function _expectSecondUploadRefused(bool withCalldata) internal {
         bytes32 beforeState = _state();
         vm.expectRevert(abi.encodeWithSelector(ErrorDisputeAlreadyPosted.selector, FORK, disputer));
-        _uploadOn(FORK, withCalldata, isFinal);
+        _uploadOn(FORK, withCalldata, false);
         assertEq(_state(), beforeState, "refusal changes no admission state");
     }
 
-    // inside the evidence period the throttle refuses a non-final upload first; a threshold-final one skips it
-    function testFuzz_killedDisputersSecondUploadInTheEvidencePeriodRefused(bool withCalldata) public {
+    // a final dispute may follow its disputer's own upload in the window
+    function testFuzz_killedDisputersFinalUploadInTheEvidencePeriodAccepted(bool withCalldata) public {
         _upload(false, withCalldata);
         target.kill(CHANNEL, FORK, 0);
         vm.warp(109);
-        _expectSecondUploadRefused(withCalldata, true);
+        _uploadOn(FORK, withCalldata, true);
+        (uint256 created,, uint256 count,,) = target.readAdmissionState(CHANNEL, FORK, disputer);
+        assertEq(created, 109 - 10, "the evidence period is over at once");
+        assertEq(count, 2, "both commitments are recorded");
     }
 
     function testFuzz_killedDisputersSecondUploadInTheReopenedWindowRefused(bool withCalldata) public {
@@ -331,7 +334,7 @@ contract DisputeWindowAdmissionTest is Test {
         target.kill(CHANNEL, FORK, 0);
         // the evidence period and the throttle end together
         vm.warp(110);
-        _expectSecondUploadRefused(withCalldata, false);
+        _expectSecondUploadRefused(withCalldata);
     }
 
     // the window reopens for a participant that did not post, and once that dispute is killed too it is still closed
@@ -351,9 +354,9 @@ contract DisputeWindowAdmissionTest is Test {
 
         target.kill(CHANNEL, FORK, 1);
         vm.warp(120);
-        _expectSecondUploadRefused(withCalldata, false);
+        _expectSecondUploadRefused(withCalldata);
         (disputer, disputerKey) = (vm.addr(KEY), KEY);
-        _expectSecondUploadRefused(withCalldata, false);
+        _expectSecondUploadRefused(withCalldata);
     }
 
     function testFuzz_currentSnapshotParticipantWithOldJoinCanUpload(bool withCalldata) public {

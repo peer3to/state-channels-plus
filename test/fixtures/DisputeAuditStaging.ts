@@ -526,7 +526,7 @@ export async function stageFrozenViewBehindDisputeTail(h: MathPeerTestHarness) {
 export const stripDisputeReasons: DisputeTamper = (dispute) => {
     dispute.input.timeout.participant = ZeroAddress;
     dispute.input.onChainSlashes = [];
-    dispute.input.selfRemoval = false;
+    dispute.input.selfRemovals = [];
     dispute.input.requireExistingDisputeWindow = false;
 };
 

@@ -20,6 +20,7 @@
 - [`REQ-SP-12-ZS12X3` (A valid new signature of a required signer merges into its retained block, also…)](../../../../specification/disputes/state-proofs.md#req-sp-12-zs12x3)
 - [`REQ-DIS-17-YXP422` (An upload is refused when its encoded dispute is larger than 50,016 bytes,…)](../../../../specification/disputes/disputes.md#req-dis-17-yxp422) (- Timeout race-condition checks run before acceptance (§6.3))](../../../../specification/disputes/disputes.md#req-dis-17-yxp422)
 - [`REQ-DISPUTE-PIPE-17-F8JXF8` (Independent submission results and retries)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-17-f8jxf8)
+- [`REQ-DISPUTE-AGREE-2-3QNJ30` (One merge rule)](../../../../specification/disputes/dispute-processing.md#req-dispute-agree-2-3qnj30)
 
 ## UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN
 
@@ -91,3 +92,12 @@ Auditing-data assembly; missing local data throws
 - [x] `UNIT-TEST-DISPUTE-MANAGER-5-M4E8PZ.P8` — the outbound range holds only the blocks above the on-chain snapshot's outbound head, up to the latest state's, and the chain accepts the dispute.
 - [x] `UNIT-TEST-DISPUTE-MANAGER-5-M4E8PZ.P18` — a successor fork while the chain anchor is still on the parent fork (no successor snapshot posted): the dispute built on the successor carries auditing data cut at that parent-fork anchor, the chain accepts its proof and an honest auditor accepts it without a counter.
 - [x] `UNIT-TEST-DISPUTE-MANAGER-5-M4E8PZ.P19` — the node's inbound head lags behind its latest snapshot on a reduced fork: the auditing data still matches what an auditor recomputes
+
+## UNIT-TEST-DISPUTE-BUILDER-MERGE-1-FDAWA3
+
+Every member builds the same merged dispute from the same views
+
+- Setup: Collect the real views of three or four members; change their order, slashes, leaves and timeouts; merge them on different members
+- Oracle: The merged bytes follow the merge rule and do not depend on the order or on the member that merges
+
+- [x] `UNIT-TEST-DISPUTE-BUILDER-MERGE-1-FDAWA3.P1` — the same views in another order give identical bytes on two members

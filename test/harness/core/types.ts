@@ -183,6 +183,12 @@ export type HarnessOptions<
      * client and its node answers every chain read.
      */
     rpcNodeProxiesWithoutLightClient?: Record<number, number[]>;
+    /**
+     * The peers answer in dispute rounds, so a final dispute with every
+     * signature can settle a fork early. By default they skip the
+     * rounds, and each dispute runs through its window.
+     */
+    isCosigned?: boolean;
 };
 
 export type TestPeer<

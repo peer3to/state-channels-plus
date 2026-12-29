@@ -1,3 +1,4 @@
+// @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import { Codec, Type, hash } from "@/utils";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ZeroAddress } from "ethers";
@@ -46,7 +47,7 @@ export const DISPUTE_TAMPER_STRATEGIES: Record<
         firstBc.signedBlock.encodedBlock = Codec.encode(block, Type.Block);
     },
     flipSelfRemovalWithoutOutputRecompute: (dispute) => {
-        dispute.input.selfRemoval = true;
+        dispute.input.selfRemovals = [dispute.input.disputer];
         dispute.input.timeout.participant = ZeroAddress;
         dispute.input.onChainSlashes = [];
     }

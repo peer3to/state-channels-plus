@@ -376,7 +376,7 @@ contract ChannelCleanCloseTest is DiamondHarness {
         SignedBlock memory posted =
             _makeSignedBlock(pks[0], CHANNEL, diamond.getStateSnapshot(CHANNEL).forkId, 1, block.timestamp, bytes32(0));
         vm.prank(vm.addr(pks[0]));
-        diamond.postBlockCalldata(posted, block.timestamp);
+        diamond.postBlockCalldata(posted);
         bytes32 commitment = keccak256(abi.encode(posted, block.timestamp));
 
         _topUp(CHANNEL, pks[0], pks);

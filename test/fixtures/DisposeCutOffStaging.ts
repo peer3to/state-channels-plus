@@ -100,7 +100,9 @@ export async function assertBackgroundWorkCutByDisposalReportsNothing(
                     "disputeBuilder"
                 );
                 const construct = builder.constructDispute.bind(builder);
-                builder.constructDispute = async (...input: unknown[]) => {
+                builder.constructDispute = async (
+                    ...input: Parameters<typeof construct>
+                ) => {
                     await hold();
                     return construct(...input);
                 };

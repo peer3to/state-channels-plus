@@ -4,8 +4,11 @@ import DisputeReplay from "./DisputeReplay";
 import InvalidStateProofCounter from "./InvalidStateProofCounter";
 import type StateManager from "../StateManager";
 import { type StateProofEvidence } from "@/agreementManager/AgreementManager";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import { Block, StateSnapshot } from "@/models";
 import type { HeldPoint } from "@/stateProof/StateProofModule";
+import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
+import { isCommittedParticipantStatus } from "@/types/flags";
 import { ForkId } from "@/types/types";
 import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
@@ -14,6 +17,7 @@ import {
     DisputeAuditingDataStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { keccak256 } from "ethers";
 
 /**
  * The dispute audit. It runs the checks in order and stores the first
@@ -27,12 +31,20 @@ export default class DisputeValidationService {
     private readonly disputeReplay: DisputeReplay;
     private readonly latestStateAudit: DisputeLatestStateAudit;
     private readonly logger: Logger;
-    constructor(private readonly stateManager: StateManager) {
+    private readonly disputeFraudProofs: DisputeFraudProofStorage;
+
+    /** `viewProofs` keeps the counters of a view apart: no kill of a committed dispute uses them. */
+    constructor(
+        private readonly stateManager: StateManager,
+        viewProofs?: DisputeFraudProofStorage
+    ) {
+        this.disputeFraudProofs =
+            viewProofs ?? stateManager.storage.disputeFraudProofs;
         this.logger = stateManager.logger.child({
             component: "DisputeValidationService"
         });
         this.disputeFraudProofService = new DisputeFraudProofService(
-            this.stateManager.storage,
+            this.disputeFraudProofs,
             this.logger
         );
         this.invalidStateProofCounter = new InvalidStateProofCounter(
@@ -43,13 +55,15 @@ export default class DisputeValidationService {
         this.disputeReplay = new DisputeReplay(
             stateManager,
             this.disputeFraudProofService,
+            this.disputeFraudProofs,
             this.invalidStateProofCounter,
             this.logger
         );
         this.latestStateAudit = new DisputeLatestStateAudit(
             stateManager,
             this.disputeFraudProofService,
-            this.logger
+            this.logger,
+            viewProofs !== undefined
         );
     }
 
@@ -79,6 +93,63 @@ export default class DisputeValidationService {
                 }
             );
             return undefined;
+        }
+    }
+
+    /** The audit verdict on a dispute that is not on chain; its counters are dropped. */
+    public auditUnposted(
+        dispute: DisputeStruct,
+        auditingData: DisputeAuditingDataStruct
+    ): Promise<boolean | undefined> {
+        return new DisputeValidationService(
+            this.stateManager,
+            new DisputeFraudProofStorage()
+        ).audit(dispute, auditingData);
+    }
+
+    /**
+     * Replays and keeps the latest state of `dispute` for its window's reduction when it is
+     * neither held nor posted. A failed replay is no counter evidence.
+     */
+    public async replayMissingLatestState(
+        dispute: DisputeStruct,
+        data?: DisputeAuditingDataStruct
+    ): Promise<void> {
+        const { agreementManager, stateProof, status } = this.stateManager;
+        // a spectator aborts instead
+        if (!isCommittedParticipantStatus(status)) return;
+        const { forkId, stateProof: proof } = dispute.input;
+        const { stateSnapshotHash } =
+            agreementManager.getLatestBlockFromStateProof(proof)!;
+        const posted = data?.latestStateSnapshot;
+        const postedState = data?.latestFinalizedStateStateMachineState;
+        const isPosted =
+            posted &&
+            postedState &&
+            StateSnapshot.from(posted).hash === stateSnapshotHash &&
+            keccak256(postedState) ===
+                StateSnapshot.from(posted).stateMachineStateHash;
+        if (isPosted || stateProof.getReductionState(forkId, stateSnapshotHash))
+            return;
+        try {
+            const audited = await new DisputeValidationService(
+                this.stateManager,
+                new DisputeFraudProofStorage()
+            ).disputeReplay.replay(
+                dispute,
+                agreementManager.getStoredEvidence(forkId, proof)
+            );
+            if (audited && audited.latest)
+                this.keepReductionState(audited.latest);
+        } catch (error) {
+            if (error instanceof ChainReadFailedError) throw error;
+            this.logger.warn(
+                "The final dispute's latest state is not replayable",
+                {
+                    dispute: LoggerUtils.getDisputeMetadata(dispute),
+                    error: errorMessage(error)
+                }
+            );
         }
     }
 
@@ -180,11 +251,7 @@ export default class DisputeValidationService {
         if (!(await this.latestStateAudit.check(dispute, audited)))
             return false;
         if (!audited.latest) return true;
-        if (
-            this.stateManager.storage.disputeFraudProofs.getDisputeFraudProofForDispute(
-                dispute
-            )
-        )
+        if (this.disputeFraudProofs.getDisputeFraudProofForDispute(dispute))
             return false;
         this.keepReductionState(audited.latest);
         return true;

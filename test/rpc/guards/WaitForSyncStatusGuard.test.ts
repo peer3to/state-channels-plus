@@ -1,8 +1,8 @@
-import { compareAddresses } from "@/rpc/network/services/openChannelNegotiation/OpenChannelNegotiationHelpers";
 import { RPC_GUARD_REJECTION_ERROR } from "@/rpc/Rpc";
 import { Status } from "@/types";
 import { isEngagedStatus } from "@/types/flags";
 import type { Hash } from "@/types/types";
+import { compareAddresses } from "@/utils/address";
 import type { RecordedLiveBlockDelivery } from "@test/fixtures/customRpc/harnessControl/services/stub/node/LiveBlockRetentionRecorder";
 import {
     addObserverWithHeldInitialSync,

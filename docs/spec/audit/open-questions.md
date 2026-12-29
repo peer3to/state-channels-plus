@@ -88,11 +88,11 @@ See [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../speci
 
 ## OQ-AUDIT-DISPUTE-2-TPMNQX — Recheck a timeout refused for early chain time
 
-**Resolution (owner, 2026-09-05).** A specific early-chain-timestamp refusal re-arms the existing
-participant-timeout check after marker rollback and mutex release. The delay uses the contract's
-minimum and current timestamps with a one-second floor. Revalidate current evidence and fork relevance;
-never blindly resend a signed dispute. An older dispute window remains ineligible and unrelated
-errors retain their existing handling. See [`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar).
+**Resolution (owner, 2026-09-05, reworked 2026-12-28).** After an early-chain-timestamp refusal the
+whole dispute goes out again after the remaining time, with a one-second floor, or as soon as a window
+opens. The remaining time comes from the contract's minimum and current timestamps. The proof stays
+frozen, because the signed dispute is public. An older dispute window remains ineligible and unrelated
+errors retain their existing handling. See [`REQ-DISPUTE-PIPE-10-BT8YAR` (Resubmit an early or outdated timeout)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar).
 
 <a id="oq-audit-runtime-1-3p2ptw"></a>
 

@@ -110,7 +110,7 @@ describe("Unit: EventHandler evidence comparison", function () {
             quietIndices[0],
             auditor.address
         );
-        expect(own.input.selfRemoval).to.equal(true);
+        expect(own.input.selfRemovals.length).to.equal(1);
         expect(await recorder.comparisons()).to.deep.equal([]);
         expect((await recorder.audits())[0].answer).to.equal(true);
         expect(await recorder.disputeBuilds()).to.equal(1);

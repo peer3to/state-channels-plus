@@ -660,13 +660,18 @@ export default class EventSyncService {
         );
     }
 
+    /** The block this node's provider answers reads at. */
+    public readHead(): Promise<BlockNumber> {
+        return this.getProvider().getBlockNumber();
+    }
+
     /**
      * The highest chain block this node's view of the channel reflects: its
      * provider's head, or a later block whose logs a faster node streamed.
      */
     public async readViewBlock(channelId: ChannelId): Promise<BlockNumber> {
         return Math.max(
-            await this.getProvider().getBlockNumber(),
+            await this.readHead(),
             this.storage.eventSync.getLatestProcessedBlock(channelId) ?? 0,
             ...this.getBlockStates(toChannelKey(channelId)).keys()
         );
@@ -836,6 +841,9 @@ export default class EventSyncService {
             channelId,
             forkId
         )) {
+            // a deleted fork dropped its disputes: a handler of one that waits
+            // for this recovery would wait for itself
+            if (this.isDeletedReducedFork(forkId)) return missing;
             const recovered = found.filter(({ commitment }) =>
                 missing.has(commitment)
             );
@@ -953,7 +961,7 @@ export default class EventSyncService {
             const logs = await this.readRecentLogs(
                 channelId,
                 ["BlockCalldataPosted"],
-                await this.getProvider().getBlockNumber(),
+                await this.readHead(),
                 this.getBlockSpan(
                     timeoutWaitTime(this.timeConfig, blockHeight)
                 ),

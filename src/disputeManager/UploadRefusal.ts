@@ -1,9 +1,5 @@
 import { ChannelId, ForkId, Hash } from "../types/types";
-import {
-    EARLY_TIMEOUT_RECHECK_REASON,
-    MISMATCH_TIMEOUT_RECHECK_REASON,
-    TIMEOUT_RECHECK_DELAY_MS
-} from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { CustomEvmError, Logger } from "@/utils";
 import { reportFatal } from "@/utils/reportFatal";
 import { TimeoutStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -15,14 +11,16 @@ import { ethers } from "ethers";
 export type UploadRefusal = {
     /** our window was not open: a missing on-chain slash may explain it, else the evidence period closed */
     shouldRefreshSlashes: boolean;
-    /** the evidence period closed before our upload landed: the attempt ends */
+    /** the evidence period closed before our upload: the attempt ends */
     hasMissedDeadline: boolean;
     /** the chain refused this signer as a disputer: only our confirmed exit explains it */
     ineligible?: CustomEvmError;
-    /** the refused timeout: deleted, the retry builds without it */
+    /** the refused timeout: the retry builds without it, or with the one rebuilt from it */
     refusedTimeout?: TimeoutStruct;
-    /** when and why the timeout's own flow rechecks the refused timeout */
-    timeoutRecheck?: { delayMs: number; reason: string };
+    /** a post filled a slot the timeout names: it can still hold in another form (`DisputeManager.rebuildTimeout`) */
+    isTimeoutRebuildable?: boolean;
+    /** the chain takes the same dispute later: the next attempt waits this long */
+    retryDelayMs?: number;
     /** the chain's inbound head moved past our anchor: retry from it */
     inboundRetry?: { chainHead: Hash; anchor: Hash };
 };
@@ -73,34 +71,27 @@ export function interpretUploadRefusal(
             });
             refusal.ineligible = error;
             break;
-        // the timeout is too early: its own flow rechecks it, and the
-        // retry builds without it
-        case "RaceConditionDisputeTimeoutNotMinTimestamp": {
-            refuseTimeout();
-            const [minimum, current] = error.errorDescription.args;
-            refusal.timeoutRecheck = {
-                delayMs: Math.max(
-                    TIMEOUT_RECHECK_DELAY_MS,
-                    (Number(minimum) - Number(current)) * 1000
-                ),
-                reason: EARLY_TIMEOUT_RECHECK_REASON
-            };
+        // the block of the upload is before the timeout's first valid
+        // second, or this signer's last upload still throttles it: the same
+        // dispute is due later
+        case "RaceConditionDisputeTimeoutNotMinTimestamp":
+        case "ErrorDisputeThrottled": {
+            if (error.name === "RaceConditionDisputeTimeoutNotMinTimestamp")
+                refuseTimeout();
+            const { args } = error.errorDescription;
+            const [validFrom, current] = args.slice(-2);
+            refusal.retryDelayMs = Math.max(
+                TIMEOUT_RECHECK_DELAY_MS,
+                (Number(validFrom) - Number(current)) * 1000
+            );
             break;
         }
-        // the predecessor's posting state moved the deadline -> drop the
-        // refused claim; the recheck rebuilds it from current evidence, and
-        // the retry builds without it
+        // a post filled the slot of the writer or of its predecessor: the
+        // timeout is rebuilt in the form the chain takes, or dropped
         case "RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch":
-            refuseTimeout();
-            refusal.timeoutRecheck = {
-                delayMs: TIMEOUT_RECHECK_DELAY_MS,
-                reason: MISMATCH_TIMEOUT_RECHECK_REASON
-            };
-            break;
-        // the writer posted first -> the timeout no longer applies: drop
-        // it, and the retry builds without it
         case "RaceConditionDisputeTimeoutCalldataPosted":
             refuseTimeout();
+            refusal.isTimeoutRebuildable = true;
             break;
         // the window predates the timeout's deadline: drop the refused
         // timeout so the retry adds our view and its proofs without it
@@ -112,8 +103,8 @@ export function interpretUploadRefusal(
             );
             break;
         // the chain inbound head moved past our anchor (a join landed after
-        // construction, or our inbound store lags): the marker rolls back
-        // and we retry from the chain's head
+        // construction, or our inbound store lags): we retry
+        // from the chain's head
         case "RaceConditionDisputeInboundNotLatest": {
             const [chainHead, anchor] = error.errorDescription.args;
             if (

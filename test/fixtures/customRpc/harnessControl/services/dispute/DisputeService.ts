@@ -85,6 +85,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     /** Disputes produced while `constructDispute` was stubbed (newest last). */
     readonly tamperedDisputes: DisputeStruct[] = [];
     private originalConstructDispute?: DisputeBuilder["constructDispute"];
+    private restoreSubmit?: () => void;
 
     /** Auditing data of the dispute currently being constructed (for sync). */
     private pendingAuditingData?: DisputeAuditingDataStruct;
@@ -537,9 +538,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         this.restoreConstructDispute();
         const original = builder.constructDispute.bind(builder);
         this.originalConstructDispute = original;
-        builder.constructDispute = async (forkId, options) => {
-            const built = await original(forkId, options);
-            if (!built) return built;
+        const tamperBuilt = async (built: BuiltDispute) => {
             // Expose the upload's auditing data so `truncateStateProofToHeight`
             // can keep it in sync after mutating the state proof.
             this.pendingAuditingData = built.auditingData;
@@ -549,7 +548,24 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
                 this.pendingAuditingData = undefined;
             }
             this.tamperedDisputes.push(built.dispute);
-            if (autoRestore) this.restoreConstructDispute();
+        };
+        const { disputeManager } = this;
+        const submit = disputeManager["submit"].bind(disputeManager);
+        if (autoRestore) {
+            // only the first upload is tampered: this peer decides on its honest dispute
+            disputeManager["submit"] = async (forkId, built, options) => {
+                this.restoreConstructDispute();
+                await tamperBuilt(built);
+                return submit(forkId, built, options);
+            };
+            this.restoreSubmit = () => {
+                disputeManager["submit"] = submit;
+            };
+            return;
+        }
+        builder.constructDispute = async (forkId, options) => {
+            const built = await original(forkId, options);
+            if (built) await tamperBuilt(built);
             return built;
         };
     }
@@ -557,6 +573,8 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     restoreConstructDispute(): boolean {
         if (!this.originalConstructDispute) return false;
         this.disputeBuilder.constructDispute = this.originalConstructDispute;
+        this.restoreSubmit?.();
+        this.restoreSubmit = undefined;
         this.originalConstructDispute = undefined;
         return true;
     }

@@ -351,7 +351,7 @@ export async function freezeProof(
     );
 }
 
-/** Unfreezes the peer's proof of `forkId`: clears the own-upload marker, as a failed upload does. */
+/** Unfreezes the peer's proof of `forkId`: releases the freeze, as a node does that dropped its dispute before it signed one. */
 export async function resumeProof(
     h: MathPeerTestHarness,
     peerIndex: number,
@@ -1285,7 +1285,7 @@ export async function forceExitIntoSelfRemovalDispute(
                 return {
                     disputer: String(input.disputer),
                     forkId: String(input.forkId),
-                    selfRemoval: input.selfRemoval,
+                    selfRemoval: input.selfRemovals.length === 1,
                     isLanded: submission.waited && submission.revert === null
                 };
             }),

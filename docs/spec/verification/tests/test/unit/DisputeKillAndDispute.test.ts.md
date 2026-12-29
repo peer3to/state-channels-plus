@@ -6,7 +6,7 @@ Test file: [test/unit/DisputeKillAndDispute.test.ts](../../../../../../test/unit
 
 The suite checks how an auditor answers an invalid dispute. The kill and the auditor's own dispute go in one transaction of independent calls, kill first, and the replacement lists the slash of the killed submitter. An auditor whose dispute is already accepted sends its kill alone. An auditor with more evidence than a valid dispute uploads its own view once.
 
-Slow-auditor cases (staging in `test/fixtures/DisputeAuditStaging.ts`) release a held bundle or upload after another auditor's kill and replacement landed. The refusal is read from the mined receipt as the lost evidence race: the marker rolls back, no kill goes alone and the event pipeline has no failed block.
+Slow-auditor cases (staging in `test/fixtures/DisputeAuditStaging.ts`) release a held bundle or upload after another auditor's kill and replacement landed. The refusal is read from the mined receipt as the lost evidence race: the marker stays, no kill goes alone and the event pipeline has no failed block.
 
 Missed-evidence cases hold the uploads of two peers until the evidence period closed. The upload is fatal when only a lower state stands in the window, and ends quietly when the other peer's equal view landed in time. Two cases hold the dispute event instead, so the audit itself ends after the period: the same two ends come before any upload. Two cases repeat this with a leaving peer that started its own dispute first. One case compares a dispute with prepared disputes through the chain's reduction, without an upload.
 
@@ -14,6 +14,7 @@ Fatal cases check an upload that the chain refuses with an error that no handler
 
 ## Tests
 
+- `the chain throttles the upload that goes with a kill, and the evidence period closes before its retry -> nothing more is uploaded and nothing is fatal`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P24
 - `U127: the initial dispute names a state below the peer's view -> the first audit finds more evidence and the peer's own dispute lands at once`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P41
 - `U128: the initial dispute already represents the peer's state; a later lower-state dispute compared on its own shows the peer's higher view, and the peer submits its view once`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P2, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P42
 - `the only standing dispute has a lower state, and the upload of the peer's higher view reaches the chain after the evidence period → the dispute is fatal`: REQ-DISPUTE-PIPE-17-F8JXF8.T1.P15
@@ -27,7 +28,7 @@ Fatal cases check an upload that the chain refuses with an error that no handler
 - `a peer that already disputed audits an invalid dispute -> its kill goes out alone and lands`: UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P16
 - `a peer learns of a kill but not of the slash made with it, live and through event catch-up → it neither blacklists nor disconnects the killed submitter and marks no slash; the slash event alone does`: none
 - `U129: the replacement counts the killed submitter's slash -> before the bundle lands that slash is not on chain; the bundle lands the kill first and a fresh audit of the replacement passes`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P4, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P44
-- `a slow auditor's kill and dispute come after another auditor's kill and replacement closed the evidence period → the chain takes the satisfied kill and refuses the upload as the lost evidence race: the marker rolls back, no kill goes alone, and its event pipeline stays alive`: REQ-DISPUTE-PIPE-6-6FZB9M.T1.P12, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P48
+- `a slow auditor's kill and dispute come after another auditor's kill and replacement closed the evidence period → the chain takes the satisfied kill and refuses the upload as the lost evidence race: the marker stays, no kill goes alone, and its event pipeline stays alive`: REQ-DISPUTE-PIPE-6-6FZB9M.T1.P12, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P48
 - `a kill lands while a slow auditor's kill and dispute is in flight → its upload is refused as the lost evidence race, the replacement it queued uploads alone and is refused the same way, and neither refusal stops the node`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49
 - `the chain refuses the upload of a kill-and-dispute bundle with a custom error no dispute handler takes (ErrorDisputerNotMsgSender) → dispute() rejects fatally with our proof still frozen; the kill of the bundle landed and none goes alone`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53
 - `the upload of a kill-and-dispute bundle reverts without revert data → the chain cannot tell it from a lack of gas and reverts the whole bundle: dispute() rejects fatally, nothing of the bundle landed and no kill goes alone`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54

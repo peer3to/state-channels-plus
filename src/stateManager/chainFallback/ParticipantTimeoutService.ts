@@ -7,15 +7,14 @@ import { Address, BlockHeight, Bytes, ForkId, Timestamp } from "@/types/types";
 import { Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { TimeoutStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ZeroAddress } from "ethers";
 
 /** The delay of a fixed recheck of a participant timeout. */
 export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 
-// scheduleCheck reasons for a check re-armed after a refused timeout upload
-export const EARLY_TIMEOUT_RECHECK_REASON =
-    "timeoutParticipantAfterEarlySubmission";
-export const MISMATCH_TIMEOUT_RECHECK_REASON =
-    "timeoutParticipantAfterPreviousProducerMismatch";
+// scheduleCheck reason when the latest block does not settle the timeout yet
+export const UNCERTAIN_TIMEOUT_RECHECK_REASON =
+    "timeoutParticipantBeforeCertain";
 // scheduleCheck reason when the predecessor posted during timeout construction
 export const PREDECESSOR_POSTED_RECHECK_REASON =
     "timeoutParticipantAfterPredecessorPosted";
@@ -27,6 +26,8 @@ export const PREDECESSOR_POSTED_RECHECK_REASON =
  */
 export default class ParticipantTimeoutService {
     private readonly logger: Logger;
+    /** The check that came due during the freeze. */
+    private checkAfterFreeze?: () => void;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -78,6 +79,86 @@ export default class ParticipantTimeoutService {
         );
     }
 
+    /** The freeze ended without our signature: the check that came due meanwhile runs. */
+    public onFreezeEnded(): void {
+        this.checkAfterFreeze?.();
+        this.checkAfterFreeze = undefined;
+    }
+
+    /**
+     * Whether the chain takes `timeout` now and no later post can refute it. All is read at
+     * one block. For a forced one the caller judges the post in the writer's slot.
+     */
+    public async isTimeoutCertain(
+        forkId: ForkId,
+        timeout: TimeoutStruct
+    ): Promise<boolean> {
+        const { blockTimestamp, windowCreation, isPosted, isPreviousPosted } =
+            await this.readTimeoutFacts(forkId, timeout);
+        const validFrom = BigInt(timeout.minTimeStamp);
+        return (
+            blockTimestamp >= validFrom &&
+            (windowCreation === 0n || windowCreation >= validFrom) &&
+            (!isPosted || Boolean(timeout.isForced)) &&
+            (timeout.previousBlockProducer === ZeroAddress ||
+                isPreviousPosted ===
+                    timeout.previousBlockProducerPostedCalldata)
+        );
+    }
+
+    /**
+     * A refused `timeout` rebuilt from the posts the chain holds now. `remainingSeconds`: how
+     * long the chain still refuses it.
+     */
+    public async withCurrentPosts(
+        forkId: ForkId,
+        timeout: TimeoutStruct
+    ): Promise<{ timeout: TimeoutStruct; remainingSeconds: number }> {
+        const sm = this.stateManager;
+        const { isPosted, isPreviousPosted, blockTimestamp } =
+            await this.readTimeoutFacts(forkId, timeout);
+        const blockHeight = Number(timeout.blockHeight);
+        const previousBlock = sm.stateProof.getPrevious({
+            forkId,
+            height: blockHeight
+        }).block;
+        let minTimeStamp = Number(timeout.minTimeStamp);
+        // a writer that signed the predecessor gains no time from its post
+        if (
+            isPreviousPosted &&
+            previousBlock &&
+            !previousBlock.findSignature(timeout.participant as Address)
+        ) {
+            await sm.eventSyncService.tryRecoverBlockCalldataAndScheduleValidation(
+                forkId,
+                previousBlock.height,
+                previousBlock.author
+            );
+            const post =
+                sm.storage.blockCalldata.getMatchingBlockCalldata(
+                    previousBlock
+                );
+            if (post)
+                minTimeStamp = Math.max(
+                    minTimeStamp,
+                    earliestTimeoutTimestamp(
+                        sm.timeConfig,
+                        blockHeight,
+                        post.onChainTimestamp
+                    )
+                );
+        }
+        return {
+            timeout: {
+                ...timeout,
+                minTimeStamp,
+                isForced: Boolean(timeout.isForced) || isPosted,
+                previousBlockProducerPostedCalldata: isPreviousPosted
+            },
+            remainingSeconds: Math.max(0, minTimeStamp - Number(blockTimestamp))
+        };
+    }
+
     // Tries to timeout a participant by checking did the participant fail to transition the state within time - if successful -> creates a dispute
     private async tryTimeoutParticipant(
         forkId: ForkId,
@@ -90,6 +171,7 @@ export default class ParticipantTimeoutService {
             return;
         }
 
+        const { disputes } = sm.storage;
         // read under the validation mutex, so an install in flight
         // completes first
         const previousBlock = await sm.withMutex(
@@ -98,6 +180,19 @@ export default class ParticipantTimeoutService {
                 // accepted; a sync that installed a later state skipped it
                 if (!this.isNextHeightUnsafe(forkId, blockHeight))
                     return undefined;
+                // a frozen member starts no new timeout; the check runs if the freeze ends
+                if (disputes.didIDispute(forkId)) {
+                    this.checkAfterFreeze = () =>
+                        this.scheduleCheck(
+                            forkId,
+                            blockHeight,
+                            participantAddress,
+                            0,
+                            "timeoutParticipantAfterFreeze",
+                            isForced
+                        );
+                    return undefined;
+                }
                 const participants =
                     await sm.diamondStateMachine.getParticipants();
                 if (!participants.includes(sm.signerAddress)) return undefined;
@@ -520,6 +615,23 @@ export default class ParticipantTimeoutService {
                 "0x"
         };
 
+        // the last read before the freeze: a dispute with this timeout is
+        // signed only when the writer can no longer refute it
+        const readAt = await sm.eventSyncService.readHead();
+        if (!(await this.isTimeoutCertain(forkId, timeout))) {
+            // only a later block changes the answer
+            if (await sm.eventHandler.isHeadReached(readAt + 1))
+                this.scheduleCheck(
+                    forkId,
+                    blockHeight,
+                    participantAddress,
+                    0,
+                    UNCERTAIN_TIMEOUT_RECHECK_REASON,
+                    isForced
+                );
+            return;
+        }
+
         LoggerUtils.logTimeoutDetected(
             this.logger,
             blockHeight,
@@ -541,6 +653,58 @@ export default class ParticipantTimeoutService {
 
         // Time has fully elapsed - create dispute immediately
         await sm.disputeManager.dispute(forkId);
+    }
+
+    /** What the chain judges `timeout` with, read at one block. */
+    private async readTimeoutFacts(
+        forkId: ForkId,
+        timeout: TimeoutStruct
+    ): Promise<{
+        blockTimestamp: bigint;
+        windowCreation: bigint;
+        isPosted: boolean;
+        isPreviousPosted: boolean;
+    }> {
+        const { stateChannelManagerContract: contract, channelId } =
+            this.stateManager;
+        const { interface: manager } = contract;
+        const slotCall = (height: bigint, author: string) =>
+            manager.encodeFunctionData("getBlockCallDataCommitment", [
+                channelId,
+                forkId,
+                height,
+                author
+            ]);
+        const height = BigInt(timeout.blockHeight);
+        const [encodedKillPeriod, encodedCreation, ...encodedSlots] =
+            await contract.multicall.staticCall([
+                manager.encodeFunctionData("isKillPeriodExpired", [
+                    channelId,
+                    forkId
+                ]),
+                manager.encodeFunctionData(
+                    "getDisputeWindowCreationTimestamp",
+                    [channelId, forkId]
+                ),
+                slotCall(height, String(timeout.participant)),
+                slotCall(height - 1n, String(timeout.previousBlockProducer))
+            ]);
+        const [isPosted, isPreviousPosted] = encodedSlots.map(
+            (encodedSlot): boolean =>
+                manager.decodeFunctionResult(
+                    "getBlockCallDataCommitment",
+                    encodedSlot
+                )[0]
+        );
+        const [, , , blockTimestamp] = manager.decodeFunctionResult(
+            "isKillPeriodExpired",
+            encodedKillPeriod
+        );
+        const [windowCreation] = manager.decodeFunctionResult(
+            "getDisputeWindowCreationTimestamp",
+            encodedCreation
+        );
+        return { blockTimestamp, windowCreation, isPosted, isPreviousPosted };
     }
 
     // whether a dispute window on the fork opened before the timeout became valid

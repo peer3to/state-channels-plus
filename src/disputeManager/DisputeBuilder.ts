@@ -1,11 +1,12 @@
 import { STALE_FRAUD_PROOF_RACES } from "./DisputeBundleSender";
 import { StateSnapshot } from "../models";
-import { Address, ForkId, Hash } from "../types/types";
+import { Address, Bytes, ForkId, Hash } from "../types/types";
 import type StateManager from "@/stateManager/StateManager";
 import {
     ProofScope,
     type BuiltStateProof
 } from "@/stateProof/StateProofModule";
+import { Status } from "@/types/flags";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import {
     hash,
@@ -17,8 +18,12 @@ import {
     Logger,
     tryDecodeCustomError
 } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { LoggerUtils } from "@/utils/LoggerUtils";
-import { SnapshotDataStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import {
+    MessageBlockStruct,
+    SnapshotDataStruct
+} from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeConfirmationStruct,
     DisputeStruct,
@@ -31,7 +36,7 @@ import {
     FraudProofStruct,
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { ethers, BytesLike } from "ethers";
+import { ethers, AddressLike, BytesLike } from "ethers";
 import { isEqual } from "lodash";
 
 /** Our dispute as built, before it is signed. */
@@ -40,6 +45,15 @@ export type BuiltDispute = {
     auditingData: DisputeAuditingDataStruct;
     fraudProofsToApply: FraudProofStruct[];
     observedOnChainSlashes: Address[];
+    /** the participants of the chain's snapshot it was built against */
+    chainParticipants: Address[];
+};
+
+/** The merged dispute the members sign, as every member builds it on its own. */
+export type MergedDispute = {
+    dispute: DisputeStruct;
+    encodedDispute: Bytes;
+    disputeHash: Hash;
 };
 
 /** What a dispute is built from; equal inputs build an equal dispute. */
@@ -53,7 +67,7 @@ type DisputeInputs = {
     onChainSlashes: Address[];
     observedOnChainSlashes: Address[];
     timeout: TimeoutStruct;
-    selfRemoval: boolean;
+    selfRemovals: Address[];
     inboundHead: { hash: Hash; height: number };
     /** the chain's anchor when the inputs were read */
     onChainSnapshot: StateSnapshot;
@@ -71,6 +85,11 @@ function getDecision({ latestBlock, timeout }: ReduceOutputStructOutput) {
         timedOutParticipant: timeout.participant,
         timedOutBlockHeight: timeout.blockHeight
     };
+}
+
+/** The addresses of all `lists`, once each, in ascending order. */
+function sortedUnion(lists: readonly AddressLike[][]): Address[] {
+    return [...new Set(lists.flat().map(String))].sort(compareAddresses);
 }
 
 /** Two reads of a fork's inputs with the same fingerprint build the same dispute. */
@@ -155,16 +174,195 @@ export default class DisputeBuilder {
     /**
      * This peer's dispute of `forkId` from its maintained proof through the
      * tip (frozen while we dispute). `expectedSlashes` are slashes a kill in
-     * the same bundle lands first. undefined when this node keeps no
-     * proof of the fork or its proof is not provable yet.
+     * the same bundle is mined first. `timeout` is an audited timeout of a
+     * merged dispute, taken when we hold none of our own. undefined when this
+     * node keeps no proof of the fork or its proof is not provable yet.
      */
     public async constructDispute(
         forkId: ForkId,
-        options?: { expectedSlashes?: Address[] }
+        options?: { expectedSlashes?: Address[]; timeout?: TimeoutStruct }
     ): Promise<BuiltDispute | undefined> {
-        const inputs = await this.readInputs(forkId, options?.expectedSlashes);
+        const inputs = await this.readInputs(forkId, options);
         if (!inputs) return undefined;
         return this.build(forkId, inputs);
+    }
+
+    /** Whether our own leave is the only reason of `built`. */
+    public async isLeaveOnlyReason({
+        dispute,
+        auditingData
+    }: BuiltDispute): Promise<boolean> {
+        const { input } = dispute;
+        return (
+            input.selfRemovals.length > 0 &&
+            !(await this.stateManager.diamondStateMachine.localUtilityChecks.hasDisputeReason(
+                { ...input, selfRemovals: [] },
+                auditingData.latestStateSnapshot
+            ))
+        );
+    }
+
+    /**
+     * The merged dispute of the valid `views` of `forkId` by the rule of REQ-DISPUTE-AGREE-2-3QNJ30:
+     * equal views give equal bytes. undefined when the window has to decide.
+     */
+    public async buildMerged(
+        forkId: ForkId,
+        views: readonly DisputeStruct[],
+        committed: readonly DisputeStruct[]
+    ): Promise<MergedDispute | undefined> {
+        const slashes = sortedUnion(
+            [...views, ...committed].map(({ input }) => input.onChainSlashes)
+        );
+        const counted = [
+            ...views.filter(
+                ({ input }) => !slashes.includes(input.disputer as Address)
+            ),
+            ...committed.filter(({ input }) =>
+                slashes.includes(input.disputer as Address)
+            )
+        ].sort((a, b) =>
+            compareAddresses(String(a.input.disputer), String(b.input.disputer))
+        );
+        if (counted.length === 0) return undefined;
+        const { latestBlock, timeout: reduced } = await this.reduce(counted);
+        const encodedLatestBlock = Codec.encode(latestBlock, Type.Block);
+        const base = counted.find(
+            ({ input }) =>
+                input.stateProof.milestones.at(-1)?.blockConfirmations.at(-1)
+                    ?.signedBlock.encodedBlock === encodedLatestBlock
+        );
+        const latest =
+            base &&
+            this.stateManager.stateProof.getReductionState(
+                forkId,
+                base.input.latestStateSnapshotHash as Hash
+            );
+        if (!latest) return undefined;
+        const onChainSlashes = slashes.filter((address) =>
+            latest.snapshot.snapshotData.participants.includes(address)
+        );
+        const timeout = counted
+            .map(({ input }) => input.timeout)
+            .find(
+                ({ participant, blockHeight }) =>
+                    participant !== ethers.ZeroAddress &&
+                    participant === reduced.participant &&
+                    BigInt(blockHeight) === reduced.blockHeight
+            );
+        const isTimeoutNext =
+            reduced.blockHeight === BigInt(latest.snapshot.blockHeight + 1);
+        // a slash that takes effect cancels every timeout
+        const isTimedOut = timeout && onChainSlashes.length === 0;
+        if (isTimedOut && !isTimeoutNext) return undefined;
+        const { latestInboundMessageBlockHash, lastInboundMessageBlockHeight } =
+            counted
+                .map(({ input }) => input)
+                .reduce((newest, input) =>
+                    BigInt(input.lastInboundMessageBlockHeight) >
+                    BigInt(newest.lastInboundMessageBlockHeight)
+                        ? input
+                        : newest
+                );
+        const inboundMessageBlocks =
+            await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
+                latestInboundMessageBlockHash as Hash,
+                latest.snapshot.latestInboundMessageBlockHash,
+                latest.snapshot.timestamp,
+                this.stateManager.channelId
+            );
+        if (!inboundMessageBlocks) return undefined;
+        const dispute = await this.complete(
+            {
+                ...base.input,
+                latestInboundMessageBlockHash,
+                lastInboundMessageBlockHeight,
+                onChainSlashes,
+                // forced: each signer audited that no post came in time
+                timeout: isTimedOut
+                    ? { ...timeout, isForced: true }
+                    : this.getEmptyTimeoutStruct(),
+                selfRemovals: sortedUnion(
+                    counted.map(({ input }) => input.selfRemovals)
+                ).filter((address) => !slashes.includes(address)),
+                requireExistingDisputeWindow: false
+            },
+            latest,
+            inboundMessageBlocks,
+            false
+        );
+        const encodedDispute = Codec.encode(dispute, Type.Dispute);
+        return { dispute, encodedDispute, disputeHash: hash(encodedDispute) };
+    }
+
+    /** The stored fraud proofs of those in `slashes` that are not slashed on chain yet. */
+    public async getFraudProofsFor(
+        slashes: Address[]
+    ): Promise<FraudProofStruct[]> {
+        const slashedOnChain =
+            await this.stateManager.stateChannelManagerContract.getOnChainSlashedParticipants(
+                this.stateManager.channelId
+            );
+        return this.selectFraudProofs(
+            new Set(slashes),
+            new Set(slashedOnChain)
+        );
+    }
+
+    /**
+     * Whether the chain accepts `fraudProof` now, simulated alone: it slashes the sender of
+     * an invalid one, so a proof counts only when it slashes every address it names and not us.
+     * The chain does not judge one whose addresses are all slashed already.
+     */
+    public async isFraudProofAccepted(
+        fraudProof: FraudProofStruct
+    ): Promise<boolean> {
+        const slashes = fraudProof.slashes.map((address) =>
+            getChecksumAddress(String(address))
+        );
+        if (this.stateManager.membershipService.includesSigner(slashes))
+            return false;
+        const manager = this.stateManager.stateChannelManagerContract;
+        const readSlashed = manager.interface.encodeFunctionData(
+            "getOnChainSlashedParticipants",
+            [this.stateManager.channelId]
+        );
+        let results: string[];
+        try {
+            results = await manager.multicall.staticCall([
+                readSlashed,
+                manager.interface.encodeFunctionData("applyFraudProofs", [
+                    [fraudProof],
+                    { channelId: this.stateManager.channelId }
+                ]),
+                readSlashed
+            ]);
+        } catch (error) {
+            // anything but a known refusal of the proof is an internal failure
+            const refusal = tryDecodeCustomError(error)?.name;
+            if (
+                refusal &&
+                (STALE_FRAUD_PROOF_RACES.includes(refusal) ||
+                    refusal === "RaceConditionDisputeKillPeriodNotExpired")
+            )
+                return false;
+            throw error;
+        }
+        const [before, after] = [results[0], results[2]].map(
+            (result) =>
+                new Set<Address>(
+                    (
+                        manager.interface.decodeFunctionResult(
+                            "getOnChainSlashedParticipants",
+                            result
+                        )[0] as string[]
+                    ).map(getChecksumAddress)
+                )
+        );
+        return (
+            slashes.some((address) => !before.has(address)) &&
+            slashes.every((address) => after.has(address))
+        );
     }
 
     /** Our signed `dispute`, ready to submit: only the submitted dispute is signed. */
@@ -274,7 +472,10 @@ export default class DisputeBuilder {
     /** The dispute's inputs; undefined while the fork's proof is not held or not provable. */
     private async readInputs(
         forkId: ForkId,
-        expectedSlashes: Address[] = []
+        {
+            expectedSlashes = [],
+            timeout: candidateTimeout
+        }: { expectedSlashes?: Address[]; timeout?: TimeoutStruct } = {}
     ): Promise<DisputeInputs | undefined> {
         // the tip and its proof are read together, with no await between
         // them: one consistent view, the executed one (the proof through the
@@ -334,10 +535,16 @@ export default class DisputeBuilder {
         const nextHeight = BigInt(latestBlockHeight + 1);
         if (storedTimeout && BigInt(storedTimeout.blockHeight) < nextHeight)
             this.stateManager.storage.timeout.removeTimeout(forkId);
+        // a pending joiner cannot exclude a block the participants hide from
+        // it: it never names a timeout in its own dispute
         const timeoutStruct =
-            storedTimeout && BigInt(storedTimeout.blockHeight) === nextHeight
-                ? storedTimeout
-                : this.getEmptyTimeoutStruct();
+            [storedTimeout, candidateTimeout].find(
+                (timeout) =>
+                    timeout &&
+                    timeout.participant !== ethers.ZeroAddress &&
+                    BigInt(timeout.blockHeight) === nextHeight &&
+                    this.stateManager.status !== Status.PENDING_PARTICIPANT
+            ) ?? this.getEmptyTimeoutStruct();
 
         // latestStateSnapshot proves its own inbound head -> naming anything
         // below it is objective fraud against ourselves
@@ -356,7 +563,9 @@ export default class DisputeBuilder {
             onChainSlashes: Array.from(onChainSlashes),
             observedOnChainSlashes: Array.from(_onChainSlashes),
             timeout: timeoutStruct,
-            selfRemoval: this.stateManager.storage.forceExit.getForceExit(),
+            selfRemovals: this.stateManager.storage.forceExit.getForceExit()
+                ? [this.stateManager.signerAddress]
+                : [],
             inboundHead,
             onChainSnapshot
         };
@@ -420,7 +629,7 @@ export default class DisputeBuilder {
                 if (
                     Number(fraudProof.proofType) ===
                         toSolidityFraudProofType(FraudProofType.WrongGenesis) &&
-                    !(await this.isWrongGenesisAccepted(fraudProof))
+                    !(await this.isFraudProofAccepted(fraudProof))
                 ) {
                     this.stateManager.storage.fraudProofs.deleteFraudProof(
                         fraudProof
@@ -437,53 +646,6 @@ export default class DisputeBuilder {
         return fraudProofsToApply;
     }
 
-    /**
-     * Whether the chain accepts a WrongGenesis proof now: simulated before
-     * it goes into a submission. The chain answers an invalid proof by
-     * slashing the sender instead, so the proof is accepted only when the
-     * simulated slash set then holds every address it names. A refused one
-     * is dropped: its block stays rejected, and the block timeout covers a
-     * block still missing.
-     */
-    private async isWrongGenesisAccepted(
-        fraudProof: FraudProofStruct
-    ): Promise<boolean> {
-        const manager = this.stateManager.stateChannelManagerContract;
-        let results: string[];
-        try {
-            results = await manager.multicall.staticCall([
-                manager.interface.encodeFunctionData("applyFraudProofs", [
-                    [fraudProof],
-                    { channelId: this.stateManager.channelId }
-                ]),
-                manager.interface.encodeFunctionData(
-                    "getOnChainSlashedParticipants",
-                    [this.stateManager.channelId]
-                )
-            ]);
-        } catch (error) {
-            // anything but a known refusal of the proof is an internal failure
-            const refusal = tryDecodeCustomError(error)?.name;
-            if (
-                refusal &&
-                (STALE_FRAUD_PROOF_RACES.includes(refusal) ||
-                    refusal === "RaceConditionDisputeKillPeriodNotExpired")
-            )
-                return false;
-            throw error;
-        }
-        const [slashed] = manager.interface.decodeFunctionResult(
-            "getOnChainSlashedParticipants",
-            results[1]
-        );
-        const slashedSet = new Set(
-            (slashed as string[]).map(getChecksumAddress)
-        );
-        return fraudProof.slashes.every((address) =>
-            slashedSet.has(getChecksumAddress(String(address)))
-        );
-    }
-
     private async build(
         forkId: ForkId,
         {
@@ -495,7 +657,7 @@ export default class DisputeBuilder {
             onChainSlashes,
             observedOnChainSlashes,
             timeout: timeoutStruct,
-            selfRemoval,
+            selfRemovals,
             inboundHead,
             onChainSnapshot
         }: DisputeInputs
@@ -523,7 +685,7 @@ export default class DisputeBuilder {
             ),
             disputer: this.stateManager.signerAddress,
             timeout: timeoutStruct,
-            selfRemoval: selfRemoval,
+            selfRemovals,
             requireExistingDisputeWindow: false,
             latestInboundMessageBlockHash: inboundHead.hash,
             lastInboundMessageBlockHeight: inboundHead.height
@@ -555,41 +717,12 @@ export default class DisputeBuilder {
               ]
             : [lastMilestoneInput, lastMilestoneAuditingData];
 
-        disputeInput.requireExistingDisputeWindow =
-            !(await this.stateManager.diamondStateMachine.localUtilityChecks.hasDisputeReason(
-                disputeInput,
-                auditingData.latestStateSnapshot
-            ));
-        let outputSnapshotData: SnapshotDataStruct;
-        try {
-            outputSnapshotData =
-                await this.stateManager.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
-                    disputeInput,
-                    auditingData.latestStateSnapshot,
-                    latestStateMachineState,
-                    auditingData.inboundMessageBlocks
-                );
-        } catch (error) {
-            const custom = tryDecodeCustomError(error);
-            this.logger.error("Error computing dispute output snapshot data", {
-                forkId,
-                channelId: this.stateManager.channelId,
-                disputeInput: LoggerUtils.getDisputeInputMetadata(disputeInput),
-                auditingData: LoggerUtils.getAuditingMetadata(auditingData),
-                custom,
-                error
-            });
-
-            throw error;
-        }
-
-        const dispute: DisputeStruct = {
-            input: disputeInput,
-            outputSnapshotDataHash: hash(
-                Codec.encode(outputSnapshotData, Type.SnapshotData)
-            ),
+        const dispute = await this.complete(
+            disputeInput,
+            { snapshot: latestStateSnapshot, state: latestStateMachineState },
+            auditingData.inboundMessageBlocks,
             postedAuditingData
-        };
+        );
 
         // ****** TODO - run auditing as a sanity check *******
 
@@ -603,7 +736,54 @@ export default class DisputeBuilder {
             dispute,
             auditingData,
             fraudProofsToApply,
-            observedOnChainSlashes
+            observedOnChainSlashes,
+            chainParticipants: onChainSnapshot.snapshotData
+                .participants as Address[]
+        };
+    }
+
+    /** The dispute of `input` with its window requirement and the output of its latest state. */
+    private async complete(
+        input: DisputeInputStruct,
+        latest: { snapshot: StateSnapshot; state: BytesLike },
+        inboundMessageBlocks: MessageBlockStruct[],
+        postedAuditingData: boolean
+    ): Promise<DisputeStruct> {
+        const latestStateSnapshot = latest.snapshot.toStruct();
+        const disputeInput = { ...input };
+        disputeInput.requireExistingDisputeWindow =
+            !(await this.stateManager.diamondStateMachine.localUtilityChecks.hasDisputeReason(
+                disputeInput,
+                latestStateSnapshot
+            ));
+        let outputSnapshotData: SnapshotDataStruct;
+        try {
+            outputSnapshotData =
+                await this.stateManager.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
+                    disputeInput,
+                    latestStateSnapshot,
+                    latest.state,
+                    inboundMessageBlocks
+                );
+        } catch (error) {
+            const custom = tryDecodeCustomError(error);
+            this.logger.error("Error computing dispute output snapshot data", {
+                forkId: disputeInput.forkId,
+                channelId: this.stateManager.channelId,
+                disputeInput: LoggerUtils.getDisputeInputMetadata(disputeInput),
+                custom,
+                error
+            });
+
+            throw error;
+        }
+
+        return {
+            input: disputeInput,
+            outputSnapshotDataHash: hash(
+                Codec.encode(outputSnapshotData, Type.SnapshotData)
+            ),
+            postedAuditingData
         };
     }
 

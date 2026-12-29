@@ -13,7 +13,12 @@ import {
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import { ReduceOutputStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import {
+    DisputeAuditingDataStruct,
+    DisputeStruct,
+    ReduceOutputStruct
+} from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 export const MilestoneProofEthersType = `tuple(
     ${BlockConfirmationEthersType}[] blockConfirmations
@@ -40,7 +45,7 @@ export const DisputeInputEthersType = `tuple(
     bytes32 disputeAuditingDataHash,
     address disputer,
     ${TimeoutEthersType} timeout,
-    bool selfRemoval,
+    address[] selfRemovals,
     bool requireExistingDisputeWindow
 )`;
 
@@ -58,6 +63,22 @@ export const SignedDisputeEthersType = `tuple(
 export const DisputeConfirmationEthersType = `tuple(
         ${SignedDisputeEthersType} signedDispute,
         bytes[] signatures
+)`;
+
+/** A member's unsigned dispute with all the others need to audit it. */
+export type DisputeView = {
+    dispute: DisputeStruct;
+    auditingData: DisputeAuditingDataStruct;
+    fraudProofs: FraudProofStruct[];
+    /** the chain block the author built it at */
+    chainBlock: number | bigint;
+};
+
+export const DisputeViewEthersType = `tuple(
+    ${DisputeEthersType} dispute,
+    ${DisputeAuditingDataEthersType} auditingData,
+    ${FraudProofEthersType}[] fraudProofs,
+    uint256 chainBlock
 )`;
 
 // ---- Spectate sync payload types ----

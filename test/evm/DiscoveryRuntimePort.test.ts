@@ -1195,7 +1195,7 @@ describe("discovery runtime port", function () {
             peerIndices: [0]
         });
         const dispute = await h.query.getDispute(0, disputeHash!);
-        expect(dispute?.input.selfRemoval).to.equal(true);
+        expect(dispute?.input.selfRemovals.length).to.equal(1);
         expect(
             addressesEqual(String(dispute?.input.disputer), leaver.address)
         ).to.equal(true);
@@ -1231,8 +1231,8 @@ describe("discovery runtime port", function () {
         expect(submissions).to.have.length(1);
         expect(
             Codec.decode(submissions[0].encodedDispute, Type.Dispute).input
-                .selfRemoval
-        ).to.equal(true);
+                .selfRemovals.length
+        ).to.equal(1);
         await leaver.p2pInstance.dispose();
     });
 
@@ -1368,17 +1368,14 @@ describe("discovery runtime port", function () {
         );
         await leaver.p2pInstance.p2pSigner.leaveChannel();
         await waitFor(async () => (await recorder.submissions()).length === 1);
-        // the refused upload rolls its marker back; the leave waits for the
-        // window's reduction (staged with a real dispute in the authored
-        // evidence-expired case)
-        await waitFor(
-            async () =>
-                !(await h
-                    .control(leaver)
-                    .query.didIDispute(h.activeForkId!)
-                    .request())
-        );
+        await h.rpcStub.waitUntilDisputeMutexIdle(leaver.index);
         await TestSession.settleDetached();
+        // the leaver signed its dispute and stays frozen; the leave waits for
+        // the window's reduction (staged with a real dispute in the authored
+        // evidence-expired case)
+        expect(
+            await h.control(leaver).query.didIDispute(h.activeForkId!).request()
+        ).to.equal(true);
         expect(
             await h.control(leaver).query.getLeaveChannelState().request()
         ).to.deep.include({ isLeaveRequested: true });

@@ -8,7 +8,7 @@
 - [`REQ-ENFDIS-1-8CSA6B` (Window bookkeeping integrity)](../../../../../specification/enforcement/dispute-window.md#req-enfdis-1-8csa6b)
 - [`REQ-ENFDIS-2-VV9FPR` (Bounded participation)](../../../../../specification/enforcement/dispute-window.md#req-enfdis-2-vv9fpr)
 - [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
-- [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
+- [`REQ-DIS-2-PKVZ7E` (Upload is limited to dispute-eligible senders)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
 - [`REQ-DIS-3-C4KYSF` (An uploaded dispute records its commitment immediately)](../../../../../specification/disputes/disputes.md#req-dis-3-c4kysf)
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
 - [`REQ-LIF-4-SW8GVY` (Every initiated dispute runs through the dispute game and produces a canonical…)](../../../../../specification/settlement/lifecycle.md#req-lif-4-sw8gvy)
@@ -46,7 +46,7 @@ Upload bookkeeping
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P2` — evidence accepted at period edge
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P3` — kill refresh
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P4` — fully-killed reopen
-- [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P5` — threshold shortcut
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P5` — threshold shortcut
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P6` — throttle boundary
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P7` — auditing-hash mismatch revert
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P8` — disputer-not-sender revert
@@ -87,3 +87,12 @@ Upload bookkeeping
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P44` — a forced upload over the writer's post is refused before its minimum timestamp and accepted at it
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P45` — an upload with the honest minimum timestamp is refused in the deadline's second and valid in the next
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P46` — a forced upload into a window created at the deadline is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P47` — a window opened at the timed-out writer's chain point: an honest timeout is refused, and one with a false minimum is accepted and killed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P48` — a threshold-final upload overrides a contradicting ordinary dispute in the window
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P49` — a dispute that lacks one required signature is ordinary: its window runs
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P50` — a second threshold-final dispute with the same output is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P51` — a fraud proof and a threshold-final dispute without the slashed signature finalize in one transaction
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P52` — a threshold-final dispute is refused for a moved inbound head
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P53` — a second copy of a threshold-final dispute is refused
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P54` — a threshold-final dispute is refused for an early timeout
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P55` — a threshold-final dispute is refused for a listed slash that is not on chain

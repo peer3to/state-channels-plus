@@ -180,19 +180,26 @@ describe("ContractCaller and ContractErrors", () => {
             blockAuthorSigner = signers[1];
         });
 
+        /** A block of `author` with the latest chain timestamp: its posting window is open. */
+        async function currentSignedBlock(
+            author: HardhatEthersSigner,
+            header: factory.BlockFactoryOverrides["header"] = {}
+        ) {
+            const { timestamp } = (await hre.provider.getBlock("latest"))!;
+            return factory.signedBlock({
+                encodedBlock: factory
+                    .block({ header: { ...header, timestamp } }, author)
+                    .encode()
+            });
+        }
+
         it("should handle postBlockCalldata success case", async () => {
             // Create test data using factory
-            const signedBlock = factory.signedBlock(undefined, testSigner);
-
-            // Set maxTimestamp to be in the future (success case)
-            const currentBlock = await hre.provider.getBlock("latest");
-            const maxTimestamp = currentBlock!.timestamp + 100; // 100 seconds in future
+            const signedBlock = await currentSignedBlock(testSigner);
 
             try {
-                const result = await mathChannelManager.postBlockCalldata(
-                    signedBlock,
-                    maxTimestamp
-                );
+                const result =
+                    await mathChannelManager.postBlockCalldata(signedBlock);
 
                 // Should succeed without throwing
                 expect(result).to.not.be.undefined;
@@ -206,20 +213,10 @@ describe("ContractCaller and ContractErrors", () => {
             // the block names the second account as its author while the
             // transaction is sent by the first, so the two payload addresses
             // are different and cannot be swapped without failing
-            const signedBlock = factory.signedBlock({
-                encodedBlock: factory
-                    .block(undefined, blockAuthorSigner)
-                    .encode()
-            });
-
-            const currentBlock = await hre.provider.getBlock("latest");
-            const maxTimestamp = currentBlock!.timestamp + 100;
+            const signedBlock = await currentSignedBlock(blockAuthorSigner);
 
             try {
-                await mathChannelManager.postBlockCalldata(
-                    signedBlock,
-                    maxTimestamp
-                );
+                await mathChannelManager.postBlockCalldata(signedBlock);
                 expect.fail(
                     "Expected ErrorBlockCalldataMsgSenderNotBlockAuthor to be thrown"
                 );
@@ -236,17 +233,30 @@ describe("ContractCaller and ContractErrors", () => {
         });
 
         it("should handle RaceConditionBlockCalldataTimestampTooLate custom error", async () => {
-            const signedBlock = factory.signedBlock();
-
-            // Set maxTimestamp to be in the past (error case)
+            const [, agreementTime, chainFallbackTime] =
+                await mathChannelManager.getAllTimes();
             const currentBlock = await hre.provider.getBlock("latest");
-            const maxTimestamp = currentBlock!.timestamp - 100;
+            // the posting limit of this block ended one second before the
+            // latest chain block
+            const maxTimestamp = BigInt(currentBlock!.timestamp - 1);
+            const signedBlock = factory.signedBlock({
+                encodedBlock: factory
+                    .block(
+                        {
+                            header: {
+                                timestamp:
+                                    maxTimestamp -
+                                    agreementTime -
+                                    chainFallbackTime
+                            }
+                        },
+                        testSigner
+                    )
+                    .encode()
+            });
 
             try {
-                await mathChannelManager.postBlockCalldata(
-                    signedBlock,
-                    maxTimestamp
-                );
+                await mathChannelManager.postBlockCalldata(signedBlock);
                 expect.fail(
                     "Expected RaceConditionBlockCalldataTimestampTooLate to be thrown"
                 );
@@ -256,6 +266,9 @@ describe("ContractCaller and ContractErrors", () => {
                 expect(customError!.errorDescription.name).to.equal(
                     "RaceConditionBlockCalldataTimestampTooLate"
                 );
+                expect(
+                    customError!.errorDescription.args.maxTimestamp
+                ).to.equal(maxTimestamp);
             }
         });
 
@@ -264,21 +277,14 @@ describe("ContractCaller and ContractErrors", () => {
             // factory default and a non-zero transaction count
             const forkId = ethers.id("already-posted-fork");
             const transactionCnt = 7n;
-            const signedBlock = factory.signedBlock({
-                encodedBlock: factory
-                    .block({ header: { forkId, transactionCnt } }, testSigner)
-                    .encode()
+            const signedBlock = await currentSignedBlock(testSigner, {
+                forkId,
+                transactionCnt
             });
 
-            // Set maxTimestamp to be in the future
-            const currentBlock = await hre.provider.getBlock("latest");
-            const maxTimestamp = currentBlock!.timestamp + 100;
-
             // First call should succeed
-            const firstPost = await mathChannelManager.postBlockCalldata(
-                signedBlock,
-                maxTimestamp
-            );
+            const firstPost =
+                await mathChannelManager.postBlockCalldata(signedBlock);
             const firstPostReceipt = await firstPost.wait();
             const firstPostBlock = await hre.provider.getBlock(
                 firstPostReceipt!.blockNumber
@@ -298,10 +304,7 @@ describe("ContractCaller and ContractErrors", () => {
 
             // Second call with the same data should fail
             try {
-                await mathChannelManager.postBlockCalldata(
-                    signedBlock,
-                    maxTimestamp
-                );
+                await mathChannelManager.postBlockCalldata(signedBlock);
                 expect.fail(
                     "Expected ErrorBlockCalldataAlreadyPosted to be thrown"
                 );

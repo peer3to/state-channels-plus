@@ -17,7 +17,7 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function open(OpenChannelConfirmation calldata openChannelConfirmation) public virtual;
 
-    function postBlockCalldata(SignedBlock memory signedBlock, uint256 maxTimestamp) public virtual;
+    function postBlockCalldata(SignedBlock memory signedBlock) public virtual;
 
     function depositAssetsComposable(JoinChannel[] memory joinChannels)
         public

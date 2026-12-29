@@ -10,7 +10,8 @@ import {
     BlockHeight,
     Bytes,
     ForkId,
-    Signature
+    Signature,
+    Timestamp
 } from "@/types/types";
 import { Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -23,7 +24,9 @@ export default class DisputeTimeoutAudit {
     constructor(
         private readonly stateManager: StateManager,
         private readonly disputeFraudProofService: DisputeFraudProofService,
-        private readonly logger: Logger
+        private readonly logger: Logger,
+        /** a peer's view, which is not on chain */
+        private readonly isView: boolean
     ) {}
 
     /**
@@ -84,32 +87,25 @@ export default class DisputeTimeoutAudit {
         }
 
         // [check] isTimedoutTooEarly
-        const timeoutTimestamp = Number(
-            await this.stateManager.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
-                dispute.input.channelId,
-                forkId
-            )
-        );
-        if (!timeoutTimestamp)
-            throw new Error(
-                "Timeout timestamp not found, dispute state not synced locally"
-            );
+        const timeoutTimestamp = await this.getTimeoutTimestamp(dispute);
         const previousPost = await this.getCountedPreviousPost(
             dispute,
             latestBlock
         );
         // the boundary of DisputeFraudProofFacet._handleTimeoutTooEarly: at
-        // the deadline itself the timeout is still too early
+        // the deadline itself the timeout is still too early. The upload
+        // itself refuses a `minTimeStamp` after that time, a view's audit too
         if (
+            (this.isView && timeoutTimestamp < Number(timeout.minTimeStamp)) ||
             timeoutTimestamp <
-            earliestTimeoutTimestamp(
-                this.stateManager.timeConfig,
-                coordinates.height,
-                Math.max(
-                    latestBlock.timestamp,
-                    previousPost?.onChainTimestamp ?? 0
+                earliestTimeoutTimestamp(
+                    this.stateManager.timeConfig,
+                    coordinates.height,
+                    Math.max(
+                        latestBlock.timestamp,
+                        previousPost?.onChainTimestamp ?? 0
+                    )
                 )
-            )
         ) {
             this.disputeFraudProofService.createTimeoutTooEarly(
                 dispute,
@@ -149,16 +145,17 @@ export default class DisputeTimeoutAudit {
         // height is no such evidence: it may be another author's, carry
         // other signature bytes, or be missing (pruned, or not taken on a
         // disputed fork).
-        const timeoutPosting =
+        const recovery =
             latestStateSnapshot && latestStateMachineState !== undefined
-                ? (
-                      await this.recoverPosting(
-                          dispute,
-                          coordinates.height,
-                          timeout.participant as Address
-                      )
-                  ).blockCalldata
+                ? await this.recoverPosting(
+                      dispute,
+                      coordinates.height,
+                      timeout.participant as Address
+                  )
                 : undefined;
+        const timeoutPosting = recovery?.blockCalldata;
+        // a post this node cannot read may be in time: no signature for it
+        if (this.isView && recovery?.isFound && !timeoutPosting) return false;
         if (
             timeoutPosting &&
             latestStateSnapshot &&
@@ -202,6 +199,30 @@ export default class DisputeTimeoutAudit {
         )
             return false;
         return true;
+    }
+
+    /**
+     * When the timeout is judged: at the window's creation, or for a view without a window at
+     * the latest block, read before the posting slots.
+     */
+    private async getTimeoutTimestamp(
+        dispute: DisputeStruct
+    ): Promise<Timestamp> {
+        const { channelId, forkId } = dispute.input;
+        const contract = this.stateManager.stateChannelManagerContract;
+        const windowCreation = Number(
+            await contract.getDisputeWindowCreationTimestamp(channelId, forkId)
+        );
+        if (windowCreation) return windowCreation;
+        if (!this.isView)
+            throw new Error(
+                "Timeout timestamp not found, dispute state not synced locally"
+            );
+        const { blockTimestamp } = await contract.isKillPeriodExpired(
+            channelId,
+            forkId
+        );
+        return Number(blockTimestamp);
     }
 
     /**

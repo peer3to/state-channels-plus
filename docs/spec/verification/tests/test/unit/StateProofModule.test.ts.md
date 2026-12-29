@@ -14,15 +14,15 @@ in-memory stores with two signing wallets and record its finality reports, post 
 forced-exit requests.
 
 A lowered block bound or byte threshold replaces the limit read from the chain or the configuration
-where a case needs a real dispute; the cases at 31 and 32 blocks use the chain's own bound. The marker
-case stages a failed upload by clearing the marker, not by a real failed transaction. The sync cases
+where a case needs a real dispute; the cases at 31 and 32 blocks use the chain's own bound. The freeze
+case stages the release directly, as a node does that dropped its dispute before it signed one. The sync cases
 past the bound use a verified proof served by a real responder.
 
 ## Tests
 
 - `a freeze first counts the signatures merged before it; while frozen a late signature is discarded but its on-chain timestamp is kept, and after resume only a new merge moves finality`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P1, REQ-SP-14-AECZR6.T1.P1
 - `an append to a frozen proof throws and writes nothing; after resume the same block extends the tip`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P2, REQ-SP-14-AECZR6.T1.P2, REQ-BLKSTORE-3-S9V2KC.T1.P1
-- `only this node's own dispute upload freezes the proof: another peer's stored dispute does not, the own-upload marker does, and clearing it after a failed upload unfreezes the proof`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P3, REQ-SP-14-AECZR6.T1.P3
+- `only this node's own dispute freezes the proof: another peer's stored dispute does not, the freeze for its own dispute does, and its release before a signature opens the proof again`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P3, REQ-SP-14-AECZR6.T1.P3
 - `a frozen proof takes a newer chain anchor as its start and stays frozen`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P4, REQ-SP-14-AECZR6.T1.P4
 - `installing a frozen fork's proof again throws and keeps the frozen proof`: UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P5
 - `reinstalling an unfrozen proof of the same fork keeps its audit results`: UNIT-TEST-PROOF-STORE-1-0NPAWR.P1, REQ-DSTORE-4-S6F2M4.T1.P1

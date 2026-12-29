@@ -12,7 +12,7 @@ import {
 import { expect } from "chai";
 
 describe("E2E: dispute validation / disputeInputFields / selfRemoval", function () {
-    it("dispute.input.selfRemoval = true; honest disputer voluntarily exits → dispute commits and disputer removed from participant set", async function () {
+    it("dispute.input.selfRemovals = [dispute.input.disputer]; honest disputer voluntarily exits → dispute commits and disputer removed from participant set", async function () {
         const h = TestSession.getHarness();
         // Larger agreementTime avoids writer-timeout disputes racing self-removal.
         await h.scenario.preDisputeSetup({

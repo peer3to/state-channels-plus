@@ -12,16 +12,26 @@ type StoreOptions = {
 };
 type DidIDispute = boolean;
 
+/** Our part in the dispute of a fork; an entry means our proof of it is frozen. */
+type OwnDispute = {
+    /** we signed a dispute of the fork, our own or a merged one: the freeze is permanent */
+    hasSigned: boolean;
+    /** the chain accepted a dispute of ours */
+    isAccepted: boolean;
+    /** the outcome (`outputSnapshotDataHash`) of the merged dispute we signed */
+    signedOutcome?: Hash;
+};
+
 export class DisputeStorage {
     // ====================================
     // STORAGE MAPS
     // ====================================
     private disputes: Map<Hash, DisputeConfirmationStruct>;
-    private disputedForks: Map<ForkId, DidIDispute>;
+    private ownDisputes: Map<ForkId, OwnDispute>;
 
     constructor() {
         this.disputes = new Map();
-        this.disputedForks = new Map();
+        this.ownDisputes = new Map();
     }
 
     // ====================================
@@ -41,8 +51,37 @@ export class DisputeStorage {
         return this.storeDisputeConfirmation(disputeConfirmation, options);
     }
 
+    /** Freezes `forkId`, or releases it while we signed no dispute of it. */
     storeDisputedFork(forkId: ForkId, disputed: boolean): void {
-        this.disputedForks.set(forkId, disputed);
+        const own = this.ownDisputes.get(forkId);
+        if (disputed && !own)
+            this.ownDisputes.set(forkId, {
+                hasSigned: false,
+                isAccepted: false
+            });
+        if (!disputed && !own?.hasSigned) this.ownDisputes.delete(forkId);
+    }
+
+    /** Freezes `forkId` for good, before we sign. We never sign another merged `outcome`. */
+    storeSignedDispute(forkId: ForkId, outcome?: Hash): void {
+        const own = this.ownDisputes.get(forkId);
+        if (outcome && own?.signedOutcome && own.signedOutcome !== outcome)
+            throw new Error(
+                `DisputeStorage - another outcome of fork ${forkId} is signed: ${own.signedOutcome}`
+            );
+        this.ownDisputes.set(forkId, {
+            hasSigned: true,
+            isAccepted: own?.isAccepted ?? false,
+            signedOutcome: own?.signedOutcome ?? outcome
+        });
+    }
+
+    storeAcceptedDispute(forkId: ForkId): void {
+        this.ownDisputes.set(forkId, {
+            ...this.ownDisputes.get(forkId),
+            hasSigned: true,
+            isAccepted: true
+        });
     }
 
     /*────────────────────────────────────────────────────────────────────────────
@@ -100,8 +139,19 @@ export class DisputeStorage {
             : undefined;
     }
 
+    /** Whether our proof of `forkId` is frozen. */
     didIDispute(forkId: ForkId): DidIDispute {
-        return this.disputedForks.get(forkId) ?? false;
+        return this.ownDisputes.has(forkId);
+    }
+
+    /** Whether the chain accepted a dispute of ours. */
+    isOwnDisputeAccepted(forkId: ForkId): boolean {
+        return this.ownDisputes.get(forkId)?.isAccepted ?? false;
+    }
+
+    /** The outcome of the merged dispute of `forkId` we signed. */
+    getSignedOutcome(forkId: ForkId): Hash | undefined {
+        return this.ownDisputes.get(forkId)?.signedOutcome;
     }
 
     /** Whether a dispute of `forkId` is stored. */
@@ -115,9 +165,9 @@ export class DisputeStorage {
     // DELETE
     // ====================================
 
-    /** Drops a fork's disputes and own-upload marker once its reduction is final on chain. */
+    /** Drops a fork's disputes and our part in them once its reduction is final on chain. */
     deleteFork(forkId: ForkId): void {
-        this.disputedForks.delete(forkId);
+        this.ownDisputes.delete(forkId);
         for (const [disputeHash, confirmation] of this.disputes)
             if (this.forkOf(confirmation) === forkId)
                 this.disputes.delete(disputeHash);

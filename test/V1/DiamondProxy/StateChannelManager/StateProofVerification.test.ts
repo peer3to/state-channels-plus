@@ -331,7 +331,7 @@ function buildPostedDispute(options: {
                     participantSignatureOnPreviousBlock: "0x"
                 },
                 requireExistingDisputeWindow: false,
-                selfRemoval: false
+                selfRemovals: []
             },
             postedAuditingData: true,
             outputSnapshotDataHash: ethers.ZeroHash

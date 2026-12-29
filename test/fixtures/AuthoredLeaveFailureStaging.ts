@@ -1,7 +1,6 @@
 // @spec-test-coverage-ignore: authored-leave fallback staging for mapped runtime cases
 import { addressesEqual } from "@/utils";
 import { MathTestSession as TestSession } from "@test/harness";
-import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 /**
@@ -57,15 +56,11 @@ export async function assertAuthoredLeaveFallback(
         expect(await recorder.submissions()).to.have.length(1);
         if (failure === "evidence-expired") {
             // the chain refuses the fallback when the fork's window already
-            // holds commitments -> the refused upload rolls its marker back
-            // and the leave waits for that window's reduction
-            await waitFor(
-                async () =>
-                    !(await h
-                        .control(leaver)
-                        .query.didIDispute(forkId)
-                        .request())
-            );
+            // holds commitments -> the fork stays frozen and the leave waits
+            // for that window's reduction
+            expect(
+                await h.control(leaver).query.didIDispute(forkId).request()
+            ).to.equal(true);
             await recorder.restore();
             // a committed self-removal stands in for that window; its
             // reduction drops the leaver

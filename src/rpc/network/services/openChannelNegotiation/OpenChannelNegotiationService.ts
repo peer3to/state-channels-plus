@@ -2,7 +2,6 @@ import {
     DEFAULT_JOIN_AMOUNT,
     OPEN_CHANNEL_DEADLINE_SECONDS,
     OPEN_CHANNEL_MIN_REMAINING_SECONDS,
-    compareAddresses,
     deriveNegotiatedChannel,
     getOpenChannelProposalMismatch,
     openChannelJoins,
@@ -43,6 +42,7 @@ import {
     isProvenSubmissionFailure,
     tryDecodeCustomError
 } from "@/utils";
+import { compareAddresses } from "@/utils/address";
 import { requireBytes32 } from "@/utils/bytes32";
 import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";

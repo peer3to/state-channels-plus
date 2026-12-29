@@ -1,10 +1,12 @@
-import { Block } from "@/models";
 import { Status } from "@/types";
 import {
     commitmentOf,
     committedDisputeLogs
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
-import { stageFinalDisputeOverTailTheSlashedPeerLacks } from "@test/fixtures/SlashedPeerFinalTailStaging";
+import {
+    resolveFinalDisputeOnHonest,
+    stageFinalDisputeOverTailTheSlashedPeerLacks
+} from "@test/fixtures/SlashedPeerFinalTailStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -391,29 +393,36 @@ describe("E2E: final dispute resolution", function () {
         }
     });
 
-    it("a threshold-final dispute ends at an unfinalized tail the slashed, excluded peer never received → the slashed peer fails fatally on the missing latest state and aborts, the honest peers install the successor and author on it", async function () {
+    it("a threshold-final dispute ends at an unfinalized tail the slashed, excluded peer never received → the slashed peer replays the dispute's proof, installs the successor without a seat and leaves the channel with no abort, the honest peers author on the successor", async function () {
         const h = TestSession.getHarness();
-        const { forkId, slashed, honest, tailHeight, submitted } =
+        const { forkId, slashed, honest, submitted } =
             await stageFinalDisputeOverTailTheSlashedPeerLacks(h);
-        // premise: the final dispute's latest state is the tail
-        const lastRun =
-            submitted.dispute.input.stateProof.milestones.at(
-                -1
-            )!.blockConfirmations;
-        expect(Block.fromBlockConfirmation(lastRun.at(-1)!).height).to.equal(
-            tailHeight
-        );
 
-        await h.dispute.resolveFinalDispute(submitted, {
-            honestPeerIndices: honest
-        });
-        await h.assert.dispute.reductionCompletedWait({
-            sourceForkId: forkId,
-            reducedForkId: submitted.finalResolution.forkId,
-            peerIndices: honest
-        });
-        // the final dispute's commit fails the slashed peer's event
-        // pipeline: the latest state is missing, and it aborts
+        await resolveFinalDisputeOnHonest(h, forkId, honest, submitted);
+        await h.event.waitUntilLeftChannel(slashed.index);
+        expect((await h.peerForkIds([slashed]))[0]).to.equal(
+            submitted.finalResolution.forkId
+        );
+        expect(await h.control(slashed).query.getStatus().request()).to.equal(
+            Status.SYNCED
+        );
+        for (const { index } of h.peers)
+            expect(h.event.getEventCallCount(index, "onAbort")).to.equal(0);
+    });
+
+    it("the slashed, excluded peer holds neither the unfinalized tail of a threshold-final dispute nor the state the tail starts from → it fails fatally on the missing latest state and aborts, the honest peers author on the successor", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, slashed, honest, submitted } =
+            await stageFinalDisputeOverTailTheSlashedPeerLacks(
+                h,
+                // no state to replay from
+                (peer) =>
+                    h.execOnHost(peer, (sm) => {
+                        sm.stateProof.getReductionState = () => undefined;
+                    })
+            );
+
+        await resolveFinalDisputeOnHonest(h, forkId, honest, submitted);
         await h.event.waitForPeers("onAbort", [slashed.index], 1);
         await h.event.waitForPeers("onStatusChanged", [slashed.index], 1);
         expect(slashed.eventSpies.onStatusChanged?.lastCall.args).to.deep.equal(
@@ -421,12 +430,5 @@ describe("E2E: final dispute resolution", function () {
         );
         for (const index of honest)
             expect(h.event.getEventCallCount(index, "onAbort")).to.equal(0);
-        // the slashed peer's failure does not reach the honest peers
-        await h.transition.advanceState({
-            count: 1,
-            waitForPeers: honest,
-            waitForFinalization: true
-        });
-        await h.assert.sync.peersInSyncWait({ peerIndices: honest });
     });
 });

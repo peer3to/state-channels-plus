@@ -72,7 +72,12 @@ export async function refusedBundleCalls(
     const refusals = new Map</* transaction hash */ string, string[]>();
     for (const log of logs) {
         const transaction = await log.getTransaction();
-        if (transaction.from !== transactionFrom) continue;
+        // the node and the accounts serve other tests' channels too
+        if (
+            transaction.from !== transactionFrom ||
+            !String(transaction.data).includes(String(h.channelId).slice(2))
+        )
+            continue;
         const name = tryDecodeCustomError({ data: log.args.failure })?.name;
         refusals.set(log.transactionHash, [
             ...(refusals.get(log.transactionHash) ?? []),

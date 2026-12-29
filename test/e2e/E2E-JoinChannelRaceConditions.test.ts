@@ -375,7 +375,7 @@ describe("E2E: Join channel race conditions", function () {
             const dispute = joiner.eventSpies.onInitiatingDispute!.lastCall
                 .args[1] as DisputeStruct;
 
-            expect(dispute.input.selfRemoval).to.equal(true);
+            expect(dispute.input.selfRemovals.length).to.equal(1);
             expect(
                 Number(dispute.input.lastInboundMessageBlockHeight)
             ).to.be.greaterThan(0);
@@ -436,7 +436,7 @@ describe("E2E: Join channel race conditions", function () {
             const { dispute, disputeConfirmation, auditingData } =
                 await h.dispute.fetchConstructedDispute(joiner.index, forkId);
             // premise: the honest self-removal dispute replays the JOIN last
-            expect(dispute.input.selfRemoval).to.equal(true);
+            expect(dispute.input.selfRemovals.length).to.equal(1);
             const join = auditingData.inboundMessageBlocks.at(-1)!;
             expect(hash(Codec.encode(join, Type.MessageBlock))).to.equal(
                 chainInboundHead

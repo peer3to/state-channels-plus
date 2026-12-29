@@ -387,7 +387,7 @@ export async function postReasonlessDispute(
         dispute.input.timeout.participant =
             "0x0000000000000000000000000000000000000000";
         dispute.input.onChainSlashes = [];
-        dispute.input.selfRemoval = false;
+        dispute.input.selfRemovals = [];
         dispute.input.requireExistingDisputeWindow = false;
     });
 }

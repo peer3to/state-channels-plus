@@ -387,7 +387,7 @@ export async function assertRefusalAfterLiveForkSwitch(
                 .request()
         }).to.deep.equal({
             recoveries: 0,
-            marker: false,
+            marker: true,
             disposed: false
         });
         expect(await recording!.submissions()).to.have.length(1);

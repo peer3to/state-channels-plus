@@ -142,6 +142,15 @@ export type ConstructDisputeHold = {
     release: () => Promise<void>;
 };
 
+/** A peer's provider that lags the chain, by `lagChainView`. */
+export type LaggedChainView = {
+    pinnedBlock: number;
+    headReads: () => Promise<number>;
+    chainHeadWaitsEntered: () => Promise<number>;
+    chainHeadWaitsSettled: () => Promise<number>;
+    release: () => Promise<boolean>;
+};
+
 /**
  * RPC-method stubs that wrap a service's `createRPCMethods` host-side.
  *
@@ -714,13 +723,7 @@ export class RpcStubActions<
     async lagChainView(
         peerIndex: number,
         options: { holdLogs?: boolean; atBlock?: number } = {}
-    ): Promise<{
-        pinnedBlock: number;
-        headReads: () => Promise<number>;
-        chainHeadWaitsEntered: () => Promise<number>;
-        chainHeadWaitsSettled: () => Promise<number>;
-        release: () => Promise<boolean>;
-    }> {
+    ): Promise<LaggedChainView> {
         const ctl = () => this.peerStub(peerIndex);
         const pinnedBlock = await ctl()
             .stubLagChainView(options.holdLogs ?? true, options.atBlock)

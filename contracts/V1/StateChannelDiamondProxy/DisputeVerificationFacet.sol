@@ -18,7 +18,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
             _generateDisputeOutputState(
                 latestStateMachineState,
                 disputeInput.onChainSlashes,
-                _selfRemovals(disputeInput),
+                disputeInput.selfRemovals,
                 disputeInput.timeout.participant,
                 inboundMessageBlocks,
                 latestStateSnapshot
@@ -59,7 +59,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         return _generateDisputeOutputState(
             latestStateMachineState,
             disputeInput.onChainSlashes,
-            _selfRemovals(disputeInput),
+            disputeInput.selfRemovals,
             disputeInput.timeout.participant,
             inboundMessageBlocks,
             latestStateSnapshot
@@ -147,7 +147,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
             }
 
             // ***** reducedOutput.selfRemovals *****
-            if (dispute.input.selfRemoval) {
+            if (dispute.input.selfRemovals.length > 0) {
                 selfRemovalParticipants[selfRemovalCount++] = dispute.input.disputer;
             }
         }
@@ -602,12 +602,6 @@ contract DisputeVerificationFacet is StateChannelCommon {
         disputeWindow.evidence.isKilled[index] = true;
 
         emit DisputeKilled(dispute.input.channelId, forkId, dispute.input.disputer, commitment);
-    }
-
-    /// The dispute's self-removal: its disputer when `selfRemoval` is set.
-    function _selfRemovals(DisputeInput memory disputeInput) internal pure returns (address[] memory removals) {
-        removals = new address[](disputeInput.selfRemoval ? 1 : 0);
-        if (disputeInput.selfRemoval) removals[0] = disputeInput.disputer;
     }
 
     function checkDisputeAuditingDataCommitment(Dispute memory dispute, DisputeAuditingData memory disputeAuditingData)

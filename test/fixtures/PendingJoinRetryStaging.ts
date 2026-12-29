@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: a refused timeout next to a pending JOIN, exercised by the DisputeManager declarations
+import { postRestampedBlock } from "./LatePostStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { Codec, Type } from "@/utils";
 import {
@@ -10,9 +11,9 @@ import { stageHiddenPredecessor } from "@test/fixtures/HiddenPredecessorStaging"
 
 /**
  * Charlie's JOIN is on chain and Bob's history does not consume it. Bob's
- * plain timeout of Alice is held at its send while she posts her block after
- * her deadline, then really sent. Returns once a dispute of Bob landed: his
- * uploads in order and the landed one.
+ * plain timeout of Alice is held at its send while she posts her block with a
+ * timestamp after her turn, then really sent. Returns once a dispute of Bob
+ * is on chain: his uploads in order and the accepted one.
  */
 export async function runTimeoutRefusedWithPendingJoin(h: MathPeerTestHarness) {
     const { alice, bob, forkId, hidden, encodedHiddenBlock, restoreBobIntake } =
@@ -26,7 +27,7 @@ export async function runTimeoutRefusedWithPendingJoin(h: MathPeerTestHarness) {
     await recorder.waitUntilHeld();
     await restoreBobIntake();
     h.event.resetEventSpies();
-    await h.transition.postBlockCalldataOnChainWait(alice, encodedHiddenBlock);
+    await postRestampedBlock(h, alice, encodedHiddenBlock);
     await h.event.waitUntilEventOccurs("onBlockCalldataPosted", undefined, [
         bob.index
     ]);

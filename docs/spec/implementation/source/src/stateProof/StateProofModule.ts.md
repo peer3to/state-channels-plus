@@ -23,14 +23,14 @@
 
 ## UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T
 
-Freeze: the own-upload marker fixes the proof
+Freeze: this node's own dispute fixes the proof
 
-- Setup: Real sessions with a final block and an unfinalized tail; set and clear the own-upload marker on one peer; merge signatures, append a block, adopt a chain anchor and install the fork again while the marker is set
-- Oracle: While frozen, the stored proof, its final point, its tip and its stored signatures stay equal to the values read at the freeze; the only changes are a newer anchor and an on-chain timestamp; after the marker is cleared, new input is taken
+- Setup: Real sessions with a final block and an unfinalized tail; set and release the freeze on one peer; merge signatures, append a block, adopt a chain anchor and install the fork again while it is frozen
+- Oracle: While frozen, the stored proof, its final point, its tip and its stored signatures stay equal to the values read at the freeze; the only changes are a newer anchor and an on-chain timestamp; after the release, new input is taken
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P1` — signatures merged before the freeze count; a late signature while frozen is discarded, its on-chain timestamp is kept, and after resume only a new merge moves finality
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P2` — an append to a frozen proof throws and writes nothing; after resume the same block extends the tip
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P3` — another peer's stored dispute does not freeze the proof; the own-upload marker does, and its removal unfreezes it
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P3` — another peer's stored dispute does not freeze the proof; the freeze for the node's own dispute does, and its release opens it again
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P4` — a frozen proof takes a newer chain anchor as its start and stays frozen
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-1-0BM46T.P5` — an install of a frozen fork throws and keeps the frozen proof
 

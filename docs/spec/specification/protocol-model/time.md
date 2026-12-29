@@ -222,10 +222,12 @@ never builds a fraud proof from incomplete timing data
 **Boundary behavior (normative, as specified):** both bounds are inclusive — the adjudicator flags
 fraud only for `ts < lower` or `ts > upper`, so a timestamp exactly at either bound is valid.
 
-**Late on-chain posting** is objectively checkable too: a block whose calldata was posted on-chain after the
+**Late on-chain posting.** The chain refuses a post after the block's own timestamp + `agreementTime` + `chainFallbackTime`
+([`REQ-DA-2-KYZ70M`](../security/data-availability.md#req-da-2-kyz70m)), so a block with a valid timestamp is never posted late. A block whose timestamp is above its upper bound can be.
+A block whose calldata was posted on-chain after the
 timeout deadline of its slot (§5.3) is rejected (`OnChainPostTiming.TOO_LATE`), while posting exactly at the
-deadline is on time. No fraud proof exists for a late post: a valid signed timestamp with a late post is no
-provable violation. The peers do not sign the block and time its author out by force
+deadline is on time. A late post by itself has no fraud proof; the timestamp has one, unless its proof is not possible, for example
+because the predecessor's author posted a different block. The peers do not sign the block and time its author out by force
 ([`REQ-DISPUTE-PIPE-12-F85KF2` (Force a timeout only over a rejected posted block)](../disputes/dispute-processing.md#req-dispute-pipe-12-f85kf2)).
 
 **Where the posting time is read.** A block received within `agreementTime` of the local estimated

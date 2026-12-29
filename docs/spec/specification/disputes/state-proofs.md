@@ -120,7 +120,7 @@ by [synchronization.md](../peer-communication/synchronization.md); the upload li
 fork to submit its own dispute ([`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](dispute-processing.md#req-dispute-pipe-8-bvr8xv)).
 Another peer's dispute starts an audit; it does not freeze the proof. A frozen
 proof takes no block, no signature, no finality advance, no compaction and no pruning. The only exception
-is a newer chain anchor, which re-roots it. When signing resumes after a failed upload, the updates resume too. The
+is a newer chain anchor, which re-roots it. It also freezes when the peer signs a merged dispute ([`REQ-DISPUTE-AGREE-3-W2G7HF` (Commit to one outcome)](dispute-processing.md#req-dispute-agree-3-w2g7hf)). When an attempt that signed no dispute releases the freeze, the updates resume. The
 freeze keeps the state from which other views are audited and reduced.
 
 ## Pruning and retention
@@ -1312,7 +1312,7 @@ The frozen proof changes only through a newer chain anchor; updates resume with 
 
 <a id="req-sp-14-aeczr6.t1.p4"></a>`REQ-SP-14-AECZR6.T1.P4` — A newer chain anchor arrives during the freeze: the proof is re-rooted.
 
-<a id="req-sp-14-aeczr6.t1.p5"></a>`REQ-SP-14-AECZR6.T1.P5` — The own upload fails and signing resumes: the next signature merges and finality advances.
+<a id="req-sp-14-aeczr6.t1.p5"></a>`REQ-SP-14-AECZR6.T1.P5` — An attempt that signed no dispute releases the freeze: the next signature merges and finality advances.
 
 <a id="req-sp-14-aeczr6.t1.p6"></a>`REQ-SP-14-AECZR6.T1.P6` — A competing view that branches below the later possible final point is audited from the frozen state.
 

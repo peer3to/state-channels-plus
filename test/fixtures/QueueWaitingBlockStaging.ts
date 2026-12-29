@@ -130,10 +130,10 @@ async function freezeCurrentFork(
     );
 }
 
-/** Drops the peer's own dispute marker, as a refused upload does. */
+/** Drops the peer's own dispute marker, as an attempt without a reason does. */
 async function endFreeze(h: MathPeerTestHarness, peer: Peer): Promise<void> {
     await h.execOnHost(peer, (sm) =>
-        sm.disputeManager["releaseMarker"](sm.forkId)
+        sm.disputeManager["releaseFreeze"](sm.forkId)
     );
 }
 

@@ -111,7 +111,7 @@ contract DepartedTimeoutCalldataPostedTest is TimeoutCalldataPostedStaging {
         SignedBlock memory signedBlock =
             SignedBlock({encodedBlock: encodedBlock, signature: _sign(authorPk, encodedBlock)});
         vm.prank(vm.addr(authorPk));
-        diamond.postBlockCalldata(signedBlock, block.timestamp);
+        diamond.postBlockCalldata(signedBlock);
 
         TimeoutCalldataPosted memory proof = abi.decode(proofs[0].encodedProof, (TimeoutCalldataPosted));
         proof.postedBlock = signedBlock;

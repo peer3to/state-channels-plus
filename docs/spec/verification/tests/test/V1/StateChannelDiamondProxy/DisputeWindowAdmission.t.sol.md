@@ -24,7 +24,7 @@ Exercises the public component behavior listed below with real contract or runti
 - `testFuzz_trueFinalizedWindowRefused`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P13, UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB.P7
 - `testFuzz_falseAbsentWindowKeepsAdmission`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P14, UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB.P8
 - `testFuzz_falseFullyKilledExpiredWindowKeepsAdmission`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P15, UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB.P9
-- `testFuzz_killedDisputersSecondUploadInTheEvidencePeriodRefused`: REQ-ENFDIS-2-VV9FPR.T1.P7
+- `testFuzz_killedDisputersFinalUploadInTheEvidencePeriodAccepted`: REQ-ENFDIS-2-VV9FPR.T1.P7
 - `testFuzz_killedDisputersSecondUploadInTheReopenedWindowRefused`: REQ-DIS-2-PKVZ7E.T1.P44
 - `testFuzz_reopenedWindowTakesOneDisputeOfEachParticipant`: REQ-ENFDIS-1-8CSA6B.T1.P6
 - `testFuzz_currentSnapshotParticipantWithOldJoinCanUpload`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P9, REQ-DIS-2-PKVZ7E.T1.P17

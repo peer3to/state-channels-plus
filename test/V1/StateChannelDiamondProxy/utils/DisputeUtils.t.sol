@@ -27,7 +27,7 @@ contract DisputeUtilsTest is Test {
     function test_reason_selfRemovalStillCountsWhenFlagFalse() public pure {
         DisputeInput memory input;
         StateSnapshot memory snapshot;
-        input.selfRemoval = true;
+        input.selfRemovals = new address[](1);
         assertTrue(_hasDisputeReason(input, snapshot));
     }
 
@@ -52,7 +52,7 @@ contract DisputeUtilsTest is Test {
         assertFalse(_hasDisputeReason(input, snapshot));
         input.requireExistingDisputeWindow = true;
         input.timeout.participant = address(1);
-        input.selfRemoval = true;
+        input.selfRemovals = new address[](1);
         input.lastInboundMessageBlockHeight = 1;
         assertFalse(_hasDisputeReason(input, snapshot));
     }

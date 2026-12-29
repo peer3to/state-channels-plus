@@ -729,6 +729,7 @@ describe("Codec", function () {
             [codecValues.exitChannelBlock(), Type.ExitChannelBlock],
             [codecValues.exitChannel(), Type.ExitChannel],
             [codecValues.disputeAuditingData(), Type.DisputeAuditingData],
+            [codecValues.disputeView(), Type.DisputeView],
             [codecValues.messageBlock(), Type.MessageBlock],
             [codecValues.balance(), Type.Balance],
             [codecValues.signedBlock(), Type.SignedBlock],

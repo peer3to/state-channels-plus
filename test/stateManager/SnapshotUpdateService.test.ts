@@ -711,6 +711,11 @@ describe("SnapshotUpdateService", function () {
         });
         for (const peer of h.peers) {
             await h.control(peer).stub.stubPostStateSnapshot().request();
+            // nobody posts the fork a final dispute settles
+            await h.execOnHost(peer, (sm) => {
+                sm.reductionManager.adoptActiveFork = () => undefined;
+                return true;
+            });
         }
 
         const first = await h.dispute.submitFinalDispute({

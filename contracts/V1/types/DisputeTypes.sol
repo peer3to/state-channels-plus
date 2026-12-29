@@ -52,8 +52,8 @@ struct DisputeInput {
     // ========================== optional ===============================
     /// @notice Timeout for the dispute
     Timeout timeout;
-    /// @notice Self removal for the dispute
-    bool selfRemoval;
+    /// @notice The members that leave: only the disputer in an ordinary dispute, any signer in a final one
+    address[] selfRemovals;
     /// @notice Admission requires an existing open window; acceptance supplies a dispute reason.
     bool requireExistingDisputeWindow;
 }
@@ -76,7 +76,7 @@ struct Timeout {
     /// @dev minimum timestamp where this timeout is valid
     uint256 minTimeStamp;
     /// @dev True when the timed-out participant posted a block that is not accepted (late, or not linked to the latest
-    /// state). The upload then ignores that post; the minimum timestamp and the window's age still apply.
+    /// state), and always in a dispute that every member signed. The upload then ignores that post; the minimum timestamp and the window's age still apply.
     bool isForced;
     /// @dev the author of the block before `blockHeight` (zero for block zero) and whether that block was posted. The
     /// upload verifies the status; for another producer it does not count as "not posted"

@@ -238,7 +238,7 @@ describe("E2E: Force Join Dispute", function () {
         );
         const [submission] = await recorder.submissions();
         const dispute = Codec.decode(submission.encodedDispute, Type.Dispute);
-        expect(dispute.input.selfRemoval).to.equal(true);
+        expect(dispute.input.selfRemovals.length).to.equal(1);
         expect(addressesEqual(dispute.input.disputer, joiner.address)).to.equal(
             true
         );

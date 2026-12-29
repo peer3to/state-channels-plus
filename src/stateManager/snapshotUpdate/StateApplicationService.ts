@@ -320,6 +320,7 @@ export default class StateApplicationService {
             latest.timestamp,
             replay?.accepted
         );
+        sm.p2pManager.localRpc.disputeAgreementService.onForkInstalled();
     }
 
     /**

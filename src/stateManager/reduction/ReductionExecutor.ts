@@ -212,8 +212,8 @@ export default class ReductionExecutor {
                 this.stateManager.abort();
                 return;
             }
-            // a member must hold what the chain selected: its view ranks or it
-            // audited the winner. Missing data is a bug, never waited out
+            // a member must hold what the chain selected: its view ranks,
+            // or it audited or can replay the winner. Missing data is a bug, never waited out
             throw new Error(
                 `Reduction of fork ${forkId}: the reduced head's state or inbound run is missing`
             );

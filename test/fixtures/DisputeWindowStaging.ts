@@ -29,7 +29,7 @@ export async function assertStateOnlyContribution(
     expect(contribution.dispute.input.requireExistingDisputeWindow).to.equal(
         true
     );
-    expect(contribution.dispute.input.selfRemoval).to.equal(false);
+    expect(contribution.dispute.input.selfRemovals.length).to.equal(0);
     contribution.dispute.postedAuditingData = withCalldata;
     await h.tamper.resignDispute(
         contributor.signer,

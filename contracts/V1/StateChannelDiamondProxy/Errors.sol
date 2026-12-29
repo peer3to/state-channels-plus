@@ -70,6 +70,7 @@ error CantWithdrawMoreThanDeposits(uint256 totalDepositAmount, uint256 totalWith
 
 //Dispute errors
 error ErrorDisputerNotMsgSender(address expectedDisputer, address actualSender);
+error ErrorSelfRemovalNotDisputer(address disputer);
 error ErrorDisputeChallengePeriodExpired(uint256 challengePeriodEnd, uint256 currentTimestamp);
 error ErrorDisputeAlreadyPosted(bytes32 forkId, address disputer);
 error ErrorCantParticipateInDispute(bytes32 channelId, address participant);

@@ -23,6 +23,9 @@ export { default as SpectateRpcMethods } from "./spectate/SpectateRpcMethods";
 export { default as IsForkDisputedService } from "./isForkDisputedService/IsForkDisputedService";
 export { default as IsForkDisputedRpcMethods } from "./isForkDisputedService/IsForkDisputedRpcMethods";
 
+export { default as DisputeAgreementService } from "./disputeAgreement/DisputeAgreementService";
+export { default as DisputeAgreementRpcMethods } from "./disputeAgreement/DisputeAgreementRpcMethods";
+
 export { default as JoinChannelService } from "./joinChannel/JoinChannelService";
 export { DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS } from "@/utils/config";
 export { default as JoinChannelRpcMethods } from "./joinChannel/JoinChannelRpcMethods";

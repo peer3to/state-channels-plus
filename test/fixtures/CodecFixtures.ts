@@ -79,6 +79,12 @@ export const codecValues = {
         balance: { amount: 29n, data: factory.hexString(3) }
     }),
     disputeAuditingData: auditingData,
+    disputeView: () => ({
+        dispute: factory.dispute(),
+        auditingData: auditingData(),
+        fraudProofs: [],
+        chainBlock: 7n
+    }),
     messageBlock: () =>
         factory.messageBlock({
             messages: [

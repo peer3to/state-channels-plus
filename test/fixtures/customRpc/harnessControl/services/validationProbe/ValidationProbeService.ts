@@ -2,7 +2,6 @@
 import { recordValidationBoundary } from "./RecordingValidationStrategy";
 import ValidationProbeRpcMethods from "./ValidationProbeRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
-import Clock from "@/Clock";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
@@ -358,8 +357,7 @@ export class ValidationProbeService extends ANetworkRpcService<
         encodedSignedBlock: string
     ): Promise<{ transactionHash: string }> {
         const tx = await this.sm.stateChannelManagerContract.postBlockCalldata(
-            Codec.decode(encodedSignedBlock, Type.SignedBlock),
-            Clock.getTimeInSeconds() + 1000
+            Codec.decode(encodedSignedBlock, Type.SignedBlock)
         );
         return { transactionHash: tx.hash };
     }

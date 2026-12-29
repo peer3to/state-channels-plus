@@ -85,7 +85,7 @@ contract StateChannelManagerProxyRegistrationTest is Test {
         assertFalse(foundBefore, "commitment must be absent before the rejected post");
         assertEq(commitmentBefore, bytes32(0), "commitment must be absent before the rejected post");
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
-        proxy.postBlockCalldata(noncanonical, block.timestamp);
+        proxy.postBlockCalldata(noncanonical);
         (bool foundAfter, bytes32 commitmentAfter) = StateChannelManagerInterface(address(proxy))
             .getBlockCallDataCommitment(b.transaction.header.channelId, b.transaction.header.forkId, 1, address(this));
         assertFalse(foundAfter, "rejected post must not store a commitment");
@@ -99,9 +99,9 @@ contract StateChannelManagerProxyRegistrationTest is Test {
         SignedBlock memory noncanonical =
             SignedBlock({encodedBlock: abi.encodePacked(canonical, bytes32(uint256(0x1234))), signature: hex""});
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
-        proxy.postBlockCalldata(noncanonical, block.timestamp);
+        proxy.postBlockCalldata(noncanonical);
         SignedBlock memory signedBlock = SignedBlock({encodedBlock: canonical, signature: hex""});
-        proxy.postBlockCalldata(signedBlock, block.timestamp);
+        proxy.postBlockCalldata(signedBlock);
         bytes32 expected = keccak256(abi.encode(signedBlock, block.timestamp));
         (bool found, bytes32 commitment) = StateChannelManagerInterface(address(proxy))
             .getBlockCallDataCommitment(b.transaction.header.channelId, b.transaction.header.forkId, 1, address(this));

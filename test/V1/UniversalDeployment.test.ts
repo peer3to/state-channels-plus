@@ -202,13 +202,27 @@ describe("Universal Deployment", () => {
             );
 
             const currentBlock = await ethers.provider.getBlock("latest");
-            const signedBlock = factory.signedBlock(undefined, deployer);
+            const [, agreementTime, chainFallbackTime] =
+                await diamondContract.getAllTimes();
+            const maxTimestamp = BigInt(currentBlock!.timestamp - 1);
+            const signedBlock = factory.signedBlock({
+                encodedBlock: factory
+                    .block(
+                        {
+                            header: {
+                                timestamp:
+                                    maxTimestamp -
+                                    agreementTime -
+                                    chainFallbackTime
+                            }
+                        },
+                        deployer
+                    )
+                    .encode()
+            });
             let proxyFailure: any;
             try {
-                await diamondContract.postBlockCalldata(
-                    signedBlock,
-                    currentBlock!.timestamp - 1
-                );
+                await diamondContract.postBlockCalldata(signedBlock);
             } catch (error) {
                 proxyFailure = error;
             }
@@ -218,11 +232,10 @@ describe("Universal Deployment", () => {
             expect(proxyError?.name).to.equal(
                 "RaceConditionBlockCalldataTimestampTooLate"
             );
-            // the deadline passed to postBlockCalldata was one second before the
-            // latest block, so the chain reverted with exactly that comparison
-            expect(proxyError?.args.maxTimestamp).to.equal(
-                BigInt(currentBlock!.timestamp - 1)
-            );
+            // the posting limit of the block ended one second before the
+            // latest chain block, so the chain reverted with exactly that
+            // comparison
+            expect(proxyError?.args.maxTimestamp).to.equal(maxTimestamp);
             expect(Number(proxyError?.args.currentTimestamp)).to.be.greaterThan(
                 Number(proxyError?.args.maxTimestamp)
             );

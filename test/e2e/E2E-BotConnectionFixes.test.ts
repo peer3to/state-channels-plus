@@ -194,7 +194,7 @@ describe("E2E: Bot connection fixes", function () {
                 Type.Dispute
             );
             expect(dispute.input.disputer).to.equal(founders[index].address);
-            expect(dispute.input.selfRemoval).to.equal(true);
+            expect(dispute.input.selfRemovals.length).to.equal(1);
             expect(dispute.input.forkId).to.equal(forkId);
         }
         // no exit snapshot was posted before the disputes

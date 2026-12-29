@@ -93,7 +93,7 @@ describe("E2E: Participant Lifecycle", function () {
                                 participantSignatureOnPreviousBlock: "0x"
                             },
                             requireExistingDisputeWindow: false,
-                            selfRemoval: true
+                            selfRemovals: [args.leaver]
                         };
                         const once =
                             await contract.computeDisputeOutputState.staticCall(
@@ -569,7 +569,7 @@ describe("E2E: Participant Lifecycle", function () {
                     expect(dispute.input.disputer).to.equal(
                         founders[index].address
                     );
-                    expect(dispute.input.selfRemoval).to.equal(true);
+                    expect(dispute.input.selfRemovals.length).to.equal(1);
                     expect(dispute.input.forkId).to.equal(forkId);
                 }
 

@@ -83,7 +83,7 @@ describe("local dispute executor binding", function () {
         it("hasDisputeReason: a self-removal dispute has a reason", async function () {
             const { localUtilityChecks } = await createLocalContracts();
             const { input } = factory.dispute({
-                input: { selfRemoval: true }
+                input: { selfRemovals: [ethers.ZeroAddress] }
             });
 
             expect(

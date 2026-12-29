@@ -1,6 +1,6 @@
 // @spec-test-coverage-ignore: dispute submission staging (reasonless and refused-timeout attempts, refused uploads of a bundle) shared by the plan-41 submission declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import { EARLY_TIMEOUT_RECHECK_REASON } from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { DELAYED_UPLOAD_REASON } from "@/disputeManager/DisputeManager";
 import type { ForkId } from "@/types/types";
 import type { RefusedUploadKind } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { stripDisputeReasons } from "@test/fixtures/DisputeAuditStaging";
@@ -63,7 +63,7 @@ export function disputeOnHostObserved(
  * its own), optionally sets its force-exit flag (a second reason), and
  * records its uploads: the first is refused as too early
  * (`RaceConditionDisputeTimeoutNotMinTimestamp`), later ones go through the
- * record-only stand-in. The early-refusal recheck the refusal schedules is
+ * record-only stand-in. The delayed upload the refusal schedules is
  * recorded, not run.
  */
 export async function stageTooEarlyTimeoutRefusal(
@@ -82,7 +82,7 @@ export async function stageTooEarlyTimeoutRefusal(
     if (options.selfRemoval)
         await h.control(peer).dispute.setForceExit(true).request();
     const tasks = await h.rpcStub.recordScheduledTasks(peer.index, {
-        suppressPrefix: EARLY_TIMEOUT_RECHECK_REASON
+        suppressPrefix: DELAYED_UPLOAD_REASON
     });
     const uploads = await h.rpcStub.recordDisputeSubmissions(peer.index, {
         failWith: {
@@ -92,11 +92,11 @@ export async function stageTooEarlyTimeoutRefusal(
             times: 1
         }
     });
-    const rechecks = async () =>
+    const delayedUploads = async () =>
         (await tasks.tasks()).filter((task) =>
-            task.taskName.startsWith(EARLY_TIMEOUT_RECHECK_REASON)
+            task.taskName.startsWith(DELAYED_UPLOAD_REASON)
         );
-    return { peer, forkId, nextWriter, uploads, tasks, rechecks };
+    return { peer, forkId, nextWriter, uploads, tasks, delayedUploads };
 }
 
 /**

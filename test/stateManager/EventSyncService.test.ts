@@ -367,16 +367,16 @@ describe("EventSyncService", function () {
     describe("loadSynchronizedWindow", function () {
         it("a window a threshold-final dispute settled after ordinary ones → every surviving commitment, the final one last", async function () {
             const h = TestSession.getHarness();
-            const { forkId, commitments } =
+            const { forkId, commitments, releaseAdoptions } =
                 await stageFinalDisputeAfterOrdinary(h);
             expect(
                 commitments.length,
                 "premise: earlier disputes stay listed"
             ).to.be.greaterThan(1);
 
-            expect(await loadWindowCommitments(h, 0, forkId)).to.deep.equal(
-                commitments
-            );
+            const loaded = await loadWindowCommitments(h, 0, forkId);
+            await releaseAdoptions();
+            expect(loaded).to.deep.equal(commitments);
         });
 
         it("an ordinary multi-dispute window reduced on chain and not adopted yet → every surviving commitment", async function () {
@@ -395,7 +395,7 @@ describe("EventSyncService", function () {
 
         it("a threshold-final DisputeCommitted log recovered, not delivered live → its handler runs, the final dispute is stored and the window lists every surviving commitment", async function () {
             const h = TestSession.getHarness();
-            const { forkId, commitments } =
+            const { forkId, commitments, releaseAdoptions } =
                 await stageFinalDisputeAfterOrdinary(h, {
                     observerLosesFinalEvent: true
                 });
@@ -406,9 +406,9 @@ describe("EventSyncService", function () {
                 "premise: the final dispute never reached the observer"
             ).to.equal(false);
 
-            expect(await loadWindowCommitments(h, 0, forkId)).to.deep.equal(
-                commitments
-            );
+            const loaded = await loadWindowCommitments(h, 0, forkId);
+            await releaseAdoptions();
+            expect(loaded).to.deep.equal(commitments);
             expect(
                 await observer.hasDisputeConfirmation(final).request()
             ).to.equal(true);

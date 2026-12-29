@@ -142,24 +142,30 @@ abstract contract BlockTransitionStaging is TimeoutCalldataPostedStaging {
         returns (Dispute memory)
     {
         dispute = _filledMathDispute(disputerPk, dispute);
-        DisputeConfirmation memory confirmation;
+        DisputeConfirmation memory confirmation = _confirmed(disputerPk, dispute, coSignerKeys);
+        vm.prank(dispute.input.disputer);
+        diamond.uploadDispute(confirmation);
+        return dispute;
+    }
+
+    /// `dispute` signed by its disputer and by `coSignerKeys`
+    function _confirmed(uint256 disputerPk, Dispute memory dispute, uint256[] memory coSignerKeys)
+        internal
+        pure
+        returns (DisputeConfirmation memory confirmation)
+    {
         confirmation.signedDispute.encodedDispute = abi.encode(dispute);
         confirmation.signedDispute.signature = _sign(disputerPk, confirmation.signedDispute.encodedDispute);
         confirmation.signatures = new bytes[](coSignerKeys.length);
         for (uint256 i = 0; i < coSignerKeys.length; i++) {
             confirmation.signatures[i] = _sign(coSignerKeys[i], confirmation.signedDispute.encodedDispute);
         }
-        vm.prank(dispute.input.disputer);
-        diamond.uploadDispute(confirmation);
-        return dispute;
     }
 
     /// `disputerPk`'s upload of `dispute`, filled in as by `_uploadAs`, reverts with `refusal`
     function _expectUploadRefusal(uint256 disputerPk, Dispute memory dispute, bytes memory refusal) internal {
         dispute = _filledMathDispute(disputerPk, dispute);
-        DisputeConfirmation memory confirmation;
-        confirmation.signedDispute.encodedDispute = abi.encode(dispute);
-        confirmation.signedDispute.signature = _sign(disputerPk, confirmation.signedDispute.encodedDispute);
+        DisputeConfirmation memory confirmation = _confirmed(disputerPk, dispute, new uint256[](0));
         vm.expectRevert(refusal);
         vm.prank(vm.addr(disputerPk));
         diamond.uploadDispute(confirmation);

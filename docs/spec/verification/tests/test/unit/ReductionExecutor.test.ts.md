@@ -7,7 +7,7 @@ Exercises: [ReductionExecutor.ts](../../../../implementation/source/src/stateMan
 
 The suite runs reductions on real channels, holds the reduction entry points and starts one attempt by hand through `execOnHost` or releases one peer's reduction task.
 
-Missing-data cases: a participant that lacks the reduced head's state or its inbound run fails fatally and schedules no retry, while the others still reduce. A spectator in the same condition ends without a throw. Neither case challenges another peer's reduction. A dispute committed on chain but missing locally is recovered through event replay before the reduction. An unreadable dispute window defers the attempt, and a re-dispatched dispute log that fails makes the attempt reject with that failure.
+Missing-data cases: a participant that lacks the reduced head's state replays it from the selected dispute's own proof and reduces like the others; one that lacks the inbound run fails fatally and schedules no retry. A spectator in the same condition ends without a throw. Neither case challenges another peer's reduction. A dispute committed on chain but missing locally is recovered through event replay before the reduction. An unreadable dispute window defers the attempt, and a re-dispatched dispute log that fails makes the attempt reject with that failure.
 
 Send cases: the reduce is sent alone and the adopt-only post follows. A reduce mined out of gas is sent again and lands (receipt statuses `[0, 1]`). A failed adopt-only post is sent one more time; a second failure surfaces and the reduction stays recorded. A held adopt-only post that the chain refuses because a later reduction is final, or because the successor is disputed, is settled with no retry.
 
@@ -18,7 +18,8 @@ Timeout checks of unrelated writers are suppressed, so no second dispute changes
 - `inbound run unavailable on a spectator → the attempt aborts it cleanly without a throw, and the participants still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P24
 - `reduced head the spectator never received → the attempt aborts it cleanly without a throw, and the participants still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P27
 - `someone else's reduction while the run is unavailable → not challenged, no throw`: none
-- `reduced head a participant never received → the attempt fails fatally, and the others still reduce`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33
+- `reduced head a participant never received and whose dispute it did not audit → it replays the head from the dispute's own proof and reduces like the others`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33, REQ-DISPUTE-PIPE-5-RZZB48.T4.P16
+- `the reduction leaves the fork while the final dispute's latest state is still replayed → the released handler stores nothing for the left fork, and the member stays seated`: REQ-DISPUTE-PIPE-5-RZZB48.T4.P14
 - `inbound run unavailable on a participant → the attempt fails fatally and schedules no retry`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P26
 - `someone else's reduction while the reduced head is not held → not challenged, no throw`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P25
 - `unreadable dispute window → the attempt defers instead of aborting`: none

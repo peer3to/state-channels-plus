@@ -1,10 +1,12 @@
 // @spec-test-coverage-ignore: real dispute-window workflows (kill then dispute, late challenges, evidence at window opening, frozen-view replay, fatal audits) staged for the plan-35 E2E declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { DELAYED_UPLOAD_REASON } from "@/disputeManager/DisputeManager";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { ForkId, Hash } from "@/types/types";
 import { Codec, Type, hash } from "@/utils";
+import type { DisputeSubmissionFailureSpec } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { stripDisputeReasons } from "@test/fixtures/DisputeAuditStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { waitFor } from "@test/utils/waitFor";
@@ -80,8 +82,11 @@ export async function waitPastKillPeriod(
     return h.query.killPeriod(forkId, observerIndex);
 }
 
-/** The channel's DisputeCommitted logs (both kinds), in chain order. */
-export async function committedDisputeLogs(h: MathPeerTestHarness) {
+/** The DisputeCommitted logs (both kinds) of the channel, or of `forkId` alone, in chain order. */
+export async function committedDisputeLogs(
+    h: MathPeerTestHarness,
+    forkId?: ForkId
+) {
     const manager = h.channelManager;
     const plain = await manager.queryFilter(
         manager.filters.DisputeCommitted(h.channelId)
@@ -97,6 +102,8 @@ export async function committedDisputeLogs(h: MathPeerTestHarness) {
                 Type.Dispute
             );
             return {
+                dispute,
+                isFinal: log.args.isFinal,
                 disputer: dispute.input.disputer,
                 forkId: dispute.input.forkId,
                 commitment: commitmentOf(dispute),
@@ -112,6 +119,7 @@ export async function committedDisputeLogs(h: MathPeerTestHarness) {
                 logIndex: log.index
             };
         })
+        .filter((log) => forkId === undefined || log.forkId === forkId)
         .sort(
             (a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex
         );
@@ -165,7 +173,11 @@ export async function killedDisputeLogs(h: MathPeerTestHarness) {
 export async function stageFinalDisputeAfterOrdinary(
     h: MathPeerTestHarness,
     options: { observerLosesFinalEvent?: boolean } = {}
-): Promise<{ forkId: ForkId; commitments: Hash[] }> {
+): Promise<{
+    forkId: ForkId;
+    commitments: Hash[];
+    releaseAdoptions: () => Promise<void>;
+}> {
     await h.scenario.preDisputeSetup({
         peerCount: 4,
         // the ordinary window stays open while the final payload is built
@@ -174,12 +186,12 @@ export async function stageFinalDisputeAfterOrdinary(
     // no peer reduces, deletes the fork at the final reduced result's
     // cleanup boundary, or adopts the successor (its post would clear the
     // window on chain)
-    for (const peer of h.peers) {
-        await h.rpcStub.holdReductionRace(peer.index);
-        await h.rpcStub.holdSnapshotPostSend(peer.index, {
-            adoptionOnly: true
-        });
-    }
+    const adoptions = await Promise.all(
+        h.peers.map((peer) =>
+            h.rpcStub.holdSnapshotPostSend(peer.index, { adoptionOnly: true })
+        )
+    );
+    for (const peer of h.peers) await h.rpcStub.holdReductionRace(peer.index);
     const forkId = await h.dispute.openOrdinaryDisputeWindow({
         maliciousPeerIndex: 1,
         excludedPeerIndex: 3
@@ -206,7 +218,14 @@ export async function stageFinalDisputeAfterOrdinary(
                 : await observer.hasDisputeConfirmation(final).request(),
         h.event.protocolEventTimeoutMs()
     );
-    return { forkId, commitments };
+    return {
+        forkId,
+        commitments,
+        /** Release every parked adoption post: none is left in flight. */
+        releaseAdoptions: async () => {
+            for (const adoption of adoptions) await adoption.release();
+        }
+    };
 }
 
 /**
@@ -337,23 +356,42 @@ export async function computeLocalReduction(
  */
 export async function stageKillAndReplacement(
     h: MathPeerTestHarness,
-    options: { holdReplacement: boolean }
+    options: {
+        holdReplacement: boolean;
+        failWith?: DisputeSubmissionFailureSpec;
+    }
 ) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
     const forkId = h.activeForkId!;
     const replacer = h.getPeer(0);
     const spammer = h.getPeer(1);
     for (const index of [1, 2, 3]) await h.rpcStub.suppressDisputeKill(index);
-    if (options.holdReplacement) await holdReductions(h);
+    if (options.holdReplacement || options.failWith) await holdReductions(h);
+    const delayedUpload = await h.rpcStub.holdScheduledTasks(
+        replacer.index,
+        DELAYED_UPLOAD_REASON
+    );
     const replacement = await h.rpcStub.recordDisputeSubmissions(
         replacer.index,
-        { forward: true, hold: options.holdReplacement }
+        {
+            forward: true,
+            hold: options.holdReplacement,
+            failWith: options.failWith
+        }
     );
     const loneKills = await h.rpcStub.recordDisputeFraudProofApplies(
         replacer.index
     );
     const spam = await postSpamDispute(h, spammer.index);
-    return { forkId, replacer, spammer, spam, replacement, loneKills };
+    return {
+        forkId,
+        replacer,
+        spammer,
+        spam,
+        replacement,
+        delayedUpload,
+        loneKills
+    };
 }
 
 /**
@@ -544,7 +582,7 @@ export async function prepareLateFalseTimeoutDispute(
         // the timeout is the dispute's only reason
         dispute.input.timeout.minTimeStamp = created;
         dispute.input.onChainSlashes = [];
-        dispute.input.selfRemoval = false;
+        dispute.input.selfRemovals = [];
         await h.tamper.resignDispute(
             disputer.signer,
             dispute,

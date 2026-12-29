@@ -71,26 +71,29 @@ export async function assertAdmittedBlockPrecedesDispute(
     }
 }
 
-export async function assertBlockWorkAfterDisputeRollback(
+/** Peer 0 runs a dispute of the active fork, then a block is due from it (`authoring`) or from peer 1. */
+async function disputeThenWrite(
     h: MathPeerTestHarness,
     authoring: boolean
-): Promise<void> {
-    await h.lifecycle.start(3, authoring ? 3 : 4);
+): Promise<{
+    result: string | { marker: boolean; isFrozen: boolean };
+    before: number;
+    signedHeight: number | undefined;
+}> {
     const peer = h.getPeer(0);
     const forkId = h.activeForkId!;
+    const readSignedHeight = async () =>
+        (
+            await h
+                .control(peer)
+                .query.getLatestSignedBlockByParticipant(forkId, peer.address)
+                .request()
+        )?.height;
     const before = await h
         .control(peer)
         .query.getLatestBlockHeight(forkId)
         .request();
     if (before === null) throw new Error("Missing staged block height");
-    // a self-removal is the dispute's own reason: one without is never sent
-    await h.control(peer).dispute.setForceExit(true).request();
-    const failure = await h.rpcStub.recordDisputeSubmissions(peer.index, {
-        failWith: {
-            customError: "RaceConditionDisputeEvidencePeriodExpired",
-            at: "wait"
-        }
-    });
     const result = await h.execOnHost(peer, async (sm) => {
         try {
             await sm.disputeManager.dispute(sm.forkId);
@@ -102,8 +105,39 @@ export async function assertBlockWorkAfterDisputeRollback(
             isFrozen: sm.stateProof.isFrozen(sm.forkId)
         };
     });
-    // a lost evidence race is a no-op that rolls the marker back
-    expect(result).to.deep.equal({ marker: false, isFrozen: false });
+    const isFrozen = typeof result === "object" && result.isFrozen;
+    await h.transition.submit(
+        h.getPeer(authoring ? 0 : 1),
+        (contract) => contract.add(1),
+        isFrozen
+            ? authoring
+                ? { waitForSync: false }
+                : { waitForPeers: [1, 2] }
+            : undefined
+    );
+    return { result, before, signedHeight: await readSignedHeight() };
+}
+
+export async function assertRefusedDisputeStaysFrozen(
+    h: MathPeerTestHarness,
+    authoring: boolean
+): Promise<void> {
+    await h.lifecycle.start(3, authoring ? 3 : 4);
+    const peer = h.getPeer(0);
+    // a self-removal is the dispute's own reason: one without is never sent
+    await h.control(peer).dispute.setForceExit(true).request();
+    const failure = await h.rpcStub.recordDisputeSubmissions(peer.index, {
+        failWith: {
+            customError: "RaceConditionDisputeEvidencePeriodExpired",
+            at: "wait"
+        }
+    });
+    const { result, before, signedHeight } = await disputeThenWrite(
+        h,
+        authoring
+    );
+    // our signature is public: a lost evidence race keeps the freeze
+    expect(result).to.deep.equal({ marker: true, isFrozen: true });
     const submissions = await failure.submissions();
     expect(submissions).to.have.length(1);
     expect(submissions[0].revert?.name).to.equal(
@@ -111,15 +145,22 @@ export async function assertBlockWorkAfterDisputeRollback(
     );
     expect(submissions[0].waited).to.equal(false);
     await failure.restore();
-    await h.transition.submit(h.getPeer(authoring ? 0 : 1), (contract) =>
-        contract.add(1)
+    expect(signedHeight).to.be.at.most(before);
+}
+
+export async function assertBlockWorkAfterReasonlessDispute(
+    h: MathPeerTestHarness,
+    authoring: boolean
+): Promise<void> {
+    await h.lifecycle.start(3, authoring ? 3 : 4);
+    const recorder = await h.rpcStub.recordDisputeSubmissions(0);
+    const { result, before, signedHeight } = await disputeThenWrite(
+        h,
+        authoring
     );
-    const signedHeight = (
-        await h
-            .control(peer)
-            .query.getLatestSignedBlockByParticipant(forkId, peer.address)
-            .request()
-    )?.height;
+    expect(result).to.deep.equal({ marker: false, isFrozen: false });
+    expect(await recorder.submissions()).to.deep.equal([]);
+    await recorder.restore();
     expect(signedHeight).to.equal(before + 1);
 }
 

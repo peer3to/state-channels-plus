@@ -31,16 +31,16 @@ describe("test time config", () => {
         expect(participantTimeoutWaitMs(config, 1)).to.equal(22000);
         expect(participantTimeoutWaitMs(config, 2)).to.equal(12000);
         expect(evidencePeriodWaitMs(config)).to.equal(11000);
-        expect(protocolEventTimeoutMs(config)).to.equal(25000);
+        expect(protocolEventTimeoutMs(config)).to.equal(28000);
         expect(
             protocolEventTimeoutMs(config, {
                 withFirstBlockGrace: true
             })
-        ).to.equal(35000);
+        ).to.equal(38000);
         expect(
             protocolEventTimeoutMs(config, {
                 settlementMarginSeconds: 2
             })
-        ).to.equal(23000);
+        ).to.equal(26000);
     });
 });

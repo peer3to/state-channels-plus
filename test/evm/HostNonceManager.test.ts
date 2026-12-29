@@ -143,7 +143,7 @@ describe("HostNonceManager", () => {
             const manager = new HostNonceManager(sender);
             // a manager selector, and one no SDK contract declares
             const namedSelector = ethers
-                .id("postBlockCalldata((bytes,bytes),uint256)")
+                .id("postBlockCalldata((bytes,bytes))")
                 .slice(0, 10);
             const unknownSelector = ethers
                 .id("neverDeclaredOnAnySdkContract()")

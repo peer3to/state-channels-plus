@@ -12,8 +12,8 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { Bytes, ForkId, Hash } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import type { Bytes, ForkId, Hash, Signature } from "@/types/types";
+import { Codec, hash, Type, SignatureUtils } from "@/utils";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ZeroAddress } from "ethers";
 
@@ -246,6 +246,123 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         this.service.storage.forceExit.setForceExit(true);
         await this.service.disputeManager.dispute(forkId);
         return this.service.storage.disputes.didIDispute(forkId);
+    }
+
+    /** The view this peer would share of the active fork now, built without a freeze; null without a provable proof. */
+    public async buildView(): Promise<{ encodedView: Bytes } | null> {
+        const built =
+            await this.service.disputeManager.disputeBuilder.constructDispute(
+                this.service.sm.forkId
+            );
+        return (
+            (built && {
+                encodedView: Codec.encode(
+                    {
+                        dispute: built.dispute,
+                        auditingData: built.auditingData,
+                        fraudProofs: built.fraudProofsToApply,
+                        chainBlock:
+                            await this.service.sm.eventSyncService.readViewBlock(
+                                this.service.sm.channelId
+                            )
+                    },
+                    Type.DisputeView
+                )
+            }) ??
+            null
+        );
+    }
+
+    /** The merged dispute this peer builds of the given views and the window's committed disputes. */
+    public async mergeDisputes(
+        encodedViews: Bytes[],
+        encodedCommitted: Bytes[]
+    ): Promise<{ encodedDispute: Bytes } | null> {
+        const decode = (encoded: Bytes) => Codec.decode(encoded, Type.Dispute);
+        const merged =
+            await this.service.disputeManager.disputeBuilder.buildMerged(
+                this.service.sm.forkId,
+                encodedViews.map(decode),
+                encodedCommitted.map(decode)
+            );
+        return merged ? { encodedDispute: merged.encodedDispute } : null;
+    }
+
+    /** The outcome reduction gives the disputes, at the inbound head of the first; null when this peer cannot compute it. */
+    public async reducedOutcome(encodedViews: Bytes[]): Promise<ForkId | null> {
+        const { sm } = this.service;
+        const views = encodedViews.map((view) =>
+            Codec.decode(view, Type.Dispute)
+        );
+        const { input } = views[0];
+        const output =
+            await sm.stateChannelManagerContract.reduce.staticCall(views);
+        const reduced = await sm.reductionManager[
+            "reductionComputationService"
+        ]["computeFromOutput"](sm.forkId, {
+            latestBlock: output.latestBlock,
+            slashedParticipants: output.slashedParticipants,
+            timeout: output.timeout,
+            selfRemovals: output.selfRemovals,
+            // without a window the chain names no head
+            latestInboundMessageBlockHash: input.latestInboundMessageBlockHash,
+            latestInboundMessageBlockHeight: input.lastInboundMessageBlockHeight
+        });
+        return reduced?.reducedForkId ?? null;
+    }
+
+    /** This peer's last check of a merged dispute; null once it is committed to it. */
+    public async commitToMerged(encodedDispute: Bytes): Promise<{
+        reason: string;
+        hasNewerView: boolean;
+        isRetryDue: boolean;
+    } | null> {
+        const refusal = await this.service.disputeManager.commitToMerged({
+            dispute: Codec.decode(encodedDispute, Type.Dispute),
+            encodedDispute,
+            disputeHash: hash(encodedDispute)
+        });
+        return refusal
+            ? {
+                  reason: refusal.reason,
+                  hasNewerView: refusal.newerView !== undefined,
+                  isRetryDue: refusal.isRetryDue === true
+              }
+            : null;
+    }
+
+    /** Uploads a final dispute; without `signatures` only this peer signs it. */
+    public async uploadFinal(
+        encodedDispute: Bytes,
+        signatures?: Bytes[]
+    ): Promise<{ isSettled: boolean; elapsedMs: number; twoBlocksMs: number }> {
+        const { disputeManager } = this.service;
+        const dispute = Codec.decode(encodedDispute, Type.Dispute);
+        const confirmation = signatures
+            ? {
+                  signedDispute: { encodedDispute, signature: signatures[0] },
+                  signatures: signatures.slice(1)
+              }
+            : await disputeManager.disputeBuilder.sign(dispute);
+        const startedAtMs = Date.now();
+        const isSettled = await disputeManager.uploadFinal({
+            dispute,
+            signers: [
+                confirmation.signedDispute.signature,
+                ...confirmation.signatures
+            ].map((signature) =>
+                SignatureUtils.getSignerAddress(
+                    encodedDispute,
+                    signature as Signature
+                )
+            ),
+            confirmation
+        });
+        return {
+            isSettled,
+            elapsedMs: Date.now() - startedAtMs,
+            twoBlocksMs: Clock.getBlockSpanMs(2)
+        };
     }
 
     /** `DisputeBuilder.isViewMissing` on ABI-encoded disputes. */

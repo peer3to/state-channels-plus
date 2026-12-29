@@ -185,7 +185,7 @@ export class ProofStore {
 
     /**
      * Whether the fork's proof is fixed for the dispute game: this node
-     * casts its view of the fork (the own-upload marker).
+     * disputes the fork or signed a merged dispute of it.
      */
     isFrozen(forkId: ForkId): boolean {
         return this.stores.disputes.didIDispute(forkId);

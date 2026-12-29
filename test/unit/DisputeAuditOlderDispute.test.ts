@@ -231,9 +231,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
                 await holdsState(h, joiner.index, olderSnapshot),
                 "the auditor no longer holds the older state"
             ).to.equal(false);
-            await stubEarlierViewDispute(h, 0, olderView, {
-                autoRestore: true
-            });
+            await stubEarlierViewDispute(h, 0, olderView);
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(0);
             // the joiner's pending JOIN is in the required set below the join
@@ -462,7 +460,6 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             // it still observes later blocks it never signs: its dispute
             // names its own last signed state
             await stubEarlierViewDispute(h, leaver.index, lastSignedView, {
-                autoRestore: true,
                 markMalicious: false
             });
             const { dispute, auditingData } =

@@ -194,7 +194,7 @@ describe("Unit: DisputeManager refusals", function () {
         const { rejected, disputed } = await attempt;
 
         expect(rejected).to.equal("");
-        expect(disputed).to.equal(false);
+        expect(disputed).to.equal(true);
         expect(await refusedBundleCalls(h, killer.address)).to.deep.equal([
             [KILL_RACE, EVIDENCE_PERIOD_EXPIRED]
         ]);

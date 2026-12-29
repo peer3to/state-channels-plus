@@ -43,7 +43,7 @@ Attempt discipline
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P26` — a committed participant without reduce data (its applied inbound run unavailable) fails fatally at its reduction and schedules no retry
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P27` — a spectator behind the window's reduced head aborts cleanly at its reduction without a throw; the participants still reduce
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P32` — a reduction challenge refused with `ErrorCantParticipateInDispute` for a participant the chain does not list: it keeps its status, with no leave and no abort
-- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33` — a committed participant that never received the window's reduced head fails fatally at its reduction, and the others still reduce
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P33` — a committed participant that never received the window's reduced head and did not audit its dispute replays the head from the dispute's own proof and reduces like the others
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P34` — a later snapshot clears the window before the attempt's first kill period read: the completion resolves with nothing installed, no retry, no dispute and no abort
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P35` — a later snapshot clears the window while the attempt is held at its dispute read: the fresh kill period read finds no window and ends it the same way
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P36` — after a failed adopt-only post and its failed retry, a new request sends exactly one more post, and the chain adopts the reduced fork

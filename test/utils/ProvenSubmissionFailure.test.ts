@@ -3,23 +3,17 @@ import {
     tryDecodeCustomError
 } from "@/utils/evmErrorHandler";
 import * as factory from "@test/factory";
-import {
-    founderSubmitter,
-    maxTimestamp
-} from "@test/fixtures/ProvenSubmissionFailureStaging";
+import { founderSubmitter } from "@test/fixtures/ProvenSubmissionFailureStaging";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
 describe("isProvenSubmissionFailure", function () {
     it("a submission the chain refuses with a decoded custom error is a proven failure", async function () {
-        const { manager, signer } = await founderSubmitter();
+        const { manager } = await founderSubmitter();
         // the factory block names another author than the founder that sends it
         const error = await rejectionOf(
-            manager.postBlockCalldata(
-                factory.signedBlock(),
-                await maxTimestamp(signer)
-            )
+            manager.postBlockCalldata(factory.signedBlock())
         );
 
         const custom = tryDecodeCustomError(error);
@@ -32,15 +26,13 @@ describe("isProvenSubmissionFailure", function () {
     it("a mined submission whose receipt failed is a proven failure, with no decoded reason", async function () {
         const { manager, signer } = await founderSubmitter();
         const signedBlock = factory.signedBlock();
-        const timestamp = await maxTimestamp(signer);
         const data = manager.interface.encodeFunctionData("postBlockCalldata", [
-            signedBlock,
-            timestamp
+            signedBlock
         ]);
         // gas for the calldata and little else: the transaction is mined
         // and runs out of gas
         const calldataGas = 16n * BigInt((data.length - 2) / 2);
-        const tx = await manager.postBlockCalldata(signedBlock, timestamp, {
+        const tx = await manager.postBlockCalldata(signedBlock, {
             gasLimit: 21_000n + calldataGas + 5_000n
         });
         const error = await rejectionOf(tx.wait());

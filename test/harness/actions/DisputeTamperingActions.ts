@@ -130,7 +130,7 @@ export class DisputeTampering {
         firstBc.signedBlock.encodedBlock = Codec.encode(block, Type.Block);
     }
     static flipSelfRemovalWithoutOutputRecompute(dispute: DisputeStruct): void {
-        dispute.input.selfRemoval = true;
+        dispute.input.selfRemovals = [dispute.input.disputer];
         dispute.input.timeout.participant = ZeroAddress;
         dispute.input.onChainSlashes = [];
     }
@@ -495,7 +495,8 @@ export class DisputeTamperingActions<
      * Install a host-side `constructDispute` tamper on a peer. Reused
      * {@link DisputeTampering} statics are forwarded as named strategies;
      * one-off `(dispute, args) => void` tampers are shipped by source (and must
-     * be closure-free — pass captured values via `options.args`).
+     * be closure-free — pass captured values via `options.args`). The peer
+     * joins no final dispute: the window judges the tampered one.
      */
     async stubConstructDispute(
         peerIndex: number,

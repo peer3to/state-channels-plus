@@ -300,6 +300,7 @@ export class MathScenarioActions extends ScenarioActions {
         configOverrides?: HarnessOptions["configOverrides"];
         rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
         rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
+        isCosigned?: boolean;
     }) {
         await this.harness.lifecycle.timeoutSetup(
             options?.peerCount ?? 3,
@@ -554,7 +555,7 @@ export class MathScenarioActions extends ScenarioActions {
                 dispute.input.timeout.participant =
                     "0x0000000000000000000000000000000000000000";
                 dispute.input.onChainSlashes = [];
-                dispute.input.selfRemoval = false;
+                dispute.input.selfRemovals = [];
                 dispute.input.requireExistingDisputeWindow = false;
             }
         );

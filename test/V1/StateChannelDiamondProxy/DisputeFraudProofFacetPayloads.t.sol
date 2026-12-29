@@ -54,7 +54,7 @@ contract DisputeFraudProofFacetPayloadsTest is DiamondHarness {
     uint256 internal constant FIRST_UPLOAD_TIMESTAMP = 1_000;
     uint256 internal constant EVIDENCE_OVERSHOOT = 7;
     uint256 internal constant POSTED_BLOCK_TIMESTAMP = 2_100;
-    uint256 internal constant POSTED_POST_TIMESTAMP = 2_300;
+    uint256 internal constant POSTED_POST_TIMESTAMP = 2_110;
 
     function setUp() public {
         diamond = deployDiamond();
@@ -131,7 +131,7 @@ contract DisputeFraudProofFacetPayloadsTest is DiamondHarness {
         );
         vm.warp(POSTED_POST_TIMESTAMP);
         vm.prank(vm.addr(TIMED_OUT_PK));
-        diamond.postBlockCalldata(postedBlock, POSTED_POST_TIMESTAMP);
+        diamond.postBlockCalldata(postedBlock);
 
         TimeoutCalldataPosted memory proof;
         proof.postedBlock = postedBlock;

@@ -7,11 +7,11 @@ import {
     countStoredProofs,
     disputeSilentWriter,
     endRoleBeforeRetry,
-    fireWriterTimeout,
     isolateDisputer,
     pickLatestAuthor,
     readSlashingCalls,
     readTimeoutPair,
+    runWriterTimeoutCheck,
     waitPastWriterDeadline
 } from "@test/fixtures/AcceptedOwnDisputeStaging";
 import { waitPastKillPeriod } from "@test/fixtures/DisputeWindowWorkflowStaging";
@@ -26,11 +26,11 @@ import { expect } from "chai";
 import { ZeroAddress } from "ethers";
 
 // One accepted upload per fork: what a peer finds after it never changes the
-// uploaded view. A timeout stays stored; a fraud proof that still adds a
+// uploaded view. A frozen node starts no timeout; a fraud proof that still adds a
 // slash goes alone. A refused upload is built again from current storage.
 describe("Unit: work found around our own dispute's acceptance", function () {
     describe("a timeout selected late", function () {
-        it("the writer's timeout timer fires after our dispute was accepted for another reason → the timeout is stored, nothing more is uploaded and the accepted dispute claims no timeout", async function () {
+        it("the writer's timeout timer fires after our dispute was accepted for another reason → the frozen node starts no timeout, nothing more is uploaded and the accepted dispute claims no timeout", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -43,18 +43,18 @@ describe("Unit: work found around our own dispute's acceptance", function () {
                 disputer.index,
                 { forward: true }
             );
-            // the window opens after the deadline: it does not predate the
-            // timeout, so the check stores it
+            // the window opens after the deadline: only the freeze keeps the
+            // check from storing the timeout
             const due = await waitPastWriterDeadline(h, disputer.index);
             await acceptOwnSelfRemoval(h, disputer.index);
 
-            await fireWriterTimeout(h, disputer.index, due);
+            await runWriterTimeoutCheck(h, disputer.index, due);
             await h.rpcStub.waitUntilDisputeMutexIdle(disputer.index);
             await TestSession.settleDetached();
 
             expect(
                 await h.control(disputer).query.getTimeout(forkId).request()
-            ).to.deep.equal({ isForced: false, participant: due.writer });
+            ).to.equal(null);
             const submissions = await uploads.submissions();
             expect(submissions).to.have.length(1);
             const { input } = Codec.decode(
@@ -62,13 +62,13 @@ describe("Unit: work found around our own dispute's acceptance", function () {
                 Type.Dispute
             );
             expect(input.timeout.participant).to.equal(ZeroAddress);
-            expect(input.selfRemoval).to.equal(true);
+            expect(input.selfRemovals.length).to.equal(1);
             expect(
                 await h.channelManager.getWindowCommitments(h.channelId, forkId)
             ).to.have.length(1);
         });
 
-        it("the writer's timeout timer fires while our upload is in flight and the chain refuses that upload → the rebuilt dispute claims the timeout and lands; nothing more is uploaded", async function () {
+        it("the writer's timeout timer fires while our upload is in flight and the chain refuses that upload → the check starts no timeout on the frozen fork, and the rebuilt dispute is uploaded without one; nothing more is uploaded", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -84,7 +84,7 @@ describe("Unit: work found around our own dispute's acceptance", function () {
             const due = await waitPastWriterDeadline(h, disputer.index);
             const upload = acceptOwnSelfRemoval(h, disputer.index);
             await uploads.waitUntilHeld();
-            await fireWriterTimeout(h, disputer.index, due);
+            await runWriterTimeoutCheck(h, disputer.index, due);
             // the chain's inbound head moves past the parked upload's
             await h.join.forceInboundJoinWait({
                 observePeerIndices: h.peers.map(({ index }) => index)
@@ -108,7 +108,7 @@ describe("Unit: work found around our own dispute's acceptance", function () {
             });
             expect(timeouts).to.deep.equal([
                 [ZeroAddress, 0],
-                [due.writer, due.height]
+                [ZeroAddress, 0]
             ]);
             expect(
                 await h.channelManager.getWindowCommitments(h.channelId, forkId)
@@ -188,8 +188,9 @@ describe("Unit: work found around our own dispute's acceptance", function () {
                 await h.control(disputer).query.getStatus().request()
             ).to.equal(Status.SYNCED);
             expect(
-                await h.control(disputer).query.didIDispute(forkId).request()
-            ).to.equal(false);
+                await h.control(disputer).query.didIDispute(forkId).request(),
+                "it signed the refused dispute"
+            ).to.equal(true);
             expect(
                 await h.channelManager.getWindowCommitments(h.channelId, forkId)
             ).to.have.length(0);

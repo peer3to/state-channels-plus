@@ -68,7 +68,8 @@ export async function latestBlockOf(
  */
 export async function stageJoinBeforeAlicesTurn(
     h: MathPeerTestHarness,
-    omitting: number[]
+    omitting: number[],
+    { isCosigned = false }: { isCosigned?: boolean } = {}
 ): Promise<{
     forkId: ForkId;
     alice: Peer;
@@ -76,7 +77,7 @@ export async function stageJoinBeforeAlicesTurn(
     charlie: Peer;
     known: Block;
 }> {
-    await h.lifecycle.start(2, 0);
+    await h.lifecycle.start(2, 0, { isCosigned });
     const [alice, bob] = [h.getPeer(0), h.getPeer(1)];
     const forkId = h.activeForkId!;
     const charlie = h.getPeer(
@@ -128,10 +129,10 @@ export async function stageJoinBeforeAlicesTurn(
  */
 export async function stageHiddenPredecessor(
     h: MathPeerTestHarness,
-    options: { isSameTimestamp: boolean }
+    options: { isSameTimestamp: boolean; isCosigned?: boolean }
 ): Promise<HiddenPredecessor> {
     const { forkId, alice, bob, charlie, known } =
-        await stageJoinBeforeAlicesTurn(h, [1]);
+        await stageJoinBeforeAlicesTurn(h, [1], options);
     if (options.isSameTimestamp) await stampPredecessorTime(h, alice);
     else await h.event.waitUntilTimestamp(known.timestamp + 1);
     // Charlie relays nothing: Bob gets the block from the chain or not at all

@@ -272,11 +272,9 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
             signature
         };
 
-        const maxTimestamp = Clock.getTimeInSeconds() + 1000;
         const tx =
             await this.service.sm.stateChannelManagerContract.postBlockCalldata(
-                signedBlock,
-                maxTimestamp
+                signedBlock
             );
         await tx.wait();
 
