@@ -40,12 +40,15 @@ export async function takePartInRounds(
     });
 }
 
+/** What a member holds of another one's views. */
+type RoundSlot = { author: Address; sent: number; isValid: boolean };
+
 /** The slot of `author` in a read round. */
 export function slotOf(
-    round: Awaited<ReturnType<typeof readRound>>,
+    { views }: { views: RoundSlot[] },
     author: Address
-) {
-    return round.views.find((view) => view.author === author);
+): RoundSlot | undefined {
+    return views.find((view) => view.author === author);
 }
 
 /** Three members at one block; the first one leaves, so its view has a reason. */
@@ -170,6 +173,30 @@ export function deliverEncodedView(
         { sender, forkId, encodedView },
         { timeoutMs: h.event.hostExecTimeoutMs() }
     );
+}
+
+/** From now on `peer` notes the chain block of each view it audits; returns how to read them. */
+export async function recordViewAudits(
+    h: MathPeerTestHarness,
+    peer: Peer
+): Promise<() => Promise<number[]>> {
+    await h.execOnHost(peer, (sm) => {
+        const agreement = sm.p2pManager.localRpc.disputeAgreementService;
+        const audit = agreement["isViewValid"].bind(agreement);
+        const blocks: number[] = [];
+        Reflect.set(agreement, "auditedViewBlocks", blocks);
+        agreement["isViewValid"] = (sender, view) => {
+            blocks.push(Number(view.chainBlock));
+            return audit(sender, view);
+        };
+    });
+    return () =>
+        h.execOnHost(peer, (sm) =>
+            Reflect.get(
+                sm.p2pManager.localRpc.disputeAgreementService,
+                "auditedViewBlocks"
+            )
+        );
 }
 
 /** Hands `peer` a view from the author it names. */

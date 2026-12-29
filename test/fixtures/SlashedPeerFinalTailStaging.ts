@@ -3,6 +3,7 @@ import { latestProofBlock } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { FraudProofType } from "@/types/sol-enums";
 import type { ForkId } from "@/types/types";
+import type { SubmittedFinalDispute } from "@test/harness/actions/DisputeOrchestrator";
 import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
@@ -119,9 +120,7 @@ export async function resolveFinalDisputeOnHonest(
     h: MathPeerTestHarness,
     forkId: ForkId,
     honest: number[],
-    submitted: Awaited<
-        ReturnType<MathPeerTestHarness["dispute"]["submitFinalDispute"]>
-    >
+    submitted: SubmittedFinalDispute
 ): Promise<void> {
     await h.dispute.resolveFinalDispute(submitted, {
         honestPeerIndices: honest

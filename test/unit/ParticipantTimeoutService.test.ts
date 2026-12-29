@@ -358,7 +358,11 @@ describe("Unit: ParticipantTimeoutService", function () {
         });
 
         it("by a signed dispute → no further check", async function () {
-            const { recorder, rechecks } = await stageFrozenCheck(true);
+            const { h, observer, recorder, rechecks } =
+                await stageFrozenCheck(true);
+            await h.execOnHost(observer, (sm) =>
+                sm.disputeManager["releaseFreeze"](sm.forkId)
+            );
 
             expect(await rechecks.heldCount()).to.equal(0);
             expect(await recorder.submissions()).to.deep.equal([]);

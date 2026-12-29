@@ -12,6 +12,7 @@ import {
     waitForSuccessor
 } from "@test/fixtures/CosignedDisputeStaging";
 import {
+    recordViewAudits,
     requireOnly,
     shareWithLaterProofs,
     completeRound,
@@ -366,6 +367,34 @@ describe("Unit: DisputeAgreementService", function () {
             await delivered;
 
             await expectSlot(h, receiver, sender, { sent: 1, isValid: true });
+        });
+
+        it("replaced while it waits for its chain block → the newer one counts at once, and the older one is never audited", async function () {
+            const { h, receiver, sender, view } = await stageRound();
+            const lag = await h.rpcStub.lagChainView(receiver.index, {
+                holdLogs: false
+            });
+            const auditedBlocks = await recordViewAudits(h, receiver);
+            const older = deliverView(h, receiver, {
+                ...view,
+                chainBlock: lag.pinnedBlock + 1
+            });
+            await waitFor(
+                async () => (await lag.chainHeadWaitsEntered()) > 0,
+                h.event.hostExecTimeoutMs()
+            );
+
+            await deliverView(h, receiver, {
+                ...view,
+                chainBlock: lag.pinnedBlock
+            });
+
+            await expectSlot(h, receiver, sender, { sent: 2, isValid: true });
+            await lag.release();
+            await h.rpcStub.mineTransferBlock();
+            await older;
+            expect(await auditedBlocks()).to.deep.equal([lag.pinnedBlock]);
+            await expectSlot(h, receiver, sender, { sent: 2, isValid: true });
         });
 
         it("built at a chain block no node reaches → it does not count after agreementTime, and a newer view of its sender does", async function () {

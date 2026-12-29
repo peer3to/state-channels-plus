@@ -19,6 +19,7 @@ import type {
 } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { MathTestSession as TestSession } from "@test/harness";
+import type { LaggedChainView } from "@test/harness/actions/rpcStubActions";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -155,10 +156,6 @@ export async function assertEarlyTimeoutRetry(
         await probes.restore();
     }
 }
-
-type LaggedChainView = Awaited<
-    ReturnType<MathPeerTestHarness["rpcStub"]["lagChainView"]>
->;
 
 /** The reads of peer `index` stay at the current block. */
 function pinChainView(

@@ -26,6 +26,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `that lists a slash with no fraud proof for it → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P9
 - `with a timeout before the writer's deadline while the fork has no window → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P12
 - `built at a chain block our node has not reached → judged once our node reaches it, and the join it names counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P47, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P6
+- `replaced while it waits for its chain block → the newer one counts at once, and the older one is never audited`: UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P10
 - `built at a chain block no node reaches → it does not count after agreementTime, and a newer view of its sender does`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P46, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P7
 - `with a timeout before the writer's deadline, uploaded with the same bytes after it → the receiver kept no counter-proof, accepts the dispute, and nobody is slashed`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P45
 - `with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P23

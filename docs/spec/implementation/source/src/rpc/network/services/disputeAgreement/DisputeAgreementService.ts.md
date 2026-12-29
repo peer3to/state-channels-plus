@@ -26,3 +26,4 @@ A member counts only valid views and signatures of required members, and penaliz
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P7` — a view built at a chain block the node does not reach within `agreementTime` does not count; a newer one of its sender does
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P8` — without the signature of the only required member there is no final dispute
 - [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P9` — a view that differs from the shared one in its fraud proofs only goes out as a replacement; an equal one does not
+- [x] `UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P10` — a view replaced while it waits for its chain block is never audited; the newer one counts at once

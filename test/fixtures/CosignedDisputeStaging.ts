@@ -388,6 +388,17 @@ export async function stageUnpublishedMember(
     };
 }
 
+/** What `stageFinalOverUnpublishedMember` staged. */
+type FinalOverUnpublishedMember = {
+    forkId: ForkId;
+    cheater: Peer;
+    honest: Peer[];
+    newcomer: Peer;
+    lastHeight: number;
+    releaseFinal: () => Promise<void>;
+    releasePublication: () => Promise<unknown>;
+};
+
 /**
  * Four members, and a newcomer that an off-chain insertion seats while no
  * snapshot on chain lists it. A member double-signs the last block; the
@@ -397,7 +408,7 @@ export async function stageUnpublishedMember(
 export async function stageFinalOverUnpublishedMember(
     h: MathPeerTestHarness,
     { isLastBlockWithheld }: { isLastBlockWithheld: boolean }
-) {
+): Promise<FinalOverUnpublishedMember> {
     const { members, newcomer, forkId, releasePublication } =
         await stageUnpublishedMember(h, 4);
     await waitForSignaturesOnly(h);
@@ -440,7 +451,7 @@ export async function stageFinalOverUnpublishedMember(
 /** The held final dispute goes to the chain alone: the newcomer follows it, and all remaining members write on the successor. */
 export async function expectUnpublishedMemberFollows(
     h: MathPeerTestHarness,
-    staged: Awaited<ReturnType<typeof stageFinalOverUnpublishedMember>>
+    staged: FinalOverUnpublishedMember
 ): Promise<void> {
     const { forkId, cheater, honest, newcomer } = staged;
     await staged.releaseFinal();
