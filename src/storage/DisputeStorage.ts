@@ -62,10 +62,7 @@ export class DisputeStorage {
         if (!disputed && !own?.hasSigned) this.ownDisputes.delete(forkId);
     }
 
-    /**
-     * Freezes `forkId` for good, before our signature on a dispute of it is
-     * sent. `outcome` is a merged dispute's: we never sign another one.
-     */
+    /** Freezes `forkId` for good, before we sign. We never sign another merged `outcome`. */
     storeSignedDispute(forkId: ForkId, outcome?: Hash): void {
         const own = this.ownDisputes.get(forkId);
         if (outcome && own?.signedOutcome && own.signedOutcome !== outcome)
@@ -145,11 +142,6 @@ export class DisputeStorage {
     /** Whether our proof of `forkId` is frozen. */
     didIDispute(forkId: ForkId): DidIDispute {
         return this.ownDisputes.has(forkId);
-    }
-
-    /** Whether we signed a dispute of `forkId`: its freeze is permanent. */
-    hasSignedDispute(forkId: ForkId): boolean {
-        return this.ownDisputes.get(forkId)?.hasSigned ?? false;
     }
 
     /** Whether the chain accepted a dispute of ours. */

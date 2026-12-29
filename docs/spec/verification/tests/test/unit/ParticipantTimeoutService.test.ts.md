@@ -59,12 +59,13 @@ for the old fork. The uncertain-timeout cases call `createTimeOutDispute` once t
 - `a revert of the predecessor commitment read in the timeout construction is an answer, not a chain read failure: the check fails, not fatal, arms no recheck and uploads nothing`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P47
 - `a commitment the chain shows before its calldata-posted event is applied → the check recovers the calldata and re-arms, and the block is stored once the event arrives`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P44, REQ-MIRROR-6-0WSB4V.T1.P4
 - `a commitment the chain shows whose calldata log no search finds → no timeout and no re-arm`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P45, REQ-MIRROR-6-0WSB4V.T1.P5
-- `the writer's block is posted and its event is not handled → nothing stored, no freeze, a check one second later`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P28, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P49
-- `the predecessor posts another block between the claim's read of its slot and the last read → nothing stored, no freeze, a check one second later`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P29, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P50
-- `a dispute window older than the deadline → nothing stored, no freeze, a check one second later`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P30, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P51
+- `the writer's block is posted and its event is not handled → nothing stored, no freeze, a check at the next chain block`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P28, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P49
+- `the predecessor posts another block between the claim's read of its slot and the last read → nothing stored, no freeze, a check at the next chain block`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P29, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P50
+- `a dispute window older than the deadline → nothing stored, no freeze, a check at the next chain block`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P30, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P51
 - `a writer that signed the predecessor gains no time from its post → the timeout is submitted at the block's own deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P39
 - `a writer that never signed the predecessor waits for its post → the timeout follows the post-based deadline`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P40
 - `a forced check whose deadline the predecessor's post moved past the writer's post → the block is judged again and stored, no timeout`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P48
 - `M5 a check waiting on the predecessor's on-chain validation re-arms after one second`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P31
-- `without a signed dispute, and the freeze ends → the check runs again and the writer is timed out`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P16, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P52
+- `without a signed dispute, and the freeze ends → the check runs then and the writer is timed out`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P16, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P52
+- `and one of an accepted height comes due after it → the live check is kept: the writer is timed out`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P54
 - `by a signed dispute → no further check`: REQ-DISPUTE-PIPE-8-BVR8XV.T1.P17, UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P53

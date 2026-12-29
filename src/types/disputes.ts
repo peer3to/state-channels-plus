@@ -65,20 +65,20 @@ export const DisputeConfirmationEthersType = `tuple(
         bytes[] signatures
 )`;
 
-/**
- * A member's dispute as it shares it with the other members: unsigned, with
- * its full auditing data and the fraud proofs of the slashes it lists.
- */
+/** A member's unsigned dispute with all the others need to audit it. */
 export type DisputeView = {
     dispute: DisputeStruct;
     auditingData: DisputeAuditingDataStruct;
     fraudProofs: FraudProofStruct[];
+    /** the chain block the author built it at */
+    chainBlock: number | bigint;
 };
 
 export const DisputeViewEthersType = `tuple(
     ${DisputeEthersType} dispute,
     ${DisputeAuditingDataEthersType} auditingData,
-    ${FraudProofEthersType}[] fraudProofs
+    ${FraudProofEthersType}[] fraudProofs,
+    uint256 chainBlock
 )`;
 
 // ---- Spectate sync payload types ----

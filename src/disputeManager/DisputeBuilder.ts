@@ -203,24 +203,8 @@ export default class DisputeBuilder {
     }
 
     /**
-     * The merged dispute of the valid `views` of `forkId`, by one fixed rule:
-     * members that hold the same views build the same bytes.
-     * - the views of slashed members count only when they are `committed`
-     *   disputes of the window, which every member sees.
-     * - the base is the view of the lowest address at the latest block
-     *   reduction selects; its other fields are copied, its author is the
-     *   disputer.
-     * - the inbound head is the newest one of the counted views: a join can
-     *   reach the chain after the base's author shared its view.
-     * - the slashes are the union, limited to participants of the base state.
-     * - the leaves are the union without the slashed members.
-     * - the timeout is the one reduction applies to the same views, as the
-     *   lowest address that has it states it. It is always forced: each signer audited that no post came in time, so a
-     *   later post in the writer's slot cannot refuse the final dispute.
-     *   A slash that takes effect cancels it.
-     * undefined when no view counts, when this node does not hold the base's
-     * latest state, or when reduction applies a timeout below the base's
-     * latest block: a dispute cannot state it, so the window decides.
+     * The merged dispute of the valid `views` of `forkId` by the rule of REQ-DISPUTE-AGREE-2-3QNJ30:
+     * equal views give equal bytes. undefined when the window has to decide.
      */
     public async buildMerged(
         forkId: ForkId,
@@ -294,6 +278,7 @@ export default class DisputeBuilder {
                 latestInboundMessageBlockHash,
                 lastInboundMessageBlockHeight,
                 onChainSlashes,
+                // forced: each signer audited that no post came in time
                 timeout: isTimedOut
                     ? { ...timeout, isForced: true }
                     : this.getEmptyTimeoutStruct(),
@@ -325,11 +310,9 @@ export default class DisputeBuilder {
     }
 
     /**
-     * Whether the chain accepts `fraudProof` now: simulated alone before it
-     * goes into a submission or is taken from a peer's view. The chain answers
-     * an invalid proof by slashing the sender instead, so the proof is
-     * accepted only when it slashes every address it names and we are none of
-     * them. The chain judges no proof whose addresses are all slashed already.
+     * Whether the chain accepts `fraudProof` now, simulated alone: it slashes the sender of
+     * an invalid one, so a proof counts only when it slashes every address it names and not us.
+     * The chain does not judge one whose addresses are all slashed already.
      */
     public async isFraudProofAccepted(
         fraudProof: FraudProofStruct
@@ -759,11 +742,7 @@ export default class DisputeBuilder {
         };
     }
 
-    /**
-     * The dispute of `input` with its derived fields: the window requirement
-     * of a dispute without a reason of its own, and the output of the latest
-     * state.
-     */
+    /** The dispute of `input` with its window requirement and the output of its latest state. */
     private async complete(
         input: DisputeInputStruct,
         latest: { snapshot: StateSnapshot; state: BytesLike },

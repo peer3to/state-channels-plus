@@ -26,6 +26,8 @@ export const PREDECESSOR_POSTED_RECHECK_REASON =
  */
 export default class ParticipantTimeoutService {
     private readonly logger: Logger;
+    /** The check that came due during the freeze. */
+    private checkAfterFreeze?: () => void;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -77,12 +79,15 @@ export default class ParticipantTimeoutService {
         );
     }
 
+    /** The freeze ended without our signature: the check that came due meanwhile runs. */
+    public onFreezeEnded(): void {
+        this.checkAfterFreeze?.();
+        this.checkAfterFreeze = undefined;
+    }
+
     /**
-     * Whether the chain takes `timeout` at its latest block, with no post
-     * left to refute it: the block is past the writer's deadline, the fork's
-     * window is not older than that, and both posting slots are as the
-     * timeout states; a forced one leaves the post in the writer's slot to
-     * the caller. All is read at one block: a post after it is late.
+     * Whether the chain takes `timeout` now and no later post can refute it. All is read at
+     * one block. For a forced one the caller judges the post in the writer's slot.
      */
     public async isTimeoutCertain(
         forkId: ForkId,
@@ -102,10 +107,8 @@ export default class ParticipantTimeoutService {
     }
 
     /**
-     * A refused `timeout` with the posting slots as the chain holds them now:
-     * forced when the writer's slot is filled, and with the deadline the
-     * predecessor's post moved. `remainingSeconds` is how long the chain
-     * still refuses it.
+     * A refused `timeout` rebuilt from the posts the chain holds now. `remainingSeconds`: how
+     * long the chain still refuses it.
      */
     public async withCurrentPosts(
         forkId: ForkId,
@@ -169,21 +172,27 @@ export default class ParticipantTimeoutService {
         }
 
         const { disputes } = sm.storage;
-        let canFreezeEnd = false;
         // read under the validation mutex, so an install in flight
         // completes first
         const previousBlock = await sm.withMutex(
             async () => {
-                // a frozen member starts no new timeout; a freeze without our
-                // signature can still end
-                if (disputes.didIDispute(forkId)) {
-                    canFreezeEnd = !disputes.hasSignedDispute(forkId);
-                    return undefined;
-                }
                 // a stored block at this height (own signature or not) was
                 // accepted; a sync that installed a later state skipped it
                 if (!this.isNextHeightUnsafe(forkId, blockHeight))
                     return undefined;
+                // a frozen member starts no new timeout; the check runs if the freeze ends
+                if (disputes.didIDispute(forkId)) {
+                    this.checkAfterFreeze = () =>
+                        this.scheduleCheck(
+                            forkId,
+                            blockHeight,
+                            participantAddress,
+                            0,
+                            "timeoutParticipantAfterFreeze",
+                            isForced
+                        );
+                    return undefined;
+                }
                 const participants =
                     await sm.diamondStateMachine.getParticipants();
                 if (!participants.includes(sm.signerAddress)) return undefined;
@@ -196,15 +205,6 @@ export default class ParticipantTimeoutService {
             },
             { taskName: "timeout height check" }
         );
-        if (canFreezeEnd)
-            this.scheduleCheck(
-                forkId,
-                blockHeight,
-                participantAddress,
-                TIMEOUT_RECHECK_DELAY_MS,
-                "timeoutParticipantFrozen",
-                isForced
-            );
         if (!previousBlock) return;
         // check is good time to timeout (block zero carries the genesis timestamp).
         // A check that waits for a deadline is a plain one: the pipeline judges
@@ -617,15 +617,18 @@ export default class ParticipantTimeoutService {
 
         // the last read before the freeze: a dispute with this timeout is
         // signed only when the writer can no longer refute it
+        const readAt = await sm.eventSyncService.readHead();
         if (!(await this.isTimeoutCertain(forkId, timeout))) {
-            this.scheduleCheck(
-                forkId,
-                blockHeight,
-                participantAddress,
-                TIMEOUT_RECHECK_DELAY_MS,
-                UNCERTAIN_TIMEOUT_RECHECK_REASON,
-                isForced
-            );
+            // only a later block changes the answer
+            if (await sm.eventHandler.isHeadReached(readAt + 1))
+                this.scheduleCheck(
+                    forkId,
+                    blockHeight,
+                    participantAddress,
+                    0,
+                    UNCERTAIN_TIMEOUT_RECHECK_REASON,
+                    isForced
+                );
             return;
         }
 

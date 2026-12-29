@@ -5,7 +5,6 @@ import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
 import type { ReductionGenesis } from "@/stateManager/reduction";
 import { AnchorAdoption } from "@/stateManager/snapshotUpdate/StateApplicationService";
-import type { HeldPoint } from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -67,6 +66,28 @@ export class EventHandler {
     /** End every window read's wait for the chain head (timer and block listener). */
     public dispose(): void {
         this.disposal.abort();
+    }
+
+    /**
+     * Waits until the chain's head reaches `blockNumber`; false when disposed or after
+     * `timeoutMs`. Logs arrive from every RPC node but a read goes to one, so a node behind an
+     * event is waited for, never trusted.
+     */
+    public async isHeadReached(
+        blockNumber: BlockNumber,
+        timeoutMs?: number
+    ): Promise<boolean> {
+        while (
+            !(await this.stateManager.eventSyncService.waitForChainHead(
+                blockNumber,
+                timeoutMs ?? this.stateManager.timeConfig.agreementTime * 1000,
+                this.disposal.signal
+            ))
+        ) {
+            if (this.disposal.signal.aborted || timeoutMs !== undefined)
+                return false;
+        }
+        return true;
     }
 
     async onChannelOpened(
@@ -690,11 +711,10 @@ export class EventHandler {
             // a member that is not required (seated only off chain) or was
             // disconnected can lack the last blocks: the proof itself carries
             // them. Before the store: a reduction reads both at once
-            const replayed =
-                await this.stateManager.disputeValidationService.replayMissingLatestState(
-                    dispute,
-                    disputeAuditingData
-                );
+            await this.stateManager.disputeValidationService.replayMissingLatestState(
+                dispute,
+                disputeAuditingData
+            );
             // the reduction can settle the fork during the replay
             if (this.stateManager.isActiveFork(reducedForkId))
                 return this.postFinalSnapshot(reducedForkId);
@@ -705,8 +725,7 @@ export class EventHandler {
                 channelId,
                 dispute,
                 disputeCreationTimestamp,
-                disputeAuditingData,
-                replayed
+                disputeAuditingData
             );
             if (!genesis) {
                 this.failOnMissingReductionData(
@@ -834,10 +853,8 @@ export class EventHandler {
     }
 
     /**
-     * The final dispute recorded the reduced fork on chain. Its snapshot,
-     * which pays the leavers, is still to post: by the first participant,
-     * and by the others when the chain has none two blocks later. A lone
-     * leaver posts its own exit.
+     * Posts the reduced fork's snapshot, which pays the leavers: the first participant at
+     * once, the others when the chain has none two blocks later.
      */
     private async postFinalSnapshot(reducedForkId: ForkId): Promise<void> {
         const { reductionManager, timeoutManager, signerAddress } =
@@ -865,8 +882,7 @@ export class EventHandler {
         channelId: ChannelId,
         dispute: DisputeStruct,
         disputeCreationTimestamp: Timestamp,
-        disputeAuditingData: DisputeAuditingDataStruct | undefined,
-        replayed: HeldPoint | undefined
+        disputeAuditingData: DisputeAuditingDataStruct | undefined
     ): Promise<ReductionGenesis | undefined> {
         const forkId = dispute.input.forkId as ForkId;
         // posted auditing data carries the final point's state, which is the
@@ -874,7 +890,6 @@ export class EventHandler {
         const postedState =
             disputeAuditingData?.latestFinalizedStateStateMachineState;
         const latestSnapshot =
-            replayed?.snapshot ??
             this.stateManager.agreementManager.getLatestSnapshotFromStateProof(
                 dispute.input.stateProof,
                 forkId,
@@ -883,13 +898,12 @@ export class EventHandler {
         // neither held, posted nor replayed: the role decides (failOnMissingReductionData)
         if (!latestSnapshot) return undefined;
         const latestStateMachineState =
-            replayed?.state ??
-            (postedState &&
+            postedState &&
             keccak256(postedState) === latestSnapshot.stateMachineStateHash
                 ? (postedState as Bytes)
                 : this.stateManager.stateProof.getFullState(
                       latestSnapshot.stateMachineStateHash as Hash
-                  ));
+                  );
         if (latestStateMachineState)
             this.stateManager.stateProof.keepReductionState(
                 latestSnapshot,
@@ -949,24 +963,6 @@ export class EventHandler {
             return;
         }
         throw reportFatal(new Error(reason));
-    }
-
-    /**
-     * Waits until the chain's head reaches `blockNumber`; false when the
-     * handler is disposed first. Logs arrive from every RPC node but a read
-     * goes to one, so a node behind an event is waited for, never trusted.
-     */
-    private async isHeadReached(blockNumber: BlockNumber): Promise<boolean> {
-        while (
-            !(await this.stateManager.eventSyncService.waitForChainHead(
-                blockNumber,
-                this.stateManager.timeConfig.agreementTime * 1000,
-                this.disposal.signal
-            ))
-        ) {
-            if (this.disposal.signal.aborted) return false;
-        }
-        return true;
     }
 
     /**

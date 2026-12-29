@@ -25,8 +25,8 @@ A real channel. The cases hand views and signatures to the service of one member
 - `with an output its state proof does not give → judged invalid without a penalty and without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P8
 - `that lists a slash with no fraud proof for it → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P9
 - `with a timeout before the writer's deadline while the fork has no window → judged invalid`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P12
-- `that names a join the receiver's chain read does not show yet → the same view counts once the read shows it`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P47
-- `with a timeout before the writer's deadline → the same view counts at the audit after the deadline`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P46
+- `built at a chain block our node has not reached → judged once our node reaches it, and the join it names counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P47, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P6
+- `built at a chain block no node reaches → it does not count after agreementTime, and a newer view of its sender does`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P46, UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P7
 - `with a timeout before the writer's deadline, uploaded with the same bytes after it → the receiver kept no counter-proof, accepts the dispute, and nobody is slashed`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P45
 - `with a timeout while the chain holds a post of the writer that the receiver cannot read → judged invalid without a counter-proof`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P23
 - `whose invalid fraud proof names the receiver itself → judged invalid, and the receiver keeps no proof that would slash it`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P13
@@ -62,8 +62,7 @@ A real channel. The cases hand views and signatures to the service of one member
 - `not started, whose joiner sent its view before our node saw its join → the joiner answers our first view with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P34
 - `not started, whose joiner joins while the members are read for its view → the view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P39
 - `that is running, whose joiner sent its view before our node saw its join → the join event sends our view, and the joiner answers with its own again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P36
-- `with views our node lacks data to audit → we merge and sign nothing until the data comes, then the views count and we sign`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P40
-- `with a view our node lacks data to audit → the audits stop after agreementTime`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P41
-- `with a view our node lacks data to audit, replaced by a newer one of its sender → the newer view counts, also after the old one is due again`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P42
 - `that starts before our node saw a join the chain already lists → the joiner gets our view with the join event, and its answer counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P43
 - `that is running when a snapshot first lists a member seated off chain → that member gets the member's view, and its own view counts`: REQ-DISPUTE-AGREE-1-FRWRTH.T1.P38
+- `missing from the only required member → no final dispute`: UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P8
+- `in which our dispute gains a fraud proof but no other byte → its replacement goes out, the same view again does not`: UNIT-TEST-DISPUTE-AGREEMENT-1-7KA8YX.P9

@@ -1,5 +1,8 @@
 // @spec-test-coverage-ignore: shared staging and observation of dispute rounds, exercised by the final dispute declarations
-import { commitmentOf, latestProofBlock } from "./DisputeWindowWorkflowStaging";
+import {
+    committedDisputeLogs,
+    latestProofBlock
+} from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import {
     addFreshSpectator,
@@ -9,50 +12,13 @@ import {
 import { recordSelfSlashOnChain } from "./RetainedSlashStaging";
 import { Status } from "@/types";
 import type { Address, ForkId, Hash } from "@/types/types";
-import { Codec, SignatureUtils, Type } from "@/utils";
+import { SignatureUtils } from "@/utils";
 import { compareAddresses } from "@/utils/address";
 import { decodeMathState } from "@test/utils/mathHarnessAbi";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
-
-/** Every committed dispute of `forkId`, in chain order. */
-export async function disputeLogs(h: MathPeerTestHarness, forkId: ForkId) {
-    const manager = h.channelManager;
-    const logs = [
-        ...(await manager.queryFilter(
-            manager.filters.DisputeCommitted(h.channelId)
-        )),
-        ...(await manager.queryFilter(
-            manager.filters.DisputeCommittedWithAuditingData(h.channelId)
-        ))
-    ];
-    return logs
-        .map((log) => {
-            const { signedDispute, signatures } = log.args.disputeConfirmation;
-            const dispute = Codec.decode(
-                signedDispute.encodedDispute,
-                Type.Dispute
-            );
-            return {
-                dispute,
-                commitment: commitmentOf(dispute),
-                isFinal: log.args.isFinal,
-                signers: [signedDispute.signature, ...signatures].map(
-                    (signature) =>
-                        SignatureUtils.getSignerAddress(
-                            signedDispute.encodedDispute,
-                            signature
-                        )
-                ),
-                transactionHash: log.transactionHash,
-                order: log.blockNumber * 1000 + log.index
-            };
-        })
-        .filter(({ dispute }) => dispute.input.forkId === forkId)
-        .sort((a, b) => a.order - b.order);
-}
 
 /**
  * Neither its wait for signatures nor its chain point makes a member upload
@@ -76,14 +42,30 @@ export async function waitForFinalDispute(
     forkId: ForkId
 ) {
     const findFinals = async () =>
-        (await disputeLogs(h, forkId)).filter(({ isFinal }) => isFinal);
+        (await committedDisputeLogs(h, forkId)).filter(
+            ({ isFinal }) => isFinal
+        );
     await waitFor(
         async () => (await findFinals()).length > 0,
         h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
     );
     const finals = await findFinals();
     expect(finals).to.have.length(1);
-    return finals[0];
+    const { signedDispute, signatures } = finals[0].confirmation;
+    return {
+        ...finals[0],
+        signers: [signedDispute.signature, ...signatures].map((signature) =>
+            SignatureUtils.getSignerAddress(
+                signedDispute.encodedDispute,
+                signature
+            )
+        )
+    };
+}
+
+/** The active fork of `peer`. */
+function forkOf(h: MathPeerTestHarness, peer: Peer): Promise<ForkId> {
+    return h.execOnHost(peer, (sm) => sm.forkId);
 }
 
 /** `seated` left `forkId` for one common fork that seats exactly them, and only `slashed` were slashed. */
@@ -92,10 +74,11 @@ export async function expectSettled(
     forkId: ForkId,
     { seated, slashed = [] }: { seated: Peer[]; slashed?: Address[] }
 ): Promise<void> {
-    const forkOf = (peer: Peer) => h.execOnHost(peer, (sm) => sm.forkId);
     await waitFor(
         async () => {
-            const forks = await Promise.all(seated.map(forkOf));
+            const forks = await Promise.all(
+                seated.map((peer) => forkOf(h, peer))
+            );
             return forks.every((fork) => fork !== forkId && fork === forks[0]);
         },
         h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
@@ -109,7 +92,7 @@ export async function expectSettled(
         );
     }
     // the chain follows: the reduced fork's snapshot pays the removed members
-    const reducedForkId = await forkOf(seated[0]);
+    const reducedForkId = await forkOf(h, seated[0]);
     await waitFor(
         async () =>
             (await h.channelManager.getStateSnapshot(h.channelId)).forkId ===
@@ -213,37 +196,34 @@ export function signNothing(h: MathPeerTestHarness, peer: Peer): Promise<void> {
     });
 }
 
-/** The outcome `peer` committed to on `forkId`, or null. */
-export function signedOutcomeOf(
+/** `peer`'s part in the dispute of `forkId`. */
+export function ownDisputeState(
     h: MathPeerTestHarness,
     peer: Peer,
     forkId: ForkId
 ) {
     return h.execOnHost(
         peer,
-        (sm, args) => sm.storage.disputes.getSignedOutcome(args.forkId) ?? null,
+        (sm, args) => {
+            const { disputes } = sm.storage;
+            return {
+                isFrozen: disputes.didIDispute(args.forkId),
+                hasSigned:
+                    disputes["ownDisputes"].get(args.forkId)?.hasSigned ??
+                    false,
+                isAccepted: disputes.isOwnDisputeAccepted(args.forkId),
+                signedOutcome: disputes.getSignedOutcome(args.forkId) ?? null
+            };
+        },
         { forkId }
     );
 }
 
-/** Whether `peer` committed to an outcome of `forkId`. */
-export async function hasSigned(
-    h: MathPeerTestHarness,
-    peer: Peer,
-    forkId: ForkId
-): Promise<boolean> {
-    return (await signedOutcomeOf(h, peer, forkId)) !== null;
-}
-
-/** Whether the proof of `forkId` on `peer` is frozen, and at which height. */
-export function frozenAt(h: MathPeerTestHarness, peer: Peer, forkId: ForkId) {
+/** The height of the latest block in the proof of `peer`. */
+export function tipHeight(h: MathPeerTestHarness, peer: Peer): Promise<number> {
     return h.execOnHost(
         peer,
-        (sm, args) => ({
-            isFrozen: sm.storage.disputes.didIDispute(args.forkId),
-            height: sm.stateProof.getTip(args.forkId)?.block.height
-        }),
-        { forkId }
+        (sm) => sm.stateProof.getTip(sm.forkId)!.block.height
     );
 }
 
@@ -275,7 +255,7 @@ export async function postOwnDispute(
     await h.tamper.postTamperedDispute(peer.index, () => undefined, {
         markMalicious: false
     });
-    const own = (await disputeLogs(h, forkId)).find(
+    const own = (await committedDisputeLogs(h, forkId)).find(
         ({ dispute, isFinal }) =>
             !isFinal && dispute.input.disputer === peer.address
     );
@@ -449,7 +429,7 @@ export async function stageFinalOverUnpublishedMember(
         cheater,
         honest,
         newcomer,
-        lastHeight: (await frozenAt(h, honest[0], forkId)).height!,
+        lastHeight: await tipHeight(h, honest[0]),
         releaseFinal: async () => {
             for (const hold of holds) await hold.release();
         },
@@ -468,7 +448,7 @@ export async function expectUnpublishedMemberFollows(
     const final = await waitForFinalDispute(h, forkId);
     expect(final.signers).to.have.members(honest.map(({ address }) => address));
     expect(latestProofBlock(final.dispute).height).to.equal(staged.lastHeight);
-    expect(await disputeLogs(h, forkId)).to.have.length(1);
+    expect(await committedDisputeLogs(h, forkId)).to.have.length(1);
     const seated = [...honest, newcomer];
     await expectSettled(h, forkId, { seated, slashed: [cheater.address] });
     await staged.releasePublication();
@@ -513,12 +493,12 @@ export async function stageSlashMissedByFinal(
         async () =>
             (
                 await Promise.all(
-                    others.map((peer) => hasSigned(h, peer, forkId))
+                    others.map((peer) => ownDisputeState(h, peer, forkId))
                 )
-            ).every(Boolean),
+            ).every(({ signedOutcome }) => signedOutcome !== null),
         h.event.protocolEventTimeoutMs()
     );
-    expect(await disputeLogs(h, forkId)).to.deep.equal([]);
+    expect(await committedDisputeLogs(h, forkId)).to.deep.equal([]);
     await beforeSlash?.(others);
     await recordSelfSlashOnChain(h, cheater.index);
     return { forkId, offender, cheater, others, balances };
@@ -530,12 +510,11 @@ export async function waitForSuccessor(
     peer: Peer,
     forkId: ForkId
 ): Promise<ForkId> {
-    const readFork = () => h.execOnHost(peer, (sm) => sm.forkId);
     await waitFor(
-        async () => (await readFork()) !== forkId,
+        async () => (await forkOf(h, peer)) !== forkId,
         h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
     );
-    return readFork();
+    return forkOf(h, peer);
 }
 
 /** Whether `peer` keeps a view of a fork it has not installed yet from each of `senders`. */

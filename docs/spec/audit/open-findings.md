@@ -1858,7 +1858,7 @@ dispute upload path
 ([DisputeManager](../implementation/source/src/disputeManager/DisputeManager.ts.md)): the refused
 timeout stays the reason of the frozen node. It is rebuilt from the posting slots as the chain holds
 them, with the deadline a post of the predecessor moved, and sent again when the chain takes it, or
-after one second when the slots are unchanged. The slots are read from the chain, so a local view that
+at the next chain block when the slots are unchanged. The slots are read from the chain, so a local view that
 disagrees with it cannot rebuild a refused claim
 ([`REQ-DISPUTE-PIPE-10-BT8YAR` (Resubmit an early or outdated timeout)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar),
 [ParticipantTimeoutService](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md)).

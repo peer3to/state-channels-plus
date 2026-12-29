@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
+import { ownDisputeState } from "./CosignedDisputeStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { readMathPeer } from "./OffChainPromotionFixture";
 import { Status } from "@/types";
@@ -90,16 +91,6 @@ export async function assertPromotionDisputeStanding() {
     }
 }
 
-/** Whether the peer signed a dispute of its fork, its own or a merged one. */
-function hasSignedDispute(h: MathPeerTestHarness, peerIndex: number) {
-    return h.execOnHost(
-        h.getPeer(peerIndex),
-        (sm) =>
-            sm.storage.disputes["ownDisputes"].get(sm.forkId)?.hasSigned ??
-            false
-    );
-}
-
 export async function assertUnpublishedPromotionTimeout() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
@@ -152,7 +143,9 @@ export async function assertUnpublishedPromotionTimeout() {
         expect(observed.disposed).to.equal(false);
         // the chain would refuse its dispute: it signed none and is not frozen
         expect(observed.didDispute).to.equal(false);
-        expect(await hasSignedDispute(h, newcomer.index)).to.equal(false);
+        expect(
+            await ownDisputeState(h, h.getPeer(newcomer.index), h.activeForkId!)
+        ).to.include({ hasSigned: false });
         const hasAcceptedDispute = await h.execOnHost(
             h.getPeer(newcomer.index),
             // waits for the dispute mutex a refused attempt must release
@@ -256,7 +249,9 @@ export async function assertUnpublishedPromotionSendsProofAlone() {
                 )),
             h.event.protocolEventTimeoutMs()
         );
-        expect(await hasSignedDispute(h, newcomer.index)).to.equal(false);
+        expect(
+            await ownDisputeState(h, h.getPeer(newcomer.index), h.activeForkId!)
+        ).to.include({ hasSigned: false });
         await uploads.restore();
     } finally {
         await publication.release();

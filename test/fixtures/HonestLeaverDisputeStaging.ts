@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: shared honest-leaver dispute staging
 import { stageInboundBlockedExit } from "./BotConnectionFixesStaging";
+import { totalWithdrawn } from "./CosignedDisputeStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { chainSnapshot } from "./MilestoneSyncStaging";
 import { runtimeIsClosed } from "./RuntimeRootObservation";
@@ -71,7 +72,7 @@ async function stageHeldLeaverExitPost(h: MathPeerTestHarness) {
     );
     // the chain snapshot below every payout of the leaver's exit
     const chainBefore = await chainSnapshot(h);
-    const withdrawalsBefore = await chainTotalWithdrawals(h);
+    const withdrawalsBefore = await totalWithdrawn(h);
     await h.transition.participantLeaveStateTransition({
         leaverIndex: leaver.index,
         waitForPeers: others
@@ -107,12 +108,6 @@ async function latestOutboundExitAmounts(
         { participant }
     );
     return amounts.map((amount) => BigInt(amount));
-}
-
-// the channel's withdrawals the chain has applied
-async function chainTotalWithdrawals(h: MathPeerTestHarness): Promise<bigint> {
-    const balance = await h.channelManager.getChannelBalance(h.channelId);
-    return BigInt(balance.totalWithdrawals.amount);
 }
 
 // the exit amounts the chain paid to `participant` since `chainBefore`: the
@@ -151,7 +146,7 @@ async function chainExitAmounts(
         "the outbound blocks the chain applied"
     ).to.equal(true);
     expect(
-        (await chainTotalWithdrawals(h)) - withdrawalsBefore,
+        (await totalWithdrawn(h)) - withdrawalsBefore,
         "the chain paid every message of those blocks"
     ).to.equal(
         paid

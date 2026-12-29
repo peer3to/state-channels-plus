@@ -8,25 +8,17 @@ import DisputeBundleSender, {
     type RefusedCalls
 } from "./DisputeBundleSender";
 import { interpretUploadRefusal, type UploadRefusal } from "./UploadRefusal";
-import {
-    Address,
-    Bytes,
-    ForkId,
-    Hash,
-    Signature,
-    Timestamp
-} from "../types/types";
+import { Address, Bytes, ForkId, Hash, Timestamp } from "../types/types";
 import Clock from "@/Clock";
+import type { BlockNumber } from "@/eventHandlers/EventHandler";
 import { Block, StateSnapshot } from "@/models";
 import type DisputeAgreementService from "@/rpc/network/services/disputeAgreement/DisputeAgreementService";
 import type { FinalDispute } from "@/rpc/network/services/disputeAgreement/DisputeAgreementService";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
 import DisputeTimeoutAudit from "@/stateManager/dispute/DisputeTimeoutAudit";
-import DisputeValidationService from "@/stateManager/dispute/DisputeValidationService";
 import type StateManager from "@/stateManager/StateManager";
 import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
-import { chainPointTimestamp } from "@/types";
+import { timeoutWaitTime } from "@/types";
 import { isHigher } from "@/types/channelHeight";
 import { isKillPeriodOver, type KillPeriod } from "@/types/disputes";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -38,8 +30,7 @@ import {
     Type,
     Mutex,
     Logger,
-    getChecksumAddress,
-    SignatureUtils
+    getChecksumAddress
 } from "@/utils";
 import { config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -264,14 +255,10 @@ class DisputeManager {
     }
 
     /**
-     * The last check of a merged dispute before our signature on it, then the
-     * freeze: refused when the chain would not take it now, or when we could
-     * not settle the fork alone. The chain is read first; under the
-     * validation mutex only local facts decide, so no block in work is signed
-     * between the check and the freeze. The outcome is stored with the
-     * freeze, and the timeout our own dispute would then carry. A refusal
-     * over a block of ours the merged dispute lacks carries our newer view;
-     * `isRetryDue` when only a block committed during the check refused it.
+     * Freezes for a merged dispute before we sign it, or says why not: the chain would refuse
+     * it, or we could not settle the fork alone. `newerView` holds a block of ours it lacks;
+     * `isRetryDue` when a block committed during the check. Only local facts decide under the
+     * validation mutex, so no block in work is signed between the check and the freeze.
      */
     public async commitToMerged({
         dispute,
@@ -296,10 +283,7 @@ class DisputeManager {
             input.latestStateSnapshotHash as Hash
         );
         if (!latest) return { reason: "its latest state is not held" };
-        if (
-            chainSnapshot.forkID === forkId &&
-            chainSnapshot.blockHeight > latest.snapshot.blockHeight
-        )
+        if (this.isBehind(latest.snapshot, chainSnapshot))
             return { reason: "the chain holds a newer snapshot" };
         if (
             inbound.latestInboundMessageBlockHash !==
@@ -364,15 +348,11 @@ class DisputeManager {
     }
 
     /**
-     * Uploads a final dispute with the fraud proofs its slashes need: at once
-     * when it names us, else only if none is on chain two blocks later. True
-     * when a final dispute settled the fork. A refused one is never sent
-     * again: false, and our own dispute is due.
+     * Uploads a final dispute: at once when it names us, else when none is on chain two blocks
+     * later. False when the chain refused it: our own dispute is due.
      */
-    public async uploadFinal({
-        dispute,
-        confirmation
-    }: FinalDispute): Promise<boolean> {
+    public async uploadFinal(final: FinalDispute): Promise<boolean> {
+        const { dispute, confirmation } = final;
         const sm = this.stateManager;
         const { input } = dispute;
         const forkId = input.forkId as ForkId;
@@ -385,10 +365,7 @@ class DisputeManager {
         const proofs = await this.disputeBuilder.getFraudProofsFor(
             input.onChainSlashes.map(String)
         );
-        const refusal = await this.findFinalRefusal(
-            { dispute, confirmation },
-            proofs
-        );
+        const refusal = await this.findFinalRefusal(final, proofs);
         if (refusal) {
             this.logger.info(`final dispute not sent: ${refusal}`, { forkId });
             return false;
@@ -440,9 +417,8 @@ class DisputeManager {
     }
 
     /**
-     * Whether only an off-chain insertion seats this node: the chain lists it
-     * once the snapshot is posted and refuses its dispute until then, so it
-     * signs none.
+     * Seated only by an off-chain insertion: the chain refuses this node's dispute until a
+     * snapshot lists it.
      */
     private async isUnpublishedMember({
         chainParticipants
@@ -481,7 +457,7 @@ class DisputeManager {
 
     /** Why the complete final dispute is not sent; undefined when the chain takes it as final. */
     private async findFinalRefusal(
-        { dispute, confirmation }: FinalDispute,
+        { dispute, signers }: FinalDispute,
         proofs: FraudProofStruct[]
     ): Promise<string | undefined> {
         const sm = this.stateManager;
@@ -494,29 +470,28 @@ class DisputeManager {
             forkId,
             dispute.input.latestStateSnapshotHash as Hash
         );
-        if (
-            !latest ||
-            (chainSnapshot.forkID === forkId &&
-                chainSnapshot.blockHeight > latest.snapshot.blockHeight)
-        )
+        if (!latest || this.isBehind(latest.snapshot, chainSnapshot))
             return "a newer snapshot is on chain";
         // without every signature the chain takes it as an ordinary dispute
         // of its disputer
         const covered = new Set([
-            ...[
-                confirmation.signedDispute.signature,
-                ...confirmation.signatures
-            ].map((signature) =>
-                SignatureUtils.getSignerAddress(
-                    confirmation.signedDispute.encodedDispute as Bytes,
-                    signature as Signature
-                )
-            ),
+            ...signers,
             ...proofs.flatMap(({ slashes }) => slashes.map(String))
         ]);
         return members.every((member) => covered.has(member))
             ? undefined
             : "a required member's signature is missing";
+    }
+
+    /** Whether the chain holds a later snapshot of the same fork. */
+    private isBehind(
+        { forkID, blockHeight }: StateSnapshot,
+        chainSnapshot: StateSnapshot
+    ): boolean {
+        return (
+            chainSnapshot.forkID === forkID &&
+            chainSnapshot.blockHeight > blockHeight
+        );
     }
 
     /** Whether `dispute` proves the latest block this node signed, or a final block above it. */
@@ -537,29 +512,27 @@ class DisputeManager {
     }
 
     /**
-     * A frozen member writes no block. As the next writer after the latest
-     * block of `dispute`, which it froze for, it gives the fork a window or
-     * its final dispute from its chain point on, so no timeout of it counts.
+     * A frozen member writes no block: as the next writer it uploads at its chain point, so
+     * no timeout of it counts.
      */
     private scheduleChainPoint(forkId: ForkId, dispute: DisputeStruct): void {
         const sm = this.stateManager;
         const { input } = dispute;
-        const last = input.stateProof.milestones
-            .at(-1)
-            ?.blockConfirmations.at(-1);
+        const last = sm.agreementManager.getLatestBlockFromStateProof(
+            input.stateProof
+        );
         const latest = sm.stateProof.getReductionState(
             forkId,
             input.latestStateSnapshotHash as Hash
         );
         if (!last || !latest) return;
-        const decoded = Block.fromBlockConfirmation(last);
         // the retained copy carries the on-chain timestamp
-        const block = sm.stateProof.getBlock(decoded.hash) ?? decoded;
-        const chainPoint = chainPointTimestamp(
-            sm.timeConfig,
-            block.height + 1,
-            block.getRelevantTimestamp(sm.signerAddress)
-        );
+        const block = sm.stateProof.getBlock(last.hash) ?? last;
+        // `chainFallbackTime` before our deadline we must turn to the chain
+        const chainPoint =
+            block.getRelevantTimestamp(sm.signerAddress) +
+            timeoutWaitTime(sm.timeConfig, block.height + 1) -
+            sm.timeConfig.chainFallbackTime;
         sm.timeoutManager.scheduleTask(
             async () => {
                 if (
@@ -576,35 +549,23 @@ class DisputeManager {
     }
 
     private async uploadAtChainPoint(forkId: ForkId): Promise<void> {
-        const { storage, stateChannelManagerContract, channelId } =
-            this.stateManager;
-        if (
-            !this.stateManager.isActiveFork(forkId) ||
-            !storage.disputes.didIDispute(forkId)
-        )
-            return;
         // a window at or before the deadline refuses a timeout of ours, and a
         // settled fork had one
         if (
-            (await stateChannelManagerContract.getDisputeWindowCreationTimestamp(
-                channelId,
-                forkId
-            )) !== 0n
+            !this.stateManager.isActiveFork(forkId) ||
+            !this.stateManager.storage.disputes.didIDispute(forkId) ||
+            (await this.readKillPeriod(forkId)).windowExists
         )
             return;
         this.logger.info("frozen writer's chain point: our upload is due", {
             forkId
         });
-        this.agreement.onChainPoint(forkId);
-        // a complete final dispute is on its way
-        if (this.agreement.hasFinal(forkId)) return;
-        await this.dispute(forkId);
+        if (!this.agreement.onChainPoint(forkId)) await this.dispute(forkId);
     }
 
     /**
-     * Whether no post of the writer can refute the timeout of a merged
-     * dispute. A post in its slot is judged here: the view's audit can have
-     * read the slot before it came.
+     * Whether no post of the writer can refute a merged timeout. Its slot is judged again: a
+     * post can come after the view's audit.
      */
     private async isMergedTimeoutCertain(
         dispute: DisputeStruct,
@@ -621,13 +582,10 @@ class DisputeManager {
             })
         )
             return true;
-        const latestBlock = Block.tryFromBlockConfirmation(
-            dispute.input.stateProof.milestones
-                .at(-1)!
-                .blockConfirmations.at(-1)!
-        );
+        const latestBlock = sm.agreementManager.getLatestBlockFromStateProof(
+            dispute.input.stateProof
+        )!;
         return (
-            latestBlock !== null &&
             (await service.isTimeoutCertain(forkId, timeout)) &&
             (await new DisputeTimeoutAudit(
                 sm,
@@ -648,18 +606,16 @@ class DisputeManager {
     }
 
     /**
-     * A post filled a slot our refused timeout names: the timeout we froze
-     * for stays our reason in the form the chain takes now, unless the audit
-     * finds the writer's post in time.
-     * Returns the delay of the next upload when the chain takes the timeout
-     * only later: a post of the predecessor moved the deadline, or the slots
-     * changed back.
+     * Rebuilds our refused timeout from the posts the chain holds now, or drops it. Returns
+     * when the next upload is due if not at once: `afterBlock` when our node does not show the post yet.
      */
     private async rebuildTimeout(
         forkId: ForkId,
         refused: TimeoutStruct
-    ): Promise<number | undefined> {
-        const { participantTimeoutService, storage } = this.stateManager;
+    ): Promise<{ delayMs: number; afterBlock?: BlockNumber } | undefined> {
+        const { participantTimeoutService, storage, eventSyncService } =
+            this.stateManager;
+        const readAt = await eventSyncService.readHead();
         const { timeout: rebuilt, remainingSeconds } =
             await participantTimeoutService.withCurrentPosts(forkId, refused);
         storage.timeout.storeTimeout(forkId, rebuilt);
@@ -670,12 +626,12 @@ class DisputeManager {
                 refused.previousBlockProducerPostedCalldata &&
             BigInt(rebuilt.minTimeStamp) === BigInt(refused.minTimeStamp)
         )
-            return TIMEOUT_RECHECK_DELAY_MS;
+            return { delayMs: 0, afterBlock: readAt };
         if (
             remainingSeconds > 0 &&
             !(await this.readKillPeriod(forkId)).windowExists
         )
-            return remainingSeconds * 1000;
+            return { delayMs: remainingSeconds * 1000 };
         const ours = await this.disputeBuilder.constructDispute(forkId);
         if (
             ours &&
@@ -683,10 +639,10 @@ class DisputeManager {
                 forkId,
                 rebuilt
             )) &&
-            (await new DisputeValidationService(
-                this.stateManager,
-                new DisputeFraudProofStorage()
-            ).audit(ours.dispute, ours.auditingData)) === true
+            (await this.stateManager.disputeValidationService.auditUnposted(
+                ours.dispute,
+                ours.auditingData
+            )) === true
         )
             return undefined;
         this.logger.info("the refused timeout holds in no form: dropped", {
@@ -943,12 +899,16 @@ class DisputeManager {
                 );
         }
         let { retryDelayMs } = refusal;
+        let afterBlock: BlockNumber | undefined;
         if (refusal.refusedTimeout) {
-            if (refusal.isTimeoutRebuildable)
-                retryDelayMs = await this.rebuildTimeout(
+            if (refusal.isTimeoutRebuildable) {
+                const due = await this.rebuildTimeout(
                     forkId,
                     refusal.refusedTimeout
                 );
+                retryDelayMs = due?.delayMs;
+                afterBlock = due?.afterBlock;
+            }
             // before its first valid second the timeout waits for it, unless
             // an older window already excludes it
             else if (
@@ -992,11 +952,21 @@ class DisputeManager {
         }
         if (retryDelayMs !== undefined) {
             this.stateManager.timeoutManager.scheduleTask(
-                () => {
-                    if (kill) return this.dispute(forkId, { kill });
+                async () => {
+                    if (
+                        afterBlock !== undefined &&
+                        !(await this.stateManager.eventHandler.isHeadReached(
+                            afterBlock + 1
+                        ))
+                    )
+                        return;
                     return this.dispute(
                         forkId,
-                        isForceJoin ? { isForceJoin } : undefined
+                        kill
+                            ? { kill }
+                            : isForceJoin
+                              ? { isForceJoin }
+                              : undefined
                     );
                 },
                 retryDelayMs,
@@ -1295,10 +1265,9 @@ class DisputeManager {
             () => {
                 const { disputes } = this.stateManager.storage;
                 disputes.storeDisputedFork(forkId, false);
-                if (!disputes.didIDispute(forkId))
-                    this.stateManager.blockQueueManager.restartAfterFreeze(
-                        forkId
-                    );
+                if (disputes.didIDispute(forkId)) return;
+                this.stateManager.blockQueueManager.restartAfterFreeze(forkId);
+                this.stateManager.participantTimeoutService.onFreezeEnded();
             },
             { taskName: "dispute freeze release" }
         );

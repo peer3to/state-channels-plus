@@ -202,10 +202,8 @@ export default class DisputeTimeoutAudit {
     }
 
     /**
-     * The time the timeout is judged at: the creation of the fork's window.
-     * A view of a fork without a window is judged at the latest block, as
-     * the upload that opens the window. The posting slots are read after it,
-     * so a post before that block is always seen.
+     * When the timeout is judged: at the window's creation, or for a view without a window at
+     * the latest block, read before the posting slots.
      */
     private async getTimeoutTimestamp(
         dispute: DisputeStruct

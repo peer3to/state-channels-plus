@@ -82,8 +82,11 @@ export async function waitPastKillPeriod(
     return h.query.killPeriod(forkId, observerIndex);
 }
 
-/** The channel's DisputeCommitted logs (both kinds), in chain order. */
-export async function committedDisputeLogs(h: MathPeerTestHarness) {
+/** The DisputeCommitted logs (both kinds) of the channel, or of `forkId` alone, in chain order. */
+export async function committedDisputeLogs(
+    h: MathPeerTestHarness,
+    forkId?: ForkId
+) {
     const manager = h.channelManager;
     const plain = await manager.queryFilter(
         manager.filters.DisputeCommitted(h.channelId)
@@ -99,6 +102,8 @@ export async function committedDisputeLogs(h: MathPeerTestHarness) {
                 Type.Dispute
             );
             return {
+                dispute,
+                isFinal: log.args.isFinal,
                 disputer: dispute.input.disputer,
                 forkId: dispute.input.forkId,
                 commitment: commitmentOf(dispute),
@@ -114,6 +119,7 @@ export async function committedDisputeLogs(h: MathPeerTestHarness) {
                 logIndex: log.index
             };
         })
+        .filter((log) => forkId === undefined || log.forkId === forkId)
         .sort(
             (a, b) => a.blockNumber - b.blockNumber || a.logIndex - b.logIndex
         );

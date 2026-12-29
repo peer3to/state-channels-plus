@@ -3,15 +3,14 @@ import type {
     BuiltDispute,
     MergedDispute
 } from "@/disputeManager/DisputeBuilder";
+import type { BlockNumber } from "@/eventHandlers/EventHandler";
 import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
-import DisputeValidationService from "@/stateManager/dispute/DisputeValidationService";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import type StateManager from "@/stateManager/StateManager";
-import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import NetworkTransport from "@/transport/NetworkTransport";
 import type { DisputeView } from "@/types";
@@ -38,8 +37,6 @@ import { type BytesLike, dataLength, isBytesLike, isHexString } from "ethers";
 /** A member sends one view and one signature a round, and one replacement of each. */
 const MAX_MESSAGES_PER_MEMBER = 2;
 
-const VIEW_RETRY_MS = 1000;
-
 type PeerSignature = { disputeHash: Hash; signature: Signature };
 
 /** A member's latest view: `dispute` once it passed the audit. */
@@ -48,6 +45,7 @@ type MemberView = { viewHashes: Hash[]; dispute?: DisputeStruct };
 /** A merged dispute with the signature of every required member. */
 export type FinalDispute = {
     dispute: DisputeStruct;
+    signers: Address[];
     confirmation: DisputeConfirmationStruct;
 };
 
@@ -70,10 +68,9 @@ type Round = {
     signatures: Map<Address, PeerSignature[]>;
     /** the merged disputes we signed */
     signed: MergedDispute[];
-    final?: FinalDispute;
     /** hashes of the final disputes the chain did not take: never complete again */
     refused: Set<Hash>;
-    /** whether the final dispute settled the fork, once its upload ended */
+    /** our upload of the final dispute: whether it settled the fork */
     upload?: Promise<boolean>;
     waiters: Set<() => void>;
     isAdvancing: boolean;
@@ -81,11 +78,8 @@ type Round = {
 };
 
 /**
- * The negotiation of a final dispute. The members share their views of a
- * fork, each audits every view and builds the merged dispute with the same
- * rule (`DisputeBuilder.buildMerged`), and signs only what it built. With
- * every required signature the dispute manager uploads the final dispute;
- * without them the on-chain dispute process runs.
+ * The negotiation of a final dispute: the members share and audit views, each signs only
+ * the merged dispute it built itself, and with every signature it is uploaded.
  */
 class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMethods> {
     private round?: Round;
@@ -112,10 +106,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * Shares `ours` and waits for a final dispute, for `agreementTime` at
-     * most. True once a final dispute settled the fork or this node left it;
-     * false when our own dispute is due. A fork has one round: a later call reads its result,
-     * after it shared what our view gained since.
+     * Shares `ours` and waits `agreementTime` at most. True once a final dispute settled the
+     * fork or this node left it; false when our own dispute is due.
      */
     public async negotiate(
         forkId: ForkId,
@@ -134,29 +126,32 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         return round.isFinalOnChain || ((await round.upload) ?? false);
     }
 
-    /**
-     * Sends our view of `forkId` to the required members, once a round;
-     * `isReplacement` sends another one after it. A fork this node left
-     * meanwhile gets none.
-     */
+    /** Sends our view to the required members, once a round; `isReplacement` allows one more. */
     public async share(
         forkId: ForkId,
         ours: BuiltDispute,
         isReplacement = false
     ): Promise<void> {
+        const { eventSyncService, channelId } = this.stateManager;
+        // after the view was built: its receivers audit it at this block or later
+        const chainBlock = await eventSyncService.readViewBlock(channelId);
         if (!this.isNegotiable(forkId)) return;
         const round = this.openRound(forkId);
         const me = this.stateManager.signerAddress;
         const sent = round.views.get(me)?.viewHashes ?? [];
-        const encodedView = Codec.encode(
-            {
-                dispute: ours.dispute,
-                auditingData: ours.auditingData,
-                fraudProofs: ours.fraudProofsToApply
-            },
-            Type.DisputeView
-        );
-        const viewHash = hash(encodedView);
+        const encodeAt = (block: BlockNumber) =>
+            Codec.encode(
+                {
+                    dispute: ours.dispute,
+                    auditingData: ours.auditingData,
+                    fraudProofs: ours.fraudProofsToApply,
+                    chainBlock: block
+                },
+                Type.DisputeView
+            );
+        const encodedView = encodeAt(chainBlock);
+        // the same view at a later block is no new one
+        const viewHash = hash(encodeAt(0));
         if (
             sent.length >= (isReplacement ? MAX_MESSAGES_PER_MEMBER : 1) ||
             sent.includes(viewHash)
@@ -167,7 +162,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             dispute: ours.dispute
         });
         round.ours = { encodedView, recipients: new Set([me]) };
-        this.start(round);
+        round.startedAtMs ??= Date.now();
+        round.members ??= this.readMembers();
         this.logger.info("Dispute view shared", {
             ...LoggerUtils.getDisputeViewMetadata(encodedView, ours.dispute),
             isReplacement
@@ -176,10 +172,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         this.requestAdvance(round);
     }
 
-    /**
-     * The window of `forkId` changed: a dispute came, passed its audit or was
-     * killed. Nobody waits for signatures; a final dispute settles the fork.
-     */
+    /** The window of `forkId` changed: nobody waits for signatures any more. */
     public onWindowChanged(forkId: ForkId, isFinal: boolean): void {
         // it can come before our negotiation opens the round
         if (!this.isNegotiable(forkId)) return;
@@ -190,10 +183,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         this.requestAdvance(round);
     }
 
-    /**
-     * The chain's required members can have changed: a slash, a join or a
-     * snapshot. A new member gets our view and answers with its own.
-     */
+    /** The required members can have changed (slash, join, snapshot): a new one gets our view. */
     public onMembersChanged(): void {
         const { round } = this;
         if (!round?.members) return;
@@ -212,18 +202,15 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             );
     }
 
-    /** Our chain point as the next writer of `forkId` came: our upload waits for nobody. */
-    public onChainPoint(forkId: ForkId): void {
+    /** Our chain point as the next writer of `forkId` came: our upload waits for nobody. True when a final dispute is on its way. */
+    public onChainPoint(forkId: ForkId): boolean {
         // it can come before our negotiation opens the round
-        if (!this.isNegotiable(forkId)) return;
+        if (!this.isNegotiable(forkId)) return false;
         const round = this.openRound(forkId);
         round.isWaitOver = true;
         round.isChainPointReached = true;
         this.wake(round);
-    }
-
-    public hasFinal(forkId: ForkId): boolean {
-        return this.roundOf(forkId)?.final !== undefined;
+        return round.upload !== undefined;
     }
 
     public isFinalOnChain(forkId: ForkId): boolean {
@@ -256,10 +243,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * A view of `forkId` from `sender`: audited when the sender is a required
-     * member with a view left to send. A view dropped before its audit counts
-     * too. A view of a fork this node left counts for nothing; one of a fork
-     * it has not installed yet waits for the install.
+     * Audits a view of a required member with one left to send; a malformed one counts too. A
+     * view of a fork not installed yet waits for the install.
      */
     public async takeView(
         sender: Address,
@@ -304,11 +289,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         ]);
     }
 
-    /**
-     * A signature from `sender`; it is verified against the merged disputes we
-     * built. A member signs only after it has our view, so a round we did not
-     * start has none.
-     */
+    /** Keeps a member's signature; `findFinal` verifies it. A round we did not start has none. */
     public async takeSignature(
         sender: Address,
         forkId: ForkId,
@@ -377,13 +358,6 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
         });
     }
 
-    /** The round starts with our first view. */
-    private start(round: Round): void {
-        if (round.startedAtMs !== undefined) return;
-        round.startedAtMs = Date.now();
-        round.members ??= this.readMembers();
-    }
-
     /** Sends our latest view to every required member that has not got it. */
     private async sendView(round: Round): Promise<void> {
         const members = await round.members!;
@@ -442,10 +416,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     /** We signed and no final dispute is on its way: our own dispute is due. */
     private fallBack(round: Round): void {
         if (
-            round.signed.length === 0 ||
-            round.final ||
+            round.upload ||
             round.isFinalOnChain ||
-            this.round !== round ||
             !this.isNegotiable(round.forkId)
         )
             return;
@@ -464,37 +436,32 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     private waitUntil(
         round: Round,
         isDone: () => boolean,
-        delayMs?: number,
+        delayMs: number,
         taskName = "dispute agreement wait"
     ): Promise<void> {
         return new Promise((resolve) => {
             const { timeoutManager } = this.stateManager;
             const finish = () => {
                 round.waiters.delete(check);
-                if (timer) timeoutManager.cancelTask(timer);
+                timeoutManager.cancelTask(timer);
                 resolve();
             };
             const check = () => {
                 if (isDone()) finish();
             };
-            const timer =
-                delayMs === undefined
-                    ? undefined
-                    : timeoutManager.scheduleTask(
-                          finish,
-                          delayMs,
-                          `${taskName} - fork ${round.forkId}`
-                      );
+            const timer = timeoutManager.scheduleTask(
+                finish,
+                delayMs,
+                `${taskName} - fork ${round.forkId}`
+            );
             round.waiters.add(check);
             check();
         });
     }
 
     /**
-     * Whoever receives a new view answers with its own, built without a
-     * freeze. One we shared already goes to the sender again: it can have
-     * dropped ours before it knew that we joined.
-     * A failure is ours, never the sender's.
+     * Answers a new view with ours, built without a freeze. One we shared goes out again: the
+     * sender can have dropped it before it knew that we joined.
      */
     private async answer(round: Round, sender: Address): Promise<void> {
         if (round.ours) return this.sendOurs(round, [sender]);
@@ -551,45 +518,34 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * Audits a peer's view, again every second for `agreementTime` while it
-     * fails: our node can be behind the one its author read. Until it passes
-     * we merge nothing.
+     * Audits a peer's view once, when our node reached the block it was built at: before it, a
+     * join, a slash or a deadline can be missing. Without it we merge nothing.
      */
     private async judge(
         round: Round,
         sender: Address,
         slot: MemberView,
-        view: DisputeView,
-        endsAtMs = Date.now() + this.agreementTimeMs
+        view: DisputeView
     ): Promise<void> {
-        if (await this.isViewValid(sender, view)) {
-            slot.dispute = view.dispute;
-            await this.takeNewerBlocks(round.forkId, view.dispute);
-            return this.requestAdvance(round);
-        }
-        if (Date.now() + VIEW_RETRY_MS > endsAtMs) return;
-        this.stateManager.timeoutManager.scheduleTask(
-            () => {
-                if (
-                    this.round !== round ||
-                    round.isFinalOnChain ||
-                    round.views.get(sender) !== slot ||
-                    !this.isNegotiable(round.forkId)
-                )
-                    return;
-                DetachedPromises.observeFatal(
-                    this.judge(round, sender, slot, view, endsAtMs)
-                );
-            },
-            VIEW_RETRY_MS,
-            `dispute view audit - fork ${round.forkId}`
+        const { eventHandler } = this.stateManager;
+        const isReached = await eventHandler.isHeadReached(
+            Number(view.chainBlock),
+            this.agreementTimeMs
         );
+        if (
+            !isReached ||
+            round.views.get(sender) !== slot ||
+            !(await this.isViewValid(sender, view))
+        )
+            return;
+        slot.dispute = view.dispute;
+        await this.takeNewerBlocks(round.forkId, view.dispute);
+        this.requestAdvance(round);
     }
 
     /**
-     * Whether a peer's view passes the audit now. No penalty follows when it
-     * does not: its author can have built it from old data. Only a failed
-     * chain read is our own failure.
+     * Whether a peer's view passes the audit. A bad one has no penalty: it can be built from
+     * old data.
      */
     private async isViewValid(
         sender: Address,
@@ -602,10 +558,10 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
                 reason = "a listed slash is not proven";
             else if (
                 // its counters go to a store of their own, never to a kill
-                (await new DisputeValidationService(
-                    this.stateManager,
-                    new DisputeFraudProofStorage()
-                ).audit(view.dispute, view.auditingData)) !== true
+                (await this.stateManager.disputeValidationService.auditUnposted(
+                    view.dispute,
+                    view.auditingData
+                )) !== true
             )
                 reason = "the audit found a fault";
         } catch (error) {
@@ -623,9 +579,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * Every listed slash is on chain, or proven by a fraud proof of the view
-     * that the chain accepts now. Each proof is judged alone, and an accepted
-     * one is kept: our own dispute carries it too.
+     * Every listed slash is on chain, or proven by a proof of the view, which we keep for our
+     * own dispute.
      */
     private async areSlashesProven({
         dispute,
@@ -708,8 +663,7 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
 
     private async advance(round: Round): Promise<void> {
         const isOpen = () =>
-            this.round === round &&
-            !round.final &&
+            !round.upload &&
             !round.isFinalOnChain &&
             this.isNegotiable(round.forkId);
         if (!isOpen() || !round.members) return;
@@ -725,7 +679,6 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             await this.trySign(round, members, merged);
         const final = this.findFinal(round, members);
         if (!final || !isOpen()) return;
-        round.final = final;
         this.logger.info("Every required member signed the dispute", {
             forkId: round.forkId,
             disputeHash: hash(final.confirmation.signedDispute.encodedDispute),
@@ -742,7 +695,6 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
                 round.refused.add(
                     hash(final.confirmation.signedDispute.encodedDispute)
                 );
-                round.final = undefined;
                 round.upload = undefined;
                 round.isWaitOver = true;
                 this.requestAdvance(round);
@@ -752,9 +704,8 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
     }
 
     /**
-     * The merged dispute of the required members' views, once each member that
-     * no view slashes has a valid one and with slashes every standing dispute
-     * of the window is judged: one of a slashed member can be the base.
+     * The merged dispute, once each member that no view slashes has a valid view and, with
+     * slashes, every dispute of the window is judged: a slashed member's can be the base.
      */
     private async tryMerge(
         round: Round,
@@ -849,25 +800,25 @@ class DisputeAgreementService extends ANetworkRpcService<DisputeAgreementRpcMeth
             const required = members.filter(
                 (member) => !dispute.input.onChainSlashes.includes(member)
             );
-            const signatures = new Map<Address, Signature>();
-            for (const signer of required) {
-                const own = round.signatures
-                    .get(signer)
-                    ?.find(
-                        (candidate) =>
-                            candidate.disputeHash === disputeHash &&
-                            this.isSignedBy(
-                                signer,
-                                encodedDispute,
-                                candidate.signature
-                            )
-                    );
-                if (own) signatures.set(signer, own.signature);
-            }
-            if (signatures.size < required.length) continue;
-            const [signature, ...others] = signatures.values();
+            const signatures = required.flatMap(
+                (signer) =>
+                    round.signatures
+                        .get(signer)
+                        ?.find(
+                            (candidate) =>
+                                candidate.disputeHash === disputeHash &&
+                                this.isSignedBy(
+                                    signer,
+                                    encodedDispute,
+                                    candidate.signature
+                                )
+                        )?.signature ?? []
+            );
+            if (signatures.length < required.length) continue;
+            const [signature, ...others] = signatures;
             return {
                 dispute,
+                signers: required,
                 confirmation: {
                     signedDispute: {
                         encodedDispute,

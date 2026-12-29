@@ -12,8 +12,8 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { Bytes, ForkId, Hash } from "@/types/types";
-import { Codec, hash, Type } from "@/utils";
+import type { Bytes, ForkId, Hash, Signature } from "@/types/types";
+import { Codec, hash, Type, SignatureUtils } from "@/utils";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ZeroAddress } from "ethers";
 
@@ -260,7 +260,11 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
                     {
                         dispute: built.dispute,
                         auditingData: built.auditingData,
-                        fraudProofs: built.fraudProofsToApply
+                        fraudProofs: built.fraudProofsToApply,
+                        chainBlock:
+                            await this.service.sm.eventSyncService.readViewBlock(
+                                this.service.sm.channelId
+                            )
                     },
                     Type.DisputeView
                 )
@@ -343,6 +347,15 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         const startedAtMs = Date.now();
         const isSettled = await disputeManager.uploadFinal({
             dispute,
+            signers: [
+                confirmation.signedDispute.signature,
+                ...confirmation.signatures
+            ].map((signature) =>
+                SignatureUtils.getSignerAddress(
+                    encodedDispute,
+                    signature as Signature
+                )
+            ),
             confirmation
         });
         return {

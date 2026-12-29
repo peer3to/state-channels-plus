@@ -82,7 +82,8 @@ export const codecValues = {
     disputeView: () => ({
         dispute: factory.dispute(),
         auditingData: auditingData(),
-        fraudProofs: []
+        fraudProofs: [],
+        chainBlock: 7n
     }),
     messageBlock: () =>
         factory.messageBlock({

@@ -6,7 +6,6 @@ import { DELAYED_UPLOAD_REASON } from "@/disputeManager/DisputeManager";
 import { Block } from "@/models";
 import {
     PREDECESSOR_POSTED_RECHECK_REASON,
-    TIMEOUT_RECHECK_DELAY_MS,
     UNCERTAIN_TIMEOUT_RECHECK_REASON
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { TimeConfig, timeoutWaitTime } from "@/types";
@@ -157,10 +156,38 @@ export async function assertEarlyTimeoutRetry(
     }
 }
 
+type LaggedChainView = Awaited<
+    ReturnType<MathPeerTestHarness["rpcStub"]["lagChainView"]>
+>;
+
+/** The reads of peer `index` stay at the current block. */
+function pinChainView(
+    h: MathPeerTestHarness,
+    index: number
+): Promise<LaggedChainView> {
+    return h.rpcStub.lagChainView(index, { holdLogs: false });
+}
+
+/** The peer of `chainView` waits for a block after the pinned one; `isIdle` holds until it comes. */
+async function expectWaitForNextBlock(
+    h: MathPeerTestHarness,
+    chainView: LaggedChainView,
+    isIdle: () => Promise<unknown>
+): Promise<void> {
+    await waitFor(
+        async () => (await chainView.chainHeadWaitsEntered()) > 0,
+        h.event.protocolEventTimeoutMs()
+    );
+    await isIdle();
+    await chainView.release();
+    await h.rpcStub.mineTransferBlock();
+}
+
 /**
  * The chain refuses the timeout dispute `failures` times because a post at the
  * previous height changed. The committed timeout is rebuilt from the chain's
- * posting slots, here unchanged, and goes out again one second later.
+ * posting slots, here unchanged, and goes out again
+ * at the next chain block, not before.
  */
 export async function assertMismatchRetry(
     h: MathPeerTestHarness,
@@ -176,6 +203,7 @@ export async function assertMismatchRetry(
     await h.dispute.suppressDisputeInitiation([0]);
     const tasks = await h.rpcStub.recordScheduledTasks(observerIndex);
     const recorder = await h.rpcStub.recordDisputeSubmissions(observerIndex, {
+        hold: at === "send",
         forward: true,
         failWith: {
             customError: MISMATCH_TIMEOUT_ERROR,
@@ -189,6 +217,14 @@ export async function assertMismatchRetry(
         }
     });
     try {
+        if (at === "send") {
+            await recorder.waitUntilHeld();
+            const chainView = await pinChainView(h, observerIndex);
+            await recorder.release();
+            await expectWaitForNextBlock(h, chainView, async () =>
+                expect(await recorder.submissions()).to.have.length(1)
+            );
+        }
         await expectCommittedRetry(h, observerIndex, forkId, {
             submissions: recorder.submissions,
             expected: failures + 1
@@ -199,7 +235,7 @@ export async function assertMismatchRetry(
                     taskName.startsWith(DELAYED_UPLOAD_REASON)
                 )
                 .map(({ delayMs }) => delayMs)
-        ).to.deep.equal(Array(failures).fill(TIMEOUT_RECHECK_DELAY_MS));
+        ).to.deep.equal(Array(failures).fill(0));
     } finally {
         await recorder.restore();
         await tasks.restore();
@@ -751,8 +787,9 @@ export async function learnPost(
 
 /**
  * `observer` builds the plain timeout of `writer` at `height` once its
- * deadline has passed, as its check does after the last read. The rechecks
- * are recorded without running.
+ * deadline has passed, as its check does after the last read. Its node stays
+ * at one block until the check waits for the next one. The rechecks are
+ * recorded without running.
  */
 export async function buildTimeoutAfterDeadline(
     h: MathPeerTestHarness,
@@ -778,7 +815,16 @@ export async function buildTimeoutAfterDeadline(
         suppressPrefix: UNCERTAIN_TIMEOUT_RECHECK_REASON
     });
     const { stub, query } = h.control(observer);
+    const rechecks = async () =>
+        (await tasks.tasks())
+            .filter(({ taskName }) =>
+                taskName.startsWith(UNCERTAIN_TIMEOUT_RECHECK_REASON)
+            )
+            .map(({ delayMs }) => delayMs);
     if (duringBuild) await stub.holdTimeoutBuild().request();
+    const pinned = duringBuild
+        ? undefined
+        : await pinChainView(h, observer.index);
     try {
         const build = h.execOnHost(
             observer,
@@ -793,6 +839,7 @@ export async function buildTimeoutAfterDeadline(
             { ...args, minTimestamp },
             { timeoutMs: h.event.protocolEventTimeoutMs() }
         );
+        let chainView: LaggedChainView;
         if (duringBuild) {
             await waitFor(
                 async () =>
@@ -801,15 +848,15 @@ export async function buildTimeoutAfterDeadline(
                 h.event.hostExecTimeoutMs()
             );
             await duringBuild();
+            chainView = await pinChainView(h, observer.index);
             await stub.releaseTimeoutBuild().request();
-        }
+        } else chainView = pinned!;
+        await expectWaitForNextBlock(h, chainView, async () =>
+            expect(await rechecks()).to.deep.equal([])
+        );
         await build;
         return {
-            recheckDelays: (await tasks.tasks())
-                .filter(({ taskName }) =>
-                    taskName.startsWith(UNCERTAIN_TIMEOUT_RECHECK_REASON)
-                )
-                .map(({ delayMs }) => delayMs),
+            recheckDelays: await rechecks(),
             stored: await query.getTimeout(args.forkId).request(),
             isFrozen: await didDispute(h, observer.index, args.forkId)
         };

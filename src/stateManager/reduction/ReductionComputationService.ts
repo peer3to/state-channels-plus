@@ -29,7 +29,7 @@ export default class ReductionComputationService {
                 disputes
             );
         // a dispute this node did not audit, as a final one, can be the head
-        const { agreementManager, stateProof, disputeValidationService } =
+        const { agreementManager, disputeValidationService } =
             this.stateManager;
         const latestSnapshotHash = reducedOutput.latestBlock
             .stateSnapshotHash as Hash;
@@ -38,8 +38,7 @@ export default class ReductionComputationService {
                 agreementManager.getLatestBlockFromStateProof(input.stateProof)
                     ?.stateSnapshotHash === latestSnapshotHash
         );
-        if (head && !stateProof.getReductionState(forkId, latestSnapshotHash))
-            await disputeValidationService.replayMissingLatestState(head);
+        if (head) await disputeValidationService.replayMissingLatestState(head);
         return this.computeFromOutput(forkId, reducedOutput);
     }
 

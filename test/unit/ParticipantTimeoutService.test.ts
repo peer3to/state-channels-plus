@@ -295,7 +295,7 @@ describe("Unit: ParticipantTimeoutService", function () {
             );
             const rechecks = await h.rpcStub.holdScheduledTasks(
                 observer.index,
-                "timeoutParticipantFrozen"
+                "timeoutParticipantAfterFreeze"
             );
             await checkTimeoutAfterDeadline(h, observer.index, {
                 forkId,
@@ -308,9 +308,10 @@ describe("Unit: ParticipantTimeoutService", function () {
             return { h, observer, writer, recorder, rechecks };
         }
 
-        it("without a signed dispute, and the freeze ends → the check runs again and the writer is timed out", async function () {
+        it("without a signed dispute, and the freeze ends → the check runs then and the writer is timed out", async function () {
             const { h, observer, writer, recorder, rechecks } =
                 await stageFrozenCheck(false);
+            expect(await rechecks.heldCount()).to.equal(0);
             expect(await recorder.submissions()).to.deep.equal([]);
             await h.execOnHost(observer, (sm) =>
                 sm.disputeManager["releaseFreeze"](sm.forkId)
@@ -327,6 +328,32 @@ describe("Unit: ParticipantTimeoutService", function () {
                 Codec.decode(encodedDispute, Type.Dispute).input.timeout
                     .participant
             ).to.equal(writer.address);
+            await recorder.restore();
+        });
+
+        it("and one of an accepted height comes due after it → the live check is kept: the writer is timed out", async function () {
+            const { h, observer, writer, recorder, rechecks } =
+                await stageFrozenCheck(false);
+            await h.execOnHost(
+                observer,
+                (sm, args) =>
+                    sm.participantTimeoutService["tryTimeoutParticipant"](
+                        sm.forkId,
+                        sm.stateProof.getNextBlockHeight(sm.forkId) - 1,
+                        args.writer
+                    ),
+                { writer: writer.address }
+            );
+            await h.execOnHost(observer, (sm) =>
+                sm.disputeManager["releaseFreeze"](sm.forkId)
+            );
+
+            await rechecks.release(true);
+
+            await waitFor(
+                async () => (await recorder.submissions()).length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
             await recorder.restore();
         });
 
@@ -1307,12 +1334,12 @@ describe("Unit: ParticipantTimeoutService", function () {
     // the last read before the freeze: `isTimeoutCertain`
     describe("a timeout the writer can still refute", function () {
         const UNCERTAIN = {
-            recheckDelays: [1000],
+            recheckDelays: [0],
             stored: null,
             isFrozen: false
         };
 
-        it("the writer's block is posted and its event is not handled → nothing stored, no freeze, a check one second later", async function () {
+        it("the writer's block is posted and its event is not handled → nothing stored, no freeze, a check at the next chain block", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -1343,7 +1370,7 @@ describe("Unit: ParticipantTimeoutService", function () {
             }
         });
 
-        it("the predecessor posts another block between the claim's read of its slot and the last read → nothing stored, no freeze, a check one second later", async function () {
+        it("the predecessor posts another block between the claim's read of its slot and the last read → nothing stored, no freeze, a check at the next chain block", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
@@ -1387,7 +1414,7 @@ describe("Unit: ParticipantTimeoutService", function () {
             }
         });
 
-        it("a dispute window older than the deadline → nothing stored, no freeze, a check one second later", async function () {
+        it("a dispute window older than the deadline → nothing stored, no freeze, a check at the next chain block", async function () {
             const h = TestSession.getHarness();
             const staged = await stageWindowBeforeTimeoutDeadline(h);
             try {

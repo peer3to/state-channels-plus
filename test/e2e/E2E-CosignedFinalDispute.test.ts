@@ -7,23 +7,22 @@ import {
     balancesOf,
     breakMergeRule,
     byAddress,
-    disputeLogs,
     eachBalanceOf,
     keepsEarlyViewsOf,
     expectEachWrites,
     expectSettled,
     expectUnpublishedMemberFollows,
-    frozenAt,
     holdDisputeAudits,
     holdFinalUpload,
     leaveByDispute,
+    ownDisputeState,
     postOwnDispute,
-    signedOutcomeOf,
     snapshotPostAfter,
     stageFinalOverUnpublishedMember,
     stagePendingJoiner,
     stageSlashMissedByFinal,
     storedDisputeProofs,
+    tipHeight,
     totalWithdrawn,
     waitForFinalDispute,
     waitForSignaturesOnly,
@@ -33,11 +32,11 @@ import {
 import {
     readRound,
     slotOf,
-    takePartInRounds,
-    tipHeight
+    takePartInRounds
 } from "@test/fixtures/DisputeRoundStaging";
 import {
     commitmentOf,
+    committedDisputeLogs,
     killedDisputeLogs,
     latestProofBlock,
     postSpamDispute
@@ -78,7 +77,7 @@ describe("E2E: co-signed final dispute", function () {
             cheater.address
         ]);
         expect(final.dispute.postedAuditingData).to.equal(false);
-        expect(await disputeLogs(h, forkId)).to.have.length(1);
+        expect(await committedDisputeLogs(h, forkId)).to.have.length(1);
         const slashes = await h.channelManager.queryFilter(
             h.channelManager.filters.ChainSlashed(h.channelId)
         );
@@ -118,8 +117,8 @@ describe("E2E: co-signed final dispute", function () {
             h.peers.map((peer) => holdFinalUpload(h, peer))
         );
         for (const hold of holds) await hold.waitUntilHeld();
-        const outcomes = await Promise.all(
-            h.peers.map((peer) => signedOutcomeOf(h, peer, forkId))
+        const states = await Promise.all(
+            h.peers.map((peer) => ownDisputeState(h, peer, forkId))
         );
 
         await h.byzantine.postJunkCalldataOnChain(writer.index, {
@@ -135,9 +134,9 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.signers).to.have.members(
             h.peers.map(({ address }) => address)
         );
-        expect(new Set(outcomes)).to.deep.equal(
-            new Set([final.dispute.outputSnapshotDataHash])
-        );
+        expect(
+            new Set(states.map(({ signedOutcome }) => signedOutcome))
+        ).to.deep.equal(new Set([final.dispute.outputSnapshotDataHash]));
         await expectSettled(h, forkId, {
             seated: [h.getPeer(0), h.getPeer(1)]
         });
@@ -152,7 +151,7 @@ describe("E2E: co-signed final dispute", function () {
         await leaveByDispute(h, leaver, forkId);
 
         const final = await waitForFinalDispute(h, forkId);
-        const [first] = await disputeLogs(h, forkId);
+        const [first] = await committedDisputeLogs(h, forkId);
         expect(first.isFinal).to.equal(false);
         expect(first.dispute.input.disputer).to.equal(leaver.address);
         expect(final.dispute.input.selfRemovals).to.deep.equal([
@@ -162,7 +161,7 @@ describe("E2E: co-signed final dispute", function () {
             h.peers.map(({ address }) => address)
         );
         // a member whose view adds nothing signs and uploads nothing of its own
-        const own = (await disputeLogs(h, forkId)).filter(
+        const own = (await committedDisputeLogs(h, forkId)).filter(
             ({ isFinal }) => !isFinal
         );
         expect(own.map(({ dispute }) => dispute.input.disputer)).to.deep.equal([
@@ -222,7 +221,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.dispute.input.selfRemovals).to.deep.equal(
             byAddress([first, second]).map(({ address }) => address)
         );
-        const own = (await disputeLogs(h, forkId)).filter(
+        const own = (await committedDisputeLogs(h, forkId)).filter(
             ({ isFinal }) => !isFinal
         );
         expect(
@@ -262,10 +261,10 @@ describe("E2E: co-signed final dispute", function () {
         );
         await h.byzantine.submitDoubleSignBlock(cheater.index);
         for (const hold of holds) await hold.waitUntilHeld();
-        expect(await frozenAt(h, behind, forkId)).to.deep.equal({
-            isFrozen: true,
-            height: 2
+        expect(await ownDisputeState(h, behind, forkId)).to.include({
+            isFrozen: true
         });
+        expect(await tipHeight(h, behind)).to.equal(2);
         for (const hold of holds) await hold.release();
 
         const final = await waitForFinalDispute(h, forkId);
@@ -295,7 +294,7 @@ describe("E2E: co-signed final dispute", function () {
             seated: [silent, ...others],
             slashed: [cheater.address]
         });
-        const logs = await disputeLogs(h, forkId);
+        const logs = await committedDisputeLogs(h, forkId);
         expect(logs.map(({ isFinal }) => isFinal)).to.not.include(true);
     });
 
@@ -315,7 +314,7 @@ describe("E2E: co-signed final dispute", function () {
             seated: [breaker, ...others],
             slashed: [cheater.address]
         });
-        const logs = await disputeLogs(h, forkId);
+        const logs = await committedDisputeLogs(h, forkId);
         expect(logs).to.not.have.length(0);
         expect(logs.map(({ isFinal }) => isFinal)).to.not.include(true);
     });
@@ -381,7 +380,7 @@ describe("E2E: co-signed final dispute", function () {
         for (const hold of held) await hold.release();
 
         const final = await waitForFinalDispute(h, forkId);
-        const [first] = await disputeLogs(h, forkId);
+        const [first] = await committedDisputeLogs(h, forkId);
         expect(first.isFinal).to.equal(false);
         expect(first.dispute.input.disputer).to.equal(contradictor.address);
         expect(final.dispute.input.selfRemovals).to.deep.equal([]);
@@ -415,11 +414,11 @@ describe("E2E: co-signed final dispute", function () {
 
         await h.byzantine.submitDoubleSignBlock(cheater.index);
         await waitFor(
-            async () => (await disputeLogs(h, forkId)).length > 0,
+            async () => (await committedDisputeLogs(h, forkId)).length > 0,
             h.event.protocolEventTimeoutMs()
         );
 
-        const [first] = await disputeLogs(h, forkId);
+        const [first] = await committedDisputeLogs(h, forkId);
         expect(first.dispute.input.disputer).to.equal(writer.address);
         const window = await h.channelManager.getDisputeWindowCreationTimestamp(
             h.channelId,
@@ -453,7 +452,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(second.dispute.input.onChainSlashes).to.deep.equal([
             cheater.address
         ]);
-        expect(await disputeLogs(h, successor)).to.have.length(1);
+        expect(await committedDisputeLogs(h, successor)).to.have.length(1);
         await expectSettled(h, successor, {
             seated: others,
             slashed: [offender.address, cheater.address]
@@ -495,7 +494,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.signers).to.have.members(
             others.map(({ address }) => address)
         );
-        expect(await disputeLogs(h, successor)).to.have.length(1);
+        expect(await committedDisputeLogs(h, successor)).to.have.length(1);
         await expectSettled(h, successor, {
             seated: others,
             slashed: [offender.address, cheater.address]
@@ -542,7 +541,7 @@ describe("E2E: co-signed final dispute", function () {
         await leaveByDispute(h, leaver, forkId);
 
         await expectSettled(h, forkId, { seated: [...others, joiner] });
-        const disputes = await disputeLogs(h, forkId);
+        const disputes = await committedDisputeLogs(h, forkId);
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
     });
 
@@ -568,7 +567,7 @@ describe("E2E: co-signed final dispute", function () {
             expect(slotOf(round, address)?.isValid).to.equal(false);
         expect(round.signed).to.deep.equal([]);
         await expectSettled(h, forkId, { seated: [...others, joiner] });
-        const disputes = await disputeLogs(h, forkId);
+        const disputes = await committedDisputeLogs(h, forkId);
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
     });
 
@@ -752,7 +751,7 @@ describe("E2E: co-signed final dispute", function () {
             timedOut: alice.address,
             seated: [bob, charlie]
         });
-        const disputes = await disputeLogs(h, forkId);
+        const disputes = await committedDisputeLogs(h, forkId);
         expect(disputes.some(({ isFinal }) => isFinal)).to.equal(false);
     });
 
@@ -789,7 +788,7 @@ describe("E2E: co-signed final dispute", function () {
             isLastBlockWithheld: false
         });
         expect(
-            (await frozenAt(h, staged.newcomer, staged.forkId)).height,
+            await tipHeight(h, staged.newcomer),
             "premise - the newcomer holds the last block"
         ).to.equal(staged.lastHeight);
 
@@ -802,7 +801,7 @@ describe("E2E: co-signed final dispute", function () {
             isLastBlockWithheld: true
         });
         expect(
-            (await frozenAt(h, staged.newcomer, staged.forkId)).height,
+            await tipHeight(h, staged.newcomer),
             "premise - the newcomer lacks the last block"
         ).to.equal(staged.lastHeight - 1);
 
@@ -829,7 +828,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(kills.map(({ disputer }) => disputer)).to.deep.equal([
             spammer.address
         ]);
-        const [first, replacement] = await disputeLogs(h, forkId);
+        const [first, replacement] = await committedDisputeLogs(h, forkId);
         expect(first.commitment).to.equal(commitmentOf(spam));
         expect(replacement.isFinal).to.equal(false);
         expect(replacement.dispute.input.onChainSlashes).to.deep.equal([
@@ -867,7 +866,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.signers).to.have.members(
             [...members, joiner].map(({ address }) => address)
         );
-        expect(await disputeLogs(h, forkId)).to.have.length(1);
+        expect(await committedDisputeLogs(h, forkId)).to.have.length(1);
         await expectSettled(h, forkId, { seated: [...members, joiner] });
         expect(await eachBalanceOf(h, members)).to.deep.equal(balances);
         expect(await balancesOf(h, [joiner])).to.equal(balances[0]);
@@ -891,7 +890,7 @@ describe("E2E: co-signed final dispute", function () {
         });
 
         const final = await waitForFinalDispute(h, forkId);
-        const [first] = await disputeLogs(h, forkId);
+        const [first] = await committedDisputeLogs(h, forkId);
         expect(first.isFinal).to.equal(false);
         expect(first.dispute.input.disputer).to.equal(leaver.address);
         expect(final.signers).to.have.members(
@@ -925,7 +924,7 @@ describe("E2E: co-signed final dispute", function () {
         expect(final.signers).to.have.members(
             others.map(({ address }) => address)
         );
-        expect(await disputeLogs(h, forkId)).to.have.length(1);
+        expect(await committedDisputeLogs(h, forkId)).to.have.length(1);
         await expectSettled(h, forkId, {
             seated: others,
             slashed: [slashed.address]
