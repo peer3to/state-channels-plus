@@ -60,6 +60,7 @@ import {
     runKillWithUnrecognizedApplyFailure
 } from "@test/fixtures/KillDisputeApplyStaging";
 import { constructDisputeCountingProofBuilds } from "@test/fixtures/LatestStateProofStaging";
+import { BUDGET_ABOVE_DEFAULT } from "@test/fixtures/LocalEvmCallGas.fixture";
 import {
     disputeAboveMilestoneBound,
     disputeAtSizeCap
@@ -3337,6 +3338,24 @@ describe("Unit: DisputeManager", function () {
             expect(applies[0].waited).to.equal(true);
             expect(slashed).to.include(disputer);
             expect(committedAfterKill).to.equal(false);
+        });
+
+        it("a timeout refutation kill whose replay requirement fills most of MAX_TRANSACTION_GAS is sent at MAX_TRANSACTION_GAS and lands", async function () {
+            const { applies, estimates, replayGas, slashed, disputer } =
+                await killTimeoutCalldataRefutationWithScaledEstimate(
+                    TestSession.getHarness(),
+                    { numerator: 1, denominator: 1 },
+                    { stateMachineGasLimit: Number(BUDGET_ABOVE_DEFAULT) }
+                );
+            const transactionCap = BigInt(config.MAX_TRANSACTION_GAS);
+            expect(
+                BigInt(estimates[0].answer) + replayGas > transactionCap
+            ).to.equal(true);
+            expect(applies.length).to.equal(1);
+            expect(applies[0].gasLimit).to.equal(String(transactionCap));
+            expect(applies[0].error).to.equal(null);
+            expect(applies[0].waited).to.equal(true);
+            expect(slashed).to.include(disputer);
         });
 
         it("the dispute and kill sends share one replay requirement read", async function () {

@@ -2329,10 +2329,11 @@ signer's headroom plus the requirement, capped at the configured `MAX_TRANSACTIO
 23,916,000) and the latest block's gas limit; a send whose proofs replay nothing declares the
 estimate with the headroom and no requirement. Runtime startup refuses a deployment whose
 requirement exceeds `MAX_TRANSACTION_GAS`; the check is necessary, not sufficient, since the
-fixed work around a replay (about 0.8M measured at poker's budget) must fit too. The poker-sized kill above now declares about 15.5M and
+fixed work around a replay (about 0.8M for this kill, more for heavier proofs) must fit too. The poker-sized kill above now declares about 15.5M and
 lands. **Still open:** `DisputeManager.dispute` bundles every fraud proof, the kill and the upload into one `multicallIndependent`; each
 replay before the last can burn a full transition budget, so a dispute with several replays needs
-about `(n−1)·G + R(G)` plus the work around each replay and the upload. That exceeds the cap from about three replays at a 6.5M budget. Such a send is
+about `(n−1)·G + R(G)` plus the work around each replay and the upload. At a 6.5M budget that exceeds the cap from two or three
+replays, depending on the work around them. Such a send is
 declared at the cap, so the parachain admits it and it fails on-chain, charged to the sender, where
 the uncapped limit was refused at submission; the retry after the mined revert preflights and
 resends at the same capped limit, so a reproduced failure sends no second transaction and any
