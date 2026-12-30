@@ -1,4 +1,7 @@
+import { encodeLocalCall } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
+import { RootHungError } from "@/rpc/internal/RemoteRoot";
 import { getThreadResources } from "@/utils/threadResources";
+import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
 import {
     answerPrecompileManifest,
     CHILD_ECHO_BYTES,
@@ -15,12 +18,16 @@ import {
 } from "@test/fixtures/lightClient/LightClientRootFixture";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
+import { rejectionOf } from "@test/utils/rejectionOf";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { hexlify } from "ethers";
 
 const { contract, messages, blocks, sender } = peer3PartitionPushes;
 const SUBSCRIPTION = "recorded followed topic";
 const LAST_PUSHED = blocks.length - 1;
+/** The bound of a start that never ends. */
+const START_MAX_MS = 200;
 
 describe("LightClientService in a worker", function () {
     let hostRoot: { dispose(): Promise<void> } | undefined;
@@ -52,10 +59,7 @@ describe("LightClientService in a worker", function () {
         );
         hostRoot = started.hostRoot;
         const { lightClient } = started;
-        lightClient
-            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
-            .send();
-        lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
+        lightClient.subscribed(SUBSCRIPTION, SERVING_NODE).send();
         for (const message of messages)
             await lightClient
                 .pushed(SUBSCRIPTION, message, Date.now())
@@ -85,7 +89,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data, ethCallData } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer).to.deep.include({
@@ -107,7 +111,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -132,7 +136,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -151,14 +155,19 @@ describe("LightClientService in a worker", function () {
         expect(await read()).to.deep.include({ source: "pushedState" });
 
         // sent and not awaited: the read behind it must see the other node
-        lightClient.servingChanged({ node: OTHER_NODE, blockTimeMs: 0 }).send();
-        const other = await read();
         lightClient
-            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .servingChanged({ node: OTHER_NODE, areReadsLeftToNodes: true })
+            .send();
+        const other = read();
+        lightClient
+            .servingChanged({ node: SERVING_NODE, areReadsLeftToNodes: false })
             .send();
         const back = await read();
 
-        expect(other.status).to.equal("failed");
+        expect(await other).to.deep.include({
+            status: "notLocal",
+            reason: "nodeWithoutPushes"
+        });
         expect(back).to.deep.include({
             status: "answered",
             source: "pushedState"
@@ -205,7 +214,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data } = peer3CallProof;
         expect(
             await started.lightClient
-                .call({ from: caller, to: identity, data })
+                .call(encodeLocalCall({ from: caller, to: identity, data }))
                 .request()
         ).to.deep.include({ status: "answered" });
 
@@ -228,7 +237,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data } = peer3CallProof;
         expect(
             await started.lightClient
-                .call({ from: caller, to: identity, data })
+                .call(encodeLocalCall({ from: caller, to: identity, data }))
                 .request()
         ).to.deep.include({ status: "answered" });
 
@@ -237,5 +246,32 @@ describe("LightClientService in a worker", function () {
         await started.hostRoot.dispose();
 
         expect(started.failures).to.deep.equal([]);
+    });
+
+    it("fails the start of a root whose worker reports nothing in its bound, with its owner free to be disposed while the worker still runs", async function () {
+        const captured = CapturedWorkers.start();
+        captured.holdsStarts = true;
+        const heldOwner = await startOwnerRoot();
+        try {
+            const failure = await rejectionOf(
+                startLightClientRoot(
+                    undefined,
+                    undefined,
+                    "worker",
+                    heldOwner,
+                    [],
+                    START_MAX_MS
+                )
+            );
+            await heldOwner.dispose();
+
+            expect(failure).to.be.instanceOf(RootHungError);
+            expect(captured.workers).to.have.length(1);
+            expect(captured.workers[0].threadId).to.not.equal(-1);
+        } finally {
+            captured.stop();
+            await captured.workers[0]?.terminate();
+            await waitFor(() => getThreadResources().workers === workersBefore);
+        }
     });
 });

@@ -262,7 +262,11 @@ export async function deploy(
 export async function deployFullStack(
     signer: Signer,
     params: DeployFullStackParams
-): Promise<{ address: string; contract: StateChannelManagerInterface }> {
+): Promise<{
+    address: string;
+    stateMachineAddress: string;
+    contract: StateChannelManagerInterface;
+}> {
     const {
         stateMachineArtifact,
         consumerFacetArtifact,
@@ -301,7 +305,11 @@ export async function deployFullStack(
         maxChannelParticipants,
         facetAddresses
     );
-    return { address, contract: connectStateChannelManager(address, signer) };
+    return {
+        address,
+        stateMachineAddress,
+        contract: connectStateChannelManager(address, signer)
+    };
 }
 
 /** The address of `facetName` among `facetAddresses`, which are in `routedFacets` order. */

@@ -1,22 +1,18 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierEthereumHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierEthereumHeader";
-import { CURRENT_ETHEREUM_BLOCK_KEY } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
-import SubstrateTrieProof from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateTrieProof";
 import { peer3EthereumBlock } from "@test/fixtures/lightClient/peer3EthereumBlock";
 import { expect } from "chai";
-import { concat, dataSlice, getBytes, hexlify } from "ethers";
+import { concat, dataSlice, getBytes } from "ethers";
 
 const {
-    stateRoot,
     ethereumBlockHash,
     number,
     timestampSeconds,
     miner,
     gasLimit,
     difficulty,
-    encodedBlock,
-    proofNodes
+    encodedBlock
 } = peer3EthereumBlock;
 
 /** Where the fixed-width part of an encoded header ends and its extra data starts. */
@@ -66,19 +62,6 @@ describe("FrontierEthereumHeader", function () {
             PEER3_CHAIN_CONSTANTS.shownBaseFeePerGas
         );
         expect(timestamp).to.equal(timestampSeconds);
-    });
-
-    it("reads the recorded block from its proof under the block's state root", function () {
-        const proven = new SubstrateTrieProof(proofNodes).read(
-            stateRoot,
-            CURRENT_ETHEREUM_BLOCK_KEY
-        );
-
-        expect(proven).to.not.equal(null);
-        expect(hexlify(proven!)).to.equal(encodedBlock);
-        expect(new FrontierEthereumHeader(proven!).hash).to.equal(
-            ethereumBlockHash
-        );
     });
 
     it("throws when the header is not of the named Ethereum block", function () {

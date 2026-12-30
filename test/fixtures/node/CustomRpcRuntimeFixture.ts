@@ -127,7 +127,7 @@ export async function assertCustomRpcRuntimeFlow(
                 ProbeConsumerFacetArtifact.abi
             );
             const stateMachineTemplate = MathStateMachine__factory.connect(
-                ethers.ZeroAddress,
+                scmDeployment.stateMachineAddress,
                 runtimeSigner
             );
 

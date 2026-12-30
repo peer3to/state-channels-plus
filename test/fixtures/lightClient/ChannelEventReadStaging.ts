@@ -2,19 +2,23 @@
 import { withoutNewHeads } from "./LightClientProxyRecords";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import StateSnapshot from "@/models/StateSnapshot";
-import { Codec, Type } from "@/utils";
+import { Codec, sleep, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+
+/** Long enough for a peer to handle an event it received. */
+const UNHANDLED_EVENT_WAIT_MS = 1_000;
 
 /**
  * Peer `reader` reads the channel's snapshot at a block its endpoint pushed.
  * From then on neither new heads nor pushed blocks reach it, and peer 0 posts
  * a newer snapshot, so only the event's log shows `reader` the newer block:
- * once it handled the event, its read answers the posted snapshot. With
+ * it does not handle the event, and its read does not end, until the block is
+ * pushed, and the read answers the posted snapshot. With
  * `isReconnected` its endpoint's socket was dropped and reopened before.
  */
-export async function assertReadAfterEventSeesItsBlock(
+export async function assertEventWaitsForItsBlock(
     h: MathPeerTestHarness,
     reader: number,
     { isReconnected = false }: { isReconnected?: boolean } = {}
@@ -55,8 +59,27 @@ export async function assertReadAfterEventSeesItsBlock(
         .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
     const posted = await onChainSnapshot();
     expect(posted, "premise - the snapshot moved").to.not.equal(before);
-    await h.event.waitForSnapshotLogHandled([reader]);
-
-    expect(await readSnapshot()).to.equal(posted);
+    const [log] = await h.channelManager.queryFilter(
+        h.channelManager.filters.StateSnapshotUpdated(h.channelId),
+        -1
+    );
+    await waitFor(() =>
+        proxy.sentNotifications.some(({ params }) =>
+            JSON.stringify(params).includes(log.transactionHash)
+        )
+    );
+    const ended: string[] = [];
+    const handled = h.event
+        .waitForSnapshotLogHandled([reader])
+        .then(() => ended.push("event"));
+    const read = readSnapshot().then((snapshot) => {
+        ended.push("read");
+        return snapshot;
+    });
+    await sleep(UNHANDLED_EVENT_WAIT_MS);
+    expect(ended).to.deep.equal([]);
     pushes.release();
+
+    expect(await read).to.equal(posted);
+    await handled;
 }

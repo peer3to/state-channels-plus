@@ -1,3 +1,7 @@
+import {
+    encodeLocalCall,
+    encodeQuantity
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import { getThreadResources } from "@/utils/threadResources";
 import {
@@ -21,6 +25,7 @@ import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import { runtimeValueChildren } from "@test/fixtures/node/RuntimeValuePrecompile";
 import { workerAnswerPrecompileOwners } from "@test/fixtures/workerAnswerPrecompile";
+import { rejectionOf } from "@test/utils/rejectionOf";
 import { expect } from "chai";
 import { hexlify } from "ethers";
 import path from "node:path";
@@ -43,10 +48,7 @@ describe("LightClientService over its RPC surface", function () {
         });
         hostRoot = started.hostRoot;
         const { lightClient } = started;
-        lightClient
-            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
-            .send();
-        lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
+        lightClient.subscribed(SUBSCRIPTION, SERVING_NODE).send();
         const replies = [];
         for (const message of messages)
             replies.push(
@@ -74,8 +76,25 @@ describe("LightClientService over its RPC surface", function () {
         const balance = await lightClient.getBalance(sender).request();
         expect(balance).to.deep.include({
             status: "answered",
-            value: BigInt(blocks[LAST_PUSHED].senderBalance).toString(),
+            value: {
+                encodedBalance: encodeQuantity(
+                    BigInt(blocks[LAST_PUSHED].senderBalance)
+                )
+            },
             source: "pushedState"
+        });
+    });
+
+    it("leaves to the node a read at a block older than the newest pushed one, and says why: another block", async function () {
+        const { lightClient } = await startPushed();
+
+        const answer = await lightClient
+            .getStorageAt(contract, "0x14", blocks[LAST_PUSHED].number - 1)
+            .request();
+
+        expect(answer).to.deep.include({
+            status: "notLocal",
+            reason: "otherBlock"
         });
     });
 
@@ -85,7 +104,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, identity, data, ethCallData } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer).to.deep.include({
@@ -107,7 +126,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -135,7 +154,7 @@ describe("LightClientService over its RPC surface", function () {
         // a call that runs no precompile does not start one either
         const { sender: caller, identity, data } = peer3CallProof;
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -163,7 +182,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -183,7 +202,7 @@ describe("LightClientService over its RPC surface", function () {
         // the next call runs the child that is there
         const callsAfterFirst = child.calls;
         await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(runtimeValueChildren.length).to.equal(childrenBefore + 1);
@@ -208,7 +227,9 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
         const call = () =>
             started.lightClient
-                .call({ from: caller, to: callerContract, data })
+                .call(
+                    encodeLocalCall({ from: caller, to: callerContract, data })
+                )
                 .request();
 
         const answers = await Promise.all([call(), call()]);
@@ -245,7 +266,9 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
         const call = () =>
             started.lightClient
-                .call({ from: caller, to: callerContract, data })
+                .call(
+                    encodeLocalCall({ from: caller, to: callerContract, data })
+                )
                 .request();
 
         failFlakyStarts(key, true);
@@ -267,22 +290,24 @@ describe("LightClientService over its RPC surface", function () {
         expect(flakyStartAttempts(key)).to.equal(attemptsAfterFailure + 1);
     });
 
-    it("refuses a push its partition cannot take, with the error that refused it", async function () {
+    it("fails a push that proves nothing it carries, and answers a push that follows no sync as out of order", async function () {
         const started = await startLightClientRoot();
         hostRoot = started.hostRoot;
         const { lightClient } = started;
-        lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
+        lightClient.subscribed(SUBSCRIPTION, SERVING_NODE).send();
+        const push = (message: unknown) =>
+            lightClient.pushed(SUBSCRIPTION, message, Date.now()).request();
 
-        const reply = await lightClient
-            .pushed(SUBSCRIPTION, { not: "a partition" }, Date.now())
-            .request();
+        const unproven = await rejectionOf(push({ not: "a partition" }));
+        const unsynced = await push(messages[1]);
 
-        expect(reply.status).to.equal("refused");
-        if (reply.status !== "refused") return;
-        expect(reply.error.message).to.be.a("string").and.not.equal("");
+        expect(unproven).to.be.instanceOf(Error);
+        expect(unsynced.status).to.equal("outOfOrder");
+        // the sync that follows is taken
+        expect(await push(messages[0])).to.include({ status: "accepted" });
     });
 
-    it("reads at the pushed state of the node it was last told serves it, between two reads", async function () {
+    it("holds a read while the node it was last told serves it has pushed nothing, and reads the first node's pushed state once that serves again", async function () {
         const { lightClient } = await startPushed();
         const read = () => lightClient.getStorageAt(contract, "0x14").request();
         expect(await read()).to.deep.include({
@@ -291,14 +316,22 @@ describe("LightClientService over its RPC surface", function () {
         });
 
         // another node serves now: what the first one pushed is not read
-        lightClient.servingChanged({ node: OTHER_NODE, blockTimeMs: 0 }).send();
-        const other = await read();
-        expect(other.status).to.equal("failed");
+        const settled: string[] = [];
+        lightClient
+            .servingChanged({ node: OTHER_NODE, areReadsLeftToNodes: false })
+            .send();
+        const waiting = read().then((answer) => {
+            settled.push("read");
+            return answer;
+        });
+        // a later request's answer shows the read was taken
+        await lightClient.ping().request();
+        expect(settled).to.deep.equal([]);
 
         lightClient
-            .servingChanged({ node: SERVING_NODE, blockTimeMs: 0 })
+            .servingChanged({ node: SERVING_NODE, areReadsLeftToNodes: false })
             .send();
-        expect(await read()).to.deep.include({
+        expect(await waiting).to.deep.include({
             status: "answered",
             source: "pushedState"
         });

@@ -1,5 +1,6 @@
 import Clock from "@/Clock";
 import { EventCoordinate, EventHandler } from "@/eventHandlers/EventHandler";
+import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { StateSnapshot } from "@/models";
 import Storage from "@/storage";
 import { TimeConfig, timeoutWaitTime } from "@/types";
@@ -323,6 +324,8 @@ export default class EventSyncService {
             return catchUpFrom;
         }
         if (toBlock < catchUpFrom) return undefined;
+        // the reads the logs' handling makes must see their blocks
+        await this.getProvider().untilSyncedTo(toBlock);
         const failure = await readLogPages(
             reader,
             this.getSubscriptionFilter(channelId),
@@ -1012,6 +1015,8 @@ export default class EventSyncService {
         const cursor =
             this.storage.eventSync.getLatestProcessedBlock(channelId);
         const logs: Log[] = [];
+        // the reads the logs' handling makes must see their blocks
+        await this.getProvider().untilSyncedTo(toBlock);
         const failure = await readLogPages(
             this.getProvider(),
             this.buildLogFilter(eventNames, channelId, indexedTopics),
@@ -1277,10 +1282,8 @@ export default class EventSyncService {
         };
     }
 
-    private getProvider() {
-        const provider = this.stateChannelManagerContract.runner?.provider;
-        if (!provider) throw new Error("EventSyncService requires a provider");
-        return provider;
+    private getProvider(): MultiRpcProvider {
+        return MultiRpcProvider.of(this.stateChannelManagerContract);
     }
 
     private isSupportedEventName(

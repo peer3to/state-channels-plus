@@ -83,17 +83,17 @@ whose CPU and memory are then measured there.
 
 ## Fallback strategies
 
-What the light client does today when a call reads state that no push holds: it runs the call with
-placeholders for the missing state, collects every miss that pass found, fetches them in one
-`state_getReadProof` at the same block, and runs the call again from the start. A key that only an
-earlier read reveals costs another pass. This is the card's strategy 2 (batch the keys known
-together), with re-execution as its cost.
+What the light client does today when a call reads state that no push holds: the call waits while the
+value is proven by one `state_getReadProof` at the same block, and goes on. It runs once. This is the
+card's strategy 1 (prove each missing value as the call reaches it), chosen on 2026-12-24 (Choice, below).
+A call makes at most two such requests for storage slots. One that needs a third is left to the node, which
+runs it in one request; the call and the slots are logged (`REQ-LC-9-KWXV43`). A call has no time limit.
 
 The other two:
 
-- **Strategy 1:** prove each missing value when the call reaches it and continue the same
-  execution, with no re-run. It ran behind `LIGHT_CLIENT_FETCH_EACH_MISS`, a configuration for
-  benchmarks, and was removed on 2026-11-26 (Choice, below).
+- **Strategy 2:** run the call with placeholders for the missing state, collect every miss that pass
+  found, fetch them in one request, and run the call again from the start. A key that only an earlier
+  read reveals costs another pass. The light client did this until 2026-12-24.
 - **Strategy 3:** send the call to an RPC node for a remote simulation. The current path does exactly
   this for every call, so its cost per call is measured there. A remote result carries no proof: it
   is a trusted answer, not a verified one. The card sends it to another RPC node. The peer3 dev node
@@ -104,9 +104,11 @@ The other two:
   node, a remote simulation shares the node with the pushes, so its latency there includes that load.
 
 The driver, `scripts/bench/lightClientCalls.ts` (`yarn bench:light-client`), runs the current path
-and both light client strategies over one node, on the same blocks and calls, each behind its own
-proxy. The calls cover a slot the followed channel holds, a simulated write, a read of another
-contract (one slot, four slots known together, eight slots that each name the next), the same
+and the light client over one node, on the same blocks and calls, each behind its own
+proxy. In the 22 Nov runs it ran both light client strategies; until 2026-12-24 the light client's path was
+named `batchPerPass`, and it is `lightClient` since. The calls cover a slot the followed channel holds, a simulated write, a read of another
+contract (one slot, four slots known together, eight slots that each name the next; the runs in this report had no
+limit of two slot requests, and with it the calls of four and eight slots go to the node), the same
 dependent read repeated at the same block, a call without a sender, a call that writes and reverts
 with an error message (added after the 22 Nov runs: a revert is compared as `revert:<data>`, and in
 compare mode against the node's), and a balance. After the comparison the losing strategies were
@@ -132,32 +134,41 @@ The driver also measures:
   first push after it, whether that push was a sync, and its size. The node's new sync is part of
   its CPU, so the runs that measure the node's cost per path set `BENCH_RECONNECT_EVERY=0`.
 
-### Choice (2026-11-26)
+### Choice (2026-12-24, reversing 2026-11-26)
 
-Strategy 2 stays. In the 22 Nov calls, keys known together cost strategy 2 one request (4 keys, 9 ms)
+Strategy 1 is used since 2026-12-24 (card 482, engineer decision). In poker games the runs strategy 2
+repeated took 44 to 69% of the local EVM's time, and calls ran one at a time. A call now runs once, in
+an EVM of its own. The cost is one request for each value no push holds, also for values that do not
+depend on each other: 19 ms against 9 ms for the 4 keys below. The poker games were not measured again
+with this change yet. The measurements in this report were made with strategy 2 unless they name
+strategy 1.
+
+The choice of 2026-11-26 was strategy 2, for these reasons. In the 22 Nov calls, keys known together cost strategy 2 one request (4 keys, 9 ms)
 against 4 requests (19 ms) for strategy 1; on a chain of 8 slots that each name the next, strategy 1
 was 12% faster and spent 26 against 38 ms of peer CPU, because strategy 2 runs the call again. In the
 channel flows a steady-state round needed 0.96 to 1.19 requests to the node with the light client on,
 0.07 once received blocks stopped reading their commitment, 1.11 after the mirror was removed, and
 3.19 with the light client stack in one pull request (Channel flows), so how a miss is fetched
 changes little there. Strategy 1 is removed, with its
-configuration and its two tests. Strategy 3, the node's own simulation, stays only where the light
-client does not answer: a read that fails falls back to it (`REQ-LC-3-W7RRHM`), and what the table
-in "RPC methods" below sends to the node (`REQ-LC-23-SBA62Q`). Gas estimates and calls with a gas limit were
+configuration and its two tests. Strategy 3, the node's own simulation, stays only for what the table
+in "RPC methods" below sends to the node (`REQ-LC-23-SBA62Q`). A failure of the light client is fatal, and
+the node's answer does not replace the proven one (`REQ-LC-3-W7RRHM`). Gas estimates and calls with a gas limit were
 sent to it when this choice was made (2026-11-26) and are answered locally since 3 December 2026. `OQ-SPEC-LC-2-XQ3PR7` item 7 records the choice.
 
 ## RPC methods
 
-Which methods the light client answers from proven state and which go to the node, since 3 December 2026
+Which methods the light client answers from proven state and which go to the node
 (`REQ-LC-23-SBA62Q`; `docs/spec/specification/runtime/light-client.md` holds the requirement).
 
-| Method                                                                         | Answered from proven state                                                                                                                                                                                                     | Sent to the node when                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eth_call`                                                                     | at the latest block and at the number of the block it reads at; with a gas limit, fee fields at zero or value; a revert, or a failure whose error name is known (of the invalid opcodes only `0xfe`), with the node's error    | another block or a pending one, a fee above zero, value to an account that holds nothing, a chain precompile, the blob base fee, a gas need within 5% of the limit, modexp, an error without a known name |
-| `eth_estimateGas`                                                              | of a call, at the proven block, pending included, from the simulation at the chain's prices (intrinsic gas, the EIP-7623 floor, the chain's opcode and precompile prices, the proof size and storage growth its runner counts) | a revert, a creation, a field the simulation does not know, a failure without revert, a sender short of the value, modexp                                                                                 |
-| `eth_getStorageAt`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount` | at the latest block and at the number of the block it reads at                                                                                                                                                                 | another block, a pending one                                                                                                                                                                              |
-| `BLOCKHASH` in a call                                                          | from the chain's map of block hashes, 4,096 blocks back, zero for a later block                                                                                                                                                | more than 256 hashes in one read                                                                                                                                                                          |
-| every other method                                                             | never                                                                                                                                                                                                                          | always                                                                                                                                                                                                    |
+| Method                                                                         | Answered from proven state                                                                                                                                                                                                     | Sent to the node when                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `eth_call`                                                                     | at the latest block and at the number of the block it reads at; with a gas limit, fee fields at zero or value; a revert, or a failure whose error name is known (of the invalid opcodes only `0xfe`), with the node's error    | another block or a pending one, a fee above zero, a chain precompile, modexp, the blob base fee, a third request for storage slots no push holds, a gas need within 5% of the limit, an error without a known name |
+| `eth_estimateGas`                                                              | of a call, at the proven block, pending included, from the simulation at the chain's prices (intrinsic gas, the EIP-7623 floor, the chain's opcode and precompile prices, the proof size and storage growth its runner counts) | a revert, a creation, a field the simulation does not know, a `gas` cap, modexp, a failure without revert, a sender short of the value, a third request for storage slots no push holds                            |
+| `eth_getStorageAt`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount` | at the latest block and at the number of the block it reads at                                                                                                                                                                 | another block, a pending one                                                                                                                                                                                       |
+| `eth_getBlockByNumber`                                                         | the latest block's header, without its transactions                                                                                                                                                                            | another block, or a block with its transactions                                                                                                                                                                    |
+| `eth_blockNumber`                                                              | the number of the block a read of the latest state would be made at                                                                                                                                                            | never, while the serving endpoint serves the light client                                                                                                                                                          |
+| `BLOCKHASH` in a call                                                          | from the chain's map of block hashes, 4,096 blocks back, zero for a later block                                                                                                                                                | more than 256 hashes in one read                                                                                                                                                                                   |
+| every other method                                                             | never                                                                                                                                                                                                                          | always                                                                                                                                                                                                             |
 
 Measured on the gas test node (2026-12-03, `~/Dev/lc-bench-results/2026-12-03/gas`): the chain-priced simulation
 is 0.957 to 0.98 of the receipt's gas used over 20 matched transactions of the channel flows and a poker fleet,
@@ -168,12 +179,11 @@ the node's own estimate 1.04 and more. The signers' headroom is 30%.
 This section follows one read through the code, from the request to the answer.
 
 **What "latest" means.** A read at the latest block (`eth_call`, `eth_getStorageAt`, `eth_getCode`,
-`eth_getBalance`, `eth_getTransactionCount`) is answered at one block: the newest block that a
+`eth_getBalance`, `eth_getTransactionCount`, `eth_blockNumber` and the block's header) is answered at one block: the newest block that a
 subscription on the serving endpoint pushed and the light client accepted. Only the serving
 endpoint's pushes count; another endpoint's pushes cannot move the block
 (`src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts`, `newestPushedBlock`). When no
-subscription holds a block, the read is made at the serving endpoint's best block, from
-`chain_getHeader` (`FrontierProvenStateReader.head`).
+subscription holds a block, the read waits for the first push.
 
 **How the block and its state root are learned.** Each push carries a Substrate header and the
 Ethereum header of that block. The light client hashes the Substrate header, takes its state root,
@@ -183,18 +193,16 @@ from that Ethereum header. The Substrate header itself is taken on the endpoint'
 signature is checked, so an endpoint that invents a consistent header and the state under it is not
 caught. This is the trust the card allows.
 
-**A peer that is behind.** The read must not be answered below a block floor: the highest block the
-serving endpoint has shown, in its new heads, the logs it delivered, and the receipts, blocks, logs
-and block numbers it answered, a pending block excepted (`LightClientRpcProvider`,
-`highestSeenBlocks`, `seenBlockNumbers`, `noteDeliveredLog`). A read whose newest pushed block is
-below the floor waits for that push for at most one block time (`pushedBlockAtFloor`). When the wait
-times out, the read is made at the endpoint's best block, through proofs. If that best block is below
-the floor too, the read is left to the endpoint, logged and counted as failed (`headAtFloor`). Tests:
-`reads at the block of a log the serving endpoint delivered, waiting for its push` and
-`leaves a read to the endpoint as a failed one when the endpoint's best block is below the block it has shown`.
+**A peer that is behind.** The read must not be answered below a block floor: the highest block that any
+endpoint has shown, in its new heads, the logs it delivered, and the receipts, blocks, logs and block
+numbers it answered, a pending block excepted (`LightClientRpcProvider`, `highestSeenBlock`,
+`seenBlockNumbers`). A read whose newest pushed block is below the floor waits for that push, without a
+time limit (`pushedBlockAtFloor`). An event is handed on only once its block is pushed and verified, so its
+handler reads the state the event left (`REQ-LC-25-4X9H5A`). Test:
+`hands on a log the serving endpoint delivered, and answers a read made meanwhile, only once the log's block was pushed`.
 
-**A newer head during a call.** The block is fixed when the read starts. Every pass of the read runs
-at that block under a lock, and every fallback proof is asked for that block's hash. A push that
+**A newer head during a call.** The block is fixed when the read starts. The whole read runs
+at that block, a call in an EVM and state of its own, and every fallback proof is asked for that block's hash. A push that
 arrives during the call is accepted into the partition, but the running read keeps its block: one
 read sees one block. The next read starts at the newer block. When the block moves, the state held
 for the old block is dropped (`moveTo`).
@@ -203,7 +211,8 @@ for the old block is dropped (`moveTo`).
 
 1. On receipt of a push. Every key the partition holds, pushed now or earlier, is read again from the
    held proof nodes under the new state root, and must equal the value the partition holds. A message
-   that fails is refused, the partition holds nothing, and the subscription syncs again. So "apply"
+   whose proof fails is fatal. A message out of order is refused, the partition holds nothing, and the
+   subscription syncs again (`REQ-LC-7-W8WDN3`). So "apply"
    and "verify" are one step: a push is held only once it has verified
    (`FrontierPushedPartition.take`).
 2. When a read reaches a value. The partition decides it from the nodes it already holds
@@ -219,53 +228,50 @@ value at the end of the path is verified data. A path that ends at an empty node
 child for the next nibble, or a node whose partial key departs from the key is proven absence:
 `null`, which the storage verifier turns into a zero slot. A node on the path that the proof does not
 hold throws `StorageProofError`. In the partition that means "undecided", and the key goes to a
-fallback request. In a fallback proof the read fails: it is logged as an error, counted as failed,
-and answered by the endpoint. A read is never answered from a guess.
+fallback request. In a fallback proof it is fatal: the read fails, and the endpoint's answer does not
+replace the proven one. A read is never answered from a guess.
 
-**When a pushed proof suffices and when a fallback runs.** A call runs in passes
-(`LightClient.run`). In each pass, state not held answers a placeholder and is recorded as missing
-(`LightClientState`). After the pass, the partitions decide what they can at the read's block. What
-is left is proven in one `state_getReadProof` request at that block, and the call runs again from the
-start. A pass that finds nothing missing gives the answer. The read counts as served from pushed state
+**When a pushed proof suffices and when a fallback runs.** A call runs once (`LightClient`, `LocalEvm`).
+When it reaches state that is not held, it waits (`LightClientState`): the partitions decide what they
+can at the read's block, and what is left is proven in a `state_getReadProof` request at that block. The
+run then goes on with the proven value. A call that needs a third request for storage slots goes to the node instead. The read counts as served from pushed state
 only if nothing it used came from a fallback proof, including one fetched for an earlier read at the
 same block.
 
 **Example.** A followed channel's contract reads an ERC-20 balance it holds: `tokenHolding` of the
 test contract `LightClientProbe` reads the holder's address from one of its own slots, then asks an
 ERC-20 (`LightClientToken`) for that holder's balance and for its supply. The test is
-`reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block`
+`reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance, then its supply, and proves them again at a later block`
 (`test/lightClient/LightClientFollowedChannel.test.ts`, `REQ-LC-9-KWXV43.T1.P12`).
 
 At the first block:
 
-- Pass 1: the caller's account, the followed contract's code and the slot naming the holder are held:
-  the channel's transaction wrote that slot, so the push carried it. These reads are verified. The
-  call reaches the token and finds its account and code missing; with no code in this pass, the call
-  stops there. The partition does not decide them, so one request at the read's block proves the
-  account and the code together: 2 keys.
-- Pass 2: the token's code runs. The balance's key, `keccak256(holder, slot)`, is known only now, from
-  the holder read in pass 1 and the code fetched for pass 2. The supply's key is known in the same
-  pass, and neither depends on the other: one request proves both together, 2 keys.
-- Pass 3: nothing is missing. The answer (1,000 of 1,000) equals the node's own `eth_call`, and the
-  read counts as one that needed a fallback.
+- The caller's account, the followed contract's code and the slot naming the holder are held: the
+  channel's transaction wrote that slot, so the push carried it. These reads are verified.
+- The call reaches the token, whose account and code the partition does not decide. The call waits while
+  one request at the read's block proves both: 2 keys.
+- The token's code runs. The balance's key, `keccak256(holder, slot)`, is known only now. One request
+  proves the balance, and when the call reaches the supply, another proves that: 1 key each.
+- The answer (1,000 of 1,000) equals the node's own `eth_call`, and the read counts as one that needed a
+  fallback.
 
 At a later block, after a transfer of 300 that no channel transaction logged, so no push carried it:
 
 - What the first read proved belongs to the earlier block, so it is stale. When the newer push moves
   the light client to the new block, everything held for the earlier one is forgotten (`moveTo`). The
-  same two requests run again, both for the new block's hash, and the answer is the new balance (700),
+  same requests run again, all for the new block's hash, and the answer is the new balance (700),
   equal to the node's. With the forgetting removed, the test fails.
 
-So keys known in the same pass (the balance and the supply) are proven together, and keys that only
-an earlier read reveals (the token's code, then the balance's key) cost one request per step. The same
-holds for reads that each name the next key, as the benchmark's chain walk shows. Stale inputs do not
+So an account and its code are proven together, and every other value costs one request, asked for when
+the call reaches it, whether or not an earlier read revealed its key. This call makes two requests for
+slots, the most a call may make. Stale inputs do not
 arise inside one read: the partition's held values are re-proven at every accepted block, and a
 fallback proof is asked for the read's own block. Altered and missing inputs are refused by the tests
 of `test/unit/FrontierPushedPartition.test.ts`, for example
 `refuses a pushed value the proof decides otherwise, and holds nothing until the next sync` and
-`leaves to the node what the held proof does not reach`. The four-slot version of this example, with
+`leaves to the node what the held proof does not reach`. The version of this example with two slots known together, with
 a contract that is not a token, is
-`reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests`
+`reads the followed contract's slots from the push and proves another contract's account, then each of its slots as the call reaches it`
 (`REQ-LC-9-KWXV43.T1.P11`).
 
 ## Event coverage
@@ -925,27 +931,150 @@ Not measured: import by execution. A dev node builds each block in its proposer 
 an imported block, and on this node build an executing import traps where PR #3's recording meets
 PR #9's gas change (the 2 failing `recording_test` tests of peer3-parachain).
 
+### One run per call (2026-12-28)
+
+Measured on one Mac with a local dev node, with calls that run once and wait for each proof inside the run
+(strategy 1).
+
+**Six-player poker hands.** Times are sums over the peers of one hand; "EVM time" leaves out the waits for
+proofs. Every call ran the EVM once. No single run held its thread for 1 s, the limit the tests set; the longest
+took 0.5 to 0.7 s.
+
+| Hand                                   | EVM time   | All estimates | Slowest estimate | Before (several passes)                  |
+| -------------------------------------- | ---------- | ------------- | ---------------- | ---------------------------------------- |
+| A player leaves in the first shuffle   | 6.3 s      | 0.8 s         | 0.19 s           | EVM 9.0 to 9.6 s                         |
+| The next writer walks away             | 24 to 26 s | 2.2 to 3.5 s  | 0.40 s           | EVM 49 to 51 s, estimates 17.5 to 26.4 s |
+| The next writer misses its first block | 37 to 59 s | 2.5 to 5.5 s  | 0.40 s           | EVM 87 s, estimates 39.9 s               |
+
+The upper value of the last row was measured while other tools used the machine. One of the two hands in each of
+the last two rows did not finish, for a reason that lies in the size of state proofs.
+
+The most expensive call checks the balance invariant. Its first run at a table waits for 192 proofs, one after
+the other, and takes 0.8 to 1.2 s; later runs need about 20, because the rest is pushed. With at most
+two requests for slots per call, such a call goes to the node unless a push holds its slots. The node pushes
+the whole storage of the state machine contract for that (`REQ-LC-24-FWD539`). These runs had neither rule. A peer made five of these calls at
+once, one per audited dispute; equal calls made at once now share one run.
+
+**Startup.** From making the chain access to its first read answered from proven state: 0.43 to 0.50 s over 11
+starts, with the module cache warm. The first call after it took 0.06 s.
+
+**Blocks that change nothing of a channel.** 60 pushed blocks, every second one without a write to the followed
+channel:
+
+| Pushed block        | Proof nodes (median) | Bytes (median) | Verification |
+| ------------------- | -------------------- | -------------- | ------------ |
+| Channel written     | 15                   | 8,346          | 2 ms         |
+| Channel not written | 14                   | 7,791          | 2 ms         |
+
+A block without a write costs almost the same, because other writes in the block move the proof paths.
+
+### After following whole contracts (2026-12-29)
+
+Measured on one Mac against a local dev node, one run of each flow with the light client off, on, and on with every
+read compared. The node was built from the branch of the whole contract subscription, with the change that a
+subscription takes named keys. A peer follows the state machine contract whole, and its first message holds the
+manager's fixed slots: the function routes, the config and the facet addresses (`REQ-LC-12-VPAAP0`). A call may ask
+for two missing storage slots; with a third the node runs it (`REQ-LC-9-KWXV43`). All 24 runs passed. All 1,717
+compared reads equalled the node's answer.
+
+| Flow             | Requests off | Requests on | On against off |
+| ---------------- | ------------ | ----------- | -------------- |
+| transitions      | 108          | 41          | -62%           |
+| steadyState      | 270          | 44          | -84%           |
+| longSteadyState  | 813          | 47          | -94%           |
+| snapshot         | 99           | 53          | -46%           |
+| deposit          | 126          | 67          | -47%           |
+| leaveAndWithdraw | 95           | 57          | -40%           |
+| dispute          | 486          | 164         | -66%           |
+| rejoin           | 121          | 64          | -47%           |
+| All              | 2,118        | 537         | -75%           |
+
+**One round in the steady state.** (longSteadyState - steadyState) / 30, rounds 13 to 42: 18.1 requests off and
+0.1 on, 99.4% fewer. No read proof was asked in these rounds.
+
+**Requests by method**, summed over the eight flows (26 peers):
+
+| Method                                                                           | Off   | On  |
+| -------------------------------------------------------------------------------- | ----- | --- |
+| `eth_call`                                                                       | 1,638 | 0   |
+| `eth_blockNumber`                                                                | 128   | 7   |
+| `eth_getBlockByNumber`                                                           | 70    | 41  |
+| `eth_getTransactionCount`                                                        | 38    | 8   |
+| `eth_getCode`                                                                    | 26    | 0   |
+| `eth_estimateGas`                                                                | 12    | 0   |
+| `state_getReadProof`                                                             | 0     | 159 |
+| `lightClient_watchStorage`                                                       | 0     | 36  |
+| `lightClient_subscribeStorage`, `lightClient_unsubscribeStorage`                 | 0     | 80  |
+| receipts, transactions, sends, fee data, `eth_chainId`, methods, `eth_subscribe` | 206   | 206 |
+| All                                                                              | 2,118 | 537 |
+
+**How the light client answered its 1,843 reads:** 1,063 (58%) from pushed state alone, 780 (42%) locally with data
+it asked the node to prove, and none was left to the node. Reads that wait for the same proof share its request, so
+the 780 reads took 195 requests.
+
+**What was missing.** No storage slot of the manager or of the state machine. The missing data is asked at a peer's
+start or at the first call of a facet:
+
+| Data proven or watched on request                              | Keys | Why no push held it                                                    |
+| -------------------------------------------------------------- | ---- | ---------------------------------------------------------------------- |
+| Code and accounts of the manager, its facets and state machine | 147  | read once per peer; a followed whole contract pushes storage, not code |
+| The peer's own account                                         | 59   | not contract storage                                                   |
+| Code of one other contract                                     | 26   | read once per peer                                                     |
+| Other accounts                                                 | 10   | not contract storage                                                   |
+
+**The size of the manager's trie matters.** A commitment slot of a new channel height was never written, so no push
+holds its value. Here the trie nodes pushed with the fixed slots already prove that it is empty, because the
+manager of a test holds little storage. A manager with many channels has a deeper trie: there a new height can
+need a read proof. This was not measured.
+
+**Poker.** One local run of each flow against the same node, from the counts each runtime logs when it ends:
+
+| Flow                                 | Runtimes | Reads | From pushed state | Local after a proof | Left to the node |
+| ------------------------------------ | -------- | ----- | ----------------- | ------------------- | ---------------- |
+| Two heads-up hands                   | 2        | 136   | 96 (71%)          | 40 (29%)            | 0                |
+| Two bots: lobby, one hand, settle    | 6        | 122   | 63 (52%)          | 59 (48%)            | 0                |
+| Eviction of a player, hand completed | 4        | 462   | 311 (67%)         | 149 (32%)           | 2 (0.4%)         |
+
+These are short flows: most reads belong to the start and to the dispute, not to play. Requests without the
+light client were not counted, so they give no reduction; the poker reduction in this report is the one of
+2026-12-03. The 2 reads left to the node were estimates the simulation did not run to its end. No call was left to
+the node for missing slots.
+
+The two paragraphs below were measured earlier on the same day, with node `b6a5c63` and without the fixed slots in
+the first message.
+
+**Memory in short runs.** In Chromium the light client's worker held 16.3 MB of heap after its start and 17.2 MB
+after 61 pushed blocks and 121 reads; it did not grow in the last 80 s. The page's heap grew from 15.5 to 16.5 MB.
+With a small partition a followed channel costs a peer 78 to 97 KB of heap (10 to 100 peers in Node). A long run
+was not made.
+
+**Push latency with 100 subscribers.** All of the 3,100 pushes arrived; from the block's execution to the verified state the
+median was 17 ms and p95 27 ms, with the node at 3% of a core (20 channels, 60 s, one Mac).
+
 ### Where the data is
 
-The summaries of the runs from 2026-12-03 on are in `docs/bench/`, one directory per series; their
-per-run result files are in the bench archive under `docs-bench-630/`. In those result files the poker
-results leave out the chain's blocks, and the farm hosts' addresses are replaced by their names. Their logs, and every file of the earlier runs, are in a bench archive
+The summaries of the runs from 2026-12-03 on are in `docs/bench/`, one directory per series. The
+per-run result files are not kept in the repository: commit `97d11d150` of PR #647 holds them, in a `runs/`
+directory of each series. In them the poker results leave out the chain's blocks, and the farm hosts'
+addresses are replaced by their names. The gate runs of
+2026-12-04 have one summary each in `docs/bench/2026-12-04-farm-gate/`. Their logs, and every file of the earlier runs, are in a bench archive
 kept outside the repository (`lc-bench-results/`, one directory per day; the `README.md` of
 `2026-11-22/` names each run). Run names are UTC timestamps.
 
-| Table                                         | Files in the archive                                                                                                                                                                                                                                  |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Correctness (60 rounds, compare mode)         | `2026-11-22/farm/state-channels-plus/logs/bench/light-client-calls-2026-11-22T14-55-03-539Z`                                                                                                                                                          |
-| Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                                                                                                  |
-| Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                                                                                          |
-| Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/`                                                                        |
-| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`                                                                           |
-| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                                                                                           |
-| Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                                                                                         |
-| Poker hands                                   | summary in `docs/bench/2026-12-03-poker-requests/`; per-run JSON in `docs-bench-630/2026-12-03-poker-requests/`                                                                                                                                       |
-| Capacity with receive-only peers              | summaries in `docs/bench/2026-12-04-receive-only-capacity/` (9 peer hosts: `*-9hosts*`); per-run JSON in `docs-bench-630/2026-12-04-receive-only-capacity/`; 2026-11-30 in `2026-11-30/ceiling/`; the left-out 9-host ramp in `2026-12-03/cap9/full/` |
-| Node cost per block                           | summary and per-block rows (`blocks-*.csv`) in `docs/bench/2026-12-04-node-cost-split/`; per-run JSON in `docs-bench-630/2026-12-04-node-cost-split/`; the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                        |
-| Event loop (Worker placement, 2026-12-04)     | summary in `docs/bench/2026-12-04-event-loop/`; per-run JSON in `docs-bench-630/2026-12-04-event-loop/`; logs in `2026-12-03/p66/`                                                                                                                    |
+| Table                                         | Files in the archive                                                                                                                                                              |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Correctness (60 rounds, compare mode)         | `2026-11-22/farm/state-channels-plus/logs/bench/light-client-calls-2026-11-22T14-55-03-539Z`                                                                                      |
+| Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                              |
+| Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                      |
+| Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/`    |
+| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`       |
+| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                       |
+| Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                     |
+| Farm validation, Run of 2026-12-04            | one summary per run in `docs/bench/2026-12-04-farm-gate/`; the runner logs in the archive                                                                                         |
+| Poker hands                                   | summary in `docs/bench/2026-12-03-poker-requests/`                                                                                                                                |
+| Capacity with receive-only peers              | summaries in `docs/bench/2026-12-04-receive-only-capacity/` (9 peer hosts: `*-9hosts*`); 2026-11-30 in `2026-11-30/ceiling/`; the left-out 9-host ramp in `2026-12-03/cap9/full/` |
+| Node cost per block                           | summary and per-block rows (`blocks-*.csv`) in `docs/bench/2026-12-04-node-cost-split/`; the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                  |
+| Event loop (Worker placement, 2026-12-04)     | summary in `docs/bench/2026-12-04-event-loop/`; logs in `2026-12-03/p66/`                                                                                                         |
 
 Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
 `breakdown.md` beside the flow results.
@@ -1019,7 +1148,8 @@ five quiet workers 30 of 30 passed with it off and 24 failed with it on. The 24 
 Two more appeared on the fixed head. Tests that wait for a whole dispute inside the 3 s request budget
 missed it when a send missed the 2 s block (they now wait for what they assert), and a heavy estimate
 held the light client's worker for 1.2 to 1.9 s (`E2E-ParticipantLifecycle`). The estimate now runs its
-chain-price simulation once and yields between its runs; the repeated discovery runs remain.
+chain-price simulation once and yields between its runs; the repeated discovery runs remained until
+2026-12-24, when an estimate came to run once (Choice).
 
 | Run | SDK         | Light client | Passing        | Failing                     |
 | --- | ----------- | ------------ | -------------- | --------------------------- |
@@ -1060,7 +1190,8 @@ network; more than 10 subscribers.
 
 The root runs in a worker by default (`LIGHT_CLIENT_DEDICATED_THREAD`, `REQ-LC-13-A4P3HJ`). On the farm
 the worker cut the host thread's worst event-loop stall from 176 to 53 ms in the flows and from 491 to
-61 ms in poker, at 3 to 5 s more wall time per flow.
+61 ms in poker, at 3 to 5 s more wall time per flow on 2026-12-03. The rerun of 2026-12-04 below
+measured 1.8 to 8.6 s more per flow and replaces that range.
 
 Measured again on 2026-12-04 at SDK `0f6e452ef` (node `9b08dff`, testing1 drained): the channel flows
 and the poker fleet (2 tables of 3 bots, 20 hands, compare off), each with the light client off, on

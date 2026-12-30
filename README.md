@@ -80,6 +80,8 @@ The SDK abstracts away most of the complexities of the system and is designed to
 - The SDK needs Node 22.17 or later (`engines.node` is `>=22.17`, from `>=20`). udx-native 1.22.3, which hyperswarm and hyperdht pull in, segfaults when Node 20 or Node 22.12 to 22.13 loads it, and an install without this repository's lockfile resolves that release.
 - Every RPC endpoint must keep archive state (`--state-pruning archive` on a peer3 node). A channel whose events lie below the state an endpoint keeps now fails with a chain-read error that names archive state, where it used to catch up on no events. See "Configuration" below.
 - The light client runs in a worker thread by default (`LIGHT_CLIENT_DEDICATED_THREAD` is `true`). The browser build imports its worker entry as `LightClientRootEntry.js?worker&url`, as it does for the runtime host and contract executor roots, so a browser bundle must emit that entry as a worker asset (Vite does). `LIGHT_CLIENT_DEDICATED_THREAD=false` runs the light client in the runtime's thread instead.
+- A failure of the light client is fatal for the runtime: a proof that does not decide a read, or a light client worker that dies, does not start or hangs. The endpoint's own answer does not replace the proven one. `lightClientCounters` has no `failed` count.
+- With the light client on, chain reads and channel events wait until the endpoint has pushed the newest block that any endpoint showed, and the light client has verified it. The endpoint must serve the peer3 node's `wholeContracts` subscription field.
 - The chain signers' gas headroom over an estimate is 30% (`GAS_ESTIMATE_HEADROOM_PERCENT`), down from 50%. A transaction whose real cost runs more than 30% over its estimate now runs out of gas where it used to land.
 
 ## Examples
@@ -114,9 +116,9 @@ yarn && yarn build
 
 Every RPC endpoint the SDK reads from must keep archive state (`--state-pruning archive` on a peer3 node; see "RPC nodes" in the peer3-parachain `docs/deploy.md`). A node that pruned the state of a block answers a log query over it with no logs and no error, so before it trusts a log window the SDK reads one state value at the window's first block. A channel whose events lie below the state the endpoints keep fails with a chain-read error that names archive state, instead of catching up on no events.
 
-When the RPC endpoint serves the light client endpoints, which a peer3 node does with `--light-client`, the SDK answers chain reads at the latest block (`eth_call`, storage, code, balance and transaction count) from state the endpoint proves, instead of trusting the endpoint's answer. A contract call then runs in a local EVM over the proven state. The endpoint's block header is still taken on its word: the light client catches answers that do not match that header, not an endpoint that makes up a consistent header and the state under it. With an endpoint that does not serve the light client endpoints, the reads go to it as before. When a proof fails, the read goes to the endpoint and an error is logged. The light client runs in a worker thread of its own by default; `LIGHT_CLIENT_DEDICATED_THREAD=false` runs it in the runtime's thread.
+When the RPC endpoint serves the light client endpoints, which a peer3 node does with `--light-client`, the SDK answers chain reads at the latest block (`eth_call`, `eth_estimateGas`, storage, code, balance, transaction count, the block's header and its number) from state the endpoint proves, instead of trusting the endpoint's answer. A contract call then runs in a local EVM over the proven state. The endpoint's block header is still taken on its word: the light client catches answers that do not match that header, not an endpoint that makes up a consistent header and the state under it. With an endpoint that does not serve the light client endpoints, the reads go to it as before. A read or an event waits until the light client has verified the newest block that any endpoint showed. When a proof fails, the runtime stops with a fatal error: no unproven answer replaces the proven one. The endpoint runs a few calls itself, for example one that needs more than two storage slots that no push holds, or one that runs modexp; `leftToNodesFor` counts them by reason. The light client runs in a worker thread of its own by default; `LIGHT_CLIENT_DEDICATED_THREAD=false` runs it in the runtime's thread.
 
-For the channel the runtime has selected, the endpoint pushes the channel's partition with its proof at every block: every state key the transactions that logged the channel's id touched, reads included. The SDK reads that state without a request and has the endpoint prove only what the partition does not hold. `LightClientRpcProvider` (exported from the package) counts how reads were answered in `lightClientCounters`, the pushed blocks it accepted and refused and the subscriptions it opened again in `pushedStateCounters`, and keeps the stages of the last pushed blocks in `pushedBlockTimings`; a runtime logs its counts once when it is disposed.
+For the channel the runtime has selected, the endpoint pushes the channel's partition with its proof at every block: every state key the transactions that logged the channel's id touched, reads included. It also pushes the whole storage of the state machine contract. The SDK reads that state without a request and has the endpoint prove only what no push holds. `LightClientRpcProvider` (exported from the package) counts how reads were answered in `lightClientCounters`, the pushed blocks it accepted, those that came out of order and the subscriptions it opened again in `pushedStateCounters`, and keeps the stages of the last pushed blocks in `pushedBlockTimings`; a runtime logs its counts once when it is disposed.
 
 ## Run Tests
 Install local dependencies
@@ -432,13 +434,20 @@ the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`
 stub at each chain precompile address, which `peer3-parachain` does since its
 PR #11. On a node without the stub at `0x…0101` its `getCode` asserts fail.
 
-Two suites, `LightClientChannelFollow.test.ts` and
-`LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes. Keep the default light-client setting for these tests.
+Three suites, `LightClientChannelFollow.test.ts`,
+`LightClientReplicatedReads.test.ts` and `test/harness/ComparedReadFailure.test.ts`,
+run their peers on the `--parachain` slot nodes. Keep the default light-client
+setting for these tests; with `PEER3_NODE_LIGHT_CLIENT=0` or `--hardhat` they
+fail at once:
 
 ```shell
-yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "**/@(LightClientChannelFollow|LightClientReplicatedReads|ComparedReadFailure).test.ts"
 ```
+
+A harness session with `LIGHT_CLIENT_COMPARE_READS` on fails a test whose body
+passed when a peer's light client answered a compared read otherwise than its
+node. The failure names each such peer and its count of differing reads; each
+read is also logged as an error on its peer.
 
 A distributed run hands these tests only to worker hosts on distributed
 protocol 17 or newer, whose runner image carries a node with the light client
@@ -449,7 +458,7 @@ a warning that lists them when no such host connects. The image puts
 The runner forwards the light-client setting to the workers automatically.
 
 ```shell
-yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "**/@(LightClient*|ComparedReadFailure).test.ts"
 ```
 
 Such a run starts every slot node with `--light-client`, so the orchestrator

@@ -77,32 +77,35 @@ describe("Light client read comparison", function () {
         const { node, provider, proxy } = fixture;
         const abi = await numberStorageInterface();
         const address = await fixture.deployNumberStorage();
-        const latest = await node.transact(
+        const getValue = {
+            to: address,
+            data: abi.encodeFunctionData("getValue")
+        };
+        // starts the pushes and an EVM, so that the read below runs at once
+        await provider.call(getValue);
+        const stored = await node.transact(
             address,
             abi.encodeFunctionData("setValue", [42n])
         );
+        await provider.untilSyncedTo(stored.blockNumber);
+        const latest = await provider.getBlockNumber();
 
-        expect(
-            await provider.call({
-                to: address,
-                data: abi.encodeFunctionData("getValue"),
-                blockTag: latest.blockNumber
-            })
-        ).to.equal(toBeHex(42n, 32));
+        expect(await provider.call({ ...getValue, blockTag: latest })).to.equal(
+            toBeHex(42n, 32)
+        );
 
         expect(provider.readComparisons).to.deep.equal({
-            matched: 1,
+            matched: 2,
             differed: 0,
             notCompared: 0
         });
-        // the node was asked once, at the proving block's hash, not its number
+        // the node was asked each once, at the proving block's hash, not its number
         const asked = proxy.forwardedRequests.filter(
             ({ method }) => method === "eth_call"
         );
-        expect(asked).to.have.length(1);
-        expect((asked[0].params as unknown[]).at(-1)).to.have.property(
-            "blockHash"
-        );
+        expect(asked).to.have.length(2);
+        for (const { params } of asked)
+            expect((params as unknown[]).at(-1)).to.have.property("blockHash");
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -120,6 +123,30 @@ describe("Light client read comparison", function () {
         expect(asked.map(({ params }) => params)).to.deep.equal([
             [block!.hash, false]
         ]);
+        expect(provider.readComparisons).to.deep.equal({
+            matched: 1,
+            differed: 0,
+            notCompared: 0
+        });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("does not compare the base fee of the latest block's header, which the chain moves with its load", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
+        const { node, provider } = fixture;
+        // starts the pushes, so that the read below runs before the fee falls
+        await provider.getBlockNumber();
+        await node.raiseBaseFee();
+
+        const block = await provider.getBlock("latest");
+
+        const nodeBlock = await node.provider.getBlock(block!.hash!);
+        // premise: the node shows another base fee in the compared block
+        expect(nodeBlock!.baseFeePerGas! > block!.baseFeePerGas!).to.equal(
+            true
+        );
         expect(provider.readComparisons).to.deep.equal({
             matched: 1,
             differed: 0,

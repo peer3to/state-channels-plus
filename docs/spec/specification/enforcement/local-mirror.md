@@ -134,10 +134,10 @@ a verdict ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](execution-and-
   read that no endpoint answers is fatal ([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../runtime/chain-observation.md#req-chainobs-8-rd871g)).
 - "Proven" is the serving endpoint's own claim, made by listing the light client methods
   ([`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../runtime/light-client.md#req-lc-4-e29y46), and
-  [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../runtime/light-client.md#req-lc-3-w7rrhm) governs a light-client failure).
-  A failure falls back to the endpoint's unproven word, so the honest-RPC assumption (A6) still
-  applies on that path, and so it does for every read while the endpoint does not serve the light
-  client. A proven answer still takes the endpoint's
+  [`REQ-LC-3-W7RRHM`](../runtime/light-client.md#req-lc-3-w7rrhm) governs a light-client failure).
+  Such a failure is fatal, and no unproven answer takes its place. The honest-RPC assumption (A6) still applies to
+  the reads the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](../runtime/light-client.md#req-lc-23-sba62q)),
+  and to every read while the endpoint does not serve the light client. A proven answer still takes the endpoint's
   block header on its word ([light-client.md](../runtime/light-client.md), assumptions).
 
 ## Security considerations
@@ -152,7 +152,7 @@ that is stricter drops blocks the chain accepts. Parity is therefore tested diff
 the contract logic. Envelope decoding needs the same parity: if the client and the contracts
 accepted or rejected different byte encodings of one block, a Byzantine participant could post an
 encoding the chain accepts and peers treat differently — for example to refute an honest timeout
-dispute with posted calldata the peers never accepted. The reads of [`REQ-MIRROR-6-0WSB4V`](local-mirror.md#req-mirror-6-0wsb4v) are made on the chain, so no local copy can make this node miss a challenge or act on a stale window, commitment, slash set or membership set. The cost is availability: a slow endpoint delays block ingest, audits, timeout checks and countersignatures, and a read that no endpoint answers stops the runtime ([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../runtime/chain-observation.md#req-chainobs-8-rd871g)). Stopping is safer than continuing: a missing answer that was taken as a verdict or as "nothing to do" could hide a challenge or blame an honest peer. While the reads are proven, the honest-RPC residual narrows to the endpoint's own claim that it proves its answers, to a header and state under it that the endpoint makes up consistently, and to the unproven fallback after a light-client failure; without the light client the endpoint's word decides these reads (A6).
+dispute with posted calldata the peers never accepted. The reads of [`REQ-MIRROR-6-0WSB4V`](local-mirror.md#req-mirror-6-0wsb4v) are made on the chain, so no local copy can make this node miss a challenge or act on a stale window, commitment, slash set or membership set. The cost is availability: a slow endpoint delays block ingest, audits, timeout checks and countersignatures, and a read that no endpoint answers stops the runtime ([`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../runtime/chain-observation.md#req-chainobs-8-rd871g)). Stopping is safer than continuing: a missing answer that was taken as a verdict or as "nothing to do" could hide a challenge or blame an honest peer. While the reads are proven, the honest-RPC residual narrows to the endpoint's own claim that it proves its answers, to a header and state under it that the endpoint makes up consistently, and to the reads the light client leaves to the endpoint; without the light client the endpoint's word decides these reads (A6).
 Every answer that would stake the node (a fraud proof, omitted auditing data) is decided by the
 chain, and reductions and reduced-result challenges are computed by the chain directly. Treating an
 executor failure as a verdict would turn infrastructure faults into protocol decisions, so thrown errors propagate. Local evaluation is bounded by a per-call gas budget

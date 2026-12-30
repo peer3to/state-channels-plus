@@ -13,20 +13,20 @@ import type {
     LocalCallOutcome,
     LocalEstimateOutcome,
     ProvenAnswer,
+    PushedResult,
     ServingState
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
-import type {
-    PushedReply,
-    ReadReply,
-    RemoteLocalCall,
-    RemoteLocalEstimate
+import {
+    type EncodedLocalCall,
+    type EncodedQuantity,
+    type ReadReply,
+    decodeLocalCall,
+    decodeQuantity,
+    encodeQuantity
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { LIGHT_CLIENT_CHAINS } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
-import type {
-    ContractAddress,
-    SubscriptionKey
-} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
-import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
+import type { SubscriptionKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
+import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/NotLocalError";
 import type { BlockHeader } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { AInternalRpcService } from "@/rpc/internal/AInternalRpcService";
 import { serializeError } from "@/rpc/internal/errorWire";
@@ -43,11 +43,6 @@ export type LightClientInitialization = {
     /** The application's precompiles, which the light client's EVM runs. */
     customPrecompiles: ContractExecutorInitialization["customPrecompiles"];
 };
-
-/** Whether `error` is a storage proof that did not prove what it was given for, also one that crossed a port. */
-function isProofRejection(error: unknown): boolean {
-    return error instanceof Error && error.name === "StorageProofError";
-}
 
 export class LightClientService extends AInternalRpcService<LightClientRpcMethods> {
     private lightClient?: LightClient;
@@ -100,53 +95,32 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             hardfork: chain.hardfork,
             ethereumPrecompiles: chain.ethereumPrecompiles,
             getChainId: async () =>
-                BigInt((await host().chainId().request()).chainId),
+                decodeQuantity(
+                    (await host().chainId().request()).encodedChainId
+                ),
             logger: this.logger
         });
     }
 
     public call(
-        request: RemoteLocalCall,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalCallOutcome>> {
         return this.read(
             (lightClient) =>
-                lightClient.call(
-                    {
-                        ...request,
-                        value:
-                            request.value === undefined
-                                ? undefined
-                                : BigInt(request.value),
-                        gas:
-                            request.gas === undefined
-                                ? undefined
-                                : BigInt(request.gas)
-                    },
-                    blockNumber
-                ),
+                lightClient.call(decodeLocalCall(encodedRequest), blockNumber),
             (outcome) => outcome
         );
     }
 
     public estimateGas(
-        request: RemoteLocalEstimate,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalEstimateOutcome>> {
         return this.read(
             (lightClient) =>
                 lightClient.estimateGas(
-                    {
-                        ...request,
-                        value:
-                            request.value === undefined
-                                ? undefined
-                                : BigInt(request.value),
-                        gas:
-                            request.gas === undefined
-                                ? undefined
-                                : BigInt(request.gas)
-                    },
+                    decodeLocalCall(encodedRequest),
                     blockNumber
                 ),
             (outcome) => outcome
@@ -168,21 +142,21 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
     public getBalance(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedBalance: EncodedQuantity }>> {
         return this.read(
             (lightClient) => lightClient.getBalance(address, blockNumber),
-            (value) => value.toString()
+            (balance) => ({ encodedBalance: encodeQuantity(balance) })
         );
     }
 
     public getTransactionCount(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedNonce: EncodedQuantity }>> {
         return this.read(
             (lightClient) =>
                 lightClient.getTransactionCount(address, blockNumber),
-            (value) => value.toString()
+            (nonce) => ({ encodedNonce: encodeQuantity(nonce) })
         );
     }
 
@@ -203,12 +177,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         );
     }
 
-    public subscribed(
-        key: SubscriptionKey,
-        contract: ContractAddress,
-        nodeId: NodeId
-    ): void {
-        this.getLightClient().subscribed(key, contract, nodeId);
+    public subscribed(key: SubscriptionKey, nodeId: NodeId): void {
+        this.getLightClient().subscribed(key, nodeId);
     }
 
     public unsubscribed(key: SubscriptionKey): void {
@@ -219,11 +189,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         key: SubscriptionKey,
         message: unknown,
         receivedAt: number
-    ): PushedReply {
-        const result = this.getLightClient().pushed(key, message, receivedAt);
-        return result.accepted
-            ? { status: "accepted", timing: result.timing }
-            : { status: "refused", error: serializeError(result.error) };
+    ): PushedResult {
+        return this.getLightClient().pushed(key, message, receivedAt);
     }
 
     public servingChanged(serving: ServingState): void {
@@ -259,12 +226,13 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                 }),
                 (error: unknown): ReadReply<V> =>
                     error instanceof NotLocalError
-                        ? { status: "notLocal", message: error.message }
+                        ? {
+                              status: "notLocal",
+                              reason: error.reason,
+                              message: error.message
+                          }
                         : {
                               status: "failed",
-                              reason: isProofRejection(error)
-                                  ? "proof rejected"
-                                  : "read failed",
                               error: serializeError(error)
                           }
             )
@@ -274,7 +242,7 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
     /**
      * The precompile of `manifest` as the EVMs run it: its factory runs at the
      * first call, once for calls that come together, and a failed run is tried
-     * again by the next call. One precompile serves both EVMs of the light
+     * again by the next call. One precompile serves every EVM of the light
      * client, so a precompile that starts child roots starts none until then.
      */
     private createLazyPrecompile(

@@ -18,8 +18,8 @@ export const LIGHT_CLIENT_METHODS = {
 } as const;
 
 /**
- * Most keys one `lightClient_watchStorage` call names. A subscription holds
- * more, up to the node's own cap (10,000), across calls.
+ * Most keys one `lightClient_watchStorage` call, or one subscribe, names. A
+ * subscription holds more, up to the node's own cap (10,000), across calls.
  */
 export const MAX_WATCHED_KEYS_PER_CALL = 1024;
 
@@ -28,12 +28,16 @@ export const MAX_WATCHED_KEYS_PER_CALL = 1024;
  * at `address`. A partition is every storage key the transactions that logged
  * its topic from the contract touched, reads included, of any contract. The
  * event signature, a log's first topic, forms no partition. At most 16
- * topics; with none the subscription follows no partition and pushes only the
- * keys watched on it.
+ * topics; with none the subscription follows no partition. The subscription
+ * also follows the whole storage of `wholeContracts`, at most 4, and `keys`,
+ * at most {@link MAX_WATCHED_KEYS_PER_CALL}: they are watched from the first
+ * message on, which holds them.
  */
 export type LightClientSubscription = {
     address: string;
     topics: string[];
+    wholeContracts: string[];
+    keys: string[];
 };
 
 /**

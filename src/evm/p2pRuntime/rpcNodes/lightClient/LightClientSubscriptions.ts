@@ -2,10 +2,11 @@ import { FirstReadMemory } from "./FirstReadMemory";
 import {
     LIGHT_CLIENT_METHODS,
     MAX_WATCHED_KEYS_PER_CALL,
+    type LightClientSubscription,
     type LightClientWatched
 } from "./lightClientWire";
 import type RpcNodeProvider from "../RpcNodeProvider";
-import { isMethodNotServed, type NodeSocket } from "../RpcNodeProvider";
+import { type NodeSocket } from "../RpcNodeProvider";
 import type { ProvenBlock } from "./proof/AProvenStateReader";
 import StorageProofError from "./proof/StorageProofError";
 import Clock from "@/Clock";
@@ -26,10 +27,14 @@ type StorageKey = string;
 /**
  * Most notifications kept for a subscription id the socket does not know
  * yet: a node can send the first push in the same frame batch as the id.
+ * The value was chosen, not measured or derived.
  */
 const MAX_EARLY_NOTIFICATIONS = 64;
 
-/** Most unknown subscription ids whose notifications are kept while a subscribe waits for its id. */
+/**
+ * Most unknown subscription ids whose notifications are kept while a subscribe waits for its id.
+ * The value was chosen, not measured or derived.
+ */
 const MAX_EARLY_SUBSCRIPTIONS = 4;
 
 /** What the subscriptions hand on. */
@@ -44,7 +49,7 @@ export type LightClientSubscriptionListener = {
     unsubscribed(key: SubscriptionKey): void;
     /**
      * The node pushed `message` to it at `receivedAt`. False when the message
-     * is refused: the subscription is opened again, so that the node syncs it.
+     * is out of order: the subscription is opened again, so that the node syncs it.
      * The answer may come later; the messages of one subscription are handed
      * over one at a time, in the order they arrived.
      */
@@ -53,7 +58,7 @@ export type LightClientSubscriptionListener = {
         message: unknown,
         receivedAt: number
     ): Promise<boolean>;
-    /** A subscription was opened again: the node ended it, or the listener refused a push. */
+    /** A subscription was opened again: the node ended it, or a push was out of order. */
     resubscribed(): void;
     /** Whether `node` lists the method that watches keys. */
     servesWatch(node: RpcNodeProvider): Promise<boolean>;
@@ -81,7 +86,10 @@ function isSubscriptionNotification(
 type HeldSubscription = {
     id: SubscriptionId;
     key: SubscriptionKey;
-    topics: readonly LogTopic[];
+    /** What it follows, as JSON: a subscription that follows something else replaces it. */
+    followedKey: string;
+    /** The keys it was opened with, which the node watches for it from its first message on. */
+    keys: ReadonlySet<StorageKey>;
     /** Whether the listener took its first message: the node then knows its id for a watch. */
     hasPushed: boolean;
     /** The messages of this subscription handed over so far; each is handed over after the one before it was answered. */
@@ -120,8 +128,6 @@ type SubscribedSocket = {
     early: Map<SubscriptionId, { params: unknown; receivedAt: number }[]>;
     /** Whether a subscribe on this socket waits for its id. */
     isSubscribing: boolean;
-    /** False once the node answered that it does not serve the light client endpoints. */
-    isServed: boolean;
     /** This socket's subscription changes, one after another. */
     changes: Promise<void>;
     /** The pending retry of a failed change, if one is pending. */
@@ -130,33 +136,38 @@ type SubscribedSocket = {
 };
 
 /**
- * Keeps one light client subscription per followed contract on every node
- * socket, once started, and hands on each message a node pushes for it. A
- * socket that opens later is subscribed too, and syncs from the node's whole
- * partition. A subscription the node ends, or whose push the listener
- * refuses, is opened again.
+ * Keeps one light client subscription per followed contract on the socket of
+ * the serving node, and hands on each message the node pushes for it. Another
+ * serving node, or a new socket of the same one, is subscribed anew and syncs
+ * from the node's whole partition. A subscription the node ends, or that gets
+ * a push out of order, is opened again.
  *
  * The subscription of the contract followed with {@link followContract} also
- * takes watched keys: keys read again at a later block, which a read had the
- * node prove and which the node keeps current for it from then on. Every new subscription of that contract gets
- * the keys watched so far again, once its first message arrived.
+ * takes watched keys, which the node keeps current for it: those the contract
+ * is followed with, and keys read again at a later block, which a read had the
+ * node prove. Every new subscription of that contract is opened with the keys
+ * watched so far.
  */
 export class LightClientSubscriptions {
     private readonly logger: Logger;
     private readonly listener: LightClientSubscriptionListener;
     /** What is followed: each contract and the log topics that concern its follower. */
     private readonly followed = new Map<ContractAddress, Set<LogTopic>>();
-    /** The contract followed for itself, whose subscriptions take watched keys. */
+    /** The contract followed for itself, whose subscriptions take watched keys and follow {@link wholeContracts}. */
     private watchingContract?: ContractAddress;
-    /** The keys a node confirmed it keeps current: each new subscription watches them again. */
+    /** The contracts whose whole storage the watching contract's subscriptions follow. */
+    private wholeContracts: readonly ContractAddress[] = [];
+    /** The keys the watching contract is followed with, watched whether read or not. */
+    private contractKeys: readonly StorageKey[] = [];
+    /** {@link contractKeys} and the keys a node confirmed it keeps current: each new subscription watches them again. */
     private readonly watchedKeys = new Set<StorageKey>();
     /** The keys read once and not watched: a key is watched only when read again at a later block. */
     private readonly firstReads = new FirstReadMemory();
     private readonly sockets = new Map<NodeSocket, SubscribedSocket>();
     private readonly unwatchNodes: (() => void)[] = [];
     private nextKey = 0;
-    /** Whether the sockets subscribe: what is followed before it is only kept. */
-    private hasStarted = false;
+    /** The node whose socket subscribes: without one, what is followed is only kept. */
+    private servingNode?: RpcNodeProvider;
 
     constructor(
         nodes: readonly RpcNodeProvider[],
@@ -191,20 +202,38 @@ export class LightClientSubscriptions {
     }
 
     /**
-     * Follows `address` for itself, with or without topics, until closed:
-     * its subscriptions take watched keys.
+     * Follows `address` for itself, with or without topics, until closed or
+     * another contract is followed so: its subscriptions take watched keys,
+     * `keys` from their first message on, and follow the whole storage of
+     * `wholeContracts`.
      */
-    followContract(address: ContractAddress): void {
+    followContract(
+        address: ContractAddress,
+        wholeContracts: readonly ContractAddress[],
+        keys: readonly StorageKey[]
+    ): void {
+        const earlier = this.watchingContract;
+        if (earlier !== undefined && this.followed.get(earlier)?.size === 0)
+            this.followed.delete(earlier);
         this.watchingContract = address;
+        this.wholeContracts = wholeContracts;
+        this.contractKeys = keys;
+        for (const key of keys) this.watchedKeys.add(key);
         if (!this.followed.has(address)) this.followed.set(address, new Set());
         this.subscribeSockets();
+    }
+
+    /** Whether any contract is followed. */
+    get isFollowing(): boolean {
+        return this.followed.size > 0;
     }
 
     /**
      * Has `node` prove `keys` at `block` and keep them current from its next
      * push, through the subscription of the watching contract on its socket.
-     * Undefined when no such subscription has had its first message, or when
-     * more keys are asked than one call takes. Throws
+     * Undefined when no such subscription has had its first message, when more
+     * keys are asked than one call takes, or when the node gives no answer, as
+     * one whose socket or subscription ended meanwhile. Throws
      * {@link StorageProofError} when the node answers a watch of another block
      * or of keys not asked.
      */
@@ -217,11 +246,20 @@ export class LightClientSubscriptions {
         const found = this.watchingSubscription(node);
         if (!found) return undefined;
         const asked = new Set(keys.map((key) => key.toLowerCase()));
-        const answer = await found.socket.send(LIGHT_CLIENT_METHODS.watch, [
-            found.held.id,
-            keys,
-            block.hash
-        ]);
+        let answer: unknown;
+        try {
+            answer = await found.socket.send(LIGHT_CLIENT_METHODS.watch, [
+                found.held.id,
+                keys,
+                block.hash
+            ]);
+        } catch (error) {
+            this.logger.warn(
+                "RPC node did not watch keys; a plain read proves them",
+                { ...LoggerUtils.getRpcNodeMetadata(node.url), error }
+            );
+            return undefined;
+        }
         if (!isWatchOf(answer, asked, block))
             throw new StorageProofError(
                 "The node answered no watch of the asked keys at the block"
@@ -251,15 +289,10 @@ export class LightClientSubscriptions {
         );
     }
 
-    /** Whether a subscription on a socket of `node` takes watched keys now. */
-    watchesOn(node: RpcNodeProvider): boolean {
-        return this.watchingSubscription(node) !== undefined;
-    }
-
-    /** Subscribes what is followed, from now on: the listener takes what the nodes push. */
-    start(): void {
-        if (this.hasStarted) return;
-        this.hasStarted = true;
+    /** Has only `node` push what is followed, until its socket reopens; none without one. */
+    serve(node: RpcNodeProvider | undefined): void {
+        if (this.servingNode === node) return;
+        this.servingNode = node;
         this.subscribeSockets();
     }
 
@@ -272,16 +305,6 @@ export class LightClientSubscriptions {
         this.watchingContract = undefined;
         this.watchedKeys.clear();
         this.firstReads.clear();
-    }
-
-    /**
-     * Opens every subscription again, as one the listener refused: the
-     * listener lost what they pushed, and the nodes sync them again.
-     */
-    reopenAll(): void {
-        for (const [socket, subscribed] of this.sockets)
-            for (const held of [...subscribed.byId.values()])
-                this.reopen(socket, subscribed, held);
     }
 
     /** The watching contract's subscription on a socket of `node` that has had its first message. */
@@ -298,16 +321,16 @@ export class LightClientSubscriptions {
     }
 
     /**
-     * Has the new subscription `held` watch the keys watched so far, at the
-     * node's best block, in calls of at most one call's keys. A failure is
-     * warned about: the reads that need the keys watch them again.
+     * Has the new subscription `held` watch the watched keys it was not opened
+     * with, at the node's best block, in calls of at most one call's keys. A
+     * failure is warned about: the reads that need the keys watch them again.
      */
     private watchAgain(
         socket: NodeSocket,
         subscribed: SubscribedSocket,
         held: HeldSubscription
     ): void {
-        const keys = [...this.watchedKeys];
+        const keys = [...this.watchedKeys].filter((key) => !held.keys.has(key));
         if (keys.length === 0) return;
         void (async () => {
             if (!(await this.listener.servesWatch(subscribed.node))) return;
@@ -338,13 +361,14 @@ export class LightClientSubscriptions {
 
     private watch(node: RpcNodeProvider, socket: NodeSocket): void {
         this.lost(node);
+        // another node may answer behind the same URL: it is served once it says it can be
+        if (this.servingNode === node) this.servingNode = undefined;
         const subscribed: SubscribedSocket = {
             node,
             held: new Map(),
             byId: new Map(),
             early: new Map(),
             isSubscribing: false,
-            isServed: true,
             changes: Promise.resolve(),
             unwatchNotifications: socket.watchNotifications(
                 LIGHT_CLIENT_METHODS.notification,
@@ -401,7 +425,7 @@ export class LightClientSubscriptions {
 
     /**
      * Hands `message` to the listener once the messages before it were
-     * answered, and opens the subscription again if the listener refuses it.
+     * answered, and opens the subscription again if it is out of order.
      */
     private async handOver(
         socket: NodeSocket,
@@ -412,20 +436,11 @@ export class LightClientSubscriptions {
     ): Promise<void> {
         // a subscription that ended or was opened again meanwhile hands on nothing
         if (subscribed.byId.get(held.id) !== held) return;
-        let accepted: boolean;
-        try {
-            accepted = await this.listener.pushed(
-                held.key,
-                message,
-                receivedAt
-            );
-        } catch (error) {
-            this.logger.error("Light client could not take a pushed message", {
-                ...LoggerUtils.getRpcNodeMetadata(subscribed.node.url),
-                error
-            });
-            accepted = false;
-        }
+        const accepted = await this.listener.pushed(
+            held.key,
+            message,
+            receivedAt
+        );
         if (subscribed.byId.get(held.id) !== held) return;
         if (!accepted) {
             this.reopen(socket, subscribed, held);
@@ -451,71 +466,47 @@ export class LightClientSubscriptions {
         subscribed: SubscribedSocket,
         held: HeldSubscription
     ): void {
-        for (const [contract, current] of subscribed.held)
-            if (current === held) {
-                subscribed.held.delete(contract);
-                this.listener.resubscribed();
-            }
-        this.subscribeLater(socket, subscribed);
-        // what the node pushes for it until the node ends it is not handed on
-        if (!subscribed.byId.delete(held.id)) return;
-        this.listener.unsubscribed(held.key);
+        this.drop(subscribed, held);
         subscribed.changes = subscribed.changes.then(() =>
-            socket
-                .send(LIGHT_CLIENT_METHODS.unsubscribe, [held.id])
-                .then(() => undefined)
-                .catch((error: unknown) => {
-                    // a socket that ended took the subscription with it
-                    if (socket.destroyed || !this.sockets.has(socket)) return;
-                    this.logger.warn(
-                        "Light client unsubscribe failed; the node may push to it until the socket closes",
-                        {
-                            ...LoggerUtils.getRpcNodeMetadata(
-                                subscribed.node.url
-                            ),
-                            error
-                        }
-                    );
-                })
+            this.unsubscribe(socket, subscribed, held)
         );
+        this.listener.resubscribed();
+        this.subscribeLater(socket, subscribed);
     }
 
-    /** Brings every socket's subscriptions to what is followed now, once started. */
+    /** Hands on nothing `held` is pushed any more. False when that was so already. */
+    private drop(
+        subscribed: SubscribedSocket,
+        held: HeldSubscription
+    ): boolean {
+        if (!subscribed.byId.delete(held.id)) return false;
+        for (const [contract, current] of subscribed.held)
+            if (current === held) subscribed.held.delete(contract);
+        this.listener.unsubscribed(held.key);
+        return true;
+    }
+
+    /** Brings every socket's subscriptions to what is followed now on its node. */
     private subscribeSockets(): void {
-        if (!this.hasStarted) return;
         for (const [socket, subscribed] of this.sockets)
             this.subscribeSocket(socket, subscribed);
     }
 
     /**
      * Brings `socket`'s subscriptions to what is followed now; a failure is
-     * tried again later. A socket whose node does not serve the light client
-     * endpoints is left alone.
+     * tried again later.
      */
     private subscribeSocket(
         socket: NodeSocket,
         subscribed: SubscribedSocket
     ): void {
-        if (!subscribed.isServed) return;
         subscribed.changes = subscribed.changes
             .then(() => this.subscribe(socket, subscribed))
             .catch((error: unknown) => {
                 // a socket that ended took its subscriptions with it
                 if (socket.destroyed || !this.sockets.has(socket)) return;
-                const metadata = LoggerUtils.getRpcNodeMetadata(
-                    subscribed.node.url
-                );
-                // the light client is optional: this node's socket stays without it
-                if (isMethodNotServed(error)) {
-                    subscribed.isServed = false;
-                    this.logger.info(
-                        "RPC node doesn't support LC endpoints; its socket is not subscribed",
-                        metadata
-                    );
-                    return;
-                }
                 this.logger.error("Light client subscription failed", {
-                    ...metadata,
+                    ...LoggerUtils.getRpcNodeMetadata(subscribed.node.url),
                     error
                 });
                 this.subscribeLater(socket, subscribed);
@@ -538,22 +529,35 @@ export class LightClientSubscriptions {
         socket: NodeSocket,
         subscribed: SubscribedSocket
     ): Promise<void> {
-        for (const [address, followedTopics] of [...this.followed]) {
+        for (const [address, followedTopics] of this.followedOn(subscribed)) {
+            const isWatching = address === this.watchingContract;
             const topics = [...followedTopics].sort();
+            const wholeContracts = isWatching ? [...this.wholeContracts] : [];
+            const followedKey = JSON.stringify([
+                topics,
+                wholeContracts,
+                isWatching ? this.contractKeys : []
+            ]);
             const held = subscribed.held.get(address);
-            if (held && held.topics.join() === topics.join()) continue;
+            if (held?.followedKey === followedKey) continue;
             // the old subscription ends first, so that no partition is pushed twice
-            if (held) {
-                subscribed.held.delete(address);
+            if (held && this.drop(subscribed, held))
                 await this.unsubscribe(socket, subscribed, held);
-            }
+            const followed: LightClientSubscription = {
+                address,
+                topics,
+                wholeContracts,
+                keys: isWatching
+                    ? [...this.watchedKeys].slice(0, MAX_WATCHED_KEYS_PER_CALL)
+                    : []
+            };
             const key = String(this.nextKey++);
             this.listener.subscribed(key, address, subscribed.node);
             let id: unknown;
             subscribed.isSubscribing = true;
             try {
                 id = await socket.send(LIGHT_CLIENT_METHODS.subscribe, [
-                    { address, topics }
+                    followed
                 ]);
                 if (typeof id !== "string")
                     throw new Error(
@@ -569,7 +573,8 @@ export class LightClientSubscriptions {
             const subscription = {
                 id,
                 key,
-                topics,
+                followedKey,
+                keys: new Set(followed.keys),
                 hasPushed: false,
                 handedOver: Promise.resolve()
             };
@@ -580,21 +585,39 @@ export class LightClientSubscriptions {
             for (const { params, receivedAt } of early)
                 this.notified(socket, subscribed, params, receivedAt);
         }
+        const followed = new Map(this.followedOn(subscribed));
         for (const [address, held] of [...subscribed.held]) {
-            if (this.followed.has(address)) continue;
-            subscribed.held.delete(address);
-            await this.unsubscribe(socket, subscribed, held);
+            if (!followed.has(address) && this.drop(subscribed, held))
+                await this.unsubscribe(socket, subscribed, held);
         }
     }
 
+    /** What `subscribed`'s node is to push now: nothing unless it is the serving node. */
+    private followedOn({
+        node
+    }: SubscribedSocket): [ContractAddress, Set<LogTopic>][] {
+        return node === this.servingNode ? [...this.followed] : [];
+    }
+
+    /** Has the node end `held`; a node that fails to is warned about. */
     private async unsubscribe(
         socket: NodeSocket,
         subscribed: SubscribedSocket,
         held: HeldSubscription
     ): Promise<void> {
-        if (!subscribed.byId.delete(held.id)) return;
-        this.listener.unsubscribed(held.key);
-        await socket.send(LIGHT_CLIENT_METHODS.unsubscribe, [held.id]);
+        try {
+            await socket.send(LIGHT_CLIENT_METHODS.unsubscribe, [held.id]);
+        } catch (error) {
+            // a socket that ended took the subscription with it
+            if (socket.destroyed || !this.sockets.has(socket)) return;
+            this.logger.warn(
+                "Light client unsubscribe failed; the node may push to it until the socket closes",
+                {
+                    ...LoggerUtils.getRpcNodeMetadata(subscribed.node.url),
+                    error
+                }
+            );
+        }
     }
 
     /** Stops handing on what the earlier sockets of `node` pushed. */

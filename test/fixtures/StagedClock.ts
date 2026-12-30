@@ -4,10 +4,12 @@ import {
     AbstractProvider,
     Block,
     type BlockTag,
+    type Subscriber,
+    type Subscription,
+    UnmanagedSubscriber,
     ZeroAddress,
     ZeroHash
 } from "ethers";
-import { ethers } from "hardhat";
 
 /** The blocks a staged chain has: enough for the Clock's whole sample. */
 const STAGED_BLOCKS = 20;
@@ -40,6 +42,10 @@ class SteadyChainProvider extends AbstractProvider {
             this
         );
     }
+    /** The chain never grows: polling it for blocks would only keep the process alive. */
+    override _getSubscriber({ type }: Subscription): Subscriber {
+        return new UnmanagedSubscriber(type);
+    }
 }
 
 /**
@@ -52,5 +58,7 @@ export async function stageBlockTime(blockTimeMs: number): Promise<void> {
 
 /** Has the Clock measure the test chain again, after {@link stageBlockTime}. */
 export async function restoreClock(): Promise<void> {
+    // loaded here only: a child process of a test may stage a clock without Hardhat
+    const { ethers } = await import("hardhat");
     await Clock.init(ethers.provider);
 }

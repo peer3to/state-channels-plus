@@ -37,7 +37,10 @@ function mathOnChainDeployer(
             facetAddresses: params.facetAddresses
         });
 
-        return deployment.address;
+        return {
+            stateChannelManager: deployment.address,
+            stateMachine: deployment.stateMachineAddress
+        };
     };
 }
 

@@ -59,30 +59,12 @@ describe("Light client replicated reads on a peer3 node", function () {
                 calls.filter(([called]) => called === name).length,
                 name
             ).to.be.greaterThan(0);
-        // a read the node answers at a block number is the endpoint's word:
-        // it is legitimate only when the chain moved past that block first,
-        // so the light client had accepted a later block when it was sent
-        for (const [name, block, provenBlock] of calls)
+        // each was a compare at its block's hash, or a read the light client
+        // left to a node for storage no push holds, at the latest state and
+        // never at an older block
+        for (const [name, block] of calls)
             if (!(typeof block === "object" && block && "blockHash" in block))
-                expect(
-                    provenBlock !== null && BigInt(String(block)) < provenBlock,
-                    `${name} forwarded at ${JSON.stringify(block)}, proven block ${provenBlock}`
-                ).to.equal(true);
-        // the rest were compares at the block's hash
-        for (const name of [
-            "getBlockCallDataCommitment",
-            "hasInvalidTimestamp"
-        ])
-            expect(
-                calls.filter(
-                    ([called, block]) =>
-                        called === name &&
-                        typeof block === "object" &&
-                        block !== null &&
-                        "blockHash" in block
-                ).length,
-                `${name} compared at a block hash`
-            ).to.be.greaterThan(0);
+                expect(block, `${name} forwarded`).to.equal("latest");
         const counts = await Promise.all(
             h.peers.map((peer) =>
                 h.control(peer).lightClient.getCounts().request()

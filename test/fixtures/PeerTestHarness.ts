@@ -89,6 +89,7 @@ import {
     HarnessConstructorOptions,
     HarnessContext,
     HarnessDeploymentConfig,
+    HarnessOnChainContracts,
     HarnessOptions,
     TestPeer
 } from "@test/harness/core/types";
@@ -122,6 +123,8 @@ export class PeerTestHarness<
 > {
     public peers: TestPeer<THost, TStateMachine>[] = [];
     public channelManager!: StateChannelManagerInterface;
+    /** The state machine that runs on chain behind the manager. */
+    public stateMachineAddress!: string;
     private sharedStateMachineDeployer!: LocalStateMachineDeployer;
     public channelId!: ChannelId;
     public options!: HarnessOptions<THost>;
@@ -620,32 +623,43 @@ export class PeerTestHarness<
 
         const scmResolution = await resolveOrDeployShared({
             cacheDir,
-            markerName: `${deployKey}.addr`,
-            validate: hasCode,
+            markerName: `${deployKey}.json`,
+            validate: async (stored) => {
+                try {
+                    const { stateChannelManager, stateMachine } = JSON.parse(
+                        stored
+                    ) as HarnessOnChainContracts;
+                    return (
+                        (await hasCode(stateChannelManager)) &&
+                        (await hasCode(stateMachine))
+                    );
+                } catch {
+                    return false;
+                }
+            },
             deploy: async () => {
-                const deployedAddress = await deployment.deployOnChainContracts(
-                    {
-                        signer: deployerSigner,
-                        maxChannelParticipants:
-                            this.options.maxChannelParticipants ??
-                            DEFAULT_MAX_CHANNEL_PARTICIPANTS,
-                        stateMachineGasLimit:
-                            this.options.stateMachineGasLimit!,
-                        disputeExecutionGasLimit:
-                            this.options.disputeExecutionGasLimit!,
-                        timeConfig: this.options.timeConfig as TimeConfig,
-                        harnessConfig: this.harnessConfig,
-                        facetAddresses
-                    }
-                );
+                const deployed = await deployment.deployOnChainContracts({
+                    signer: deployerSigner,
+                    maxChannelParticipants:
+                        this.options.maxChannelParticipants ??
+                        DEFAULT_MAX_CHANNEL_PARTICIPANTS,
+                    stateMachineGasLimit: this.options.stateMachineGasLimit!,
+                    disputeExecutionGasLimit:
+                        this.options.disputeExecutionGasLimit!,
+                    timeConfig: this.options.timeConfig as TimeConfig,
+                    harnessConfig: this.harnessConfig,
+                    facetAddresses
+                });
                 this.logger.debug(
-                    `Deployed StateChannelManager at ${deployedAddress}`
+                    `Deployed StateChannelManager at ${deployed.stateChannelManager}`
                 );
-                return deployedAddress;
+                return JSON.stringify(deployed);
             },
             logger: this.logger
         });
-        const channelManagerAddress = scmResolution.value;
+        const { stateChannelManager: channelManagerAddress, stateMachine } =
+            JSON.parse(scmResolution.value) as HarnessOnChainContracts;
+        this.stateMachineAddress = stateMachine;
         if (scmResolution.source === "cache") {
             this.logger.debug(
                 `Reusing deployed StateChannelManager at ${channelManagerAddress} (cache)`
@@ -866,8 +880,8 @@ export class PeerTestHarness<
             }
         };
 
-        const contractInstanceMock = this.deployment.connectSigner(
-            ethers.ZeroAddress,
+        const stateMachineContract = this.deployment.connectSigner(
+            this.stateMachineAddress,
             signer
         );
 
@@ -904,7 +918,7 @@ export class PeerTestHarness<
         const p2pInstance = await RootCreationControl.observe(() =>
             EvmStateMachine.p2pSetup<TStateMachine, THost>(
                 this.channelManager,
-                contractInstanceMock,
+                stateMachineContract,
                 this.sharedStateMachineDeployer,
                 setupOptions
             )
@@ -1322,13 +1336,7 @@ export class PeerTestHarness<
     }
 
     async quiesceHosts(): Promise<Error[]> {
-        const unavailablePeerIndices = new Set([
-            ...this.context.afkPeerIndices,
-            ...this.context.maliciousPeerIndices
-        ]);
-        const responsivePeers = this.peers.filter(
-            (peer) => !unavailablePeerIndices.has(peer.index)
-        );
+        const responsivePeers = this.responsivePeers();
         if (responsivePeers.length === 0) return [];
         // In worker mode each drained worker thread runs exactly one peer, so
         // an unstamped rejection is attributable to the peer whose host
@@ -1362,6 +1370,56 @@ export class PeerTestHarness<
             })
         );
         return perPeer.flat();
+    }
+
+    /**
+     * With the reads compared (`LIGHT_CLIENT_COMPARE_READS`): the responsive
+     * peers whose light client answered a compared read otherwise than their
+     * node, each with how many. Empty when the reads are not compared.
+     */
+    async differedComparedReads(): Promise<
+        { peer: number; differed: number }[]
+    > {
+        const responsivePeers = this.responsivePeers();
+        if (
+            responsivePeers.length === 0 ||
+            !this.harnessConfig.LIGHT_CLIENT_COMPARE_READS
+        )
+            return [];
+        const counts = await Promise.all(
+            responsivePeers.map(async (peer) => ({
+                peer: peer.index,
+                counts: await this.control(peer)
+                    .lightClient.getCounts()
+                    .request()
+                    // a peer the test disposed has no light client left to ask
+                    .catch((error: unknown) => {
+                        if (
+                            error instanceof Error &&
+                            error.message.includes("disposed")
+                        )
+                            return undefined;
+                        throw error;
+                    })
+            }))
+        );
+        return counts
+            .map(({ peer, counts }) => ({
+                peer,
+                differed: counts?.readComparisons.differed ?? 0
+            }))
+            .filter(({ differed }) => differed > 0);
+    }
+
+    /** The peers neither AFK nor malicious, which answer their host RPC. */
+    private responsivePeers(): TestPeer<THost, TStateMachine>[] {
+        const unavailablePeerIndices = new Set([
+            ...this.context.afkPeerIndices,
+            ...this.context.maliciousPeerIndices
+        ]);
+        return this.peers.filter(
+            (peer) => !unavailablePeerIndices.has(peer.index)
+        );
     }
 
     /**

@@ -5,7 +5,9 @@
 ## Requirements
 
 - [`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../../../../../../../../../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0)
-- [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../../../../../../../../../specification/runtime/light-client.md#req-lc-9-kwxv43)
+- [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../../../../../../../../../specification/runtime/light-client.md#req-lc-9-kwxv43)
+- [`REQ-LC-7-W8WDN3` (A push out of order or an ended subscription syncs again)](../../../../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
+- [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../../../../../../../../../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)
 
 ## UNIT-TEST-STPROOF-8-F5SF0T
 
@@ -35,3 +37,4 @@ Holding the partition a Frontier node pushes to one subscription
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P19` — `pushedBlockOrder` of a change of the held block is unchanged
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P20` — `pushedBlockOrder` of a change of a later block, or of another block of the held height, is accepted
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P21` — `pushedBlockOrder` of a change of an earlier block is earlier
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P22` — a sync of the genesis block is refused as out of order; nothing held after; the next sync accepted

@@ -96,7 +96,9 @@ const config: HardhatUserConfig = {
                 enabled: true,
                 // details: { yul: false },
                 runs: 100
-            }
+            },
+            // for the storage slots generate-artifacts writes down
+            outputSelection: { "*": { "*": ["storageLayout"] } }
         }
     }
     // solidity: "0.8.26"

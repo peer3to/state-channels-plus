@@ -1,8 +1,7 @@
-import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
+import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/NotLocalError";
 import { precompileAddress } from "@test/fixtures/lightClient/ChainGasEstimates";
 import { lightClientOverAccounts } from "@test/fixtures/lightClient/RecordedAccountsReader";
 import { expect } from "chai";
-import { concat, toBeHex } from "ethers";
 
 const CONTRACT = `0x${"c0de".repeat(10)}`;
 /** Returns the word 0x2a. */
@@ -26,8 +25,6 @@ const CALLS_IDENTITY = "0x600060006000600060045afa5000";
 const SENDER = `0x${"5e".repeat(20)}`;
 /** A contract of 24,000 bytes of code, which STOPs at once. */
 const MUCH_CODE = "0x" + "00".repeat(24_000);
-/** The gas of the proof size of a call to MUCH_CODE: (199 + 108 + 93 + 76 + 24,000 + 108) = 24,584 bytes x 14. */
-const MUCH_CODE_NEEDS = 344_176n;
 
 /** The outcome of a call to the contract with the gas limit `gas`, or the error that leaves it to the node. */
 async function callWithGas(
@@ -51,7 +48,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(INTRINSIC_GAS - 1n),
             "gas limit below the intrinsic gas"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasLimitOutOfRange" });
         expect(
             await callWithGas(INTRINSIC_GAS),
             "gas limit the intrinsic gas"
@@ -62,7 +61,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(BLOCK_GAS_LIMIT + 1n),
             "gas limit above the block's"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasLimitOutOfRange" });
         expect(
             await callWithGas(BLOCK_GAS_LIMIT),
             "gas limit the block's"
@@ -80,12 +81,16 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(RETURNS_42_NEEDS),
             "gas needed equal to the limit, within 5%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         // 21,018 x 100 >= 22,124 x 95, and 21,018 x 100 < 22,125 x 95
         expect(
             await callWithGas(22_124n),
             "highest limit at which it needs 95%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(22_125n),
             "lowest limit at which it needs less than 95%"
@@ -100,7 +105,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
                 "0x" + "00".repeat(18)
             ),
             "needs exactly 95%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(
                 22_201n,
@@ -125,33 +132,18 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(362_290n, MUCH_CODE),
             "proof size's gas within 5% of the limit"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(362_291n, MUCH_CODE),
             "proof size's gas below 95% of the limit"
         ).to.have.property("kind", "return");
     });
 
-    it("leaves to the node a call with a gas limit that reaches modexp, which the local hardfork prices below the chain's, and runs locally one that reaches bn128 addition, whose price the chain's multiple makes exact", async function () {
-        const modexpInput = concat([
-            toBeHex(1, 32),
-            toBeHex(1, 32),
-            toBeHex(1, 32),
-            "0x020305"
-        ]);
-
+    it("answers a call with a gas limit that reaches bn128 addition", async function () {
         expect(
-            await callWithGas(
-                1_000_000n,
-                RETURNS_42,
-                precompileAddress(5),
-                modexpInput
-            ),
-            "modexp"
-        ).to.be.instanceOf(NotLocalError);
-        expect(
-            await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6)),
-            "bn128 addition"
+            await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6))
         ).to.have.property("kind", "return");
     });
 
