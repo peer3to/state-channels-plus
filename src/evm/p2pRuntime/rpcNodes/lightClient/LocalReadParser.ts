@@ -10,6 +10,7 @@ import { NotLocalError } from "./NotLocalError";
 import { paramsOf } from "../RpcNodeProvider";
 import {
     isHexString,
+    MaxUint256,
     toQuantity,
     type JsonRpcError,
     type JsonRpcPayload
@@ -78,6 +79,11 @@ function isQuantity(value: unknown): value is string {
     );
 }
 
+/** Whether `value` is a quantity that fits the EVM's 256-bit word; a node refuses a larger `value` or `gas`. */
+function isUint256(value: unknown): value is string {
+    return isQuantity(value) && BigInt(value) <= MaxUint256;
+}
+
 /**
  * The fields of a call's gas limit and fees: a call that carries `gas` runs
  * with that limit and the chain's prices; the fee fields are honoured only at
@@ -93,7 +99,7 @@ const CALL_LIMIT_FIELDS: ReadonlySet<string> = new Set([
 /**
  * The gas limit and fee fields of the call `tx` names, or undefined when a
  * node must run it: a fee above zero, which a node checks against its own gas
- * cap and base fee, or a limit that is no quantity.
+ * cap and base fee, or a limit that is no 256-bit quantity.
  */
 function parseCallLimit(
     tx: Record<string, unknown>
@@ -113,7 +119,7 @@ function parseCallLimit(
             (!isQuantity(tx[name]) || BigInt(tx[name] as string) !== 0n)
         )
             return undefined;
-    if (tx.gas !== undefined && !isQuantity(tx.gas)) return undefined;
+    if (tx.gas !== undefined && !isUint256(tx.gas)) return undefined;
     return {
         gas: tx.gas === undefined ? undefined : BigInt(tx.gas as string),
         fees
@@ -160,7 +166,7 @@ export function parseCall(
         !isAddress(to) ||
         (from !== undefined && !isAddress(from)) ||
         !isHexString(data, true) ||
-        (value !== undefined && !isQuantity(value))
+        (value !== undefined && !isUint256(value))
     )
         return undefined;
     // lowercase: a node takes an address of any case, the wire's encoding only a valid checksum

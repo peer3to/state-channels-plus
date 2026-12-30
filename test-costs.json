@@ -24433,6 +24433,12 @@
       "peakRssGb": 0.171,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node has the node answer a call that sends more than a 256-bit value, and ends nothing": {
+      "durationMs": 896,
+      "avgCores": 0.458,
+      "peakRssGb": 0.15,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node holds a read below a block any answer of the node showed, and an event of a block, until that block is pushed and verified": {
       "durationMs": 841,
       "avgCores": 1.034,
@@ -24463,16 +24469,52 @@
       "peakRssGb": 0.148,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead answers a read from the proof of the second node when the first refuses to prove, and ends nothing": {
+      "durationMs": 1727,
+      "avgCores": 0.527,
+      "peakRssGb": 0.241,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead asks a node it passed over for its methods again once its socket reopened, and subscribes it": {
+      "durationMs": 3225,
+      "avgCores": 0.186,
+      "peakRssGb": 0.178,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead asks a node it passed over for its methods again once the other node is gone, and answers from the light client on it": {
+      "durationMs": 2963,
+      "avgCores": 0.267,
+      "peakRssGb": 0.191,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead asks a node that connected again for the latest state only once it pushed a head at the highest block shown": {
       "durationMs": 2897,
       "avgCores": 0.704,
       "peakRssGb": 0.283,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead asks every node it passed over again once the serving node is gone, and ends nothing while one of them lists its endpoints": {
+      "durationMs": 2716,
+      "avgCores": 0.339,
+      "peakRssGb": 0.264,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead cancels a read of a block no node reached, and ends nothing, when it is destroyed while it asks the nodes for their block numbers": {
       "durationMs": 8483,
       "avgCores": 0.223,
       "peakRssGb": 0.254,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead fails the read and ends the runtime once when both nodes keep failing the question of their methods, and asks neither the read": {
+      "durationMs": 2242,
+      "avgCores": 0.187,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead has the next node serve the light client when the first keeps failing the question of its methods, and ends nothing": {
+      "durationMs": 2765,
+      "avgCores": 0.369,
+      "peakRssGb": 0.256,
       "measurementReason": null
     },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node over two nodes, the second one block ahead has the node that has the block an estimate names answer it, below the highest block shown": {
@@ -24973,6 +25015,12 @@
       "peakRssGb": 0.175,
       "measurementReason": null
     },
+    "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers a call and an estimate that send the largest 256-bit value locally, and leaves a larger value to the node": {
+      "durationMs": 387,
+      "avgCores": 0.956,
+      "peakRssGb": 0.146,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers a call at the latest block locally, with or without a sender, value and tag": {
       "durationMs": 872,
       "avgCores": 0.917,
@@ -24991,10 +25039,10 @@
       "peakRssGb": 0.162,
       "measurementReason": null
     },
-    "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node": {
-      "durationMs": 849,
-      "avgCores": 0.883,
-      "peakRssGb": 0.107,
+    "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers a call with a gas limit locally, and leaves one whose limit is no 256-bit quantity to the node": {
+      "durationMs": 795,
+      "avgCores": 0.541,
+      "peakRssGb": 0.152,
       "measurementReason": null
     },
     "hardhat|test/unit/LocalReadParser.test.ts|LocalReadParser answers a call with fee fields at zero locally, and leaves one with a fee above zero to the node": {

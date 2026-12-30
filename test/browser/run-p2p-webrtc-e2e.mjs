@@ -2,7 +2,10 @@ import {
     loadBrowserTestDependency,
     startBrowserGateServer
 } from "./browserGateServer.mjs";
-import { launchChromium } from "./chromiumLaunch.js";
+import {
+    launchChromium,
+    nameWebRtcCandidatesByAddress
+} from "./chromiumLaunch.js";
 import { startLocalDiscoveryRelayHub } from "./localDiscoveryRelayHub.mjs";
 import { startSdkRuntimeServer } from "./sdkRuntimeServer.mjs";
 import assert from "node:assert/strict";
@@ -33,6 +36,7 @@ try {
 
     browser = await launchChromium(chromium);
     const page = await browser.newPage();
+    await nameWebRtcCandidatesByAddress(page.context());
     page.setDefaultTimeout(120_000);
 
     const consoleLog = [];

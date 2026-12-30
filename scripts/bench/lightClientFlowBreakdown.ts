@@ -1851,6 +1851,7 @@ function selfTest(layout: Layout): void {
                 leftToNodes: 2,
                 unsupported: 0
             },
+            leftToNodesFor: {},
             pushedState: {
                 acceptedBlocks: 0,
                 refusedBlocks: 0,

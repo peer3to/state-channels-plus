@@ -39,3 +39,10 @@ The suite builds the SDK's `LightClientRpcProvider` over one real `RpcNodeProvid
 - `has the node that has the block an estimate names answer it, below the highest block shown`: REQ-LC-23-SBA62Q.T1.P16
 - `has the node that reached the highest block shown answer an estimate the light client declines with the reads compared`: REQ-LC-23-SBA62Q.T1.P17
 - `cancels a read of a block no node reached, and ends nothing, when it is destroyed while it asks the nodes for their block numbers`: REQ-CHAINOBS-5-CKK3ZN.T1.P19
+- `has the node answer a call that sends more than a 256-bit value, and ends nothing`: UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P15
+- `has the next node serve the light client when the first keeps failing the question of its methods, and ends nothing`: REQ-LC-4-E29Y46.T1.P14
+- `fails the read and ends the runtime once when both nodes keep failing the question of their methods, and asks neither the read`: REQ-LC-3-W7RRHM.T1.P16
+- `answers a read from the proof of the second node when the first refuses to prove, and ends nothing`: REQ-LC-3-W7RRHM.T1.P15
+- `asks a node it passed over for its methods again once the other node is gone, and answers from the light client on it`: REQ-LC-4-E29Y46.T1.P15
+- `asks a node it passed over for its methods again once its socket reopened, and subscribes it`: REQ-LC-4-E29Y46.T1.P16
+- `asks every node it passed over again once the serving node is gone, and ends nothing while one of them lists its endpoints`: REQ-LC-4-E29Y46.T1.P17

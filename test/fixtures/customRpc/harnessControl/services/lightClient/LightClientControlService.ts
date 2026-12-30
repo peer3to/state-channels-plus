@@ -17,6 +17,8 @@ import type NetworkTransport from "@/transport/NetworkTransport";
 /** What a runtime's chain provider counted since it started. */
 export type LightClientCounts = {
     lightClient: LightClientCounters;
+    /** The reads of `lightClient.leftToNodes` by why the light client left them. */
+    leftToNodesFor: LightClientRpcProvider["leftToNodesFor"];
     pushedState: PushedStateCounters;
     readComparisons: ReadComparisonCounters;
     gasComparisons: GasComparisonCounters;
@@ -52,6 +54,7 @@ export class LightClientControlService extends ANetworkRpcService<
         if (!(provider instanceof LightClientRpcProvider)) return null;
         return {
             lightClient: { ...provider.lightClientCounters },
+            leftToNodesFor: { ...provider.leftToNodesFor },
             pushedState: { ...provider.pushedStateCounters },
             readComparisons: { ...provider.readComparisons },
             gasComparisons: { ...provider.gasComparisons },

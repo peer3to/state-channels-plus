@@ -301,6 +301,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     >();
     /** The nodes that answered that they serve no light client endpoints. */
     private readonly nodesWithoutEndpoints = new Set<RpcNodeProvider>();
+    /** The nodes that kept failing the question of their methods on their open socket: another connected node serves instead, and they are asked again once none is left. */
+    private readonly nodesFailingMethods = new Set<RpcNodeProvider>();
     /**
      * The highest block any node showed: in its new heads, its verified
      * pushes, the logs it delivered, and the receipts, blocks, logs and block numbers it answered.
@@ -346,6 +348,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                         // it may be another node behind the same URL
                         this.endpointsListed.delete(node);
                         this.nodesWithoutEndpoints.delete(node);
+                        this.nodesFailingMethods.delete(node);
                     }
                     this.servingNodeChanged();
                 }),
@@ -483,6 +486,12 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     ): void {
         super.sawNodeHead(node, blockNumber);
         this.raiseSeenBlock(blockNumber);
+    }
+
+    // Overrides MultiRpcProvider.servingNode: a node that keeps failing the
+    // question of its methods is passed over while another one is connected.
+    protected override servingNode(): RpcNodeProvider | undefined {
+        return this.connectedUnfailedNode() ?? super.servingNode();
     }
 
     // Overrides MultiRpcProvider.answer: reads and gas estimates the light
@@ -866,9 +875,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 await this.waitForConnectedNode();
                 continue;
             }
-            const listing = this.listedEndpoints(node);
-            const listed = await listing;
+            const listed = await this.listedEndpoints(node);
             // another node may serve now, or answer behind the same URL
+            const listing = this.endpointsListed.get(node);
             const isServing = () =>
                 this.servingNode() === node &&
                 this.endpointsListed.get(node) === listing;
@@ -897,8 +906,16 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         );
     }
 
+    private connectedUnfailedNode(): RpcNodeProvider | undefined {
+        return this.nodes.find(
+            (node) => node.isConnected && !this.nodesFailingMethods.has(node)
+        );
+    }
+
     /** The node the requests go to may be another one now, or none. */
     private servingNodeChanged(): void {
+        // the last node that did not fail is gone: the others are asked again
+        if (!this.connectedUnfailedNode()) this.nodesFailingMethods.clear();
         if (!this.startedLightClient) return;
         this.tellServing();
         // asks a new serving node for its endpoints
@@ -1106,16 +1123,34 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return listed?.hasSubscriptions === true && listed.hasWatch;
     }
 
-    /** Which light client endpoints `node` lists, asked once; undefined when its socket ended before it answered. */
-    private listedEndpoints(
+    /**
+     * Which light client endpoints `node` lists, asked once for each of its
+     * sockets; undefined when its socket ended meanwhile, or when it keeps
+     * failing the question and another node is asked instead. Throws the
+     * failure once every connected node failed it.
+     */
+    private async listedEndpoints(
         node: RpcNodeProvider
     ): Promise<ListedEndpoints | undefined> {
-        let listed = this.endpointsListed.get(node);
-        if (!listed) {
-            listed = this.askForEndpoints(node);
-            this.endpointsListed.set(node, listed);
+        let listing = this.endpointsListed.get(node);
+        if (!listing) {
+            listing = this.askForEndpoints(node);
+            this.endpointsListed.set(node, listing);
         }
-        return listed;
+        try {
+            const listed = await listing;
+            // its socket reopened meanwhile: it may be another node now
+            return this.endpointsListed.get(node) === listing
+                ? listed
+                : undefined;
+        } catch (error) {
+            // passed over, or its socket reopened, meanwhile
+            if (this.endpointsListed.get(node) !== listing) return undefined;
+            this.nodesFailingMethods.add(node);
+            if (!this.connectedUnfailedNode()) throw error;
+            this.endpointsListed.delete(node);
+            return undefined;
+        }
     }
 
     private async askForEndpoints(

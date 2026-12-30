@@ -45,3 +45,4 @@ The provider's own paths to the node, with no node of the chain
 - [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P12` — destroying the provider logs its counts once, also when it is destroyed again
 - [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P13` — a provider the Clock keeps logs its counts when its runtime ends, and not again when it is destroyed later
 - [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P14` — the counts of a provider that closes include a read answered while it closed
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P15` — a call whose `value` does not fit in 256 bits: the node answers it, the light client goes on answering, and nothing fatal is reported

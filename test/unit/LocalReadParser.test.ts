@@ -13,7 +13,7 @@ import {
     lightClientOverRecordedProof
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { expect } from "chai";
-import { toBeHex, toQuantity } from "ethers";
+import { MaxUint256, toBeHex, toQuantity } from "ethers";
 
 const CONTRACT = "0x5fbdb2315678afecb367f032d93f642f64180aa3";
 const SENDER = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
@@ -411,7 +411,7 @@ describe("LocalReadParser", function () {
             ).to.equal(undefined);
     });
 
-    it("answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node", function () {
+    it("answers a call with a gas limit locally, and leaves one whose limit is no 256-bit quantity to the node", function () {
         const call = (gas: unknown) =>
             parseLocalRead({
                 jsonrpc: "2.0",
@@ -421,6 +421,8 @@ describe("LocalReadParser", function () {
             });
 
         expect(call("0x5208")).to.be.a("function");
+        expect(call(toQuantity(MaxUint256))).to.be.a("function");
+        expect(call(toQuantity(MaxUint256 + 1n))).to.equal(undefined);
         expect(call("5208")).to.equal(undefined);
         expect(call(21_000)).to.equal(undefined);
     });
@@ -520,6 +522,19 @@ describe("LocalReadParser", function () {
                 }),
                 JSON.stringify(call)
             ).to.equal(undefined);
+    });
+
+    it("answers a call and an estimate that send the largest 256-bit value locally, and leaves a larger value to the node", function () {
+        const params = (value: bigint) => [
+            { to: CONTRACT, data: CALL_DATA, value: toQuantity(value) }
+        ];
+
+        expect(parseCall(params(MaxUint256))?.value).to.equal(MaxUint256);
+        expect(parseEstimate(params(MaxUint256))?.estimate.value).to.equal(
+            MaxUint256
+        );
+        expect(parseCall(params(MaxUint256 + 1n))).to.equal(undefined);
+        expect(parseEstimate(params(MaxUint256 + 1n))).to.equal(undefined);
     });
 
     it("leaves an account or storage read with a malformed parameter to the node", function () {

@@ -21,6 +21,13 @@ describe("Light client replicated reads on a peer3 node", function () {
             configOverrides: { LIGHT_CLIENT_COMPARE_READS: true }
         });
         const forkId = h.activeForkId!;
+        const readCounts = () =>
+            Promise.all(
+                h.peers.map((peer) =>
+                    h.control(peer).lightClient.getCounts().request()
+                )
+            );
+        const countsBefore = await readCounts();
         for (const peer of h.peers)
             await h
                 .control(peer)
@@ -41,39 +48,47 @@ describe("Light client replicated reads on a peer3 node", function () {
         expect(await h.query.onChainSlashedParticipants()).to.include(
             nextPeer.address
         );
-        const calls = (
-            await Promise.all(
-                h.peers.map(async (peer) => {
-                    const stub = h.control(peer).stub;
-                    const recorded = await stub.getChainCallBlocks().request();
-                    await stub.restoreChainCallBlocks().request();
-                    return recorded;
-                })
-            )
-        ).flat();
+        const callsOfPeers = await Promise.all(
+            h.peers.map(async (peer) => {
+                const stub = h.control(peer).stub;
+                const recorded = await stub.getChainCallBlocks().request();
+                await stub.restoreChainCallBlocks().request();
+                return recorded;
+            })
+        );
+        // a compare names its block's hash: the light client answered that read
+        const isCompare = ([, block]: (typeof callsOfPeers)[number][number]) =>
+            typeof block === "object" && block !== null && "blockHash" in block;
         for (const name of [
             "getBlockCallDataCommitment",
             "hasInvalidTimestamp"
         ])
             expect(
-                calls.filter(([called]) => called === name).length,
-                name
+                callsOfPeers
+                    .flat()
+                    .filter((call) => call[0].includes(name) && isCompare(call))
+                    .length,
+                `${name} answered by the light client`
             ).to.be.greaterThan(0);
-        // each was a compare at its block's hash, or a read the light client
-        // left to a node for storage no push holds, at the latest state and
-        // never at an older block
-        for (const [name, block] of calls)
-            if (!(typeof block === "object" && block && "blockHash" in block))
-                expect(block, `${name} forwarded`).to.equal("latest");
-        const counts = await Promise.all(
-            h.peers.map((peer) =>
-                h.control(peer).lightClient.getCounts().request()
-            )
-        );
+        const counts = await readCounts();
         // premise: every peer's chain access is the light client's, and it compared reads
         expect(counts.map((count) => count !== null)).to.deep.equal(
             h.peers.map(() => true)
         );
+        // any other call is a read the light client left to a node for storage
+        // no push holds, at the latest state and never at an older block
+        callsOfPeers.forEach((calls, index) => {
+            const forwarded = calls.filter((call) => !isCompare(call));
+            for (const [names, block] of forwarded)
+                expect(block, `${names.join()} forwarded`).to.equal("latest");
+            expect(
+                forwarded.length,
+                `calls peer ${index} left to a node`
+            ).to.be.at.most(
+                (counts[index]!.leftToNodesFor.missingSlots ?? 0) -
+                    (countsBefore[index]!.leftToNodesFor.missingSlots ?? 0)
+            );
+        });
         expect(
             counts.map((count) => count!.readComparisons.matched > 0)
         ).to.deep.equal(h.peers.map(() => true));

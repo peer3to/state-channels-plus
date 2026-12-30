@@ -24,7 +24,7 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P3` — storage (shortest and longest slot), balance, code and transaction count at the latest block
 - [x] `UNIT-TEST-LC-1-CNNW3S.P4` — a call, storage, balance, code and transaction count tagged `pending`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P5` — a call, storage and balance at `earliest`, `safe`, `finalized`, and an EIP-1898 block number or hash
-- [x] `UNIT-TEST-LC-1-CNNW3S.P6` — a call with `gas`: run locally with that limit; a limit that is no quantity is left to the node
+- [x] `UNIT-TEST-LC-1-CNNW3S.P6` — a call with `gas`: run locally with that limit; a limit that is no quantity, or that does not fit in 256 bits, is left to the node
 - [x] `UNIT-TEST-LC-1-CNNW3S.P7` — a call with `gasPrice`, `maxFeePerGas` or `maxPriorityFeePerGas`: run locally at zero, left to the node above zero
 - [x] `UNIT-TEST-LC-1-CNNW3S.P8` — a call with `nonce`, `accessList`, `blobVersionedHashes` or `authorizationList`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P9` — a call with a third parameter, state overrides
@@ -39,3 +39,4 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P18` — the latest block without its transactions answers the proven header; the latest block with its transactions, the pending block and a block named by number are left to the node
 - [x] `UNIT-TEST-LC-1-CNNW3S.P19` — a sender, a target and an access list address with a wrong checksum: taken in lower case
 - [x] `UNIT-TEST-LC-1-CNNW3S.P20` — the number of the latest block: answered with the block's number
+- [x] `UNIT-TEST-LC-1-CNNW3S.P21` — a call and an estimate whose `value` is the largest 256-bit number: run locally; one above it is left to the node

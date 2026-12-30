@@ -675,10 +675,10 @@ Specification cases tested: 7/7.
 Specification cases tested: 29/32. Untested: T1.P4, T1.P16, T1.P40.
 
 [`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
-Specification cases tested: 9/9.
+Specification cases tested: 11/11.
 
 [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46)
-Specification cases tested: 11/11.
+Specification cases tested: 15/15.
 
 [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../specification/runtime/light-client.md#req-lc-5-mm0bm9)
 Specification cases tested: 10/10.

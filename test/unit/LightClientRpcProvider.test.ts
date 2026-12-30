@@ -12,7 +12,7 @@ import { restoreClock, stageBlockTime } from "@test/fixtures/StagedClock";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { isError, toBeHex, toQuantity } from "ethers";
+import { isError, MaxUint256, toBeHex, toQuantity } from "ethers";
 
 const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const STORAGE_READ = [CONTRACT, "0x0", "latest"];
@@ -355,6 +355,23 @@ describe("LightClientRpcProvider over a scripted node", function () {
         expect(node.requestCount("eth_getBalance")).to.equal(0);
     });
 
+    it("has the node answer a call that sends more than a 256-bit value, and ends nothing", async function () {
+        node.serveRecordedBlock();
+
+        expect(
+            await provider.send("eth_call", [
+                { to: CONTRACT, value: toQuantity(MaxUint256 + 1n) },
+                "latest"
+            ])
+        ).to.equal(NODE_ANSWER);
+
+        expect(node.requestCount("eth_call")).to.equal(1);
+        expect(await provider.send("eth_blockNumber", [])).to.equal(
+            RECORDED_BLOCK
+        );
+        expect(fatals.errors).to.deep.equal([]);
+    });
+
     it("ends the runtime once when a push proves nothing it carries, and fails the read that waits for it", async function () {
         node.answerRequests("rpc_methods", ENDPOINTS_LISTED);
         provider.followContract(CONTRACT);
@@ -589,9 +606,13 @@ describe("LightClientRpcProvider over a scripted node", function () {
         let ahead: ScriptedLightClientNode;
         let overBoth: LightClientRpcProvider;
 
-        /** Makes the provider over both nodes, which pushed their heads: 10, and 11 one block ahead. */
+        /** Makes the provider over both nodes, which pushed their heads: 10, and 11 one block ahead, unless told others. */
         async function provideOverBoth({
-            comparesReads = false
+            comparesReads = false,
+            heads: [head, headAhead] = [10, 11]
+        }: {
+            comparesReads?: boolean;
+            heads?: [number, number];
         } = {}): Promise<void> {
             overBoth?.destroy();
             const subscribed = [node, ahead].map((each) =>
@@ -622,8 +643,8 @@ describe("LightClientRpcProvider over a scripted node", function () {
                     node.requestCount("eth_subscribe") > subscribed[0] &&
                     ahead.requestCount("eth_subscribe") > subscribed[1]
             );
-            node.notifyHead(10);
-            ahead.notifyHead(11);
+            node.notifyHead(head);
+            ahead.notifyHead(headAhead);
             await waitFor(() => heads.length === 2);
         }
 
@@ -667,6 +688,158 @@ describe("LightClientRpcProvider over a scripted node", function () {
             expect(askedBeforeHead).to.equal(1);
             expect(ahead.requestCount("eth_estimateGas")).to.equal(2);
             expect(node.requestCount("eth_estimateGas")).to.equal(0);
+        });
+
+        it("has the next node serve the light client when the first keeps failing the question of its methods, and ends nothing", async function () {
+            await provideOverBoth({
+                heads: [peer3CallProof.number, peer3CallProof.number]
+            });
+            await stageBlockTime(PASS_BLOCK_MS);
+            node.answerRequests("rpc_methods", {
+                error: { code: -32000, message: "busy" }
+            });
+            ahead.serveRecordedBlock();
+
+            expect(await overBoth.send("eth_blockNumber", [])).to.equal(
+                RECORDED_BLOCK
+            );
+
+            expect(node.requestCount("rpc_methods")).to.equal(3);
+            expect(node.requestCount(LIGHT_CLIENT_METHODS.subscribe)).to.equal(
+                0
+            );
+            expect(ahead.requestCount(LIGHT_CLIENT_METHODS.subscribe)).to.equal(
+                1
+            );
+            expect(fatals.errors).to.deep.equal([]);
+        });
+
+        it("fails the read and ends the runtime once when both nodes keep failing the question of their methods, and asks neither the read", async function () {
+            await stageBlockTime(PASS_BLOCK_MS);
+            for (const each of [node, ahead])
+                each.answerRequests("rpc_methods", {
+                    error: { code: -32000, message: "busy" }
+                });
+
+            const failure = await rejectionOf(
+                overBoth.send("eth_getStorageAt", STORAGE_READ)
+            );
+
+            expect(failure).to.be.instanceOf(ChainReadFailedError);
+            await waitFor(() => fatals.errors.length > 0);
+            expect(fatals.errors).to.deep.equal([failure]);
+            for (const each of [node, ahead]) {
+                expect(each.requestCount("rpc_methods")).to.equal(3);
+                expect(each.requestCount("eth_getStorageAt")).to.equal(0);
+            }
+        });
+
+        it("asks a node it passed over for its methods again once its socket reopened, and subscribes it", async function () {
+            await provideOverBoth({
+                heads: [peer3CallProof.number, peer3CallProof.number]
+            });
+            await stageBlockTime(PASS_BLOCK_MS);
+            node.answerRequests("rpc_methods", {
+                error: { code: -32000, message: "busy" }
+            });
+            ahead.serveRecordedBlock();
+            await overBoth.send("eth_blockNumber", []);
+            node.serveRecordedBlock();
+
+            node.dropSockets();
+            await waitFor(
+                () => node.requestCount(LIGHT_CLIENT_METHODS.subscribe) === 1
+            );
+
+            expect(node.requestCount("rpc_methods")).to.equal(4);
+            expect(fatals.errors).to.deep.equal([]);
+        });
+
+        it("asks every node it passed over again once the serving node is gone, and ends nothing while one of them lists its endpoints", async function () {
+            const last = await ScriptedLightClientNode.start();
+            const { logger } = recordingLogger("error");
+            const nodes = [node, ahead, last].map(
+                ({ url }) => new RpcNodeProvider(url, logger)
+            );
+            await Promise.all(nodes.map(({ firstAttempt }) => firstAttempt));
+            const overThree = new LightClientRpcProvider(
+                nodes,
+                logger,
+                PEER3_LIGHT_CLIENT_CHAIN,
+                { dedicatedThread: false }
+            );
+            try {
+                await stageBlockTime(PASS_BLOCK_MS);
+                for (const each of [node, ahead])
+                    each.answerRequests("rpc_methods", {
+                        error: { code: -32000, message: "busy" }
+                    });
+                last.serveRecordedBlock();
+                await overThree.send("eth_blockNumber", []);
+                ahead.serveRecordedBlock();
+
+                await last.close();
+                await waitFor(
+                    () =>
+                        ahead.requestCount(LIGHT_CLIENT_METHODS.subscribe) === 1
+                );
+
+                expect(await overThree.send("eth_blockNumber", [])).to.equal(
+                    RECORDED_BLOCK
+                );
+                expect(node.requestCount("rpc_methods")).to.equal(6);
+                expect(fatals.errors).to.deep.equal([]);
+            } finally {
+                overThree.destroy();
+                await last.close();
+            }
+        });
+
+        it("asks a node it passed over for its methods again once the other node is gone, and answers from the light client on it", async function () {
+            await provideOverBoth({
+                heads: [peer3CallProof.number, peer3CallProof.number]
+            });
+            await stageBlockTime(PASS_BLOCK_MS);
+            node.answerRequests("rpc_methods", {
+                error: { code: -32000, message: "busy" }
+            });
+            ahead.serveRecordedBlock();
+            await overBoth.send("eth_blockNumber", []);
+            node.serveRecordedBlock();
+
+            await ahead.close();
+            await waitFor(
+                () => node.requestCount(LIGHT_CLIENT_METHODS.subscribe) === 1
+            );
+
+            expect(await overBoth.send("eth_blockNumber", [])).to.equal(
+                RECORDED_BLOCK
+            );
+            expect(node.requestCount("rpc_methods")).to.equal(4);
+            expect(fatals.errors).to.deep.equal([]);
+        });
+
+        it("answers a read from the proof of the second node when the first refuses to prove, and ends nothing", async function () {
+            await provideOverBoth({
+                heads: [peer3CallProof.number, peer3CallProof.number]
+            });
+            for (const each of [node, ahead]) each.serveRecordedBlock();
+            node.answerRequests("state_getReadProof", {
+                error: { code: -32603, message: "no proof" }
+            });
+
+            const balance = await overBoth.send("eth_getBalance", [
+                peer3CallProof.sender,
+                "latest"
+            ]);
+
+            expect(balance).to.match(/^0x[1-9a-f][0-9a-f]*$/);
+            expect(node.requestCount("state_getReadProof")).to.equal(1);
+            expect(ahead.requestCount("state_getReadProof")).to.equal(1);
+            for (const each of [node, ahead])
+                expect(each.requestCount("eth_getBalance")).to.equal(0);
+            expect(overBoth.lightClientCounters.withFallbackRead).to.equal(1);
+            expect(fatals.errors).to.deep.equal([]);
         });
 
         it("has the serving node answer at its own head when it lists no light client endpoints", async function () {

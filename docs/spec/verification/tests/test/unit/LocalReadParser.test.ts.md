@@ -29,7 +29,8 @@ client: the live provider suite does.
 - `leaves every pending read to the node`: UNIT-TEST-LC-1-CNNW3S.P4
 - `leaves a read at any block other than the latest to the node`: UNIT-TEST-LC-1-CNNW3S.P5
 - `answers a read at a block named by a hex quantity locally, and leaves a malformed or unsafe number to the node`: UNIT-TEST-LC-1-CNNW3S.P17
-- `answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node`: UNIT-TEST-LC-1-CNNW3S.P6
+- `answers a call with a gas limit locally, and leaves one whose limit is no 256-bit quantity to the node`: UNIT-TEST-LC-1-CNNW3S.P6
+- `answers a call and an estimate that send the largest 256-bit value locally, and leaves a larger value to the node`: UNIT-TEST-LC-1-CNNW3S.P21
 - `answers a call with fee fields at zero locally, and leaves one with a fee above zero to the node`: UNIT-TEST-LC-1-CNNW3S.P7
 - `leaves a call with a field the local run does not honour to the node`: UNIT-TEST-LC-1-CNNW3S.P8
 - `leaves a call with state overrides to the node`: UNIT-TEST-LC-1-CNNW3S.P9

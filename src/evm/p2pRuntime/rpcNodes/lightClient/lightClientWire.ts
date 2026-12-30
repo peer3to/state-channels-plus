@@ -18,8 +18,10 @@ export const LIGHT_CLIENT_METHODS = {
 } as const;
 
 /**
- * Most keys one `lightClient_watchStorage` call, or one subscribe, names. A
- * subscription holds more, up to the node's own cap (10,000), across calls.
+ * Most keys one `lightClient_watchStorage` call, or one subscribe, names: the
+ * peer3 node refuses more (`MAX_WATCHED_KEYS` in its
+ * `node/src/light_client/rpc.rs`). A subscription holds more across calls, up
+ * to the node's own cap (10,000, `keys_per_partition` in its `partitions.rs`).
  */
 export const MAX_WATCHED_KEYS_PER_CALL = 1024;
 
