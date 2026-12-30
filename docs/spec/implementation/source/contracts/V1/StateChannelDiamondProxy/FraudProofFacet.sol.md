@@ -106,7 +106,8 @@ Timestamp-fraud predicate
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P7` — a later block gets no first-block grace: boundary and one second past it
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P8` — a forged author signature makes the proof inert at any timestamp
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P9` — previous block signed more than `p2pTime` after its own post: valid from its signed timestamp up to `p2pTime` later, fraud one second outside either bound
-- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P10` — previous block posted after its signed timestamp: valid up to `p2pTime` after the post, fraud one second past it
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P10` — previous block posted after its signed timestamp: valid from its signed timestamp up to `p2pTime` after the post, fraud one second outside either bound
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P11` — previous block posted after its signed timestamp and signed by the next author: valid up to `p2pTime` after the signed timestamp, fraud one second past it
 
 ## UNIT-TEST-SM-FRAUD-PROOF-1-S1Q656
 

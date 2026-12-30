@@ -160,7 +160,7 @@ availability and griefing bounds remain explicit unresolved risks.
 - **Publication behavior:** black-box tests for non-overwritability, author-only publication,
   timestamp bounds, commitment binding, invalid-publication consequences, and observable events.
 - **Window semantics:** tests that the timeout deadline sums the specified windows and that the
-  `InvalidTimestamp` proof switches its reference to the on-chain posting timestamp when a
+  `InvalidTimestamp` proof runs from the later of the signed and the on-chain posting timestamp when a
   commitment exists, including the forfeit-of-extra-time case.
 - **Griefing scenarios:** system scenarios in which one participant withholds cooperation and peers
   recover through calldata posting; measure and assert eventual progress and fee asymmetry.

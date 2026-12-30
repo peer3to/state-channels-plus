@@ -163,13 +163,19 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
 
     /// the verdict on block two dated `fraudTimestamp` after a block one signed at `signedAt` and posted at `postedAt`
     function _isFraudAfterPost(uint256 fraudTimestamp, uint256 signedAt, uint256 postedAt) internal returns (bool) {
-        InvalidTimestampProof memory proof;
+        return diamond.hasInvalidTimestamp(_afterPostProof(fraudTimestamp, signedAt, postedAt));
+    }
+
+    function _afterPostProof(uint256 fraudTimestamp, uint256 signedAt, uint256 postedAt)
+        internal
+        pure
+        returns (InvalidTimestampProof memory proof)
+    {
         proof.previousBlock = _makeSignedBlock(AUTHOR_PK, CHANNEL_ID, FORK_ID, 1, signedAt, bytes32(0));
         proof.previousBlockOnChainTimestamp = postedAt;
         proof.invalidBlock = _makeSignedBlock(
             PEER_PK, CHANNEL_ID, FORK_ID, 2, fraudTimestamp, keccak256(proof.previousBlock.encodedBlock)
         );
-        return diamond.hasInvalidTimestamp(proof);
     }
 
     function _postBlockOne(uint256 signedAt, uint256 postedAt) internal {
@@ -196,8 +202,24 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         uint256 postedAt = signedAt + 1;
         _postBlockOne(signedAt, postedAt);
 
+        assertTrue(_isFraudAfterPost(signedAt - 1, signedAt, postedAt), "timestamp before the predecessor accepted");
+        assertFalse(_isFraudAfterPost(signedAt, signedAt, postedAt), "timestamp before the post flagged as fraud");
         assertFalse(_isFraudAfterPost(postedAt + P2P_TIME, signedAt, postedAt), "post boundary flagged as fraud");
         assertTrue(_isFraudAfterPost(postedAt + P2P_TIME + 1, signedAt, postedAt), "timestamp past p2pTime accepted");
+    }
+
+    function test_hasInvalidTimestamp_postGivesNoTimeToAnAuthorThatSignedThePredecessor() public {
+        uint256 signedAt = 1e6;
+        uint256 postedAt = signedAt + 1;
+        _postBlockOne(signedAt, postedAt);
+
+        InvalidTimestampProof memory proof = _afterPostProof(signedAt + P2P_TIME, signedAt, postedAt);
+        proof.participantSignatureOnPreviousBlock = _sign(PEER_PK, proof.previousBlock.encodedBlock);
+        assertFalse(diamond.hasInvalidTimestamp(proof), "signed boundary flagged as fraud");
+
+        proof = _afterPostProof(signedAt + P2P_TIME + 1, signedAt, postedAt);
+        proof.participantSignatureOnPreviousBlock = _sign(PEER_PK, proof.previousBlock.encodedBlock);
+        assertTrue(diamond.hasInvalidTimestamp(proof), "the post extended the signer's time");
     }
 
     // forged signature must be inert regardless of timestamps

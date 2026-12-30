@@ -55,6 +55,7 @@ to another fork's snapshot, all slash the signer.
 - `test_hasInvalidTimestamp_laterBlockHasNoFirstBlockGrace`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P7
 - `test_hasInvalidTimestamp_postBeforeSignedTimestampRunsFromSignedTimestamp`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P9
 - `test_hasInvalidTimestamp_postAfterSignedTimestampRunsFromPost`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P10
+- `test_hasInvalidTimestamp_postGivesNoTimeToAnAuthorThatSignedThePredecessor`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P11
 - `testFuzz_hasInvalidTimestamp_forgedSignatureInert`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P8
 - `test_runFraudProof_wrongGenesisWithoutDisputeWindow_revertsNamingTheMissingWindow`: UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P14
 - `test_runFraudProof_wrongGenesisInsideKillPeriod_revertsNamingDeadlineAndCurrentTimestamp`: UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P15

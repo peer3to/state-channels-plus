@@ -743,7 +743,7 @@ describe("E2E: Block Fraud Proofs", function () {
         await h.assert.sync.onlyHonestPeersInSync();
     });
 
-    it("an attacker posts turns signed as far ahead as allowed and accuses the honest answer of an invalid timestamp → the honest player keeps its seat, the accuser is slashed", async function () {
+    it("an attacker posts turns signed as far ahead as allowed and accuses the honest answer of an invalid timestamp → the honest player is not slashed, the accuser is", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 2);
         await assertAnswerToFarAheadPostsIsNotSlashed(h);

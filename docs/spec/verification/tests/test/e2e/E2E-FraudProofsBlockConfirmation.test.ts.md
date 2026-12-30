@@ -55,7 +55,7 @@ unmodified SDK, and the attacker's invalid-timestamp proof against that answer s
 - `wrong genesis after a snapshot moved the fork past genesis → ConflictingHistories: the forger, a signer of the stored block one, is slashed`: INV-ENFFP-1-BGVZN4.T1.P22
 - `unexpected next leader → BlockInvalidStateTransition`: REQ-FIN-5-DH29VZ.T1.P4
 - `invalid timestamp → InvalidTimestamp`: REQ-BLOCK-PIPE-8-N529VH.T1.P6, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P8
-- `an attacker posts turns signed as far ahead as allowed and accuses the honest answer of an invalid timestamp → the honest player keeps its seat, the accuser is slashed`: REQ-TIME-4-83V27Z.T1.P18
+- `an attacker posts turns signed as far ahead as allowed and accuses the honest answer of an invalid timestamp → the honest player is not slashed, the accuser is`: REQ-TIME-4-83V27Z.T1.P18
 - `broken inbound chain → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P8
 - `forged inbound message → ForgedInboundMessageBlock`: REQ-BLOCK-PIPE-8-N529VH.T1.P7, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9
 - `applyTransaction failure → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P9
