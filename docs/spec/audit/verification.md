@@ -11,6 +11,17 @@ scores are what they are** and which lever moves each one.
 
 The simplification coverage uses real pre-deployment ports, authenticated host probes, factory-built blocks, actual provider loading and real logger stores. The full distributed gate passed all 1,987 runnable cases; Node and browser typechecks and both real browser gates passed. The review follow-up passed all 1,987 cases again in run-1653 after the separate import-order cleanup; the focused dependency/storage/manager run passed 125 cases. Existing skipped cases and unassigned specification permutations remain gaps, not evidence. New declarations have exact component permutations; moved declarations retain their existing claims only where the actual oracle still matches.
 
+## Light client on the deployed state machine — 2026-12-29
+
+Until this date the test harness and the harness of the poker bots gave the SDK the zero address as the state machine, so no participant
+test followed a real contract, and [LightClientChannelFollow.test.ts](../verification/tests/test/lightClient/LightClientChannelFollow.test.ts.md)
+compared that address with itself. The harness now keeps the address of the deployed state machine beside the manager's and passes it on, and
+the test takes the expected address from the manager's own storage on chain
+([`REQ-LC-8-BBYC51.T1.P5`](../specification/runtime/light-client.md#req-lc-8-bbyc51.t1.p5)). A real manager followed with its fixed slots
+answers every view that names no channel without a request for one of its slots
+([`REQ-LC-12-VPAAP0.T1.P24`](../specification/runtime/light-client.md#req-lc-12-vpaap0.t1.p24)). An unhandled error in the worker is fatal
+([`REQ-LC-15-X13XBD.T1.P3`](../specification/runtime/light-client.md#req-lc-15-x13xbd.t1.p3)). Each of the last two failed with its change taken out.
+
 ## Channel follow on a peer3 node — 2026-11-28
 
 Five declarations in [LightClientChannelFollow.test.ts](../verification/tests/test/lightClient/LightClientChannelFollow.test.ts.md)
@@ -71,13 +82,13 @@ Reads at one block now ask the endpoint once for each value, and reads made at o
 pushed ask once for the best block. Four declarations cover the shared proofs
 ([`REQ-LC-9-KWXV43.T1.P13`](../specification/runtime/light-client.md#req-lc-9-kwxv43.t1.p13)-`P15` in
 [LightClientFollowedChannel.test.ts](../verification/tests/test/lightClient/LightClientFollowedChannel.test.ts.md), and
-[`REQ-LC-9-KWXV43.T2.P1`](../specification/runtime/light-client.md#req-lc-9-kwxv43.t2.p1) in
+two calls made at once with nothing followed in
 [LightClientProvider.test.ts](../verification/tests/test/lightClient/LightClientProvider.test.ts.md)); the
 proxy holds the first read's proof request and counts what the endpoint is asked. Four faults (no
 sharing, block values not shared, slots of one account not told apart, a failed proof kept) each failed
 its declaration. Two declarations cover the shared best-block lookup
-([`REQ-LC-1-JT5PKT.T1.P27`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p27),
-[`P28`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p28)): the proxy holds the
+(one lookup for two reads,
+a second one once the floor rose): the proxy holds the
 lookup's request, or its answer while the block floor rises. Three faults (no sharing, the floor
 ignored, a lookup kept after its answer) each failed a declaration; the last failed `T2.P1`, which
 needs a second lookup after the first was answered. The light client suites passed 105 of 105
@@ -231,13 +242,13 @@ fixes of that review each have a declaration, and each declaration failed with i
 refused or ended subscription opened again after one block time
 ([`REQ-LC-7-W8WDN3.T1.P5`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p5)), an endpoint without the light client endpoints among two ([`REQ-LC-4-E29Y46.T1.P7`](../specification/runtime/light-client.md#req-lc-4-e29y46.t1.p7)), a call
 reading the blob base fee ([`REQ-LC-23-SBA62Q.T1.P6`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p6)), the block floor after a receipt and with the pushes stopped
-([`REQ-LC-1-JT5PKT.T1.P17`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p17), [`P18`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p18)), an earlier pushed block refused ([`REQ-STPROOF-3-NVJGR0.T1.P28`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t1.p28)), and the replay at
+([`REQ-LC-1-JT5PKT.T1.P17`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p17), a case since removed), an earlier pushed block refused ([`REQ-STPROOF-3-NVJGR0.T1.P28`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t1.p28)), and the replay at
 the receipt's block in the default tier (in the EVM error handler suite). The light client
 suites passed 68 of 68 locally against the node built from peer3-parachain PR #3 with that day's fixes.
 The bot review that followed added three declarations, and each failed with its fix removed: new heads
 a million blocks ahead from the endpoint that does not serve the requests keep no read off the pushed
-state ([`REQ-LC-1-JT5PKT.T1.P19`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p19), failed with the floor taken from every endpoint), pushes held past a
-read's wait are waited for again once they arrive ([`P20`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p20), failed with the stall kept after an
+state (a case since removed, failed with the floor taken from every endpoint), pushes held past a
+read's wait are waited for again once they arrive (a case since removed, failed with the stall kept after an
 accepted push), and another block of the held height is taken
 ([`REQ-STPROOF-3-NVJGR0.T1.P31`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t1.p31), failed with a same-height block refused). The light client suites then
 passed 70 of 70.
@@ -274,8 +285,8 @@ A second review of the merged stack on 2026-11-21 led to fixes in the light clie
 read site. Each new declaration failed with its fix removed: a log the serving endpoint delivered raises
 its block floor
 ([`REQ-LC-1-JT5PKT.T1.P21`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p21)), a read whose endpoint names a best block below the floor is left to the endpoint
-and counted as failed ([`P22`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p22)), the stall is kept per endpoint
-([`P23`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p23)), an endpoint is asked again after its connection reopens
+and counted as failed (a case since removed), the stall is kept per endpoint
+(a case since removed), an endpoint is asked again after its connection reopens
 ([`REQ-LC-4-E29Y46.T1.P8`](../specification/runtime/light-client.md#req-lc-4-e29y46.t1.p8)), a refused subscription is counted once and opened again when the endpoint fails to
 end it ([`REQ-LC-7-W8WDN3.T1.P6`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p6), [`P7`](../specification/runtime/light-client.md#req-lc-7-w8wdn3.t1.p7)), a value the endpoint proved for an earlier read is
 counted by what the read used ([`REQ-LC-9-KWXV43.T1.P7`](../specification/runtime/light-client.md#req-lc-9-kwxv43.t1.p7)), and a compared call at a block the
@@ -511,7 +522,7 @@ Branch `fix604-r1` (PR #604, head da15a8ef3 plus the round 1 fixes). FO1 is the 
 | Case                                                                                                                          | Command                                                                                                                                            | Result                                                                                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The recheck after a failed pinned read (FO1), and every unit, e2e and RPC file the round touched, `RpcNodes.test.ts` included | `yarn test:parallel:distributed --no-forge --mocha-test-pattern '**/@(<the 15 touched files>).test.ts'`                                            | 605 passing, 1 failing (O27, known on dev)                                                                                                                 |
-| [`REQ-LC-23-SBA62Q.T1.P8`](../specification/runtime/light-client.md#req-lc-23-sba62q.t1.p8) (PY1) and the light client suite  | `PEER3_NODE_BIN=... yarn test:parallel --lc-tests`                                                                                                 | 154 passing; 6 failing are the cases that need `--parachain`, 1 forge suite failed under a Homebrew forge 1.10 and passes 39 of 39 under the pinned v1.7.1 |
+| A read below the block floor (PY1) and the light client suite                                                                 | `PEER3_NODE_BIN=... yarn test:parallel --lc-tests`                                                                                                 | 154 passing; 6 failing are the cases that need `--parachain`, 1 forge suite failed under a Homebrew forge 1.10 and passes 39 of 39 under the pinned v1.7.1 |
 | The six cases that need a light client on the slot nodes                                                                      | `PEER3_NODE_BIN=... PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --grep 'Light client replicated reads\|follow'` | 74 passing, 0 failing                                                                                                                                      |
 
 Faults injected for FO1, each restored afterwards: removing the re-pin failed the re-pin case; a warning on every failed read, a fixed 1 s delay, a 64 s cap, and dropping the reset after an answer each failed the backoff case.

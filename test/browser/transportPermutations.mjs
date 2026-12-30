@@ -3,7 +3,10 @@ import {
     loadBrowserTestDependency,
     startBrowserGateServer
 } from "./browserGateServer.mjs";
-import { launchChromium } from "./chromiumLaunch.js";
+import {
+    launchChromium,
+    nameWebRtcCandidatesByAddress
+} from "./chromiumLaunch.js";
 import { startLocalDiscoveryRelayHub } from "./localDiscoveryRelayHub.mjs";
 import { startLocalHolepunch } from "./localHolepunch.js";
 import { startSdkRuntimeServer } from "./sdkRuntimeServer.mjs";
@@ -74,6 +77,7 @@ export async function runTransportPermutations(mode) {
         const openPage = async (name) => {
             // A context per page: separate browsers, not tabs of one.
             const context = await browser.newContext();
+            await nameWebRtcCandidatesByAddress(context);
             const page = await context.newPage();
             const handle = { name, page, log: [], errors: [] };
             pages.push(handle);

@@ -10,7 +10,8 @@
 - [`REQ-TRUST-2-X8GCZ7` (A client MUST have at least one available, honest RPC connection through which…)](../../../specification/security/trust-model.md#req-trust-2-x8gcz7)
 - [`REQ-IX-7-A004VZ` (Chain observation)](../../../specification/interactions.md#req-ix-7-a004vz)
 - [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
+- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
+- [`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../../../specification/runtime/light-client.md#req-lc-25-4x9h5a)
 
 ## UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW
 

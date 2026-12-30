@@ -25,7 +25,7 @@ import type {
     Hash,
     Timestamp
 } from "@/types/types";
-import { Codec, Mutex, Type } from "@/utils";
+import { Codec, Mutex, sleep, Type } from "@/utils";
 import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { getParticipantsUnion } from "@/utils/participantUtils";
@@ -42,6 +42,15 @@ export type ConcurrentCalldataRecoveryProbe = {
     firstFound: boolean;
     secondFound: boolean;
     retryFound: boolean;
+};
+
+export type LogReadBeforeSyncProbe = {
+    /** The blocks the read waited to be synced to, in order. */
+    waitedFor: number[];
+    /** The log queries it had made while the first wait was held. */
+    queriesAtRelease: number;
+    /** The log queries it made in all. */
+    queries: number;
 };
 
 export type ReductionChallengeProbe = {
@@ -453,6 +462,63 @@ export class ValidationProbeService extends ANetworkRpcService<
         );
         await sm.eventSyncService.waitForScheduled(CATCH_UP_DRAIN_TIMEOUT_MS);
         return resumeFrom === undefined;
+    }
+
+    /**
+     * Hold the provider's `untilSyncedTo`, run a read of the channel's logs
+     * (the reconnect catch-up, or the recovery of an inbound run nobody has)
+     * and release the hold. Answers the blocks the read waited for and how
+     * many log queries it had made at the release and at its end.
+     */
+    public async probeLogReadBeforeSync(
+        read: "catchUp" | "recovery"
+    ): Promise<LogReadBeforeSyncProbe> {
+        const sm = this.sm;
+        const provider = sm.stateChannelManagerContract.runner?.provider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const genesis = sm.stateProof.getGenesis(sm.forkId);
+        if (!genesis) throw new Error("Expected a genesis snapshot");
+        const reader = read === "catchUp" ? provider.nodes[0] : provider;
+        const { getLogs } = reader;
+        const { untilSyncedTo } = provider;
+        const waitedFor: number[] = [];
+        let queries = 0;
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        reader.getLogs = (filter) => {
+            queries++;
+            return getLogs.call(reader, filter);
+        };
+        try {
+            const waiting = new Promise<void>((resolve) => {
+                provider.untilSyncedTo = (blockNumber) => {
+                    waitedFor.push(blockNumber);
+                    resolve();
+                    return released;
+                };
+            });
+            const running: Promise<unknown> =
+                read === "catchUp"
+                    ? sm.eventSyncService.catchUpLogs(reader, sm.channelId, 0)
+                    : sm.eventSyncService.loadSynchronizedInboundRun(
+                          id("an inbound message block nobody has"),
+                          genesis.latestInboundMessageBlockHash,
+                          genesis.timestamp
+                      );
+            // a read that does not wait ends by itself
+            await Promise.race([waiting, running]);
+            // a query sent beside the wait is sent in this turn
+            await sleep(0);
+            const queriesAtRelease = queries;
+            release();
+            await running;
+            return { waitedFor, queriesAtRelease, queries };
+        } finally {
+            release();
+            reader.getLogs = getLogs;
+            provider.untilSyncedTo = untilSyncedTo;
+        }
     }
 
     /**

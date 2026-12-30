@@ -1,5 +1,4 @@
 // @distributed-requires: lightClient
-import type { SubstrateHeaderJson } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import {
     contractStorageKey,
@@ -15,8 +14,6 @@ import { toBeHex, ZeroHash } from "ethers";
 
 const SLOT_ONE = toBeHex(1, 32);
 const SLOT_TWO = toBeHex(2, 32);
-/** A Frontier digest log: a consensus item of the engine `fron`. */
-const FRONTIER_LOG = "0x0466726f6e";
 
 describe("Light client proven reads", function () {
     let node: LightClientNodeFixture | undefined;
@@ -34,7 +31,7 @@ describe("Light client proven reads", function () {
         const socket = await node.connectToNode();
         const reader = readerOver(socket);
 
-        const head = await node.servedHead(reader);
+        const head = await node.servedHead();
         const [ofContract, ofSender] = await reader.read(head, [
             {
                 address: contract,
@@ -103,9 +100,9 @@ describe("Light client proven reads", function () {
             }
         ];
 
-        const earlier = await reader.head();
+        const earlier = await node.servedHead();
         const receipt = await node.store(contract, SLOT_ONE, second);
-        const later = await reader.head();
+        const later = await node.servedHead();
 
         expect(later.number).to.be.at.least(receipt.blockNumber);
         expect(later.number).to.be.greaterThan(earlier.number);
@@ -122,7 +119,7 @@ describe("Light client proven reads", function () {
         await node.firstBlockSealed();
         const { proxy, socket } = await node.connectToNodeThroughProxy();
         const reader = readerOver(socket);
-        const head = await reader.head();
+        const head = await node.servedHead();
 
         expect(
             await reader.read(head, [
@@ -135,7 +132,6 @@ describe("Light client proven reads", function () {
             ])
         ).to.deep.equal([{ address: node.senderAddress, storage: [] }]);
         expect(await reader.read(head, [])).to.deep.equal([]);
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(1);
         expect(proxy.forwardedCount("state_getReadProof")).to.equal(0);
     });
 
@@ -155,9 +151,9 @@ describe("Light client proven reads", function () {
             }
         ];
 
-        const earlier = await reader.head();
+        const earlier = await node.servedHead();
         await node.store(contract, SLOT_ONE, second);
-        const later = await reader.head();
+        const later = await node.servedHead();
         const earlierProof = await socket.request("state_getReadProof", [
             [contractStorageKey(contract, SLOT_ONE)],
             earlier.hash
@@ -179,7 +175,7 @@ describe("Light client proven reads", function () {
         await node.firstBlockSealed();
         const { proxy, socket } = await node.connectToNodeThroughProxy();
         const reader = readerOver(socket);
-        const head = await reader.head();
+        const head = await node.servedHead();
         const read = [
             {
                 address: node.senderAddress,
@@ -213,113 +209,12 @@ describe("Light client proven reads", function () {
             .that.includes("holds no node with hash");
     });
 
-    it("throws when the node answers no block header", async function () {
-        node = await LightClientNodeFixture.start();
-        await node.firstBlockSealed();
-        const { proxy, socket } = await node.connectToNodeThroughProxy();
-        const reader = readerOver(socket);
-        const header =
-            await socket.request<SubstrateHeaderJson>("chain_getHeader");
-
-        proxy.answerNextRequest("chain_getHeader", null);
-        expect(await rejectionOf(reader.head()))
-            .to.be.instanceOf(StorageProofError)
-            .with.property("message")
-            .that.includes("no block header");
-        proxy.answerNextRequest("chain_getHeader", {
-            ...header,
-            digest: { logs: [7] }
-        });
-        expect(await rejectionOf(reader.head()))
-            .to.be.instanceOf(StorageProofError)
-            .with.property("message")
-            .that.includes("no block header");
-        // the same header as the node gave it is accepted
-        proxy.answerNextRequest("chain_getHeader", header);
-        expect((await reader.head()).hash).to.equal(
-            await socket.request("chain_getBlockHash", [header.number])
-        );
-    });
-
-    it("throws when the node's header lacks a field or holds hex that is not whole bytes", async function () {
-        node = await LightClientNodeFixture.start();
-        await node.firstBlockSealed();
-        const { proxy, socket } = await node.connectToNodeThroughProxy();
-        const reader = readerOver(socket);
-        const header =
-            await socket.request<SubstrateHeaderJson>("chain_getHeader");
-        const { parentHash: _parentHash, ...withoutParentHash } = header;
-        const { extrinsicsRoot: _extrinsicsRoot, ...withoutExtrinsicsRoot } =
-            header;
-        const { digest: _digest, ...withoutDigest } = header;
-        const malformed = [
-            withoutParentHash,
-            { ...header, number: 7 },
-            { ...header, stateRoot: "a state root" },
-            withoutExtrinsicsRoot,
-            withoutDigest,
-            { ...header, parentHash: "0x0" },
-            { ...header, digest: { logs: [...header.digest.logs, "0x123"] } }
-        ];
-
-        const failures = [];
-        for (const answer of malformed) {
-            proxy.answerNextRequest("chain_getHeader", answer);
-            failures.push(await rejectionOf(reader.head()));
-        }
-        for (const failure of failures)
-            expect(failure)
-                .to.be.instanceOf(StorageProofError)
-                .with.property("message")
-                .that.includes("no block header");
-        // the same header as the node gave it is accepted
-        proxy.answerNextRequest("chain_getHeader", header);
-        expect((await reader.head()).hash).to.equal(
-            await socket.request("chain_getBlockHash", [header.number])
-        );
-    });
-
-    it("throws when the node's header carries no single Ethereum block hash", async function () {
-        node = await LightClientNodeFixture.start();
-        await node.firstBlockSealed();
-        const { proxy, socket } = await node.connectToNodeThroughProxy();
-        const reader = readerOver(socket);
-        const header =
-            await socket.request<SubstrateHeaderJson>("chain_getHeader");
-        const isFrontierLog = (log: string) => log.startsWith(FRONTIER_LOG);
-        const frontierLog = header.digest.logs.find(isFrontierLog)!;
-        const otherLogs = header.digest.logs.filter(
-            (log) => !isFrontierLog(log)
-        );
-
-        proxy.answerNextRequest("chain_getHeader", {
-            ...header,
-            digest: { logs: otherLogs }
-        });
-        expect(await rejectionOf(reader.head()))
-            .to.be.instanceOf(StorageProofError)
-            .with.property("message")
-            .that.includes("holds 0 Frontier logs");
-        proxy.answerNextRequest("chain_getHeader", {
-            ...header,
-            digest: { logs: [...header.digest.logs, frontierLog] }
-        });
-        expect(await rejectionOf(reader.head()))
-            .to.be.instanceOf(StorageProofError)
-            .with.property("message")
-            .that.includes("holds 2 Frontier logs");
-        proxy.answerNextRequest("chain_getHeader", header);
-        expect((await reader.head()).hash).to.equal(
-            await socket.request("chain_getBlockHash", [header.number])
-        );
-    });
-
     it("throws when a proof node is hex that is not whole bytes", async function () {
         node = await LightClientNodeFixture.start();
         await node.firstBlockSealed();
         const { proxy, socket } = await node.connectToNodeThroughProxy();
         const reader = readerOver(socket);
-        const head = await reader.head();
+        const head = await node.servedHead();
         const read = [
             {
                 address: node.senderAddress,
@@ -347,7 +242,7 @@ describe("Light client proven reads", function () {
         await node.store(contract, SLOT_ONE, toBeHex(0xaaaa, 32));
         const { proxy, socket } = await node.connectToNodeThroughProxy();
         const reader = readerOver(socket);
-        const head = await node.servedHead(reader);
+        const head = await node.servedHead();
         const read = [contract, node.senderAddress].map((address) => ({
             address,
             slots: [],
@@ -395,7 +290,7 @@ describe("Light client proven reads", function () {
         const contract = await node.deployStoreAndLogContract();
         const socket = await node.connectToNode();
         const reader = readerOver(socket);
-        const head = await node.servedHead(reader);
+        const head = await node.servedHead();
 
         expect(
             await reader.read(head, [
@@ -415,7 +310,7 @@ describe("Light client proven reads", function () {
         await node.firstBlockSealed();
         const { proxy, socket } = await node.connectToNodeThroughProxy();
         const reader = readerOver(socket);
-        const head = await reader.head();
+        const head = await node.servedHead();
         const read = [
             {
                 address: node.senderAddress,
@@ -425,18 +320,14 @@ describe("Light client proven reads", function () {
             }
         ];
 
-        proxy.failNextRequest("chain_getHeader");
-        const headFailure = await rejectionOf(reader.head());
         proxy.failNextRequest("state_getReadProof");
-        const readFailure = await rejectionOf(reader.read(head, read));
-        for (const failure of [headFailure, readFailure]) {
-            expect(failure).not.to.be.instanceOf(StorageProofError);
-            expect(failure)
-                .to.be.instanceOf(Error)
-                .with.property("message")
-                .that.includes("request failed");
-        }
-        // the node's own answers are accepted next
+        const failure = await rejectionOf(reader.read(head, read));
+        expect(failure).not.to.be.instanceOf(StorageProofError);
+        expect(failure)
+            .to.be.instanceOf(Error)
+            .with.property("message")
+            .that.includes("request failed");
+        // the node's own answer is accepted next
         expect(await reader.read(head, read)).to.have.length(1);
     });
 });

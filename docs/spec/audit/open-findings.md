@@ -3173,12 +3173,16 @@ The behavior is older than the block floor and latest-read changes.
 the base fee at 0. Since peer3 revision f174359 the base fee is the floor of the paid lane, which moves with the load, and is 0 only while a
 free transaction runs. The answer of the local call then differs from the endpoint's, against
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt).
+The latest block's header has the same gap: the light client always shows 1,000,000,000 as its base fee, and the chain
+doubles it with every four busy blocks in a row. The comparison of the reads leaves that field out until the fix.
 
 **Evidence:** the test `answers the base fee a call reads as the node's block has it` fails on peer3 revision 00401b3: 0 against
 1,000,000,000. The test is skipped until the fix, which must unskip it and map it, with the test of the other block values, to [`REQ-LC-1-JT5PKT.T1.P4`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p4) and
 [`REQ-STPROOF-6-CASBQP.T2.P1`](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp.t2.p1).
 
-**Impact:** no contract of this repository or of the poker application reads the base fee.
+**Impact:** no contract of this repository or of the poker application reads the base fee. A transaction whose sender
+names no fee takes its highest fee from the latest block's base fee, so on a chain busy for long the paid lane can
+refuse it as below the floor; this was read in the code and not reproduced. A free transaction is not affected.
 
 **Disposition:** Deferred to a separate PR. See the [high-priority Peer3 SDK card](https://trello.com/c/mpyejONR/481-match-peer3s-variable-block-base-fee-in-light-client-calls). Investigate proving the paid price floor from chain state at the requested block.
 

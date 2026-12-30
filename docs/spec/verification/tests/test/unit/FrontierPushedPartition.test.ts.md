@@ -19,6 +19,7 @@ recorded message. The suite needs no node, so it runs in the normal CI tier.
 - `takes the block values a call reads from the Ethereum header the push carries`: REQ-STPROOF-3-NVJGR0.T1.P19, UNIT-TEST-STPROOF-8-F5SF0T.P3
 - `leaves to the node what the held proof does not reach`: REQ-STPROOF-3-NVJGR0.T1.P20, UNIT-TEST-STPROOF-8-F5SF0T.P4
 - `refuses a change to a partition it never synced`: REQ-STPROOF-3-NVJGR0.T1.P21, UNIT-TEST-STPROOF-8-F5SF0T.P5
+- `refuses the genesis block as out of order and holds nothing until the next sync`: REQ-STPROOF-3-NVJGR0.T1.P32, UNIT-TEST-STPROOF-8-F5SF0T.P22
 - `refuses a pushed value the proof decides otherwise, and holds nothing until the next sync`: REQ-STPROOF-3-NVJGR0.T1.P22, UNIT-TEST-STPROOF-8-F5SF0T.P6
 - `refuses a change whose new proof nodes do not reach the held keys`: REQ-STPROOF-3-NVJGR0.T1.P23, UNIT-TEST-STPROOF-8-F5SF0T.P7
 - `refuses an Ethereum header that is not the block the header's digest names`: REQ-STPROOF-3-NVJGR0.T1.P24, UNIT-TEST-STPROOF-8-F5SF0T.P8

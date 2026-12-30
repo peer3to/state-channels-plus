@@ -25,7 +25,7 @@ These are project rules to follow (and persist any future "remember this" instru
 
 ### Exhausted chain access is always fatal
 
-The chain access layer owns failover. If the light client and all fallback RPC providers fail to answer a required chain read, always propagate the failure to the runtime's fatal error handler. This applies to every service and every call site, including existing code. Never catch an exhausted read to retry, reschedule, restore queued work for another attempt, silently drop work, return a default or continue running. Never penalize a peer for this infrastructure failure. A valid chain response, including a deterministic revert, is a separate case. This is a settled repository-wide decision. Apply it without reopening the question for each caller.
+The chain access layer owns failover. If every RPC provider fails to answer a required chain read, always propagate the failure to the runtime's fatal error handler. A light client failure (a refused proof, or a root that ends, hangs or does not start) is fatal at once: a provider's unproven answer never replaces a proven one. A read that the light client leaves to a provider by rule is no failure. This applies to every service and every call site, including existing code. Never catch an exhausted read to retry, reschedule, restore queued work for another attempt, silently drop work, return a default or continue running. Never penalize a peer for this infrastructure failure. A valid chain response, including a deterministic revert, is a separate case. This is a settled repository-wide decision. Apply it without reopening the question for each caller.
 
 ### Design authority
 
@@ -289,6 +289,19 @@ methods }`. Never interleave a field declaration between methods. When adding a
   never copy-paste the behavior into another class or service.
 - Keep one owner for each operation. Callers should delegate to that owner
   instead of maintaining parallel implementations that can drift.
+
+### No magic numbers
+
+- A number in `src/` that sets behavior (a limit, a timeout, a retry count,
+  a margin, a window) has a named owner and a stated source. Compute it from
+  what it depends on (a block time, a chain constant), read it from the chain
+  or runtime config, or keep it as a named constant whose doc says where the
+  value comes from: a spec or protocol definition, a measurement, or "chosen,
+  not measured".
+- A chain's property belongs in that chain's definition (`LightClientChain`),
+  with the runtime or pallet value it mirrors, not at the call site.
+- Definitions (opcodes, byte lengths, error codes, hash constants) are named
+  constants that name their standard; they need no further reason.
 
 ### Solidity validators shared with the off-chain TS pipeline
 

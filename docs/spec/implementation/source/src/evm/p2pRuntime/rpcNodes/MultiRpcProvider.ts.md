@@ -11,11 +11,14 @@
 - [`REQ-CHAINOBS-4-JA3YF8` (Application chain access over the same endpoint set)](../../../../../../specification/runtime/chain-observation.md#req-chainobs-4-ja3yf8)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
 - [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../../../../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
+- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
-- [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
+- [`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
 - [`REQ-CHAINOBS-8-RD871G` (Exhausted chain read is fatal)](../../../../../../specification/runtime/chain-observation.md#req-chainobs-8-rd871g)
 - [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../../../../../../specification/runtime/light-client.md#req-lc-25-4x9h5a)
+- [`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
+- [`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../../../../../../specification/runtime/light-client.md#req-lc-24-fwd539)
 
 ## UNIT-TEST-MULTI-RPC-1-SVGGZ5
 
@@ -36,7 +39,7 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P10` — destroy rejects a waiting request
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P11` — stopReconnecting rejects a waiting request
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P12` — silent node marked dead and the read failed over
-- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13` — first node's error answer to a read that no rule names fails the read over: the next node answers
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P80` — first node's error answer to a read that no rule names fails the read over: the next node answers
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P14` — one warning per outage of every node, again after a reconnect
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P15` — each matching log relayed once from both node sockets, bound to the provider, with no `eth_newFilter`
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P16` — logs keep coming through the second node socket after the first node drops, each once
@@ -84,7 +87,14 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61` — a node that connects while a read waits for a node to reach its block wakes the read, which is sent to that node and answered before the wait's cap
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62` — a log query by block hash, or from the `latest` tag, is sent to a node that cannot serve a state read, with no state read
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63` — a read answered with -32000 "header not found" by the first node is asked of the second node, and the first node is asked once
-- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64` — a read answered with any other -32000 message by every node asks each node again on each of the three passes, then rejects with that answer, not a `ChainReadFailedError`
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P81` — a read answered with any other -32000 message by every node asks each node again on each of the three passes, then rejects with that answer, not a `ChainReadFailedError`
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P70` — a read's passes wait the block time given when they wait, not the one the provider was made with
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P71` — a read pinned to a block no node reaches ends after four of the block times given when its wait starts
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P72` — a read pinned past every node's stalled head stream is answered once its wait ends, from the block number each node answers once
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P73` — a head raised by a node's block number wakes the other reads waiting for that block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P82` — a first node that refuses its block number does not keep a read from the second node, whose block number reached the block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P83` — a first node silent on its block number is not waited for once the second node reached the block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P84` — two reads sent together: a head the first read's question raised also ends the second read's wait for a silent node
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P67` — a transaction answered with a -32000 message by the first node rejects after one request, and the second node is not sent it
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65` — a read answered with -32005 "limit exceeded" by the first node is asked of the second node, and the first node is asked once
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66` — a read answered with -32002 "resource unavailable" by the first node is asked of the second node, and the first node is asked once

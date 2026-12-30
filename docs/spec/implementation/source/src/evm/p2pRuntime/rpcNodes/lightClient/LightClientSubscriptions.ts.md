@@ -4,11 +4,11 @@
 
 ## Requirements
 
-- [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../../../../../../../specification/runtime/light-client.md#req-lc-5-mm0bm9)
-- [`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
-- [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
+- [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../../../../../../../specification/runtime/light-client.md#req-lc-5-mm0bm9)
+- [`REQ-LC-7-W8WDN3` (A push out of order or an ended subscription syncs again)](../../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
+- [`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
 - [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../../../../../../../specification/runtime/light-client.md#req-lc-14-a1txp1)
-- [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
+- [`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../../../../../../../specification/runtime/light-client.md#req-lc-24-fwd539)
 
 ## UNIT-TEST-LC-14-7D91NA
 
@@ -23,3 +23,14 @@ Notifications that arrive before the subscribe's answer
 - [x] `UNIT-TEST-LC-14-7D91NA.P4` — the 65th notification of one id is dropped and the first 64 are replayed
 - [x] `UNIT-TEST-LC-14-7D91NA.P5` — a refused subscribe, made again, replays nothing of the refused attempt
 - [x] `UNIT-TEST-LC-14-7D91NA.P6` — the buffer is empty after a replay: a later subscribe is not given what an earlier one left
+
+## UNIT-TEST-LC-12-2AFZ1Y
+
+The most keys one watch names
+
+- Setup: A `LightClientSubscriptions` over a real `RpcNodeProvider` connected to a test-owned WebSocket endpoint, with the subscription of the contract followed for itself held and its first message taken.
+- Oracle: The answer of `watchKeys` and the watch requests the endpoint received.
+
+- [x] `UNIT-TEST-LC-12-2AFZ1Y.P1` — as many keys as one watch takes: one watch request, and its proof
+- [x] `UNIT-TEST-LC-12-2AFZ1Y.P2` — one key more: no watch request, and no proof
+- [x] `UNIT-TEST-LC-12-2AFZ1Y.P3` — a read before the subscription had its first message: no watch request, and no proof

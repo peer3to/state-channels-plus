@@ -6,19 +6,24 @@ import {
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import type { ChecksumAddress } from "@/types/types";
 import { sleep } from "@/utils";
+import {
+    connectStateChannelManager,
+    getFixedManagerSlots
+} from "@/utils/stateChannelManager";
 import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFixture";
 import {
     CHANNEL_A,
     LightClientProviderFixture
 } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import {
+    keysOfLastSubscribe,
     newestPushedHash,
-    proofKeyCounts,
     readProofAt,
     requestsOf,
     slotKey,
     watchedKeysOf
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { exhaustedReadFailureOf } from "@test/fixtures/node/ExhaustedReadFixture";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import {
@@ -36,8 +41,7 @@ const CHANNEL_B = toBeHex(0xa2, 32);
 const WATCH = LIGHT_CLIENT_METHODS.watch;
 const SUBSCRIBE = LIGHT_CLIENT_METHODS.subscribe;
 /** The requests a proven read makes of the node without a watch. */
-const PROOF_REQUESTS = ["chain_getHeader", "state_getReadProof"];
-const FAILED_READ = "Light client failed a read; asking the nodes";
+const PROOF_REQUESTS = ["state_getReadProof"];
 /** Long enough for a request the provider sends on to reach the endpoint's proxy. */
 const UNSENT_REQUEST_WAIT_MS = 200;
 /** Blocks the per-height read runs: each reads a key no block read before. */
@@ -46,8 +50,18 @@ const PER_HEIGHT_BLOCKS = 8;
 const PER_HEIGHT_FIRST_SLOT = 20;
 /** Enough for the light client probe's deployment. */
 const PROBE_DEPLOY_GAS = 9_000_000n;
-/** Slots one `sumOf` read of the probe's list takes, few enough for one watch. */
-const SLOTS_PER_WATCHED_READ = 1000;
+/** Slots of the probe's list one `sumOf` call reads. */
+const SLOTS_PER_CALL = 2;
+
+/** Four different times, so that each tells its own slot. */
+const MANAGER_TIMES = {
+    p2pTime: 11,
+    agreementTime: 12,
+    chainFallbackTime: 13,
+    evidenceTime: 14
+};
+/** Where in a contract's storage key, as hex, the part that names the slot begins: after a 32-byte prefix and the 36-byte key of the contract. */
+const SLOT_KEY_FROM = 2 + 2 * (32 + 36);
 
 describe("Light client watched keys", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -104,8 +118,7 @@ describe("Light client watched keys", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 1,
-            withFallbackRead: 2,
-            failed: 0
+            withFallbackRead: 2
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
@@ -130,14 +143,14 @@ describe("Light client watched keys", function () {
                 toBeHex(height + 1, 32)
             );
         }
-        // a new subscription watches the kept keys again: it has none
-        await fixture.follow(contract, CHANNEL_B);
+        // a new subscription names the kept keys and watches those it cannot name: there are none
+        await fixture.followOnNewSubscription(contract, CHANNEL_B);
         await sleep(UNSENT_REQUEST_WAIT_MS);
 
+        expect(keysOfLastSubscribe(proxy)).to.deep.equal([]);
         expect(proxy.forwardedCount(WATCH)).to.equal(0);
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: PER_HEIGHT_BLOCKS,
-            failed: 0
+            withFallbackRead: PER_HEIGHT_BLOCKS
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
@@ -223,14 +236,14 @@ describe("Light client watched keys", function () {
 
         expect(await reader.sumOf([1n, 2n])).to.equal(12n);
 
-        // the repeat asked the node to watch both slots, which took all but one
+        // the repeat asked the node to watch each slot, and it took all but one
         const asks = requestsOf(
             proxy.forwardedRequests.slice(sentRepeat),
             WATCH
         ).map(({ params }) => watchedKeysOf(params));
         const asksUntaken = asks.filter((keys) => keys.includes(untaken));
         expect(asksUntaken).to.have.length(1);
-        expect(asksUntaken[0]).to.have.length(2);
+        expect(asksUntaken[0]).to.have.length(1);
         expect(
             proxy.limitedWatches.map((keys) => watchedKeysOf([0, keys]))
         ).to.deep.equal(
@@ -255,18 +268,13 @@ describe("Light client watched keys", function () {
                       )
             );
         expect(asksAfter).to.deep.equal([untaken]);
-        // a new subscription watches the kept keys again, and the key not taken is not one of them
-        const watchesBefore = proxy.forwardedCount(WATCH);
-        await fixture.follow(probe, CHANNEL_B);
-        await waitFor(() => proxy.forwardedCount(WATCH) > watchesBefore);
-        const kept = requestsOf(proxy.forwardedRequests.slice(sentAfter), WATCH)
-            .slice(asksAfter.length)
-            .flatMap(({ params }) => watchedKeysOf(params));
+        // a new subscription is opened with the kept keys, and the key not taken is not one of them
+        await fixture.followOnNewSubscription(probe, CHANNEL_B);
+        const kept = keysOfLastSubscribe(proxy);
         expect(kept.length).to.be.greaterThan(0);
         expect(kept).to.not.include(untaken);
         stopLimiting();
         expect(fixture.loggedErrors()).to.deep.equal([]);
-        expect(provider.lightClientCounters).to.deep.include({ failed: 0 });
     });
 
     it("proves a read with a plain read proof at every block where the endpoint does not list the watch", async function () {
@@ -294,116 +302,12 @@ describe("Light client watched keys", function () {
             proofsBefore + 2
         );
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
-            failed: 0
+            withFallbackRead: 2
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("watches the held keys again on the contract's new subscription once its first message arrived, and reads them from its pushes", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const contract = await node.deploy(PARTITION_CONTRACT);
-        await fixture.followContract(contract);
-        const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
-        await fixture.pushedThrough(first.blockNumber);
-        expect(await fixture.readTwice(contract, 10)).to.equal(toBeHex(7, 32));
-
-        // a followed channel changes the contract's topics: a new subscription
-        // syncs, and its keys are watched again only once its first message arrived
-        const firstMessages = proxy.holdNotifications(
-            LIGHT_CLIENT_METHODS.notification
-        );
-        provider.followChannel(contract, CHANNEL_B);
-        await waitFor(() => proxy.forwardedCount(SUBSCRIBE) === 2);
-        await sleep(UNSENT_REQUEST_WAIT_MS);
-        expect(proxy.forwardedCount(WATCH)).to.equal(1);
-        firstMessages.release();
-        await waitFor(() => proxy.forwardedCount(WATCH) === 2);
-        const second = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
-        await fixture.pushedThrough(second.blockNumber);
-
-        const watches = requestsOf(proxy.forwardedRequests, WATCH);
-        expect(watches).to.have.length(2);
-        const [, again] = watches;
-        expect(watchedKeysOf(again.params)).to.deep.equal([
-            slotKey(contract, 10)
-        ]);
-        expect(again.params[2]).to.equal(null);
-        const newId = again.params[0];
-        expect(newId).to.not.equal(watches[0].params[0]);
-        const firstMessage = proxy.sentNotifications.find(
-            ({ params }) =>
-                (params as { subscription?: unknown }).subscription === newId
-        );
-        expect(firstMessage?.sequence).to.be.below(again.sequence);
-        // the new subscription pushes the key: the read asks nothing
-        const requestsBefore = fixture.forwardedCount(WATCH, ...PROOF_REQUESTS);
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        expect(fixture.forwardedCount(WATCH, ...PROOF_REQUESTS)).to.equal(
-            requestsBefore
-        );
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-        expect(fixture.loggedWarningMessages()).to.deep.equal([]);
-    });
-
-    it("warns when a new subscription cannot be asked to watch the kept keys, and the next read watches them again", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const contract = await node.deploy(PARTITION_CONTRACT);
-        await fixture.followContract(contract);
-        const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
-        await fixture.pushedThrough(first.blockNumber);
-        expect(await fixture.readTwice(contract, 10)).to.equal(toBeHex(7, 32));
-        proxy.failNextRequest(WATCH);
-
-        await fixture.follow(contract, CHANNEL_B);
-        await waitFor(() => fixture!.loggedWarningMessages().length > 0);
-
-        expect(fixture.loggedWarningMessages()).to.deep.equal([
-            "Light client could not watch the held keys on a new subscription; reads watch them again"
-        ]);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-        const second = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
-        await fixture.pushedThrough(second.blockNumber);
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        expect(proxy.forwardedCount(WATCH)).to.equal(3);
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 3,
-            failed: 0
-        });
-    });
-
-    it("proves a read with a plain read proof while the followed contract's subscription has had no message", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const contract = await node.deploy(PARTITION_CONTRACT);
-        await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
-        // the node's messages never reach the provider
-        proxy.changeNotifications(
-            LIGHT_CLIENT_METHODS.notification,
-            () => undefined
-        );
-        provider.followContract(contract);
-        await waitFor(() => proxy.forwardedCount(SUBSCRIBE) === 1);
-        const proofsBefore = proxy.forwardedCount("state_getReadProof");
-
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
-        );
-
-        expect(proxy.forwardedCount(WATCH)).to.equal(0);
-        expect(proxy.forwardedCount("state_getReadProof")).to.equal(
-            proofsBefore + 1
-        );
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("refuses a watch answered at another block than the read's, counts the failed read and answers through the endpoint", async function () {
+    it("refuses a watch answered at another block than the read's, ends the runtime and asks the endpoint no read", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
@@ -420,27 +324,17 @@ describe("Light client watched keys", function () {
             watched: []
         });
 
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
+        const failure = await exhaustedReadFailureOf(() =>
+            provider.getStorage(contract, 10)
         );
 
-        expect(provider.lightClientCounters).to.deep.include({ failed: 1 });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0]).to.deep.include({
-            reason: "proof rejected"
-        });
-        // a later read watches again, at the node
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
+        expect(failure.message).to.include(
+            "no watch of the asked keys at the block"
         );
-        expect(proxy.forwardedCount(WATCH)).to.equal(2);
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
-            failed: 1
-        });
+        expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
-    it("refuses a watch that names a key the read did not ask, counts the failed read and answers through the endpoint", async function () {
+    it("refuses a watch that names a key the read did not ask, ends the runtime and asks the endpoint no read", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
@@ -457,18 +351,17 @@ describe("Light client watched keys", function () {
             watched: [slotKey(contract, 11)]
         });
 
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
+        const failure = await exhaustedReadFailureOf(() =>
+            provider.getStorage(contract, 10)
         );
 
-        expect(provider.lightClientCounters).to.deep.include({ failed: 1 });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0]).to.deep.include({
-            reason: "proof rejected"
-        });
+        expect(failure.message).to.include(
+            "no watch of the asked keys at the block"
+        );
+        expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
-    it("refuses a watch whose proof does not decide the asked key, counts the failed read and answers through the endpoint", async function () {
+    it("refuses a watch whose proof does not decide the asked key, ends the runtime and asks the endpoint no read", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
@@ -483,15 +376,12 @@ describe("Light client watched keys", function () {
             watched: [slotKey(contract, 10)]
         });
 
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
+        const failure = await exhaustedReadFailureOf(() =>
+            provider.getStorage(contract, 10)
         );
 
-        expect(provider.lightClientCounters).to.deep.include({ failed: 1 });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0]).to.deep.include({
-            reason: "proof rejected"
-        });
+        expect(failure.message).to.include("holds no node with hash");
+        expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
     it("keeps the followed contract's subscription without topics before a channel is followed and after the last one is unfollowed", async function () {
@@ -507,11 +397,53 @@ describe("Light client watched keys", function () {
         const subscribes = requestsOf(proxy.forwardedRequests, SUBSCRIBE).map(
             ({ params }) => params[0]
         );
+        const followed = { address: contract, wholeContracts: [], keys: [] };
         expect(subscribes).to.deep.equal([
-            { address: contract, topics: [] },
-            { address: contract, topics: [CHANNEL_A] },
-            { address: contract, topics: [] }
+            { ...followed, topics: [] },
+            { ...followed, topics: [CHANNEL_A] },
+            { ...followed, topics: [] }
         ]);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("gets the state channel manager's fixed slots with its first message, and asks the node for none of them", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { provider, proxy } = fixture;
+        const { address, stateMachineAddress, contract } =
+            await fixture.node.deployManager(MANAGER_TIMES);
+        await fixture.followContract(
+            address,
+            [stateMachineAddress],
+            getFixedManagerSlots(contract.interface)
+        );
+        const manager = connectStateChannelManager(address, provider);
+
+        // every read of the manager that names no channel
+        const reads: string[] = [];
+        manager.interface.forEachFunction((read) => {
+            if (read.constant && read.inputs.length === 0)
+                reads.push(read.format());
+        });
+        for (const read of reads) await manager.getFunction(read).staticCall();
+
+        expect(reads).to.include("getAllTimes()");
+        expect([...(await manager.getAllTimes())]).to.deep.equal(
+            [
+                MANAGER_TIMES.p2pTime,
+                MANAGER_TIMES.agreementTime,
+                MANAGER_TIMES.chainFallbackTime,
+                MANAGER_TIMES.evidenceTime
+            ].map(BigInt)
+        );
+        const storagePrefix = slotKey(address, 0).slice(0, SLOT_KEY_FROM);
+        const asked = proxy.forwardedRequests
+            .filter(({ method }) => [WATCH, ...PROOF_REQUESTS].includes(method))
+            .map(({ params }) => JSON.stringify(params).toLowerCase());
+        // premise: the code the reads run was asked for
+        expect(asked).to.not.deep.equal([]);
+        expect(
+            asked.filter((params) => params.includes(storagePrefix))
+        ).to.deep.equal([]);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -543,13 +475,12 @@ describe("Light client watched keys", function () {
         // the first block's reads are first reads, the second's repeats are watched, the third's are pushed
         expect(provider.lightClientCounters).to.deep.include({
             withFallbackRead: 4,
-            fromPushedState: 2,
-            failed: 0
+            fromPushedState: 2
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("watches the kept keys again on a new subscription however many blocks passed since their watch", async function () {
+    it("opens a new subscription with the kept keys, however many blocks passed since their watch, and reads them from its pushes", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
@@ -565,34 +496,56 @@ describe("Light client watched keys", function () {
         expect(await fixture.readTwice(contract, 11)).to.equal(toBeHex(4, 32));
         expect(proxy.forwardedCount(WATCH)).to.equal(2);
 
-        await fixture.follow(contract, CHANNEL_B);
-        await waitFor(() => proxy.forwardedCount(WATCH) === 3);
+        await fixture.followOnNewSubscription(contract, CHANNEL_B);
+        const sent = proxy.forwardedRequests.length;
+        expect(await provider.getStorage(contract, 10)).to.equal(
+            toBeHex(7, 32)
+        );
+        expect(await provider.getStorage(contract, 11)).to.equal(
+            toBeHex(4, 32)
+        );
 
-        const again = requestsOf(proxy.forwardedRequests, WATCH)[2];
-        expect(watchedKeysOf(again.params)).to.deep.equal(
+        // the later pushes of the new subscription carry them too
+        const third = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+        await fixture.pushedThrough(third.blockNumber);
+        expect(await provider.getStorage(contract, 10)).to.equal(
+            toBeHex(8, 32)
+        );
+
+        expect(keysOfLastSubscribe(proxy)).to.deep.equal(
             [slotKey(contract, 10), slotKey(contract, 11)].sort()
         );
+        expect(
+            proxy.forwardedRequests
+                .slice(sent)
+                .filter(({ method }) =>
+                    [WATCH, ...PROOF_REQUESTS].includes(method)
+                )
+        ).to.deep.equal([]);
+        expect(proxy.forwardedCount(WATCH)).to.equal(2);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("proves a repeated read of more keys than one watch takes with a read proof", async function () {
+    it("watches each key of a call that reads them again, one request for each, and reads them from the pushes after", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
         const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
         await fixture.followContract(probe);
-        const slots = Array.from(
-            { length: MAX_WATCHED_KEYS_PER_CALL + 1 },
-            (_, slot) => BigInt(slot)
+        const slots = Array.from({ length: SLOTS_PER_CALL }, (_, slot) =>
+            BigInt(slot)
         );
         const probeReader = new Contract(probe, factory.interface, provider);
         // the first read of the keys, and a later block that makes the next one a repeat
         await probeReader.sumOf(slots);
-        const between = await node.transact(
-            probe,
-            factory.interface.encodeFunctionData("setValue", [1])
-        );
-        await fixture.pushedThrough(between.blockNumber);
+        const nextBlock = async (value: number) => {
+            const moved = await node.transact(
+                probe,
+                factory.interface.encodeFunctionData("setValue", [value])
+            );
+            await fixture!.pushedThrough(moved.blockNumber);
+        };
+        await nextBlock(1);
         const sent = proxy.forwardedRequests.length;
 
         expect(await probeReader.sumOf(slots)).to.equal(
@@ -600,48 +553,59 @@ describe("Light client watched keys", function () {
                 slots
             )
         );
-        const watches = requestsOf(proxy.forwardedRequests.slice(sent), WATCH);
+        const watched = requestsOf(
+            proxy.forwardedRequests.slice(sent),
+            WATCH
+        ).map(({ params }) => watchedKeysOf(params));
+        for (const slot of slots) {
+            const key = contractStorageKey(
+                getAddress(probe) as ChecksumAddress,
+                keccak256(
+                    AbiCoder.defaultAbiCoder().encode(
+                        ["uint256", "uint256"],
+                        [slot, 1]
+                    )
+                )
+            ).toLowerCase();
+            expect(
+                watched.filter((keys) => keys.includes(key)),
+                `watches of slot ${slot}`
+            ).to.deep.equal([[key]]);
+        }
+
+        await nextBlock(2);
+        const sentAfter = proxy.forwardedRequests.length;
+        await probeReader.sumOf(slots);
         expect(
-            watches.filter(
-                ({ params }) =>
-                    watchedKeysOf(params).length > MAX_WATCHED_KEYS_PER_CALL
-            )
+            proxy.forwardedRequests
+                .slice(sentAfter)
+                .filter(({ method }) =>
+                    [WATCH, ...PROOF_REQUESTS].includes(method)
+                )
         ).to.deep.equal([]);
-        expect(Math.max(...proofKeyCounts(fixture, sent))).to.be.greaterThan(
-            MAX_WATCHED_KEYS_PER_CALL
-        );
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("watches more kept keys than one watch takes on a new subscription in several requests", async function () {
+    it("opens a new subscription with as many kept keys as it takes, and watches the others after its first message", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
         const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
         await fixture.followContract(probe);
-        const reader = new Contract(probe, factory.interface, provider);
-        await reader.sumOf(
-            Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                BigInt(slot)
-            )
-        );
-        await reader.sumOf(
-            Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                BigInt(SLOTS_PER_WATCHED_READ + slot)
-            )
-        );
+        const readSlots = () =>
+            Promise.all(
+                Array.from({ length: MAX_WATCHED_KEYS_PER_CALL + 1 }, (_, n) =>
+                    provider.getStorage(probe, n)
+                )
+            );
+        await readSlots();
         // a later block makes the next reads of the same keys repeats, which are watched
         const between = await node.transact(
             probe,
             factory.interface.encodeFunctionData("setValue", [1])
         );
         await fixture.pushedThrough(between.blockNumber);
-        for (const first of [0, SLOTS_PER_WATCHED_READ])
-            await reader.sumOf(
-                Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
-                    BigInt(first + slot)
-                )
-            );
+        await readSlots();
         const kept = [
             ...new Set(
                 requestsOf(proxy.forwardedRequests, WATCH).flatMap(
@@ -652,34 +616,18 @@ describe("Light client watched keys", function () {
         // premise: the reads were watched, and they keep more keys than one watch takes
         expect(kept.length).to.be.greaterThan(MAX_WATCHED_KEYS_PER_CALL);
         const from = proxy.forwardedRequests.length;
-        const watchedAgain = () =>
-            requestsOf(proxy.forwardedRequests.slice(from), WATCH);
+        const askedAgain = (method: string) =>
+            requestsOf(proxy.forwardedRequests.slice(from), method);
 
-        await fixture.follow(probe, CHANNEL_B);
-        await waitFor(
-            () =>
-                new Set(
-                    watchedAgain().flatMap(({ params }) =>
-                        watchedKeysOf(params)
-                    )
-                ).size >= kept.length
+        await fixture.followOnNewSubscription(probe, CHANNEL_B);
+        await waitFor(() => askedAgain(WATCH).length === 1);
+
+        const keys = keysOfLastSubscribe(proxy);
+        const [watch] = askedAgain(WATCH);
+        expect(keys).to.have.length(MAX_WATCHED_KEYS_PER_CALL);
+        expect([...keys, ...watchedKeysOf(watch.params)].sort()).to.deep.equal(
+            kept
         );
-
-        expect(
-            watchedAgain().map(({ params }) => watchedKeysOf(params).length)
-        ).to.deep.equal([
-            MAX_WATCHED_KEYS_PER_CALL,
-            kept.length - MAX_WATCHED_KEYS_PER_CALL
-        ]);
-        expect(
-            [
-                ...new Set(
-                    watchedAgain().flatMap(({ params }) =>
-                        watchedKeysOf(params)
-                    )
-                )
-            ].sort()
-        ).to.deep.equal(kept);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 });

@@ -67,7 +67,7 @@ describe("LightClientSubscriptions early pushes", function () {
         // the answer to a request that follows shows the notification was handled
         await provider.send("eth_blockNumber", []);
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
 
         node.subscribes[0].reply("unwanted");
@@ -78,7 +78,7 @@ describe("LightClientSubscriptions early pushes", function () {
 
     it("replays the notifications that arrive before the subscribe's answer, in order", async function () {
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         node.notify("first", "a");
         node.notify("first", "b");
@@ -91,7 +91,7 @@ describe("LightClientSubscriptions early pushes", function () {
 
     it("refuses the notifications of the fifth unknown id that arrives before the subscribe's answer", async function () {
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         for (let id = 1; id <= MAX_EARLY_SUBSCRIPTIONS + 1; id++)
             node.notify(`unknown ${id}`, `from ${id}`);
@@ -104,7 +104,7 @@ describe("LightClientSubscriptions early pushes", function () {
 
     it("replays the first 64 of 65 notifications that arrive for one id before the subscribe's answer", async function () {
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         for (let order = 0; order <= MAX_EARLY_NOTIFICATIONS; order++)
             node.notify("busy", order);
@@ -122,7 +122,7 @@ describe("LightClientSubscriptions early pushes", function () {
 
     it("replays nothing of a refused subscribe when it is made again", async function () {
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         node.notify("stale", "from the refused subscribe");
         // the answer to a request that follows shows the notification was handled
@@ -138,7 +138,7 @@ describe("LightClientSubscriptions early pushes", function () {
 
     it("replays nothing of an id the earlier subscribe's answer did not name", async function () {
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         node.notify("named", "for the first subscription");
         node.notify("leftover", "for no subscription");

@@ -1,4 +1,5 @@
 import type { LightClientHostService } from "./LightClientHostService";
+import { encodeQuantity } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import type { ProvenBlock } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { AInternalRpcMethods } from "@/rpc/internal/AInternalRpcMethods";
 
@@ -15,6 +16,8 @@ export class LightClientHostRpcMethods extends AInternalRpcMethods<LightClientHo
         return { keys: await this.service.access.repeatedKeys(keys, block) };
     }
     public async chainId() {
-        return { chainId: (await this.service.access.chainId()).toString() };
+        return {
+            encodedChainId: encodeQuantity(await this.service.access.chainId())
+        };
     }
 }

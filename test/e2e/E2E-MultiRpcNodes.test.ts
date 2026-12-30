@@ -1129,6 +1129,8 @@ describe("E2E: Multiple RPC nodes", function () {
         const proxied = 2;
         await h.lifecycle.start(3, 0, {
             rpcNodeProxiesByPeer: { [proxied]: 2 },
+            // the light client would answer the first node's staged head itself
+            rpcNodeProxiesWithoutLightClient: { [proxied]: [0, 1] },
             // the reconnect backoff and the lagging node keep the channel
             // idle past the default first-block timeout, whose dispute
             // would reject the later top-up
@@ -1197,6 +1199,8 @@ describe("E2E: Multiple RPC nodes", function () {
         const proxied = 2;
         await h.lifecycle.start(3, 0, {
             rpcNodeProxiesByPeer: { [proxied]: 2 },
+            // the light client would answer the first node's staged head itself
+            rpcNodeProxiesWithoutLightClient: { [proxied]: [0, 1] },
             // the head retries, the reconnect backoff and the lagging node
             // keep the channel idle past the default first-block timeout,
             // whose dispute would reject the later top-up

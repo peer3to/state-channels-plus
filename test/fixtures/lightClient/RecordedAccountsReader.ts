@@ -2,14 +2,13 @@
 import type { EvmNativeCustomPrecompile } from "@/evm/EvmCustomPrecompiles";
 import type {
     AccountStateRead,
-    BlockEnvironment,
     ProvenAccountState,
     ProvenBlock
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { Address } from "@ethereumjs/util";
-import { BLOCK, ENVIRONMENT } from "@test/fixtures/lightClient/HeldProofReader";
+import { ENVIRONMENT } from "@test/fixtures/lightClient/HeldProofReader";
 import { lightClientOverReader } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { getBytes } from "ethers";
@@ -22,6 +21,8 @@ export type RecordedChainOptions = {
     blockHashes?: Record<number, string>;
     /** Whether its proofs of block hashes fail. */
     refusesBlockHashes?: boolean;
+    /** Settles when the chain answers the proofs of block hashes asked for before then. */
+    blockHashesAnswered?: Promise<void>;
 };
 
 /** What the chain holds of one account at the recorded block. */
@@ -39,6 +40,8 @@ export type RecordedAccount = {
 export class RecordedAccountsReader extends AProvenStateReader {
     /** The numbers of the block hashes asked of the chain, in order. */
     readonly requestedBlockHashes: number[] = [];
+    /** The requests for state asked of the chain, in order. */
+    readonly requestedState: AccountStateRead[][] = [];
     /** By lowercase address. */
     private readonly accounts = new Map<string, RecordedAccount>();
     private readonly options: RecordedChainOptions;
@@ -53,19 +56,14 @@ export class RecordedAccountsReader extends AProvenStateReader {
             this.accounts.set(address.toLowerCase(), account);
     }
 
-    async head(): Promise<ProvenBlock> {
-        return BLOCK;
-    }
-
-    async environment(): Promise<BlockEnvironment> {
-        return {
-            ...ENVIRONMENT,
-            number: this.options.currentNumber ?? ENVIRONMENT.number
-        };
+    /** The number of the block the calls run on. */
+    get currentNumber(): bigint {
+        return this.options.currentNumber ?? ENVIRONMENT.number;
     }
 
     async blockHash(_block: ProvenBlock, number: number): Promise<string> {
         this.requestedBlockHashes.push(number);
+        await this.options.blockHashesAnswered;
         if (this.options.refusesBlockHashes)
             throw new StorageProofError("The proof decides no block hash");
         // the hash a test records for the number, else the zero hash the chain answers for a number it holds none for
@@ -76,6 +74,7 @@ export class RecordedAccountsReader extends AProvenStateReader {
         _block: ProvenBlock,
         reads: AccountStateRead[]
     ): Promise<ProvenAccountState[]> {
+        this.requestedState.push(reads);
         return reads.map(({ address, slots, account, code }) => {
             const held = this.accounts.get(address.toLowerCase());
             return {
@@ -101,12 +100,10 @@ export function lightClientOverAccounts(
     blockHashWindow?: number
 ) {
     const { logger } = recordingLogger("error");
-    return lightClientOverReader(
-        logger,
-        reader,
-        customPrecompiles,
-        blockHashWindow
-    );
+    return lightClientOverReader(logger, reader, customPrecompiles, {
+        blockHashWindow,
+        currentNumber: reader.currentNumber
+    });
 }
 
 /** An application precompile at `address` that answers every call with `answer`. */

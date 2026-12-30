@@ -44,6 +44,7 @@ import { errorAbis } from "@/utils/GeneratedArtifacts";
 import type { Logger } from "@/utils/logging";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
 import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
+import { orderedPeerWallet } from "@test/fixtures/orderedPeerWallet";
 import {
     RecordingBannablePeerInfo,
     RecordingHolepunchSocket,
@@ -5753,10 +5754,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         await stateManager.clearChannelId();
         stateManager.setStatus(Status.DISCOVERING);
-        let wallet = ethers.Wallet.createRandom();
-        while (compareAddresses(localAddress, wallet.address) >= 0) {
-            wallet = ethers.Wallet.createRandom();
-        }
+        const wallet = orderedPeerWallet("above", localAddress);
         const peerAddress = getChecksumAddress(wallet.address);
         this.registerProfile(this.transport(peerAddress), peerAddress);
         const service = new OpenChannelNegotiationService(this.p2pManager);
@@ -5839,9 +5837,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         for (;;) {
             await stateManager.clearChannelId();
             stateManager.setStatus(Status.DISCOVERING);
-            let wallet = ethers.Wallet.createRandom();
-            while (compareAddresses(localAddress, wallet.address) >= 0)
-                wallet = ethers.Wallet.createRandom();
+            const wallet = orderedPeerWallet("above", localAddress);
             const peerAddress = getChecksumAddress(wallet.address);
             this.registerProfile(this.transport(peerAddress), peerAddress);
             const service = new OpenChannelNegotiationService(this.p2pManager);
@@ -5896,16 +5892,9 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             await this.p2pManager.stateManager.clearChannelId();
             this.p2pManager.stateManager.setStatus(Status.DISCOVERING);
         };
-        const lowerWallet = () => {
-            let wallet = ethers.Wallet.createRandom();
-            while (compareAddresses(wallet.address, localAddress) >= 0) {
-                wallet = ethers.Wallet.createRandom();
-            }
-            return wallet;
-        };
 
         await resetLifecycle();
-        const wallet = lowerWallet();
+        const wallet = orderedPeerWallet("below", localAddress);
         const peerAddress = getChecksumAddress(wallet.address);
         const transport = this.transport(peerAddress);
         const profile = this.registerProfile(transport, peerAddress);
@@ -6014,7 +6003,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         await serviceOutcome;
 
         await resetLifecycle();
-        const lossWallet = lowerWallet();
+        const lossWallet = orderedPeerWallet("below", localAddress);
         const lossPeer = getChecksumAddress(lossWallet.address);
         const lossTransport = this.transport(lossPeer);
         const lossProfile = this.registerProfile(lossTransport, lossPeer);
@@ -6039,10 +6028,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         await lossOutcome;
 
         await resetLifecycle();
-        let higherWallet = ethers.Wallet.createRandom();
-        while (compareAddresses(localAddress, higherWallet.address) >= 0) {
-            higherWallet = ethers.Wallet.createRandom();
-        }
+        const higherWallet = orderedPeerWallet("above", localAddress);
         const higherPeer = getChecksumAddress(higherWallet.address);
         const higherTransport = this.transport(higherPeer);
         const higherProfile = this.registerProfile(higherTransport, higherPeer);
@@ -6078,7 +6064,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         await lowerOutcome;
 
         await resetLifecycle();
-        const openWallet = lowerWallet();
+        const openWallet = orderedPeerWallet("below", localAddress);
         const openPeer = getChecksumAddress(openWallet.address);
         const openTransport = this.transport(openPeer);
         this.registerProfile(openTransport, openPeer);
@@ -6184,15 +6170,8 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const localAddress = getChecksumAddress(
             String(stateManager.signerAddress)
         );
-        const lowerWallet = () => {
-            let wallet = ethers.Wallet.createRandom();
-            while (compareAddresses(wallet.address, localAddress) >= 0) {
-                wallet = ethers.Wallet.createRandom();
-            }
-            return wallet;
-        };
         const prepare = async (seed: string) => {
-            const wallet = lowerWallet();
+            const wallet = orderedPeerWallet("below", localAddress);
             const peerAddress = getChecksumAddress(wallet.address);
             const transport = this.transport(peerAddress);
             const profile = this.registerProfile(transport, peerAddress);
@@ -6405,7 +6384,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             wait: () => Promise<unknown>,
             simulate?: () => Promise<unknown>
         ) => {
-            const wallet = lowerWallet();
+            const wallet = orderedPeerWallet("below", localAddress);
             const peer = getChecksumAddress(wallet.address);
             const transport = this.transport(peer);
             const profile = this.registerProfile(transport, peer);
@@ -6726,9 +6705,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const { stateManager } = this.p2pManager;
         const manager = stateManager.stateChannelManagerContract;
         const own = getChecksumAddress(String(stateManager.signerAddress));
-        let wallet = ethers.Wallet.createRandom();
-        while (compareAddresses(wallet.address, own) >= 0)
-            wallet = ethers.Wallet.createRandom();
+        const wallet = orderedPeerWallet("below", own);
         const peer = getChecksumAddress(wallet.address);
         const transport = this.transport(peer);
         const profile = this.registerProfile(transport, peer);
@@ -6871,9 +6848,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const stateManager = this.p2pManager.stateManager;
         const manager = stateManager.stateChannelManagerContract;
         const own = getChecksumAddress(String(stateManager.signerAddress));
-        let wallet = ethers.Wallet.createRandom();
-        while (compareAddresses(wallet.address, own) >= 0)
-            wallet = ethers.Wallet.createRandom();
+        const wallet = orderedPeerWallet("below", own);
         const peer = getChecksumAddress(wallet.address);
         const transport = this.transport(peer);
         const profile = this.registerProfile(transport, peer);

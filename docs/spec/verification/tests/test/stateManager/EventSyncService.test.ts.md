@@ -103,6 +103,8 @@ its live state hash equals the opened snapshot's.
 - `a repeated release does not release another hold`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P8
 - `holds at the given start block before any block completed, and publishes the channel's first block on release`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P9
 - `schedules the log this peer's subscription lost`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P1, REQ-CHAINOBS-3-N137ZP.T1.P4
+- `the catch-up queries no log before the provider is synced to the last block of the pages`: REQ-LC-25-4X9H5A.T1.P4
+- `the recovery of a lost log queries no log before the provider is synced to the last block of the pages`: REQ-LC-25-4X9H5A.T1.P4
 - `does not dispatch the channel's opening logs again`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P3, INV-CHAINOBS-1-ASVKC1.T1.P5
 - `does not dispatch a log this peer already processed again`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P2, INV-CHAINOBS-1-ASVKC1.T1.P4
 - `the subscription filter is unchanged by the shared topic builder`: none

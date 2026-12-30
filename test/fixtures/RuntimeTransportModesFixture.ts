@@ -120,7 +120,7 @@ export async function prepareRuntimeSetup(options: {
     });
 
     const deployedStateMachine = MathStateMachine__factory.connect(
-        ethers.ZeroAddress,
+        scmDeployment.stateMachineAddress,
         runtimeSigner
     );
 

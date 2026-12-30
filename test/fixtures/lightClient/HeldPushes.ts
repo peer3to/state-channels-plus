@@ -8,13 +8,14 @@ import type {
 /**
  * Takes every push the subscriptions hand on and holds its answer until the
  * test gives it, so that a test decides when and how each push is answered.
- * It serves no watch.
+ * It serves no watch unless {@link isWatchServed} is set.
  */
 export class HeldPushes implements LightClientSubscriptionListener {
     /** The messages handed over, in order. */
     readonly handed: unknown[] = [];
     /** How many subscriptions were opened again. */
     resubscriptions = 0;
+    isWatchServed = false;
     private readonly answers: {
         resolve: (accepted: boolean) => void;
         reject: (error: Error) => void;
@@ -36,7 +37,7 @@ export class HeldPushes implements LightClientSubscriptionListener {
     }
 
     async servesWatch(): Promise<boolean> {
-        return false;
+        return this.isWatchServed;
     }
 
     /** Answers the handed message number `index`. */

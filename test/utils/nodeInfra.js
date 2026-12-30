@@ -56,6 +56,48 @@ function getFreePort() {
 }
 
 /**
+ * Waits for the startup line of a hardhat node spawned with port 0 and a piped
+ * stdout, and returns the port it bound. The node binds port 0 itself: a port
+ * reserved and released first can be taken by another process on the same host
+ * before the node binds it, and that process's node then answers for ours.
+ */
+function waitForBoundPort(child, startupMaxMs) {
+    return new Promise((resolve, reject) => {
+        let output = "";
+        const timer = setTimeout(
+            () => fail(new Error("Timed out waiting for the private node")),
+            startupMaxMs
+        );
+        const onData = (chunk) => {
+            output += chunk.toString();
+            const match = /JSON-RPC server at http:\/\/[^:]+:(\d+)\//.exec(
+                output
+            );
+            if (!match) return;
+            clearTimeout(timer);
+            child.off("exit", onExit);
+            child.stdout.off("data", onData);
+            // keep draining the node's request log so its pipe never fills
+            child.stdout.resume();
+            resolve(Number(match[1]));
+        };
+        const onExit = () =>
+            fail(
+                new Error(
+                    `The private node exited before it started:\n${output}`
+                )
+            );
+        const fail = (error) => {
+            clearTimeout(timer);
+            child.stdout.off("data", onData);
+            reject(error);
+        };
+        child.stdout.on("data", onData);
+        child.once("exit", onExit);
+    });
+}
+
+/**
  * Start a local HyperDHT bootstrapper. Its DHT id derives from the port it
  * was created with, so it binds exactly that port: on a fallback port peers
  * reject its id and no announce is stored. The probed port is free for TCP
@@ -774,6 +816,7 @@ module.exports = {
     feeQuoteNodeOptions,
     slotNodeOrOwn,
     getFreePort,
+    waitForBoundPort,
     startDhtBootstrapper,
     waitForHardhatNode,
     startHardhatNode,

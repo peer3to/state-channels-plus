@@ -97,19 +97,6 @@ export type ProvenAccountState = {
  */
 export default abstract class AProvenStateReader {
     /**
-     * The node's best block. The block is taken as the chain's on the node's
-     * word; its hash is computed here, not taken from the node.
-     */
-    abstract head(): Promise<ProvenBlock>;
-
-    /**
-     * The values a contract call reads of `block`, as `block` commits to
-     * them. Throws {@link StorageProofError} when the node does not prove
-     * them.
-     */
-    abstract environment(block: ProvenBlock): Promise<BlockEnvironment>;
-
-    /**
      * The Ethereum hash of the block numbered `number`, as `block`'s state
      * commits to it: the zero hash where the chain keeps none. Throws
      * {@link StorageProofError} when the node does not prove it.

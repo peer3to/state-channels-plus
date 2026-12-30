@@ -243,11 +243,14 @@ export class LightClientProviderFixture {
         return this.loggedErrors().map((entry) => entry.message);
     }
 
+    /** Everything the provider logged as a warning. */
+    loggedWarnings(): LogEntry[] {
+        return this.logged().filter((entry) => entry.level === "warn");
+    }
+
     /** The messages the provider logged as warnings, in order. */
     loggedWarningMessages(): string[] {
-        return this.logged()
-            .filter((entry) => entry.level === "warn")
-            .map((entry) => entry.message);
+        return this.loggedWarnings().map((entry) => entry.message);
     }
 
     /**
@@ -262,13 +265,36 @@ export class LightClientProviderFixture {
     }
 
     /**
-     * Has the provider follow `contract` for itself, the subscription that
-     * takes watched keys, and resolves with the number of the first block
-     * pushed after it: the subscription has then had its first message.
+     * Has the provider follow the other `channelId` of the `contract` it
+     * follows already, which opens a new subscription of the contract, and
+     * resolves with the number of a block that one pushed.
      */
-    followContract(contract: string): Promise<number> {
+    async followOnNewSubscription(
+        contract: string,
+        channelId: string
+    ): Promise<number> {
+        const { subscribe } = LIGHT_CLIENT_METHODS;
+        const subscribesBefore = this.forwardedCount(subscribe);
+        this.provider.followChannel(contract, channelId);
+        // the old subscription ended before the new one was asked for
+        await waitFor(() => this.forwardedCount(subscribe) > subscribesBefore);
+        return this.nextPushedBlock();
+    }
+
+    /**
+     * Has the provider follow `contract` for itself, the subscription that
+     * takes watched keys, with the whole storage of `wholeContracts` and the
+     * `slots` of `contract`, and
+     * resolves with the number of the first block pushed after it: the
+     * subscription has then had its first message.
+     */
+    followContract(
+        contract: string,
+        wholeContracts: readonly string[] = [],
+        slots: readonly string[] = []
+    ): Promise<number> {
         const pushed = this.nextPushedBlock();
-        this.provider.followContract(contract);
+        this.provider.followContract(contract, wholeContracts, slots);
         return pushed;
     }
 
@@ -361,9 +387,9 @@ export class LightClientProviderFixture {
 
 /** The gas the chain's prices give the estimate `record` kept; throws when it kept none. */
 export function chainGasOf(record: GasEstimateRecord): number {
-    if (record.local.kind !== "estimate" || !record.local.chain)
+    if (record.local.kind !== "estimate")
         throw new Error(
-            `The simulation gave no estimate with the chain's prices: ${JSON.stringify(record.local)}`
+            `The simulation gave no estimate: ${JSON.stringify(record.local)}`
         );
-    return record.local.chain.gas;
+    return record.local.gas;
 }

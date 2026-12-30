@@ -16,6 +16,6 @@ the provider's counts.
 
 - `answers an estimate with the simulation at the chain's prices, as the gas used the gas test node recorded, and asks the node nothing`: REQ-LC-20-D5P9W5.T1.P1
 - `leaves an estimate that reverts locally to the node and counts it, answering with the error the node gives, or with the node's estimate when the node does not revert, as when the node's pending block is past the light client's head`: REQ-LC-20-D5P9W5.T1.P5, REQ-LC-20-D5P9W5.T1.P12
-- `leaves a call that reaches modexp to the node, whose minimum price the local hardfork lacks, and counts it`: REQ-LC-20-D5P9W5.T1.P7
+- `leaves an estimate of a call that reaches modexp to the node, whose price for it the light client does not know`: REQ-LC-20-D5P9W5.T1.P26
 - `asks the node too with the reads compared, keeps its answer, and returns the simulation's`: REQ-LC-20-D5P9W5.T1.P11
 - `returns the node's error for an estimate that reverts locally with the reads compared, and compares no read`: REQ-LC-20-D5P9W5.T1.P13

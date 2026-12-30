@@ -1,7 +1,6 @@
 import { LightClientSubscriptions } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
-import type { LogEntry } from "@/utils/logging/Logger";
 import { HeldPushes } from "@test/fixtures/lightClient/HeldPushes";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
@@ -20,14 +19,11 @@ describe("LightClientSubscriptions hand-over", function () {
     let provider: RpcNodeProvider;
     let subscriptions: LightClientSubscriptions;
     let listener: HeldPushes;
-    let entries: () => LogEntry[];
 
     beforeEach(async function () {
         await stageBlockTime(RETRY_DELAY_MS);
         node = await ScriptedLightClientNode.start();
-        const recorded = recordingLogger("error");
-        const { logger } = recorded;
-        entries = recorded.entries;
+        const { logger } = recordingLogger("error");
         provider = new RpcNodeProvider(node.url, logger);
         await provider.firstAttempt;
         listener = new HeldPushes();
@@ -37,7 +33,7 @@ describe("LightClientSubscriptions hand-over", function () {
             listener
         );
         subscriptions.follow(CONTRACT, TOPIC);
-        subscriptions.start();
+        subscriptions.serve(provider);
         await waitFor(() => node.subscribes.length === 1);
         node.subscribes[0].reply(SUBSCRIPTION);
     });
@@ -111,21 +107,5 @@ describe("LightClientSubscriptions hand-over", function () {
 
         expect(listener.handed).to.deep.equal(["first"]);
         expect(listener.resubscriptions).to.equal(0);
-    });
-
-    it("logs one error and opens the subscription again when the listener fails a push", async function () {
-        node.notify(SUBSCRIPTION, "first");
-        await waitFor(() => listener.handed.length === 1);
-
-        listener.fail(0, new Error("the root's request failed"));
-        await waitFor(() => node.subscribes.length === 2);
-
-        const logged = entries().filter(
-            ({ level, message }) =>
-                level === "error" &&
-                message === "Light client could not take a pushed message"
-        );
-        expect(logged.length).to.equal(1);
-        expect(listener.resubscriptions).to.equal(1);
     });
 });

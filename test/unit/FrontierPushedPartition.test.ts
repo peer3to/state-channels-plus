@@ -1,3 +1,4 @@
+import { PushedOrderError } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/APushedPartition";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierPushedPartition, {
@@ -28,7 +29,7 @@ describe("FrontierPushedPartition", function () {
                 ethereumBlockHash: oracle.ethereumBlockHash,
                 stateRoot: message.header.stateRoot
             });
-            const { decided } = partition.decide([
+            const { decided } = partition.view!.decide([
                 {
                     address: contract,
                     slots: SLOTS.map((slot) => toBeHex(slot, 32)),
@@ -69,10 +70,10 @@ describe("FrontierPushedPartition", function () {
 
         partition.accept(messages[0]);
         // the sync came before the topic was logged: the partition holds nothing
-        expect(partition.decide(readsOfStep).decided).to.deep.equal([]);
+        expect(partition.view!.decide(readsOfStep).decided).to.deep.equal([]);
 
         partition.accept(messages[1]);
-        const afterFirst = partition.decide(readsOfStep);
+        const afterFirst = partition.view!.decide(readsOfStep);
         expect(afterFirst.decided[0].read.slots).to.deep.include.members([
             toBeHex(5, 32),
             toBeHex(10, 32)
@@ -84,7 +85,7 @@ describe("FrontierPushedPartition", function () {
 
         // another topic's transaction wrote slot 5, which this partition read
         partition.accept(messages[2]);
-        const [{ read, proven }] = partition.decide([
+        const [{ read, proven }] = partition.view!.decide([
             {
                 address: contract,
                 slots: [toBeHex(5, 32)],
@@ -119,12 +120,8 @@ describe("FrontierPushedPartition", function () {
             account: true,
             code: false
         };
-        expect(partition.decide([deployerAccount])).to.deep.equal({
-            decided: [],
-            undecided: [deployerAccount]
-        });
         for (const message of messages) partition.accept(message);
-        expect(partition.decide([deployerAccount])).to.deep.equal({
+        expect(partition.view!.decide([deployerAccount])).to.deep.equal({
             decided: [],
             undecided: [deployerAccount]
         });
@@ -133,10 +130,26 @@ describe("FrontierPushedPartition", function () {
     it("refuses a change to a partition it never synced", function () {
         const partition = new FrontierPushedPartition(PEER3_CHAIN_CONSTANTS);
         expect(() => partition.accept(messages[1])).to.throw(
-            StorageProofError,
+            PushedOrderError,
             /never synced/
         );
         expect(partition.block).to.equal(undefined);
+    });
+
+    it("refuses the genesis block as out of order and holds nothing until the next sync", function () {
+        const partition = new FrontierPushedPartition(PEER3_CHAIN_CONSTANTS);
+        const genesis = structuredClone(messages[0]);
+        genesis.header.number = "0x0";
+        genesis.header.digest.logs = [];
+        partition.accept(messages[0]);
+
+        expect(() => partition.accept(genesis)).to.throw(
+            PushedOrderError,
+            /genesis block/
+        );
+        expect(partition.block).to.equal(undefined);
+        partition.accept(messages[0]);
+        expect(partition.block?.number).to.equal(blocks[0].number);
     });
 
     it("refuses a pushed value the proof decides otherwise, and holds nothing until the next sync", function () {
@@ -153,7 +166,7 @@ describe("FrontierPushedPartition", function () {
         expect(partition.block).to.equal(undefined);
         expect(partition.environment).to.equal(undefined);
         expect(() => partition.accept(messages[2])).to.throw(
-            StorageProofError,
+            PushedOrderError,
             /never synced/
         );
         partition.accept(messages[0]);
@@ -212,7 +225,7 @@ describe("FrontierPushedPartition", function () {
         expect(partition.block).to.equal(undefined);
         expect(partition.environment).to.equal(undefined);
         expect(() => partition.accept(messages[2])).to.throw(
-            StorageProofError,
+            PushedOrderError,
             /never synced/
         );
         partition.accept(messages[0]);
@@ -234,7 +247,7 @@ describe("FrontierPushedPartition", function () {
         expect(partition.block).to.equal(undefined);
         expect(partition.environment).to.equal(undefined);
         expect(() => partition.accept(messages[2])).to.throw(
-            StorageProofError,
+            PushedOrderError,
             /never synced/
         );
         partition.accept(messages[0]);
@@ -251,6 +264,19 @@ describe("FrontierPushedPartition", function () {
             { ...messages[0], ethereumHeader: undefined },
             { ...messages[0], proofNodes: [7] },
             { ...messages[1], values: [{ key: "0x00" }] },
+            { ...messages[0], header: null },
+            ...[
+                { number: 7 },
+                { parentHash: undefined },
+                { stateRoot: "a state root" },
+                { extrinsicsRoot: undefined },
+                { digest: undefined },
+                { digest: { logs: [7] } },
+                { parentHash: "0x0" }
+            ].map((changed) => ({
+                ...messages[0],
+                header: { ...messages[0].header, ...changed }
+            })),
             // hex that is not whole bytes
             { ...messages[0], ethereumHeader: "0x123" },
             { ...messages[1], values: [{ key: "0x123", value: null }] },
@@ -313,7 +339,7 @@ describe("FrontierPushedPartition", function () {
         expect(partition.block).to.deep.equal(held);
 
         expect(() => partition.accept(messages[1])).to.throw(
-            StorageProofError,
+            PushedOrderError,
             /after block/
         );
         expect(partition.block).to.equal(undefined);
@@ -338,7 +364,7 @@ describe("FrontierPushedPartition", function () {
         expect(accepted.block.hash).to.not.equal(held.hash);
         expect(accepted.block.stateRoot).to.equal(held.stateRoot);
         expect(partition.block).to.deep.equal(accepted.block);
-        const { decided } = partition.decide([
+        const { decided } = partition.view!.decide([
             {
                 address: contract,
                 slots: SLOTS.map((slot) => toBeHex(slot, 32)),

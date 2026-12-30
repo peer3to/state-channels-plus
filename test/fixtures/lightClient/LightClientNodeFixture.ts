@@ -1,5 +1,11 @@
 // @spec-test-coverage-ignore: test-owned peer3 node with light client endpoints; executable evidence belongs to its calling test declarations
 import { JsonRpcSocket } from "./node/JsonRpcSocket";
+import MathConsumerFacetArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
+import MathStateMachineArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
+import {
+    DEFAULT_MAX_CHANNEL_PARTICIPANTS,
+    deployFullStack
+} from "../../../scripts/V1/deploy";
 import {
     LIGHT_CLIENT_METHODS,
     type LightClientStorageBlock,
@@ -9,7 +15,10 @@ import {
 import type { ProvenBlock } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierProvenStateReader";
+import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
+import type { TimeConfig } from "@/types/time";
 import { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
+import { accountWallet } from "@test/harness/core/slotAccounts";
 import {
     type NodeHandle,
     peer3NodeBin,
@@ -44,6 +53,12 @@ const FUNDED_MNEMONIC =
     "test test test test test test test test test test test junk";
 /** Above the paid lane's floor, so a transaction never asks for the free lane. */
 const TRANSACTION_FEES = { type: 0, gasPrice: 10_000_000_000n };
+/** Creation code that loops until less than 50,000 gas is left and creates a contract without code. */
+const GAS_BURNING_CODE = "0x5b5a6200c35010600057";
+/** Two transactions of this much gas in one block are more than the chain's target for paid gas. */
+const BURNED_GAS = 12_000_000n;
+/** Busy blocks after the base fee rose, so that it holds for as many quiet ones. */
+const SPARE_BUSY_BLOCKS = 3;
 /**
  * Creation code of a contract whose runtime stores what it is called with and
  * logs the slot as its only topic: `sstore(calldata[0:32], calldata[32:64])`,
@@ -150,6 +165,11 @@ export const BLOB_BASE_FEE_CONTRACT =
 /** Creation code of a contract that returns CALLER and ORIGIN, one word each. */
 export const CALLER_AND_ORIGIN_CONTRACT =
     "0x600d80600b6000396000f3" + "336000523260205260406000f3";
+
+/** The funded account that deploys a manager: not the one whose nonces the fixture counts. */
+const MANAGER_DEPLOYER = 1;
+const STATE_MACHINE_GAS_LIMIT = 5_000_000;
+const DISPUTE_EXECUTION_GAS_LIMIT = 1_000_000;
 
 /** A subscription id a light client endpoint gave. */
 type SubscriptionId = string;
@@ -331,9 +351,20 @@ export class LightClientNodeFixture {
         return { proxy, socket: await this.open(proxy.url) };
     }
 
-    /** The reader's best block, once the node's Ethereum RPC serves that block too. */
-    async servedHead(reader: FrontierProvenStateReader): Promise<ProvenBlock> {
-        const head = await reader.head();
+    /** The node's best block, as a reader takes it, once the node's Ethereum RPC serves that block too. */
+    async servedHead(): Promise<ProvenBlock> {
+        const header = new SubstrateHeader(
+            (await this.provider.send(
+                "chain_getHeader",
+                []
+            )) as SubstrateHeaderJson
+        );
+        const head: ProvenBlock = {
+            number: header.number,
+            hash: header.hash,
+            ethereumBlockHash: header.ethereumBlockHash(),
+            stateRoot: header.stateRoot
+        };
         await waitFor(
             async () => (await this.provider.getBlock(head.number)) !== null
         );
@@ -376,6 +407,25 @@ export class LightClientNodeFixture {
         return this.wallet.address;
     }
 
+    /**
+     * Keeps the chain's blocks busy until their base fee has risen, and stays
+     * so for the few quiet blocks a test then reads in: each busy block raises
+     * it by a step, each quiet one lowers it by a step.
+     */
+    async raiseBaseFee(): Promise<void> {
+        const baseFee = async () =>
+            (await this.provider.getBlock("latest"))!.baseFeePerGas!;
+        const fillBlock = () =>
+            Promise.all([
+                this.deploy(GAS_BURNING_CODE, BURNED_GAS),
+                this.deploy(GAS_BURNING_CODE, BURNED_GAS)
+            ]);
+        const lowest = await baseFee();
+        while ((await baseFee()) === lowest) await fillBlock();
+        for (let spare = 0; spare < SPARE_BUSY_BLOCKS; spare++)
+            await fillBlock();
+    }
+
     /** Deploys a contract that stores what it is called with and logs the slot as its topic. */
     deployStoreAndLogContract(): Promise<string> {
         return this.deploy(STORE_AND_LOG_CONTRACT);
@@ -387,6 +437,21 @@ export class LightClientNodeFixture {
         if (!receipt.contractAddress)
             throw new Error("The deployment created no contract");
         return receipt.contractAddress;
+    }
+
+    /** Deploys a state channel manager with `timeConfig`, its state machine and its facets, from an account of their own. */
+    deployManager(timeConfig: TimeConfig): ReturnType<typeof deployFullStack> {
+        return deployFullStack(accountWallet(MANAGER_DEPLOYER, this.provider), {
+            stateMachineArtifact: MathStateMachineArtifact,
+            consumerFacetArtifact: MathConsumerFacetArtifact,
+            stateMachineArgs: [
+                STATE_MACHINE_GAS_LIMIT,
+                DEFAULT_MAX_CHANNEL_PARTICIPANTS
+            ],
+            consumerFacetArgs: [],
+            timeConfig,
+            disputeExecutionGasLimit: DISPUTE_EXECUTION_GAS_LIMIT
+        });
     }
 
     /**

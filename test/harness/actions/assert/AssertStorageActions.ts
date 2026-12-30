@@ -96,6 +96,11 @@ export class AssertStorageActions<
         });
     }
 
+    /**
+     * Waits until the peers hold the same inbound head, another one than
+     * `previousLatestHash`. The same: a peer that missed an earlier message
+     * holds an older head, which also differs from the previous one.
+     */
     honestPeersObserveInboundMessageWait(options?: {
         previousLatestHash?: Hash;
         peerIndices?: number[];
@@ -111,6 +116,7 @@ export class AssertStorageActions<
         );
 
         const condition = async () => {
+            const heads = new Set<Hash>();
             for (const peer of honestPeers) {
                 const latestHash = await this.harness
                     .control(peer)
@@ -119,6 +125,8 @@ export class AssertStorageActions<
                 if (!latestHash || latestHash === options?.previousLatestHash) {
                     return false;
                 }
+                heads.add(latestHash);
+                if (heads.size > 1) return false;
             }
             return true;
         };

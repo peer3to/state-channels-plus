@@ -42,7 +42,10 @@ import { config, createConfig } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { runCleanup } from "@/utils/runCleanup";
 
-import { connectStateChannelManager } from "@/utils/stateChannelManager";
+import {
+    connectStateChannelManager,
+    getFixedManagerSlots
+} from "@/utils/stateChannelManager";
 import { StepTimer } from "@/utils/StepTimer";
 import { reportRootStartupTiming } from "@platform/rootWorkerRuntime";
 import {
@@ -477,7 +480,14 @@ export class P2pRuntimeHostRoot<
 
         // The SCM's subscription is kept from here on, so that the keys its
         // reads prove are pushed current instead of proven again each block.
-        this.chainContext.provider.followContract(payload.scm.address);
+        // The audits run the shared state machine contract on any of its slots,
+        // and every call reads slots of the SCM that belong to no channel.
+        const { provider } = this.chainContext;
+        provider.followContract(
+            payload.scm.address,
+            [payload.stateMachine.address],
+            getFixedManagerSlots(connectedScmContract.interface)
+        );
 
         // Sync clock to DLT while the SCM proxy's configuration is read. A
         // failed read still waits for the sync: the Clock then owns the
@@ -522,6 +532,7 @@ export class P2pRuntimeHostRoot<
             chainFallbackTime: Number(configTimes[2]),
             evidenceTime: Number(configTimes[3])
         });
+        provider.setAgreementTime(timeConfig.agreementTime * 1000);
         this.disputeExecutionGasLimit = Number(disputeExecutionGasLimit);
         this.maxChannelParticipants = Number(maxChannelParticipants);
         this.maxEncodedDisputeBytes = Number(maxEncodedDisputeBytes);

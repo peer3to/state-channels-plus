@@ -13,6 +13,7 @@ import type {
     StreamedLogDeliveryProbe,
     InboundRunRecoveryProbe,
     IsDisputedForkProbe,
+    LogReadBeforeSyncProbe,
     MissingParticipantSnapshotsProbe,
     ReductionChallengeProbe,
     ValidationProbeService
@@ -68,6 +69,12 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
 
     public async runCatchUpFromFirstNode(): Promise<boolean> {
         return this.service.runCatchUpFromFirstNode();
+    }
+
+    public async probeLogReadBeforeSync(
+        read: "catchUp" | "recovery"
+    ): Promise<LogReadBeforeSyncProbe> {
+        return this.service.probeLogReadBeforeSync(read);
     }
 
     public async runCatchUpThroughNode(

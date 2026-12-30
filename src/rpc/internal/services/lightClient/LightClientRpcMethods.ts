@@ -3,33 +3,34 @@ import type {
     LocalCallOutcome,
     LocalEstimateOutcome,
     NodeId,
+    PushedResult,
     ServingState
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
-    PushedReply,
     ReadReply,
-    RemoteLocalCall,
-    RemoteLocalEstimate
+    EncodedLocalCall,
+    EncodedQuantity
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
-import type {
-    ContractAddress,
-    SubscriptionKey
-} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
+import type { SubscriptionKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
 import type { BlockHeader } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import { AInternalRpcMethods } from "@/rpc/internal/AInternalRpcMethods";
 
 export class LightClientRpcMethods extends AInternalRpcMethods<LightClientService> {
     public call(
-        request: RemoteLocalCall,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalCallOutcome>> {
-        return this.service.call(request, blockNumber);
+        return this.service.call(encodedRequest, blockNumber);
     }
     public estimateGas(
-        request: RemoteLocalEstimate,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalEstimateOutcome>> {
-        return this.service.estimateGas(request, blockNumber);
+        return this.service.estimateGas(encodedRequest, blockNumber);
+    }
+    /** Answers at once: the host root asks it over and over, to tell a hung root. */
+    public ping(): true {
+        return true;
     }
     public getStorageAt(
         address: string,
@@ -41,13 +42,13 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     public getBalance(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedBalance: EncodedQuantity }>> {
         return this.service.getBalance(address, blockNumber);
     }
     public getTransactionCount(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedNonce: EncodedQuantity }>> {
         return this.service.getTransactionCount(address, blockNumber);
     }
     public getCode(
@@ -59,12 +60,8 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     public getLatestHeader(): Promise<ReadReply<BlockHeader>> {
         return this.service.getLatestHeader();
     }
-    public subscribed(
-        key: SubscriptionKey,
-        contract: ContractAddress,
-        nodeId: NodeId
-    ): void {
-        this.service.subscribed(key, contract, nodeId);
+    public subscribed(key: SubscriptionKey, nodeId: NodeId): void {
+        this.service.subscribed(key, nodeId);
     }
     public unsubscribed(key: SubscriptionKey): void {
         this.service.unsubscribed(key);
@@ -73,7 +70,7 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
         key: SubscriptionKey,
         message: unknown,
         receivedAt: number
-    ): PushedReply {
+    ): PushedResult {
         return this.service.pushed(key, message, receivedAt);
     }
     public servingChanged(serving: ServingState): void {

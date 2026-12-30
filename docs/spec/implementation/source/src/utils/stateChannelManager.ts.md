@@ -5,6 +5,7 @@
 ## Requirements
 
 - [`REQ-CONTRACT-ARCH-1-9W5390` (Stable external boundary)](../../../../specification/enforcement/contracts.md#req-contract-arch-1-9w5390)
+- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 
 ## UNIT-TEST-MANAGER-BINDING-1-WB503Z
 

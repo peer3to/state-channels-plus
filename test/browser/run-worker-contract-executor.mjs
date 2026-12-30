@@ -2,7 +2,10 @@ import {
     loadBrowserTestDependency,
     startBrowserGateServer
 } from "./browserGateServer.mjs";
-import { launchChromium } from "./chromiumLaunch.js";
+import {
+    launchChromium,
+    nameWebRtcCandidatesByAddress
+} from "./chromiumLaunch.js";
 import {
     startSdkRuntimeServer,
     installSdkRuntimeConfig
@@ -139,6 +142,7 @@ const crashLogServer = await startCrashLogServer();
 try {
     browser = await launchChromium(chromium);
     const page = await browser.newPage();
+    await nameWebRtcCandidatesByAddress(page.context());
     await installSdkRuntimeConfig(page, origin);
     page.setDefaultTimeout(PAGE_TIMEOUT_MS);
     const browserErrors = [];
