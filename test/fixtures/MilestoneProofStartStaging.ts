@@ -207,8 +207,7 @@ export async function stageSplitStartAuditors(
         keepConnection: true
     });
     await h.transition.peerWrite({ peer: earlier, waitForPeers: others });
-    // peersInSyncWait drops finalization for a peer subset: wait for H final
-    // on the other peers directly
+    // The wait needs a minimum height, which peersInSyncWait does not take.
     await h.syncCoordinator.waitForPeersToSync(
         h.getFilteredPeers(others),
         forkId,
