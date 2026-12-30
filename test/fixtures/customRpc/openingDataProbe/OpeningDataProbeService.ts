@@ -34,6 +34,7 @@ import {
 import { errorMessage } from "@/utils/errorMessage";
 import { buildOpenChannel } from "@test/fixtures/buildOpenChannel";
 import { interceptLocalGenesisHook } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
+import { orderedPeerWallet } from "@test/fixtures/orderedPeerWallet";
 import type {
     BalanceStruct,
     OpenChannelStruct
@@ -177,7 +178,7 @@ export type StaleDerivationProbe = {
 };
 
 type StagedAttempt = {
-    wallet: ethers.HDNodeWallet;
+    wallet: ethers.Wallet;
     peerAddress: Address;
     transport: ProbePeerTransport;
     profile: PeerProfile;
@@ -761,11 +762,10 @@ export class OpeningDataProbeService extends ANetworkRpcService<
         targetChannelId?: string
     ): Promise<StagedAttempt> {
         const local = this.localAddress;
-        let wallet = ethers.Wallet.createRandom();
-        const wantPeerAbove = role === "lower";
-        while (compareAddresses(local, wallet.address) < 0 !== wantPeerAbove) {
-            wallet = ethers.Wallet.createRandom();
-        }
+        const wallet = orderedPeerWallet(
+            role === "lower" ? "above" : "below",
+            local
+        );
         const peerAddress = getChecksumAddress(wallet.address);
         const transport = new ProbePeerTransport(this.p2pManager.rpcRouter);
         transport.peerAddress = peerAddress;
