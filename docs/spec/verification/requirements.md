@@ -690,7 +690,7 @@ Specification cases tested: 7/7.
 Specification cases tested: 11/12. Untested: T1.P6.
 
 [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43)
-Specification cases tested: 24/24.
+Specification cases tested: 25/25.
 
 [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w)
 Specification cases tested: 2/2.

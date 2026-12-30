@@ -24145,6 +24145,12 @@
       "peakRssGb": 0.109,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientOneRun.test.ts|LightClient calls that find state missing read what a second subscription pushed at their block after they started, and ask the node for no slot of it": {
+      "durationMs": 924,
+      "avgCores": 0.455,
+      "peakRssGb": 0.151,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientOneRun.test.ts|LightClient calls that find state missing run the EVM once for equal calls made at once and answer each, while a different call and a later equal one run it again": {
       "durationMs": 1596,
       "avgCores": 0.714,

@@ -1,11 +1,14 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { sleep } from "@/utils";
 import { Address } from "@ethereumjs/util";
+import { ENVIRONMENT } from "@test/fixtures/lightClient/HeldProofReader";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import {
+    lightClientAtPushedBlock,
     lightClientOverHeldProofs,
     SERVING_NODE
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
+import { StagedBlock } from "@test/fixtures/lightClient/StagedPartition";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { expect } from "chai";
 import { concat, getAddress, toBeHex } from "ethers";
@@ -281,6 +284,49 @@ describe("LightClient calls that find state missing", function () {
         expect(
             overtaken.requests.flatMap(({ reads }) =>
                 reads.flatMap(({ slots }) => slots)
+            )
+        ).to.be.empty;
+    });
+
+    it("read what a second subscription pushed at their block after they started, and ask the node for no slot of it", async function () {
+        const pushed = await lightClientAtPushedBlock(1);
+        const { block } = await pushed.lightClient.getLatestHeader();
+        const { lightClient, reader } = lightClientOverHeldProofs([sender]);
+        const push = (index: number) =>
+            lightClient.pushed(SUBSCRIPTION, messages[index], Date.now());
+        lightClient.subscribed(SUBSCRIPTION, SERVING_NODE);
+        push(0);
+        // the first subscription reaches the block and holds none of its state
+        const first = "first at the block";
+        lightClient.subscribed(first, SERVING_NODE);
+        lightClient.pushed(
+            first,
+            new StagedBlock(block, ENVIRONMENT),
+            Date.now()
+        );
+
+        const answer = lightClient.call({
+            from: sender,
+            to: contract,
+            data: concat([
+                followedTopic,
+                ...[5, 10, 7].map((word) => toBeHex(word, 32))
+            ])
+        });
+        const senderProof = await reader.requestFor(sender, "code");
+        push(1);
+        reader.answerAccount(senderProof, "0x");
+
+        const { value, block: readAt } = await answer;
+        expect(value).to.deep.equal({ kind: "return", data: "0x" });
+        expect(readAt.hash).to.equal(block.hash);
+        const asked = reader.requests.flatMap(({ reads }) => reads);
+        expect(asked.flatMap(({ slots }) => slots)).to.be.empty;
+        // the contract's code came with the second push too
+        expect(
+            asked.filter(
+                ({ address, code }) =>
+                    code && address.toLowerCase() === contract.toLowerCase()
             )
         ).to.be.empty;
     });
