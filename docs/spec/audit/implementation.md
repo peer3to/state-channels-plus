@@ -2094,3 +2094,11 @@ client is fatal, and the node's unproven answer never replaces a proven one.
 
 **Residual.** A serving node that stays connected and stops pushing holds every read and event back, and so does a node that names a
 block far ahead of the chain. Nothing but the liveness check of the connection ends such a wait.
+
+## Transaction gas cap raised to 23,916,000 — 2026-12-30
+
+The `MAX_TRANSACTION_GAS` default follows the peer3 parachain's `MAX_TX_GAS`, raised from
+17,916,000 to 23,916,000 ([config.ts](../implementation/source/src/utils/config.ts.md),
+[`FIND-GASEST-2-94YFZ6`](open-findings.md#find-gasest-2-94yfz6)). A chain still at 17,916,000 refuses a replay send above that, where the old
+default capped it, and the runtime stops on that refusal, so the new default is released together with the chain's.
+The 17M-budget local EVM tests now start on the default, and `DisputeManager.test.ts` lands a replaying kill on that budget.

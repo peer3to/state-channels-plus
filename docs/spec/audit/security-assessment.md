@@ -503,7 +503,7 @@ gas limit (below). The integrator `try/catch` assumption is no longer needed.
 
 Accepted residual (cost and transaction fit, not correctness): a replay transaction declares its
 estimate without headroom plus the requirement, capped at `MAX_TRANSACTION_GAS` (the peer3
-parachain's 17,916,000 by default) and the block gas limit; with a searching estimator that is about
+parachain's 23,916,000 by default) and the block gas limit; with a searching estimator that is about
 twice the requirement. A runtime whose requirement exceeds the cap does not start (revised
 2026-11-21, Luke). A dispute that bundles several replays needs about one transition budget per
 replay before the last and can still need more than the cap; the node declares it at the cap, so

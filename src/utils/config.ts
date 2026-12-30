@@ -150,7 +150,7 @@ const DEFAULT_CONFIG: Config = {
     GAS_USAGE_SETTLE_BLOCKS: 3,
     // the peer3 parachain runtime's MAX_TX_GAS (TransactionGasLimit). startup
     // refuses a replay requirement above it; the work around a replay must fit too
-    MAX_TRANSACTION_GAS: 17_916_000,
+    MAX_TRANSACTION_GAS: 23_916_000,
     // Crash log collection is enabled when upload endpoint is configured.
     CRASH_LOG_UPLOAD_ENDPOINT: "",
     CRASH_LOG_API_TOKEN: "",

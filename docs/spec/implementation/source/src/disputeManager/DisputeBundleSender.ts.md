@@ -41,3 +41,4 @@ Replay sends funded upfront
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P32` — a non-replaying kill lands at its estimate plus the signer's headroom while the replay-gas read would fail, because it never reads it
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P33` — a dispute whose only fraud proof replays nothing (`BlockDoubleSign`) sends its bundle at its estimate plus the signer's headroom and reads neither the replay gas nor the latest block
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P34` — a bundle that kills a dispute without a reason (no replay) and carries an invalid-transition fraud proof (replays) is sent at its estimate plus the replay gas
+- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P35` — a replaying kill on a 17M transition budget, whose replay gas is most of `MAX_TRANSACTION_GAS`, is sent at `MAX_TRANSACTION_GAS`, is mined and slashes the disputer

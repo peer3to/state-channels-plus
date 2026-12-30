@@ -130,6 +130,7 @@ The gas-limit cases (staging in `test/fixtures/ReplayGasLimitStaging.ts`) send r
 - `a dispute that kills a timeout dispute by refuting it with posted calldata sends its bundle at its estimate plus the replay requirement, and the kill lands`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P24
 - `a kill whose state proof holds a block with an invalid transition replays it and lands at its estimate plus the replay requirement`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P25
 - `a poker-sized transition budget's timeout refutation kill lands within MAX_TRANSACTION_GAS at its estimate plus the replay requirement`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P22
+- `a timeout refutation kill whose replay requirement fills most of MAX_TRANSACTION_GAS is sent at MAX_TRANSACTION_GAS and lands`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P35
 - `the dispute and kill sends share one replay requirement read`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P10
 - `a failed replay requirement read is fatal for the dispute: nothing is sent and it is not read again`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P12
 - `a failed replay requirement read is fatal for the kill: nothing is sent, it is not read again and the disputer stays unslashed`: UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P13
