@@ -24355,6 +24355,12 @@
       "peakRssGb": 0.149,
       "measurementReason": null
     },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node answers two reads from the light client when the socket reopens while the node fails the question of its methods, and ends nothing": {
+      "durationMs": 4416,
+      "avgCores": 0.095,
+      "peakRssGb": 0.165,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node asks for the endpoints again once the socket reopened, and subscribes no node that then lists none": {
       "durationMs": 1701,
       "avgCores": 0.67,
@@ -24443,6 +24449,12 @@
       "durationMs": 841,
       "avgCores": 1.034,
       "peakRssGb": 0.172,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node knows the network of a connected node as soon as it is built, without a retry": {
+      "durationMs": 663,
+      "avgCores": 0.302,
+      "peakRssGb": 0.086,
       "measurementReason": null
     },
     "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider over a scripted node logs the counts once when it is destroyed, also when it is destroyed again": {

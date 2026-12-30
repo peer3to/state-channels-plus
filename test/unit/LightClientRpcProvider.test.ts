@@ -13,6 +13,7 @@ import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { isError, MaxUint256, toBeHex, toQuantity } from "ethers";
+import { setImmediate } from "node:timers/promises";
 
 const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 const STORAGE_READ = [CONTRACT, "0x0", "latest"];
@@ -21,6 +22,8 @@ const NODE_ANSWER = "0x1";
 const HEAD_WAIT_BLOCK_MS = 1_000;
 /** The block time between two passes over the nodes of a read none answers. */
 const PASS_BLOCK_MS = 200;
+/** The block time between two tries that leaves a dropped socket time to reopen. */
+const REOPEN_BLOCK_MS = 2_000;
 const RECORDED_BLOCK = toQuantity(peer3CallProof.number);
 const ENDPOINTS_LISTED = {
     result: {
@@ -93,6 +96,52 @@ describe("LightClientRpcProvider over a scripted node", function () {
                 message.includes("LC endpoints")
             )
         ).to.deep.equal([NO_LC_ENDPOINTS_MESSAGE]);
+    });
+
+    it("knows the network of a connected node as soon as it is built, without a retry", async function () {
+        const { logger } = recordingLogger("error");
+        const built = new LightClientRpcProvider(
+            [nodeProvider],
+            logger,
+            PEER3_LIGHT_CLIENT_CHAIN,
+            { dedicatedThread: false }
+        );
+        try {
+            // the node knows its chain already: no timer is needed, a retry waits a second
+            await setImmediate();
+
+            // throws while no network is known
+            expect(built._network.chainId).to.equal(1n);
+        } finally {
+            built.destroy();
+        }
+    });
+
+    it("answers two reads from the light client when the socket reopens while the node fails the question of its methods, and ends nothing", async function () {
+        await stageBlockTime(REOPEN_BLOCK_MS);
+        node.answerRequests("rpc_methods", {
+            error: { code: -32000, message: "busy" }
+        });
+        const reads = [0, 1].map(() => provider.send("eth_blockNumber", []));
+        await waitFor(() => node.requestCount("rpc_methods") === 2);
+
+        // the last try of the old question fails, the new one is answered
+        node.dropSockets();
+        await waitFor(() => !nodeProvider.isConnected);
+        await waitFor(() => nodeProvider.isConnected);
+        // premise: the old question's last try is still to come
+        expect(node.requestCount("rpc_methods")).to.equal(2);
+        node.serveRecordedBlock();
+        node.answerNextRequest("rpc_methods", {
+            error: { code: -32000, message: "busy" }
+        });
+
+        expect(await Promise.all(reads)).to.deep.equal([
+            RECORDED_BLOCK,
+            RECORDED_BLOCK
+        ]);
+        expect(node.requestCount("rpc_methods")).to.equal(4);
+        expect(fatals.errors).to.deep.equal([]);
     });
 
     it("treats a node that lists only one of the light client endpoints as without them", async function () {

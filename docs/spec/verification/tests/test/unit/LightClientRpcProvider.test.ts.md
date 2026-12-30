@@ -46,3 +46,5 @@ The suite builds the SDK's `LightClientRpcProvider` over one real `RpcNodeProvid
 - `asks a node it passed over for its methods again once the other node is gone, and answers from the light client on it`: REQ-LC-4-E29Y46.T1.P15
 - `asks a node it passed over for its methods again once its socket reopened, and subscribes it`: REQ-LC-4-E29Y46.T1.P16
 - `asks every node it passed over again once the serving node is gone, and ends nothing while one of them lists its endpoints`: REQ-LC-4-E29Y46.T1.P17
+- `knows the network of a connected node as soon as it is built, without a retry`: UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P16
+- `answers two reads from the light client when the socket reopens while the node fails the question of its methods, and ends nothing`: REQ-LC-4-E29Y46.T1.P18

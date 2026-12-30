@@ -678,7 +678,7 @@ Specification cases tested: 29/32. Untested: T1.P4, T1.P16, T1.P40.
 Specification cases tested: 11/11.
 
 [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46)
-Specification cases tested: 15/15.
+Specification cases tested: 16/16.
 
 [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../specification/runtime/light-client.md#req-lc-5-mm0bm9)
 Specification cases tested: 10/10.

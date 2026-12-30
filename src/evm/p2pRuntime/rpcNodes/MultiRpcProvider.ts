@@ -474,12 +474,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         return Promise.all(requests.map((request) => this.answer(request)));
     }
 
-    // Overrides JsonRpcApiProvider._detectNetwork: the serving node already
+    // Overrides JsonRpcApiProvider._detectNetwork: a connected node already
     // knows the chain its socket served, so its network is taken instead of
     // sending eth_chainId through it again. With no node connected the
-    // default asks the first node that connects.
+    // default asks the first node that connects. The constructor starts it,
+    // so it calls nothing a subclass overrides.
     override async _detectNetwork(): Promise<Network> {
-        const node = this.servingNode();
+        const node = this.firstConnectedNode();
         return node ? await node.getNetwork() : await super._detectNetwork();
     }
 
@@ -554,6 +555,10 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         super.destroy();
         this.releaseConnectionWaiters();
         this.releaseHeadWaiters();
+    }
+
+    private firstConnectedNode(): RpcNodeProvider | undefined {
+        return this.nodes.find((node) => node.isConnected);
     }
 
     /** The highest head any node's open socket pushed, or undefined when none did. */
@@ -632,7 +637,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
 
     /** The node a request goes to now: the first with an open socket. */
     protected servingNode(): RpcNodeProvider | undefined {
-        return this.nodes.find((node) => node.isConnected);
+        return this.firstConnectedNode();
     }
 
     /**
