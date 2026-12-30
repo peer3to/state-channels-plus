@@ -50,7 +50,7 @@ Proof application
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9` — ForgedInboundMessageBlock valid
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P10` — BlockInvalidStateTransition invalid→self-slash
 - [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P11` — WrongGenesis invalid→self-slash
-- [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12` — InvalidTimestamp invalid→self-slash
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12` — InvalidTimestamp invalid→self-slash
 - [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P13` — ForgedInboundMessageBlock invalid→self-slash
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P14` — WrongGenesis naming an origin fork with no dispute window reverts `RaceConditionDisputeWindowNotOpen(channelId, originForkId)` instead of a kill-period deadline
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P15` — WrongGenesis against an open dispute window whose kill period is still running reverts `RaceConditionDisputeKillPeriodNotExpired(killPeriodEnd, currentTimestamp)`, with the deadline measured from the last evidence submission and strictly ahead of the current timestamp
@@ -94,8 +94,8 @@ Proof application
 
 Timestamp-fraud predicate
 
-- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for block one (previous block: the unsigned block zero) and for a later block (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures
-- Oracle: A boolean verdict only: never reverts on any input, never flags an honestly-skewed block, flips exactly at each branch’s deadline, is a single contiguous valid interval, ignores channel/fork identity, and is inert for an unauthentic block; no state is written and no participant is slashed by the predicate
+- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for block one (previous block: the unsigned block zero) and for a later block (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures; for a later block also with the previous block posted before or after its signed time, with and without the next author's signature on it, and with a correct, missing or wrong posting time in the proof
+- Oracle: A boolean verdict only: never reverts on any input, never flags an honestly-skewed block, flips exactly at each branch’s deadline, is a single contiguous valid interval, ignores channel/fork identity while the previous block is not posted, and is inert for an unauthentic block; a post moves the upper bound only when it is later than the signed time, and a posting time that does not match the commitment proves nothing; no state is written and no participant is slashed by the predicate
 
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P1` — block-one branch never reverts on arbitrary timestamps
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P2` — later-block branch never reverts on arbitrary timestamps
@@ -105,6 +105,10 @@ Timestamp-fraud predicate
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P6` — first-block grace boundary and one second past it
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P7` — a later block gets no first-block grace: boundary and one second past it
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P8` — a forged author signature makes the proof inert at any timestamp
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P9` — previous block signed more than `p2pTime` after its own post: valid from its signed timestamp up to `p2pTime` later, fraud one second outside either bound
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P10` — previous block posted after its signed timestamp: valid from its signed timestamp up to `p2pTime` after the post, fraud one second outside either bound
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P11` — previous block posted after its signed timestamp and signed by the next author: valid up to `p2pTime` after the signed timestamp, fraud one second past it
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P12` — a posted previous block with a missing or understated posting time in the proof: no fraud, for a block that the committed posting time proves fraudulent
 
 ## UNIT-TEST-SM-FRAUD-PROOF-1-S1Q656
 

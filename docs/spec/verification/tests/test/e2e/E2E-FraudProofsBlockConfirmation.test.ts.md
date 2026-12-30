@@ -38,6 +38,11 @@ One wrong-genesis case first posts a snapshot that moves the fork past its genes
 signed the stored block one, so its forged block gives a conflicting-histories proof, and the honest
 peers resolve without it.
 
+One case attacks an honest author: the attacker signs block one as far ahead as allowed and posts it at
+once, more than `p2pTime` before its signed time. The next writer answers with the unmodified SDK, the
+other honest peer accepts the answer without a dispute, and the attacker's invalid-timestamp proof
+against the answer slashes only the attacker.
+
 ## Tests
 
 - `queued future block accepts later calldata event and executes after predecessor`: REQ-BLOCK-PIPE-4-CF52J6.T1.P1, REQ-RPC-4-9VX0B9.T1.P2, REQ-GOSSIP-4-J5Z4DF.T1.P23, REQ-BLOCK-PIPE-1-SS24D1.T1.P6
@@ -51,6 +56,7 @@ peers resolve without it.
 - `wrong genesis after a snapshot moved the fork past genesis → ConflictingHistories: the forger, a signer of the stored block one, is slashed`: INV-ENFFP-1-BGVZN4.T1.P22
 - `unexpected next leader → BlockInvalidStateTransition`: REQ-FIN-5-DH29VZ.T1.P4
 - `invalid timestamp → InvalidTimestamp`: REQ-BLOCK-PIPE-8-N529VH.T1.P6, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P8
+- `an attacker posts a turn signed as far ahead as allowed → an honest peer accepts the honest answer, and the attacker's invalid-timestamp proof against it slashes only the attacker`: REQ-TIME-4-83V27Z.T1.P18, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12
 - `broken inbound chain → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P8
 - `forged inbound message → ForgedInboundMessageBlock`: REQ-BLOCK-PIPE-8-N529VH.T1.P7, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9
 - `applyTransaction failure → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P9

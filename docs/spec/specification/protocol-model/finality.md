@@ -227,9 +227,9 @@ as calldata on-chain
   `p2pTime + agreementTime + chainFallbackTime` (+ grace); the chain rejects later posts, which
   protects the author from posting a block that is already late. Another author's client can choose a later value, so
   peers still check the posting time themselves ([time.md §5.2](./time.md)).
-- **Extra time granted.** A post moves the reference time of the next writer to the posting time, unless that
-  writer signed the posted block ([time.md §5.2 and §5.3](./time.md)). `evidenceTime` is not part of this: it is the
-  extra time of a fork's first block only. An ordinary timeout dispute against an author who posted calldata for
+- **Extra time granted.** A post moves the reference time of the next writer to the posting time when that is
+  later than the block's signed time, unless that writer signed the posted block
+  ([time.md §5.2 and §5.3](./time.md)). `evidenceTime` is not part of this: it is the extra time of a fork's first block only. An ordinary timeout dispute against an author who posted calldata for
   the claimed height is rejected on-chain (`RaceConditionDisputeTimeoutCalldataPosted`,
   `DisputeManagerFacet._disputeRaceConditionCheck`); a forced timeout is not
   ([`REQ-DIS-10-SAHJBN`](../disputes/disputes.md#req-dis-10-sahjbn)).

@@ -337,7 +337,7 @@ contract FraudProofFacet is StateChannelCommon {
                 bytes32 expectedCommitment =
                     keccak256(abi.encode(proof.previousBlock, proof.previousBlockOnChainTimestamp));
                 if (commitment != expectedCommitment) return false;
-                relevantTimestamp = proof.previousBlockOnChainTimestamp;
+                relevantTimestamp = Math.max(relevantTimestamp, proof.previousBlockOnChainTimestamp);
             }
         }
 
