@@ -11,7 +11,7 @@ harness deploys the proxy and hands back its full routed surface), building sign
 `InvalidTimestampProof`s for both branches: block one (previous block: the unsigned block
 zero) and a later block (previous signed block). The oracles are the boolean verdicts of the predicate: neither branch
 ever reverts on attacker-influenceable timestamps, the valid-timestamp region is one contiguous
-interval (no valid/invalid/valid holes), the verdict is insensitive to `channelId`/`forkId`,
+interval (no valid/invalid/valid holes), the verdict on block one is insensitive to `channelId`/`forkId`,
 honest skew up to `evidenceTime + P2P_TIME` is never flagged, the first-block grace boundary and
 the later-block no-grace boundary flip at exactly +1 second, the later-block bound runs from the later
 of the signed and the posting time of the previous block, and a forged author signature makes

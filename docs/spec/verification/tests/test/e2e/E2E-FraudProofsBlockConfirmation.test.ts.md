@@ -56,7 +56,7 @@ against the answer slashes only the attacker.
 - `wrong genesis after a snapshot moved the fork past genesis → ConflictingHistories: the forger, a signer of the stored block one, is slashed`: INV-ENFFP-1-BGVZN4.T1.P22
 - `unexpected next leader → BlockInvalidStateTransition`: REQ-FIN-5-DH29VZ.T1.P4
 - `invalid timestamp → InvalidTimestamp`: REQ-BLOCK-PIPE-8-N529VH.T1.P6, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P8
-- `an attacker posts a turn signed as far ahead as allowed → an honest peer accepts the honest answer, and the attacker's invalid-timestamp proof against it slashes only the attacker`: REQ-TIME-4-83V27Z.T1.P18
+- `an attacker posts a turn signed as far ahead as allowed → an honest peer accepts the honest answer, and the attacker's invalid-timestamp proof against it slashes only the attacker`: REQ-TIME-4-83V27Z.T1.P18, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12
 - `broken inbound chain → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P8
 - `forged inbound message → ForgedInboundMessageBlock`: REQ-BLOCK-PIPE-8-N529VH.T1.P7, UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9
 - `applyTransaction failure → BlockInvalidStateTransition`: REQ-BLOCK-PIPE-8-N529VH.T1.P9

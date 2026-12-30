@@ -50,7 +50,7 @@ Proof application
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P9` — ForgedInboundMessageBlock valid
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P10` — BlockInvalidStateTransition invalid→self-slash
 - [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P11` — WrongGenesis invalid→self-slash
-- [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12` — InvalidTimestamp invalid→self-slash
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P12` — InvalidTimestamp invalid→self-slash
 - [ ] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P13` — ForgedInboundMessageBlock invalid→self-slash
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P14` — WrongGenesis naming an origin fork with no dispute window reverts `RaceConditionDisputeWindowNotOpen(channelId, originForkId)` instead of a kill-period deadline
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P15` — WrongGenesis against an open dispute window whose kill period is still running reverts `RaceConditionDisputeKillPeriodNotExpired(killPeriodEnd, currentTimestamp)`, with the deadline measured from the last evidence submission and strictly ahead of the current timestamp
@@ -94,8 +94,8 @@ Proof application
 
 Timestamp-fraud predicate
 
-- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for block one (previous block: the unsigned block zero) and for a later block (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures
-- Oracle: A boolean verdict only: never reverts on any input, never flags an honestly-skewed block, flips exactly at each branch’s deadline, is a single contiguous valid interval, ignores channel/fork identity, and is inert for an unauthentic block; no state is written and no participant is slashed by the predicate
+- Setup: `hasInvalidTimestamp(InvalidTimestampProof)` through the deployed diamond, for block one (previous block: the unsigned block zero) and for a later block (previous signed block), over attacker-chosen timestamps, channel/fork ids and signatures; for a later block also with the previous block posted before or after its signed time, with and without the next author's signature on it, and with a correct, missing or wrong posting time in the proof
+- Oracle: A boolean verdict only: never reverts on any input, never flags an honestly-skewed block, flips exactly at each branch’s deadline, is a single contiguous valid interval, ignores channel/fork identity while the previous block is not posted, and is inert for an unauthentic block; a post moves the upper bound only when it is later than the signed time, and a posting time that does not match the commitment proves nothing; no state is written and no participant is slashed by the predicate
 
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P1` — block-one branch never reverts on arbitrary timestamps
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P2` — later-block branch never reverts on arbitrary timestamps
