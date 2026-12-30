@@ -22,6 +22,16 @@ explicit black-box plan and permutation set; the newly added clock-boundary, sep
 and opened-non-participant permutations are planned but not yet covered by executable evidence;
 engineer disposition remains pending.
 
+## 2026-12-30 — An early post does not shorten the next author's time
+
+The invalid-timestamp proof measured a block from its predecessor's posting time alone. A predecessor
+signed more than `p2pTime` after its own post then left no valid timestamp, so every next block was fraud
+and an honest author could be slashed. The reference is now the later of the signed and the posting time,
+which the timeout deadline and the participant's own checks already used
+([`REQ-TIME-4-83V27Z` (Timeouts/fraud proofs/slashing use only objectively validated timestamps)](../specification/protocol-model/time.md#req-time-4-83v27z), case
+[`REQ-TIME-4-83V27Z.T1.P18`](../specification/protocol-model/time.md#req-time-4-83v27z.t1.p18)). Engineer review
+of the reworded rule is pending.
+
 ## 2026-12-24 — Join countersignatures cover the snapshot
 
 First merged as PR #642 (2026-12-09), reverted by #649, and taken over again after #651 with a simpler request.

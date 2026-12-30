@@ -1,6 +1,5 @@
 // @spec-test-coverage-ignore: far-ahead turn staging exercised by the mapped E2E-FraudProofsBlockConfirmation declaration
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import { BlockValidationResult } from "@/types";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import { Codec } from "@/utils";
 import { latestBlockOf } from "@test/fixtures/HiddenPredecessorStaging";
@@ -9,89 +8,75 @@ import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
-/**
- * `attacker` signs its blocks with the latest timestamp the protocol allows.
- * It accepts and signs answers dated ahead of its clock, so the honest peer
- * never posts them.
- */
-async function runAheadOfTime(
+/** `author` signs its blocks with the latest timestamp the protocol allows. */
+async function stampLatestAllowedTime(
     h: MathPeerTestHarness,
-    attacker: Peer
+    author: Peer
 ): Promise<void> {
-    await h.execOnHost(
-        attacker,
-        (sm, args) => {
-            const production = sm.blockProductionService;
-            const adjust =
-                production["adjustTimestampIfNeeded"].bind(production);
-            production["adjustTimestampIfNeeded"] = (tx, previousBlock) => {
-                tx.header.timestamp = BigInt(Number.MAX_SAFE_INTEGER);
-                adjust(tx, previousBlock);
-            };
-            sm.blockValidationStrategy.subjectiveInvalidTimestampDetected =
-                async () => args.accept;
-            return true;
-        },
-        { accept: BlockValidationResult.SUCCESS }
-    );
+    await h.execOnHost(author, (sm) => {
+        const production = sm.blockProductionService;
+        const adjust = production["adjustTimestampIfNeeded"].bind(production);
+        production["adjustTimestampIfNeeded"] = (tx, previousBlock) => {
+            tx.header.timestamp = BigInt(Number.MAX_SAFE_INTEGER);
+            adjust(tx, previousBlock);
+        };
+        return true;
+    });
 }
 
 /**
- * The next writer of two, the attacker, signs its turns as far ahead as
- * allowed and posts each at once, until one is signed more than `p2pTime`
- * after its own post. The honest peer answers with its unmodified SDK, which
- * does not sign a posted turn. The attacker then accuses the last answer. Only the accuser is slashed.
+ * Three peers at genesis. The attacker signs block one as far ahead as the
+ * first-block grace allows and posts it at once, more than `p2pTime` before
+ * its signed time. The next writer answers with its unmodified SDK and the
+ * third peer validates the answer. The attacker then accuses the answer.
  */
-export async function assertAnswerToFarAheadPostsIsNotSlashed(
+export async function assertAnswerToFarAheadPostIsNotSlashed(
     h: MathPeerTestHarness
 ): Promise<void> {
     const forkId = h.activeForkId!;
-    const { index } = await h.query.getNextPeerToWrite();
-    const [attacker, honest] = [h.getPeer(index), h.getPeer(1 - index)];
+    const attacker = h.getPeer((await h.query.getNextPeerToWrite()).index);
     h.contextApi.markMaliciousPeer({ maliciousPeerIndex: attacker.index });
-    await runAheadOfTime(h, attacker);
-    // it posts each turn itself, at once
+    await stampLatestAllowedTime(h, attacker);
+    // it posts the turn itself, at once
     await h
         .control(attacker)
         .stub.stubSuppressMaybePostBlockOnChain()
         .request();
+    await h.transition.peerWrite({
+        peer: attacker.index,
+        waitForPeers: [attacker.index]
+    });
+    const turn = await latestBlockOf(h, attacker, forkId);
+    const { onChainTimestamp } =
+        await h.transition.postBlockCalldataOnChainWait(
+            attacker,
+            turn.encodedSignedBlock
+        );
+    const { p2pTime } = await h.execOnHost(attacker, (sm) => sm.timeConfig);
+    expect(
+        turn.block.timestamp,
+        "premise - the turn is signed more than p2pTime after its own post"
+    ).to.be.greaterThan(onChainTimestamp + p2pTime);
 
-    const waitForHeight = (peer: Peer, minHeight: number) =>
-        h.syncCoordinator.waitForPeersToSync([peer], forkId, {
+    const honest = h.peers.filter(({ index }) => index !== attacker.index);
+    const waitForHonest = (minHeight: number) =>
+        h.syncCoordinator.waitForPeersToSync(honest, forkId, {
             minHeight,
             waitForFinalization: false
         });
-    const playPostedTurn = async () => {
-        await h.transition.peerWrite({
-            peer: attacker.index,
-            waitForPeers: [attacker.index]
-        });
-        const turn = await latestBlockOf(h, attacker, forkId);
-        const { onChainTimestamp } =
-            await h.transition.postBlockCalldataOnChainWait(
-                attacker,
-                turn.encodedSignedBlock
-            );
-        await waitForHeight(honest, turn.block.height);
-        await h.transition.peerWrite({
-            peer: honest.index,
-            waitForPeers: [honest.index]
-        });
-        const answer = await latestBlockOf(h, honest, forkId);
-        expect(answer.block.author).to.equal(honest.address);
-        expect(answer.block.previousBlockHash).to.equal(turn.block.hash);
-        return { turn, onChainTimestamp, answer };
-    };
-    const { p2pTime } = await h.execOnHost(honest, (sm) => sm.timeConfig);
-    let round = await playPostedTurn();
-    while (round.turn.block.timestamp <= round.onChainTimestamp + p2pTime) {
-        await waitForHeight(attacker, round.answer.block.height);
-        round = await playPostedTurn();
-    }
-    const { turn, onChainTimestamp, answer } = round;
+    await waitForHonest(turn.block.height);
+    const { index } = await h.query.getNextPeerToWrite();
+    await h.transition.peerWrite({ peer: index, waitForPeers: [index] });
+    const answer = await latestBlockOf(h, h.getPeer(index), forkId);
+    expect(answer.block.previousBlockHash).to.equal(turn.block.hash);
+    await waitForHonest(answer.block.height);
+    await h.assert.dispute.didNotInitiate({
+        peers: honest.map((peer) => peer.index)
+    });
+
     await applyFraudProof(h, attacker.p2pInstance.stateChannelManagerContract, {
         proofType: toSolidityFraudProofType(FraudProofType.InvalidTimestamp),
-        slashes: [honest.address],
+        slashes: [answer.block.author],
         encodedProof: Codec.encode(
             {
                 invalidBlock: answer.block.signedBlock,

@@ -222,6 +222,20 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         assertTrue(diamond.hasInvalidTimestamp(proof), "the post extended the signer's time");
     }
 
+    // the accuser supplies the posting time: only the committed one proves anything
+    function test_hasInvalidTimestamp_wrongPostingTimeProvesNothing() public {
+        uint256 signedAt = 1e6;
+        uint256 postedAt = signedAt + 1;
+        _postBlockOne(signedAt, postedAt);
+
+        InvalidTimestampProof memory proof = _afterPostProof(postedAt + P2P_TIME + 1, signedAt, postedAt);
+        assertTrue(diamond.hasInvalidTimestamp(proof), "premise: fraud under the committed posting time");
+        proof.previousBlockOnChainTimestamp = 0;
+        assertFalse(diamond.hasInvalidTimestamp(proof), "a missing posting time proved fraud");
+        proof.previousBlockOnChainTimestamp = signedAt;
+        assertFalse(diamond.hasInvalidTimestamp(proof), "an understated posting time proved fraud");
+    }
+
     // forged signature must be inert regardless of timestamps
     function testFuzz_hasInvalidTimestamp_forgedSignatureInert(uint256 fraudTimestamp, uint256 prev) public {
         prev = bound(prev, 0, 1e30);

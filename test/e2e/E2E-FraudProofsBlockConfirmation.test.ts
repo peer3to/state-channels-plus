@@ -3,7 +3,7 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 import { FraudProofType } from "@/types/sol-enums";
 import { Codec, tryDecodeCustomError, Type } from "@/utils";
 import type { BlockBundle } from "@test/fixtures/customRpc/harnessControl/services/query/QueryRpcMethods";
-import { assertAnswerToFarAheadPostsIsNotSlashed } from "@test/fixtures/FarAheadPostStaging";
+import { assertAnswerToFarAheadPostIsNotSlashed } from "@test/fixtures/FarAheadPostStaging";
 import { stageChainPastGenesis } from "@test/fixtures/WrongGenesisPastGenesisStaging";
 import { MathTestSession as TestSession, sleep } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -743,10 +743,10 @@ describe("E2E: Block Fraud Proofs", function () {
         await h.assert.sync.onlyHonestPeersInSync();
     });
 
-    it("an attacker posts turns signed as far ahead as allowed and accuses the honest answer of an invalid timestamp → the honest player is not slashed, the accuser is", async function () {
+    it("an attacker posts a turn signed as far ahead as allowed → an honest peer accepts the honest answer, and the attacker's invalid-timestamp proof against it slashes only the attacker", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(2, 2);
-        await assertAnswerToFarAheadPostsIsNotSlashed(h);
+        await h.lifecycle.start(3, 0);
+        await assertAnswerToFarAheadPostIsNotSlashed(h);
     });
 
     it("broken inbound chain → BlockInvalidStateTransition", async function () {
