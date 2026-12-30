@@ -4,9 +4,9 @@
 ARG NODE_IMAGE=node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 ARG FOUNDRY_IMAGE=ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd
 # the parachain dev node for --parachain runs, published by peer3-parachain
-# (peer3-parachain b6a5c63), pulled from the private GHCR package. Worker
+# (peer3-parachain 7923f8e), pulled from the private GHCR package. Worker
 # protocol 17 needs a node with `--light-client`
-ARG PEER3_NODE_IMAGE=ghcr.io/peer3to/zero-fee-node@sha256:4535a2dd1016c8f2ba8732dbd76db59cbeed68d8d0ba5355a9d4f9d0fb3f1ef6
+ARG PEER3_NODE_IMAGE=ghcr.io/peer3to/zero-fee-node@sha256:5939c2b95f3b477e4f27b2d1dee79673cd3e294c2d74697ab9d6f6097d9f5947
 FROM ${FOUNDRY_IMAGE} AS foundry
 FROM ${PEER3_NODE_IMAGE} AS peer3node
 
