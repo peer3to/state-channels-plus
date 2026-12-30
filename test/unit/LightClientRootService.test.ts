@@ -2,6 +2,7 @@ import {
     encodeLocalCall,
     encodeQuantity
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
+import { isRootDisposedError } from "@/rpc/internal/RemoteRoot";
 import { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import { getThreadResources } from "@/utils/threadResources";
 import {
@@ -355,7 +356,8 @@ describe("LightClientService over its RPC surface", function () {
 
         await hostRoot.dispose();
 
-        expect(await outcome).to.be.instanceOf(Error);
+        const error = await outcome;
+        expect(isRootDisposedError(error), String(error)).to.equal(true);
     });
 
     it("fails its start for a chain it does not know", async function () {

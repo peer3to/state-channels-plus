@@ -1,5 +1,5 @@
 import { encodeLocalCall } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
-import { RootHungError } from "@/rpc/internal/RemoteRoot";
+import { isRootDisposedError, RootHungError } from "@/rpc/internal/RemoteRoot";
 import { getThreadResources } from "@/utils/threadResources";
 import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
 import {
@@ -198,7 +198,8 @@ describe("LightClientService in a worker", function () {
 
         await hostRoot.dispose();
 
-        expect(await outcome).to.be.instanceOf(Error);
+        const error = await outcome;
+        expect(isRootDisposedError(error), String(error)).to.equal(true);
     });
 
     it("serves and disposes under its owner when the host root is disposed first", async function () {
