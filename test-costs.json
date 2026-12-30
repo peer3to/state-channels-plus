@@ -8377,6 +8377,12 @@
       "peakRssGb": 1.349,
       "measurementReason": null
     },
+    "hardhat|test/harness/PeersInSyncWait.test.ts|peersInSyncWait a wait for finalization over named peers does not pass while one of them holds a head without all signatures; without it the same peers are in sync": {
+      "durationMs": 13761,
+      "avgCores": 0.302,
+      "peakRssGb": 0.742,
+      "measurementReason": null
+    },
     "hardhat|test/harness/RpcNodeWithoutLightClient.test.ts|Harness: RPC nodes without the light client a peer behind a proxy without the light client methods subscribes to no pushed state and has its node answer every chain read": {
       "durationMs": 9165,
       "avgCores": 0.576,
