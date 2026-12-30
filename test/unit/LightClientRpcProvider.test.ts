@@ -60,6 +60,7 @@ describe("LightClientRpcProvider over a scripted node", function () {
 
     afterEach(async function () {
         provider.destroy();
+        await restoreClock();
         await node.close();
         await fatals.stop();
     });
@@ -704,7 +705,6 @@ describe("LightClientRpcProvider over a scripted node", function () {
 
         afterEach(async function () {
             overBoth.destroy();
-            await restoreClock();
             await ahead.close();
         });
 
