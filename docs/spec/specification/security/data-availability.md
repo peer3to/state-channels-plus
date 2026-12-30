@@ -65,15 +65,15 @@ Where the extra time is granted:
 - **Timeouts.** A participant may be timed out only strictly after the timeout deadline
   `previousTimestamp + [evidenceTime for block one] + p2pTime + agreementTime + chainFallbackTime`
   ([`REQ-DIS-10-SAHJBN`](../disputes/disputes.md#req-dis-10-sahjbn)). When the predecessor was posted before the timeout was uploaded, and the participant had not
-  signed it, `previousTimestamp` is the posting time. The author therefore always has the on-chain fallback window before silence becomes a timeout.
+  signed it, `previousTimestamp` is the posting time when that is later. The author therefore always has the on-chain fallback window before silence becomes a timeout.
 - **Block timestamps.** The `InvalidTimestamp` fraud proof measures a block's timestamp against
   `p2pTime` from its parent; block one is measured against
   genesis block zero with the same first-block grace — valid up to
   `genesisTimestamp + evidenceTime + p2pTime`, and never before the genesis. If the parent was
-  posted as block calldata, the **on-chain posting timestamp replaces the parent's claimed
-  timestamp** as the reference point
-  Posting on-chain thus objectively re-anchors "when the data became available" and grants the
-  next author fresh time from that anchor. A participant who already signed the parent forfeits
+  posted as block calldata, the **later of the on-chain posting timestamp and the parent's claimed
+  timestamp** is the reference point.
+  A later post thus objectively re-anchors "when the data became available" and grants the
+  next author fresh time from that anchor; an earlier post never shortens its time. A participant who already signed the parent forfeits
   this extra time (the forfeit-of-extra-time rule: its signature proves earlier possession).
 
 **<a id="req-da-2-kyz70m"></a>`REQ-DA-2-KYZ70M`.** The specification of any timing-sensitive rule MUST state which of these windows it

@@ -129,7 +129,7 @@ function invalidTransitionProof(
 }
 
 /** Sends the proof with the SDK signers' gas headroom: a leave's snapshot can land first and raise the cost. */
-async function applyFraudProof(
+export async function applyFraudProof(
     h: MathPeerTestHarness,
     submitter: StateChannelManagerInterface,
     fraudProof: FraudProofStruct

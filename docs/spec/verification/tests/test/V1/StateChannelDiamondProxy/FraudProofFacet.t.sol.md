@@ -13,7 +13,8 @@ zero) and a later block (previous signed block). The oracles are the boolean ver
 ever reverts on attacker-influenceable timestamps, the valid-timestamp region is one contiguous
 interval (no valid/invalid/valid holes), the verdict is insensitive to `channelId`/`forkId`,
 honest skew up to `evidenceTime + P2P_TIME` is never flagged, the first-block grace boundary and
-the later-block no-grace boundary flip at exactly +1 second, and a forged author signature makes
+the later-block no-grace boundary flip at exactly +1 second, the later-block bound runs from the later
+of the signed and the posting time of the previous block, and a forged author signature makes
 the proof inert. The predicate obligation `UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04` is what this suite proves, and each of its
 permutations maps to exactly one declaration below. Three further declarations drive
 `runFraudProof` itself on a `WrongGenesisHarness` (the facet deployed against its own storage,
@@ -52,6 +53,8 @@ to another fork's snapshot, all slash the signer.
 - `testFuzz_hasInvalidTimestamp_honestBlockNeverFraud`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P5
 - `test_hasInvalidTimestamp_firstBlockGraceBoundary`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P6
 - `test_hasInvalidTimestamp_laterBlockHasNoFirstBlockGrace`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P7
+- `test_hasInvalidTimestamp_postBeforeSignedTimestampRunsFromSignedTimestamp`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P9
+- `test_hasInvalidTimestamp_postAfterSignedTimestampRunsFromPost`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P10
 - `testFuzz_hasInvalidTimestamp_forgedSignatureInert`: UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04.P8
 - `test_runFraudProof_wrongGenesisWithoutDisputeWindow_revertsNamingTheMissingWindow`: UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P14
 - `test_runFraudProof_wrongGenesisInsideKillPeriod_revertsNamingDeadlineAndCurrentTimestamp`: UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P15
