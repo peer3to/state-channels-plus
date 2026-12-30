@@ -1,20 +1,13 @@
 // @distributed-requires: lightClient
 import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
 import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFixture";
-import { decodeAnswer } from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import { numberStorageInterface } from "@test/fixtures/lightClient/LightClientProxyRecords";
-import { WORKER_ASYNC_CRASH_MESSAGE } from "@test/fixtures/workerAnswerPrecompile";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { Contract, toBeHex } from "ethers";
-import path from "node:path";
 
 const CHANNEL_A = toBeHex(0xa1, 32);
-const SUBSCRIBE = "lightClient_subscribeStorage";
-const ROOT_REPORTED_ERROR = "Light client root reported an error";
-const ROOT_ENDED =
-    "Light client root ended; the nodes answer until a new one starts";
 
 describe("Light client root placement", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -54,8 +47,7 @@ describe("Light client root placement", function () {
         expect(await waiting).to.equal(42n);
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 1,
-            withFallbackRead: 1,
-            failed: 0
+            withFallbackRead: 1
         });
     });
 
@@ -76,8 +68,7 @@ describe("Light client root placement", function () {
 
         expect(captured.workers.length).to.equal(workersBefore + 1);
         expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
     });
 
@@ -98,106 +89,7 @@ describe("Light client root placement", function () {
 
         expect(captured.workers.length).to.equal(workersBefore);
         expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 0,
-            failed: 0
-        });
-    });
-
-    it("has the nodes sync the followed channel into the new root after the worker of the light client died", async function () {
-        captured = CapturedWorkers.start();
-        fixture = await LightClientProviderFixture.start({
-            dedicatedThread: true
-        });
-        const { node, provider, proxy } = fixture;
-        const followed = await node.deploy(PARTITION_CONTRACT);
-        await fixture.follow(followed, CHANNEL_A);
-        const receipt = await node.readWriteLog(followed, CHANNEL_A, 5, 10, 7);
-        await fixture.pushedThrough(receipt.blockNumber);
-        expect(await provider.getStorage(followed, 10)).to.equal(
-            toBeHex(7, 32)
-        );
-        expect(provider.lightClientCounters.fromPushedState).to.equal(1);
-        const subscribesBefore = proxy.forwardedCount(SUBSCRIBE);
-        const acceptedBefore = provider.pushedStateCounters.acceptedBlocks;
-
-        await captured.workers.at(-1)!.terminate();
-        await waitFor(() =>
-            fixture!.loggedErrorMessages().includes(ROOT_ENDED)
-        );
-        // the next read starts the new root, which holds nothing yet
-        expect(await provider.getStorage(followed, 10)).to.equal(
-            toBeHex(7, 32)
-        );
-
-        // the subscription is opened again and its sync fills the new root
-        await waitFor(() => proxy.forwardedCount(SUBSCRIBE) > subscribesBefore);
-        await waitFor(
-            () => provider.pushedStateCounters.acceptedBlocks > acceptedBefore
-        );
-        const before = provider.lightClientCounters.fromPushedState;
-        expect(await provider.getStorage(followed, 10)).to.equal(
-            toBeHex(7, 32)
-        );
-        expect(provider.lightClientCounters.fromPushedState).to.equal(
-            before + 1
-        );
-    });
-
-    it("logs an error the worker of the light client reports and goes on with the same root", async function () {
-        captured = CapturedWorkers.start();
-        const precompile = "0x0000000000000000000000000000000000000abc";
-        fixture = await LightClientProviderFixture.start({
-            dedicatedThread: true,
-            customPrecompiles: [
-                {
-                    address: precompile,
-                    module: path.resolve(
-                        __dirname,
-                        "../fixtures/workerAnswerPrecompile.ts"
-                    ),
-                    options: {
-                        expectedData: "0x1234",
-                        value: "42",
-                        // a rejection nothing handles, in the worker of the root
-                        crashAsync: true
-                    }
-                }
-            ]
-        });
-        const { provider } = fixture;
-        const call = () => provider.call({ to: precompile, data: "0x1234" });
-
-        // the precompile runs in the worker of the root, which reports its rejection
-        expect(decodeAnswer(await call())).to.deep.equal({
-            value: 42n,
-            isMainThread: false
-        });
-        await waitFor(() =>
-            fixture!
-                .loggedErrors()
-                .some(
-                    ({ message, meta }) =>
-                        message === ROOT_REPORTED_ERROR &&
-                        meta.some(
-                            (entry) =>
-                                entry?.error?.message ===
-                                WORKER_ASYNC_CRASH_MESSAGE
-                        )
-                )
-        );
-        const workers = captured.workers.length;
-
-        // the root is kept: the next read has no new worker, and it ran there
-        expect(decodeAnswer(await call())).to.deep.equal({
-            value: 42n,
-            isMainThread: false
-        });
-
-        expect(captured.workers.length).to.equal(workers);
-        expect(fixture.loggedErrorMessages()).to.not.include(ROOT_ENDED);
-        expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
     });
 });

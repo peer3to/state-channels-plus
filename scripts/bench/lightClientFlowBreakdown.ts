@@ -31,7 +31,7 @@
  * block tag and the node's reply. A read of a method the light client may
  * answer is put through the SDK's own parser: one it parses, the light
  * client tried and left to the node, and their number must equal its
- * counters' reads left to the nodes, failed and unsupported.
+ * counters' reads left to the nodes and unsupported.
  *
  * Writes breakdown.json and breakdown.md into the results directory.
  */
@@ -43,7 +43,6 @@ import { pushedBlockOrder } from "../../src/evm/p2pRuntime/rpcNodes/lightClient/
 import {
     ACCOUNT_CODES_PREFIX,
     ACCOUNT_STORAGES_PREFIX,
-    CURRENT_ETHEREUM_BLOCK_KEY,
     SYSTEM_ACCOUNT_PREFIX
 } from "../../src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { keccak_256 } from "@noble/hashes/sha3";
@@ -91,13 +90,11 @@ type SlotWord = Word;
 type ParsedKey =
     | { kind: "storage"; address: Address; slot: SlotWord }
     | { kind: "code" | "account"; address: Address }
-    | { kind: "environment" }
     | { kind: "other" };
 
 /** What a key is, for the breakdown. Ordered as the report lists them. */
 const KEY_CLASSES = [
     "inPartition",
-    "environment",
     "managerConfig",
     "managerAddressSlots",
     "managerRoutes",
@@ -119,7 +116,6 @@ type KeyClass = (typeof KEY_CLASSES)[number];
 
 const KEY_CLASS_NAMES: Record<KeyClass, string> = {
     inPartition: "held by the peer's partition at the read block (unexpected)",
-    environment: "block environment (Ethereum.CurrentBlock)",
     managerConfig: "manager config, slots 0-5",
     managerAddressSlots: "manager state machine + facet addresses, slots 6-14",
     managerRoutes: "manager selectorRoutes entries",
@@ -209,7 +205,6 @@ type SlotName = { variable: string; path: string; firstKey?: Word };
 type FlowFile = { labels: FlowBenchLabels | null; peers: FlowBenchPeer[] };
 
 function parseKey(key: TrieKey): ParsedKey {
-    if (key === CURRENT_ETHEREUM_BLOCK_KEY) return { kind: "environment" };
     const addressAt = 2 + PREFIX_HEX + BLAKE_HEX;
     const address = `0x${key.slice(addressAt, addressAt + ADDRESS_HEX)}`;
     if (key.startsWith(ACCOUNT_STORAGES_PREFIX)) {
@@ -639,8 +634,6 @@ function classify(
     followed: Set<Word>,
     classifier: Classifier
 ): { keyClass: KeyClass; detail: string } {
-    if (parsed.kind === "environment")
-        return { keyClass: "environment", detail: "Ethereum.CurrentBlock" };
     if (parsed.kind === "other") return { keyClass: "otherKey", detail: "" };
     const manager = labels?.stateChannelManager;
     const slotAddresses = new Map<Address, string>(
@@ -1134,7 +1127,7 @@ type RequestMetrics = {
     localReadsTried: number;
     /** Of those, the ones of peers with counts, which the counts must match. */
     checkedReadsTried: number;
-    /** The light clients' reads left to the nodes, failed or unsupported, over the peers with counts; null with the light client off. */
+    /** The light clients' reads left to the nodes or unsupported, over the peers with counts; null with the light client off. */
     countedNotLocal: number | null;
     /** Peers whose runtime was gone or whose provider was not the light client's at cleanup. */
     peersWithoutCounts: number;
@@ -1318,7 +1311,7 @@ function analyzeRequests(
                 counters.fromPushedState + counters.withFallbackRead;
             metrics.checkedReadsTried += metrics.localReadsTried - triedBefore;
             metrics.countedNotLocal +=
-                counters.leftToNodes + counters.failed + counters.unsupported;
+                counters.leftToNodes + counters.unsupported;
         }
     }
     return metrics;
@@ -1421,7 +1414,7 @@ function requestLines(requests: FlowRequests | undefined): string[] {
         "",
         "</details>",
         "",
-        `Reads the light client tried and left to the node: ${column(on, (r) => r.localReadsTried)}; they match its counters (left to nodes + failed + unsupported) over the peers with counts: ${mismatches.length === 0 ? "yes, every run" : `NO: ${mismatches.join("; ")}`}.${unchecked.length ? ` Peers without counts, not checked: ${unchecked.join("; ")}.` : ""}`,
+        `Reads the light client tried and left to the node: ${column(on, (r) => r.localReadsTried)}; they match its counters (left to nodes + unsupported) over the peers with counts: ${mismatches.length === 0 ? "yes, every run" : `NO: ${mismatches.join("; ")}`}.${unchecked.length ? ` Peers without counts, not checked: ${unchecked.join("; ")}.` : ""}`,
         ""
     ];
 }
@@ -1855,17 +1848,17 @@ function selfTest(layout: Layout): void {
             lightClient: {
                 fromPushedState: 1,
                 withFallbackRead: 2,
-                leftToNodes: 1,
-                failed: 1,
+                leftToNodes: 2,
                 unsupported: 0
             },
+            leftToNodesFor: {},
             pushedState: {
                 acceptedBlocks: 0,
                 refusedBlocks: 0,
                 resubscriptions: 0
             },
             readComparisons: { matched: 0, differed: 0, notCompared: 0 },
-            gasComparisons: { compared: 0, notLocal: 0, failed: 0 },
+            gasComparisons: { compared: 0, notLocal: 0 },
             gasEstimates: []
         },
         trace: {
@@ -1902,7 +1895,7 @@ function selfTest(layout: Layout): void {
                 {
                     sequence: 14,
                     at: 14,
-                    method: "eth_blockNumber",
+                    method: "eth_gasPrice",
                     params: [],
                     reply: undefined
                 },
@@ -1924,7 +1917,7 @@ function selfTest(layout: Layout): void {
         'eth_call manager.f from no address [node only: tag "latest" fields data,gas,to] -> reverted',
         'eth_getTransactionCount own [node only: tag "pending"] -> result',
         "eth_getBalance own [tried locally] -> error -32000 boom",
-        "eth_blockNumber -> no reply",
+        "eth_gasPrice -> no reply",
         'eth_getStorageAt manager slot 0x0 [node only: tag "pending"] -> result'
     ];
     for (const shape of expectedShapes)

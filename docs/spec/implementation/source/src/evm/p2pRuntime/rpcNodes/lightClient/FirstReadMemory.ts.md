@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
+- [`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
 
 ## UNIT-TEST-LC-12-M19WAN
 

@@ -88,16 +88,19 @@ class StateChannelEventListener {
         this.unwatchNodes = provider.nodes.map((node) =>
             node.watchSockets((socket, reopened) => {
                 if (generation !== this.generation) return;
-                // told before the log is handled: this node must not serve a
-                // read its handling makes at a block older than the log
-                const noteDelivered = (log: Log) =>
-                    provider.noteDeliveredLog(node, log.blockNumber);
+                // a log is handled once the reads its handling makes see its block
+                const onceSynced =
+                    (deliver: (log: Log) => void) => (log: Log) =>
+                        void provider
+                            .untilSyncedTo(log.blockNumber)
+                            .then(() => deliver(log));
                 if (!reopened) {
                     subscriptions.push(
-                        this.subscribedSockets.add(socket, filter, (log) => {
-                            noteDelivered(log);
-                            listener(log);
-                        })
+                        this.subscribedSockets.add(
+                            socket,
+                            filter,
+                            onceSynced(listener)
+                        )
                     );
                     return;
                 }
@@ -116,11 +119,10 @@ class StateChannelEventListener {
                     channelId,
                     subscribedAtBlock
                 );
-                const socketListener = (log: Log) => {
-                    noteDelivered(log);
+                const socketListener = onceSynced((log) => {
                     if (catchingUp) held.push(log);
                     else listener(log);
-                };
+                });
                 let socketLost = false;
                 let abandonCatchUp!: () => void;
                 // settles once the socket ends: a read still waiting for
@@ -306,12 +308,7 @@ class StateChannelEventListener {
     }
 
     private getProvider(): MultiRpcProvider {
-        const provider = this.stateChannelManagerContract.runner?.provider;
-        if (!(provider instanceof MultiRpcProvider))
-            throw new Error(
-                "Event listener requires the runtime's RPC node provider"
-            );
-        return provider;
+        return MultiRpcProvider.of(this.stateChannelManagerContract);
     }
 }
 

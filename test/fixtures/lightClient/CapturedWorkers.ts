@@ -12,6 +12,13 @@ const workerThreads: typeof WorkerThreads = require("node:worker_threads");
 export class CapturedWorkers {
     /** Every worker started since {@link start}, in order. */
     readonly workers: WorkerThreads.Worker[] = [];
+    /**
+     * Whether a worker started from now on never gets what starts its root: it
+     * runs and reports nothing, as one that hangs in its start, until
+     * {@link releaseStarts}. A test that does not release it ends it.
+     */
+    holdsStarts = false;
+    private readonly heldMessages: (() => void)[] = [];
     private readonly original: typeof WorkerThreads.Worker;
 
     private constructor() {
@@ -27,9 +34,24 @@ export class CapturedWorkers {
                 super(...args);
                 workers.push(this);
             }
+
+            // Overrides Worker.postMessage: a held start waits for its release.
+            override postMessage(
+                ...args: Parameters<WorkerThreads.Worker["postMessage"]>
+            ): void {
+                const send = () => super.postMessage(...args);
+                if (captured.holdsStarts) captured.heldMessages.push(send);
+                else send();
+            }
         }
         (workerThreads as { Worker: typeof Original }).Worker = Capturing;
         return captured;
+    }
+
+    /** Lets the workers held in their start go on. */
+    releaseStarts(): void {
+        this.holdsStarts = false;
+        for (const send of this.heldMessages.splice(0)) send();
     }
 
     stop(): void {

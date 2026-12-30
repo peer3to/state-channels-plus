@@ -10,11 +10,13 @@ import WorkerBridgeWebRTCConnectionFactory from "@/rpc/network/services/WebRTCSe
 import { adaptPort } from "@platform/p2pRuntimeChannel";
 import { ethers } from "ethers";
 
-async function waitFor(predicate) {
+async function waitFor(predicate, describeWait) {
     const deadline = Date.now() + 15_000;
     while (!predicate()) {
         if (Date.now() > deadline)
-            throw new Error("Browser WebRTC condition timed out");
+            throw new Error(
+                `Browser WebRTC timed out waiting for ${describeWait()}`
+            );
         await new Promise((resolve) => setTimeout(resolve, 10));
     }
 }
@@ -106,16 +108,29 @@ export async function withBridge(operation, options = {}) {
                     peerAddress,
                     remote.localDescription.toJSON()
                 );
+                const connectionState = () =>
+                    `(ICE ${remote.iceConnectionState}, connection ${remote.connectionState}, candidates ${JSON.stringify(
+                        [...localCandidates, ...candidates].map(
+                            ({ candidate }) => candidate
+                        )
+                    )})`;
                 await waitFor(
-                    () => candidates.length && localCandidates.length
+                    () => candidates.length && localCandidates.length,
+                    () => `a candidate of each side ${connectionState()}`
                 );
                 for (const candidate of localCandidates)
                     await remote.addIceCandidate(candidate);
                 for (const candidate of candidates)
                     await factory.addIceCandidate(peerAddress, candidate);
-                await waitFor(() => remoteChannel?.readyState === "open");
+                await waitFor(
+                    () => remoteChannel?.readyState === "open",
+                    () => `the remote channel to open ${connectionState()}`
+                );
                 await afterOpen?.();
-                await waitFor(() => localChannel?.readyState === "open");
+                await waitFor(
+                    () => localChannel?.readyState === "open",
+                    () => `the local channel to open ${connectionState()}`
+                );
                 if (errors.length) throw errors[0];
                 const received = [];
                 localChannel.onmessage = ({ data }) => received.push(data);

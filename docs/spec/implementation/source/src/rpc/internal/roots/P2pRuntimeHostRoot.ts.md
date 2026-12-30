@@ -15,10 +15,12 @@
 - [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../../../../../../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-ENFSM-3-JZK0FB` (Genesis derivation)](../../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-3-jzk0fb)
-- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
+- [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 - [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)
 - [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)
 - [`REQ-SDK-ARCH-4-GTN7QN` (Execution isolation)](../../../../../../specification/runtime/sdk.md#req-sdk-arch-4-gtn7qn)
+- [`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
+- [`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../../../../../../specification/runtime/light-client.md#req-lc-24-fwd539)
 
 ## UNIT-TEST-P2P-RUNTIME-HOST-1-TJYWGM
 

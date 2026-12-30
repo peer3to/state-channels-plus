@@ -5,7 +5,7 @@
 ## Requirements
 
 - [`REQ-UPG-6-BC60XD` (Discovery topic leave is byte-exact and durable)](../../../../specification/peer-communication/transport-upgrade.md#req-upg-6-bc60xd)
-- [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../../../../specification/runtime/light-client.md#req-lc-5-mm0bm9)
+- [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../../../../specification/runtime/light-client.md#req-lc-5-mm0bm9)
 
 ## UNIT-TEST-BYTES32-32-E6KC18
 

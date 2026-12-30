@@ -1,5 +1,13 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
-import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
+import {
+    LIGHT_CLIENT_METHODS,
+    type LightClientSubscription
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
+import {
+    peer3CallProof,
+    peer3CallProofPush
+} from "@test/fixtures/lightClient/peer3CallProof";
+import { toQuantity, ZeroAddress } from "ethers";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -12,10 +20,18 @@ export type ScriptedAnswer =
     | { result: unknown }
     | { error: { code: number; message: string } };
 
+/** What the node answers a method no script names: also the id of a `newHeads` subscription. */
+const DEFAULT_RESULT = "0x1";
+
+/** The id of the subscription {@link ScriptedLightClientNode.serveRecordedBlock} answers. */
+export const RECORDED_BLOCK_SUBSCRIPTION = "recorded block";
+
 /** A light client subscribe the node holds: the test answers it. */
 export type HeldSubscribe = {
     address: string;
     topics: string[];
+    wholeContracts: string[];
+    keys: string[];
     /** Answers it with the id of the subscription. */
     reply(subscriptionId: string): void;
     /** Answers it with a JSON-RPC error. */
@@ -40,6 +56,8 @@ export class ScriptedLightClientNode {
     private readonly nextAnswers = new Map<string, ScriptedAnswer[]>();
     /** The methods whose requests wait for their release, and the answers they wait to send. */
     private readonly heldMethods = new Map<string, (() => void)[]>();
+    /** Whether the subscribe of no contract gets the block {@link peer3CallProof} recorded. */
+    private servesRecordedBlock = false;
     private readonly server: WebSocketServer;
     private socket?: WebSocket;
 
@@ -69,6 +87,20 @@ export class ScriptedLightClientNode {
         );
     }
 
+    /** Pushes the head of block `blockNumber` to the socket's `newHeads` subscription. */
+    notifyHead(blockNumber: number): void {
+        this.socket?.send(
+            JSON.stringify({
+                jsonrpc: "2.0",
+                method: "eth_subscription",
+                params: {
+                    subscription: DEFAULT_RESULT,
+                    result: { number: toQuantity(blockNumber) }
+                }
+            })
+        );
+    }
+
     /** Sends the error notification that ends the subscription `subscriptionId`, as the node does when it fell behind. */
     notifyError(subscriptionId: string, message: string): void {
         this.socket?.send(
@@ -81,6 +113,28 @@ export class ScriptedLightClientNode {
                 }
             })
         );
+    }
+
+    /**
+     * Lists the light client endpoints, pushes the block
+     * {@link peer3CallProof} recorded, and its head, to a provider that follows no contract,
+     * and proves what was recorded of it.
+     */
+    serveRecordedBlock(): void {
+        this.answerRequests("rpc_methods", {
+            result: {
+                methods: [
+                    LIGHT_CLIENT_METHODS.subscribe,
+                    LIGHT_CLIENT_METHODS.unsubscribe
+                ]
+            }
+        });
+        this.answerRequests("state_getReadProof", {
+            result: { at: peer3CallProof.hash, proof: peer3CallProof.proof }
+        });
+        this.servesRecordedBlock = true;
+        if (this.requestCount("eth_subscribe") > 0)
+            this.notifyHead(peer3CallProof.number);
     }
 
     /** Answers every later request of `method` with `answer`. */
@@ -112,8 +166,13 @@ export class ScriptedLightClientNode {
             .length;
     }
 
-    async close(): Promise<void> {
+    /** Drops every open socket; the server goes on listening, so a client can connect again. */
+    dropSockets(): void {
         for (const socket of this.server.clients) socket.terminate();
+    }
+
+    async close(): Promise<void> {
+        this.dropSockets();
         this.server.close();
         await once(this.server, "close");
     }
@@ -146,17 +205,28 @@ export class ScriptedLightClientNode {
         if (scripted) answer(scripted);
         else if (method === "eth_chainId") answer({ result: "0x1" });
         else if (method === LIGHT_CLIENT_METHODS.subscribe) {
-            const [{ address, topics }] = params as [
-                { address: string; topics: string[] }
+            const [{ address, topics, wholeContracts, keys }] = params as [
+                LightClientSubscription
             ];
+            if (this.servesRecordedBlock && address === ZeroAddress) {
+                answer({ result: RECORDED_BLOCK_SUBSCRIPTION });
+                this.notify(RECORDED_BLOCK_SUBSCRIPTION, peer3CallProofPush);
+                return;
+            }
             this.subscribes.push({
                 address,
                 topics,
+                wholeContracts,
+                keys,
                 reply: (subscriptionId) => answer({ result: subscriptionId }),
                 fail: (message) => answer({ error: { code: -32000, message } })
             });
         } else if (method === LIGHT_CLIENT_METHODS.unsubscribe)
             answer({ result: true });
-        else answer({ result: "0x1" });
+        else {
+            answer({ result: DEFAULT_RESULT });
+            if (this.servesRecordedBlock && method === "eth_subscribe")
+                this.notifyHead(peer3CallProof.number);
+        }
     }
 }

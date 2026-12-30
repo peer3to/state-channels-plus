@@ -17,3 +17,4 @@ The suite runs the same root in a real worker thread, behind a host root in this
 - `serves and disposes when the owner's disposal comes first`: REQ-LC-13-A4P3HJ.T1.P9
 - `runs a registered precompile in the worker's EVM, where the chain holds the code of a contract`: REQ-LC-17-A7Y32V.T1.P2
 - `starts the child root of a registered precompile under the root in the worker, and answers through it`: REQ-LC-17-A7Y32V.T1.P3
+- `fails the start of a root whose worker reports nothing in its bound, with its owner free to be disposed while the worker still runs`: REQ-LC-15-X13XBD.T1.P14

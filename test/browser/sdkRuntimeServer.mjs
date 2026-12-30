@@ -1,8 +1,8 @@
 // @spec-test-coverage-ignore: browser test infrastructure; executable evidence is in the browser worker and WebRTC gates
+import { waitForBoundPort } from "../utils/nodeInfra.js";
 import { ethers } from "ethers";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,6 +11,9 @@ const projectRoot = path.resolve(
     "../.."
 );
 
+/** How long a gate's node gets to start listening. */
+const NODE_STARTUP_BUDGET_MS = 30_000;
+
 /**
  * Each browser gate owns its node, including its interval-mining setting.
  * Every interval mines a block one second past the last, so an interval below
@@ -18,14 +21,6 @@ const projectRoot = path.resolve(
  * into the protocol's time windows mines once a second.
  */
 export async function startSdkRuntimeServer({ miningIntervalMs = 100 } = {}) {
-    const reservation = createServer();
-    reservation.listen(0, "127.0.0.1");
-    await once(reservation, "listening");
-    const port = reservation.address().port;
-    await new Promise((resolve, reject) =>
-        reservation.close((error) => (error ? reject(error) : resolve()))
-    );
-    const url = `http://127.0.0.1:${port}`;
     const processHandle = spawn(
         process.execPath,
         [path.join(projectRoot, "scripts/infra/start-hardhat-node.js")],
@@ -34,14 +29,14 @@ export async function startSdkRuntimeServer({ miningIntervalMs = 100 } = {}) {
             env: {
                 ...process.env,
                 HARDHAT_NODE_HOST: "127.0.0.1",
-                HARDHAT_NODE_PORT: String(port)
+                HARDHAT_NODE_PORT: "0"
             },
-            stdio: "ignore"
+            stdio: ["ignore", "pipe", "ignore"]
         }
     );
-    const provider = new ethers.JsonRpcProvider(url);
+    let provider;
     const close = async () => {
-        provider.destroy();
+        provider?.destroy();
         if (
             processHandle.exitCode !== null ||
             processHandle.signalCode !== null
@@ -52,37 +47,19 @@ export async function startSdkRuntimeServer({ miningIntervalMs = 100 } = {}) {
         await exited;
     };
     try {
-        const startedAt = Date.now();
-        for (;;) {
-            if (
-                processHandle.exitCode !== null ||
-                processHandle.signalCode !== null
-            )
-                throw new Error(
-                    "Owned browser Hardhat node exited before readiness"
-                );
-            try {
-                await provider.getBlockNumber();
-                // Switch from automining to interval mining. The browser
-                // parallelizes HTTP, so the deployer's concurrently-sent
-                // (correctly-numbered) transactions arrive out of order — which
-                // automining rejects ("can't be queued when automining"). Interval
-                // mining queues future nonces in the mempool and mines them in
-                // order.
-                await provider.send("evm_setAutomine", [false]);
-                await provider.send("evm_setIntervalMining", [
-                    miningIntervalMs
-                ]);
-                break;
-            } catch (error) {
-                if (Date.now() - startedAt > 30_000)
-                    throw new Error(
-                        `Hardhat node at ${url} did not become ready`,
-                        { cause: error }
-                    );
-                await new Promise((resolve) => setTimeout(resolve, 250));
-            }
-        }
+        const port = await waitForBoundPort(
+            processHandle,
+            NODE_STARTUP_BUDGET_MS
+        );
+        const url = `http://127.0.0.1:${port}`;
+        provider = new ethers.JsonRpcProvider(url);
+        // Switch from automining to interval mining. The browser parallelizes
+        // HTTP, so the deployer's concurrently-sent (correctly-numbered)
+        // transactions arrive out of order — which automining rejects ("can't
+        // be queued when automining"). Interval mining queues future nonces in
+        // the mempool and mines them in order.
+        await provider.send("evm_setAutomine", [false]);
+        await provider.send("evm_setIntervalMining", [miningIntervalMs]);
         return {
             url,
             close,

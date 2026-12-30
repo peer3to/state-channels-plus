@@ -27,6 +27,22 @@ const CATCH_UP_HANDLERS = [
     "onInboundMessagesProcessed"
 ] as const;
 
+async function assertLogReadWaitsForSync(
+    read: "catchUp" | "recovery"
+): Promise<void> {
+    const h = TestSession.getHarness();
+    await h.lifecycle.start(2, 0);
+
+    const probe = await h
+        .control(h.getPeer(0))
+        .validation.probeLogReadBeforeSync(read)
+        .request();
+
+    expect(probe.waitedFor).to.not.be.empty;
+    expect(probe.queriesAtRelease).to.equal(0);
+    expect(probe.queries).to.be.at.least(1);
+}
+
 describe("EventSyncService", function () {
     it("authoritative slash recovery returns no change for an empty chain set", async function () {
         await assertDirectSlashRecovery(TestSession.getHarness(), false);
@@ -1154,6 +1170,14 @@ describe("EventSyncService", function () {
                     .query.getLatestInboundMessageHash()
                     .request()
             ).to.equal(inboundHead);
+        });
+
+        it("the catch-up queries no log before the provider is synced to the last block of the pages", async function () {
+            await assertLogReadWaitsForSync("catchUp");
+        });
+
+        it("the recovery of a lost log queries no log before the provider is synced to the last block of the pages", async function () {
+            await assertLogReadWaitsForSync("recovery");
         });
 
         it("does not dispatch the channel's opening logs again", async function () {

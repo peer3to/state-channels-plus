@@ -1,4 +1,4 @@
-import { NotLocalError } from "./LightClientUnavailableError";
+import { NotLocalError } from "./NotLocalError";
 import type {
     AccountStateRead,
     ProvenAccountState
@@ -59,15 +59,19 @@ export type LightClientStateOptions = {
     precompileStub: Uint8Array;
 };
 
+/** Stores what is proven of `missing` with {@link LightClientState.fill}; rejects when it cannot be proven. */
+export type ProveMissing = (missing: AccountStateRead) => Promise<void>;
+
 /**
- * The local EVM's state: what was proven of the chain's state at one block,
- * kept in `accounts`. The inherited caches hold only what the running call
- * itself writes; the caller discards them after each call, so the proven
- * state is never touched.
+ * What was proven of the chain's state at one block, kept in `accounts`. The
+ * inherited caches hold only what the running call itself writes; the caller
+ * discards them after each call, so the proven state is never touched.
  *
- * Missing state is not fetched here. A read of it answers a placeholder and
- * records what was missing; the caller has all of it proven at once
- * ({@link takeMisses}, {@link fill}) and runs the pass again.
+ * The EVM's reads wait: one that finds state missing has {@link proveMissing}
+ * fill it, and the call goes on with the proven value. The plain reads
+ * ({@link readStorageOf}, {@link readCodeOf}, {@link readAccountOf}) are
+ * synchronous: they answer a placeholder for missing state and record it, and
+ * the caller fills it ({@link takeMisses}, {@link fill}) and reads again.
  */
 export class LightClientState extends RPCStateManager {
     private readonly isLocalOnly: (address: AccountAddress) => boolean;
@@ -75,9 +79,7 @@ export class LightClientState extends RPCStateManager {
     private readonly precompileStub: Uint8Array;
     /** The proven chain state; the inherited caches are only the call's writes. */
     private readonly accounts = new Map<AccountAddress, HeldAccount>();
-    /** Whether the call credited an account that holds nothing. */
-    private hasUnprovenCredit = false;
-    /** What the running pass found missing, by address. */
+    /** What the running plain read found missing, by address. */
     private readonly misses = new Map<AccountAddress, AccountStateRead>();
     /**
      * The code the call had created at each open checkpoint, by the address
@@ -86,6 +88,8 @@ export class LightClientState extends RPCStateManager {
     private createdCodeCheckpoints: Map<string, Uint8Array>[] = [];
     /** Whether a read since {@link takeUsedNodeProof} used state a node proved on request. */
     private hasUsedNodeProof = false;
+    /** Fills what the running call finds missing; set by the caller for each call. */
+    proveMissing?: ProveMissing;
 
     constructor(options: LightClientStateOptions) {
         super({ provider: UNUSED_PROVIDER_URL, blockTag: 0n });
@@ -115,8 +119,7 @@ export class LightClientState extends RPCStateManager {
     }
 
     // Overrides RPCStateManager.getContractStorage: the call's own writes,
-    // then the proven state; a slot not proven yet answers zero and is
-    // recorded as missing.
+    // then the proven state; a slot not proven yet is proven first.
     override async getContractStorage(
         address: Address,
         key: Uint8Array
@@ -125,7 +128,16 @@ export class LightClientState extends RPCStateManager {
             throw new Error("Storage key must be 32 bytes long");
         const written = this._storageCache.get(address, key);
         if (written !== undefined) return written;
-        return this.readSlot(toAccountAddress(address), key);
+        const accountAddress = toAccountAddress(address);
+        const slot = hexlify(key);
+        if (!this.accountOf(accountAddress).storage.has(slot))
+            await this.prove({
+                address: accountAddress,
+                slots: [slot],
+                account: false,
+                code: false
+            });
+        return this.readSlot(accountAddress, key);
     }
 
     // Overrides RPCStateManager.getAccount: the call's own writes, then the
@@ -139,10 +151,18 @@ export class LightClientState extends RPCStateManager {
         const accountAddress = toAccountAddress(address);
         if (this.isLocalOnly(accountAddress)) return undefined;
         const account = this.accountOf(accountAddress);
+        const lacksAccount =
+            account.balance === undefined || account.nonce === undefined;
+        const lacksCode = account.code === undefined;
+        if (lacksAccount || lacksCode)
+            await this.prove({
+                address: accountAddress,
+                slots: [],
+                account: lacksAccount,
+                code: lacksCode
+            });
         this.noteAccountRead(accountAddress, account);
-        if (account.code === undefined)
-            this.missing(accountAddress).code = true;
-        else if (account.fromNode.code) this.hasUsedNodeProof = true;
+        this.readCode(accountAddress);
         this.assertRunsHere(accountAddress);
         const balance = account.balance ?? 0n;
         const nonce = account.nonce ?? 0n;
@@ -157,43 +177,24 @@ export class LightClientState extends RPCStateManager {
         });
     }
 
-    // Overrides RPCStateManager.putAccount: an account that holds nothing is
-    // not proven to exist, and the chain keeps its existential deposit back
-    // from the balance it reports for the account a transfer makes, which this
-    // state does not. The write is noted, not refused: the EVM keeps an error
-    // of a write as that of its frame, so the caller asks
-    // {@link takeUnprovenCredit} when the run ended and leaves the call to the node.
-    override async putAccount(
-        address: Address,
-        account?: Account
-    ): Promise<void> {
-        if (
-            account !== undefined &&
-            account.balance > 0n &&
-            (await this.getAccount(address)) === undefined
-        )
-            this.hasUnprovenCredit = true;
-        await super.putAccount(address, account);
-    }
-
-    /** Whether the call credited an account that holds nothing, since the last call; clears it. */
-    takeUnprovenCredit(): boolean {
-        const taken = this.hasUnprovenCredit;
-        this.hasUnprovenCredit = false;
-        return taken;
-    }
-
     // Overrides RPCStateManager.accountExists: the base would ask eth_getProof.
     override async accountExists(address: Address): Promise<boolean> {
         return (await this.getAccount(address)) !== undefined;
     }
 
     // Overrides RPCStateManager.getContractCode: code the call created, then
-    // the chain's; code not proven yet answers empty and is recorded as missing.
+    // the chain's; code not proven yet is proven first.
     override async getContractCode(address: Address): Promise<Uint8Array> {
         const created = this._contractCache.get(address.toString());
         if (created !== undefined) return created;
         const accountAddress = toAccountAddress(address);
+        if (this.accountOf(accountAddress).code === undefined)
+            await this.prove({
+                address: accountAddress,
+                slots: [],
+                account: false,
+                code: true
+            });
         const code = this.readCode(accountAddress);
         this.assertRunsHere(accountAddress);
         return code ?? new Uint8Array();
@@ -245,12 +246,7 @@ export class LightClientState extends RPCStateManager {
         return { nonce: account.nonce ?? 0n, balance: account.balance ?? 0n };
     }
 
-    /** Whether the pass has found state missing so far. */
-    hasMisses(): boolean {
-        return this.misses.size > 0;
-    }
-
-    /** What the pass found missing; the next pass starts with none. */
+    /** What the plain reads found missing since the last take. */
     takeMisses(): AccountStateRead[] {
         const taken = [...this.misses.values()];
         this.misses.clear();
@@ -311,7 +307,6 @@ export class LightClientState extends RPCStateManager {
      * a call that stopped halfway leaves checkpoints a revert would miss.
      */
     resetCallWrites(): void {
-        this.hasUnprovenCredit = false;
         this._storageCache = new StorageCache({
             size: CALL_CACHE_SIZE,
             type: CacheType.ORDERED_MAP
@@ -323,6 +318,13 @@ export class LightClientState extends RPCStateManager {
         this._contractCache = new Map();
         this.createdCodeCheckpoints = [];
         this.originalStorageCache.clear();
+    }
+
+    // Has `missing` filled for the running call.
+    private async prove(missing: AccountStateRead): Promise<void> {
+        if (!this.proveMissing)
+            throw new Error("The EVM read state outside a call");
+        await this.proveMissing(missing);
     }
 
     // The proven word of a slot, or zero with the slot recorded as missing.
@@ -360,7 +362,7 @@ export class LightClientState extends RPCStateManager {
 
     // An address whose proven code is the chain's precompile stub, and that
     // the application registered no precompile at, is not run here. Code not
-    // proven yet passes: it is recorded as missing, and the next pass has it.
+    // proven yet passes: the EVM proves a contract's code before it runs it.
     private assertRunsHere(address: AccountAddress): void {
         const code = this.accounts.get(address)?.code;
         if (
@@ -368,7 +370,10 @@ export class LightClientState extends RPCStateManager {
             !this.isRegistered(address) &&
             equalsBytes(code, this.precompileStub)
         )
-            throw new NotLocalError(`${address} is a chain precompile`);
+            throw new NotLocalError(
+                "chainPrecompile",
+                `${address} is a chain precompile`
+            );
     }
 
     private accountOf(address: AccountAddress): HeldAccount {

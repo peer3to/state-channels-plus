@@ -58,6 +58,11 @@ export interface GasPeak {
 
 export function getFreePort(): Promise<number>;
 
+export function waitForBoundPort(
+    child: ChildProcess,
+    startupMaxMs: number
+): Promise<number>;
+
 export interface DhtBootstrapper {
     address(): { host: string; port: number };
     destroy(options: { force: boolean }): Promise<void>;

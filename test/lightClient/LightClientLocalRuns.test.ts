@@ -3,14 +3,12 @@ import { TRANSIENT_STORAGE_CONTRACT } from "@test/fixtures/lightClient/LightClie
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import { proofKeyCounts } from "@test/fixtures/lightClient/LightClientProxyRecords";
 import { expect } from "chai";
-import { Contract, toBeHex, Wallet, ZeroAddress } from "ethers";
+import { Contract, toBeHex, ZeroAddress } from "ethers";
 import { ethers } from "hardhat";
 
-/** Enough for the probe's deployment and for a list of 300 slots. */
+/** Enough for the probe's deployment. */
 const LARGE_GAS = 9_000_000n;
-const FAILED_READ = "Light client failed a read; asking the nodes";
-/** Slots of the probe's list that `sumOf` reads, none depending on another. */
-const INDEPENDENT_SLOTS = [0n, 1n, 2n, 3n];
+const PROOF_REQUESTS = ["state_getReadProof"];
 
 describe("Light client local runs", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -38,17 +36,23 @@ describe("Light client local runs", function () {
         expect(await local.value()).to.equal(5n);
         expect(provider.lightClientCounters).to.deep.include({
             withFallbackRead: 2,
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
     });
 
-    it("leaves a call that carries value to the node, which keeps its existential deposit back from a new account", async function () {
+    it("runs a call that carries value to an account that holds some, and answers the balances the node answers", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
         const address = await node.deploy(factory.bytecode, LARGE_GAS);
-        const receiver = Wallet.createRandom().address;
+        // the chain keeps its existential deposit back from an account that held nothing
+        const receiver = await node.deployStoreAndLogContract();
+        await node.store(
+            receiver,
+            toBeHex(1, 32),
+            toBeHex(1, 32),
+            1_000_000_000_000n
+        );
         const call = {
             from: node.senderAddress,
             to: address,
@@ -59,13 +63,14 @@ describe("Light client local runs", function () {
         expect(await provider.call(call)).to.equal(
             await node.provider.call(call)
         );
-        expect(await provider.getBalance(receiver)).to.equal(0n);
+        const held = await provider.getBalance(receiver);
+        expect(held).to.be.greaterThan(0n);
+        expect(held).to.equal(await node.provider.getBalance(receiver));
         expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 1,
-            withFallbackRead: 1,
-            failed: 0
+            leftToNodes: 0,
+            withFallbackRead: 2
         });
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
+        expect(fixture.forwardedCount("eth_call")).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -81,8 +86,7 @@ describe("Light client local runs", function () {
         expect(await provider.call(load)).to.equal(toBeHex(0, 32));
         expect(await node.provider.call(load)).to.equal(toBeHex(0, 32));
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
-            failed: 0
+            withFallbackRead: 2
         });
     });
 
@@ -98,8 +102,7 @@ describe("Light client local runs", function () {
         expect(await remote.createThenRevertInside.staticCall()).to.equal(42n);
         expect(provider.lightClientCounters).to.deep.include({
             withFallbackRead: 1,
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
     });
 
@@ -118,7 +121,7 @@ describe("Light client local runs", function () {
         expect(
             await remote.codeSizeAfterRevertedCreate.staticCall(salt)
         ).to.equal(0n);
-        expect(provider.lightClientCounters.failed).to.equal(0);
+        expect(provider.lightClientCounters.leftToNodes).to.equal(0);
     });
 
     it("refuses code over the size limit and runs only the precompiles the chain serves, as the node does", async function () {
@@ -151,74 +154,126 @@ describe("Light client local runs", function () {
                 ...(await remote.callWithoutInput.staticCall(target))
             ]);
         expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
     });
 
-    it("gives up a read that keeps finding state missing, asks the node and logs it", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider } = fixture;
-        const factory = await ethers.getContractFactory("LightClientProbe");
-        const long = await node.deploy(factory.bytecode, LARGE_GAS);
-        const short = await node.deploy(factory.bytecode, LARGE_GAS);
-        // each slot of the list names the next: one more pass per slot
-        await node.transact(
-            long,
-            factory.interface.encodeFunctionData("link", [300n]),
-            LARGE_GAS
-        );
-        await node.transact(
-            short,
-            factory.interface.encodeFunctionData("link", [10n]),
-            LARGE_GAS
-        );
-
-        expect(
-            await new Contract(long, factory.interface, provider).walk()
-        ).to.equal(300n);
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 0,
-            failed: 1
-        });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0].reason).to.equal(
-            "read failed"
-        );
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
-
-        expect(
-            await new Contract(short, factory.interface, provider).walk()
-        ).to.equal(10n);
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 1,
-            failed: 1
-        });
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
-    });
-
-    it("proves the slots a call needs, known together, in one request", async function () {
+    it("asks the node to prove two slots of a call, one in each request, has the node run a call that needs a third, and logs the three", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
         const address = await node.deploy(factory.bytecode, LARGE_GAS);
         await node.transact(
             address,
-            factory.interface.encodeFunctionData("link", [8n])
+            factory.interface.encodeFunctionData("link", [5n])
         );
+        const local = new Contract(address, factory.interface, provider);
         const sent = fixture.proxy.forwardedRequests.length;
 
-        expect(
-            await new Contract(address, factory.interface, provider).sumOf(
-                INDEPENDENT_SLOTS
-            )
-        ).to.equal(
-            await new Contract(address, factory.interface, node.provider).sumOf(
-                INDEPENDENT_SLOTS
-            )
+        expect(await local.sumOf([0n, 1n])).to.equal(3n);
+        expect(provider.lightClientCounters).to.deep.include({
+            withFallbackRead: 1,
+            leftToNodes: 0
+        });
+        // the slots end the call: each is asked for in a request of its own
+        expect(proofKeyCounts(fixture, sent).slice(-2)).to.deep.equal([1, 1]);
+        expect(fixture.loggedWarningMessages()).to.deep.equal([]);
+
+        const sentBefore = fixture.proxy.forwardedRequests.length;
+        expect(await local.sumOf([2n, 3n, 4n])).to.equal(12n);
+        expect(proofKeyCounts(fixture, sentBefore).slice(-2)).to.deep.equal([
+            1, 1
+        ]);
+        expect(provider.lightClientCounters).to.deep.include({
+            withFallbackRead: 1,
+            leftToNodes: 1
+        });
+        expect(provider.leftToNodesFor).to.deep.equal({ missingSlots: 1 });
+        expect(fixture.forwardedCount("eth_call")).to.equal(1);
+        const warnings = fixture.loggedWarnings();
+        expect(warnings.map(({ message }) => message)).to.deep.equal([
+            "Light client lacks storage slots; an RPC node runs the call"
+        ]);
+        const [{ missing, ...call }] = warnings[0].meta as [
+            { missing: string }
+        ];
+        expect(call).to.deep.include({
+            method: "eth_call",
+            contractAddress: address.toLowerCase()
+        });
+        expect(missing).to.match(/ at block \d+: /);
+        const named = missing.split(": ")[1].split(", ");
+        expect(named).to.have.length(3);
+        for (const slot of named)
+            expect(slot).to.match(
+                new RegExp(`^${address}:0x[0-9a-f]{64}$`, "i")
+            );
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("has the node run an estimate that needs a third slot, and logs the three", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const factory = await ethers.getContractFactory("LightClientProbe");
+        const address = await node.deploy(factory.bytecode, LARGE_GAS);
+        await node.transact(
+            address,
+            factory.interface.encodeFunctionData("link", [5n])
         );
-        expect(proofKeyCounts(fixture, sent)).to.include(
-            INDEPENDENT_SLOTS.length
+        const request = {
+            to: address,
+            data: factory.interface.encodeFunctionData("sumOf", [[2n, 3n, 4n]])
+        };
+
+        expect(await provider.send("eth_estimateGas", [request])).to.equal(
+            await node.provider.send("eth_estimateGas", [request])
         );
+
+        expect(provider.leftToNodesFor).to.deep.equal({ missingSlots: 1 });
+        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(1);
+        const warnings = fixture.loggedWarnings();
+        expect(warnings.map(({ message }) => message)).to.deep.equal([
+            "Light client lacks storage slots; an RPC node runs the call"
+        ]);
+        const [{ method, missing }] = warnings[0].meta as [
+            { method: string; missing: string }
+        ];
+        expect(method).to.equal("eth_estimateGas");
+        expect(missing.split(": ")[1].split(", ")).to.have.length(3);
+    });
+
+    it("runs a call that needs many slots of a contract followed whole from the pushes alone, slots no log named and empty ones included", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const factory = await ethers.getContractFactory("LightClientProbe");
+        const address = await node.deploy(factory.bytecode, LARGE_GAS);
+        const link = (length: bigint) =>
+            node.transact(
+                address,
+                factory.interface.encodeFunctionData("link", [length])
+            );
+        const local = new Contract(address, factory.interface, provider);
+        await link(5n);
+        await fixture.followContract(ZeroAddress, [address]);
+        const requestsBefore = fixture.forwardedCount(...PROOF_REQUESTS);
+
+        // from the contract itself, so that the run reads no other account
+        const caller = { from: address };
+        expect(await local.sumOf([0n, 1n, 2n, 3n, 4n], caller)).to.equal(15n);
+
+        // slots written after the subscription's first message, and one never written
+        const more = await link(8n);
+        await fixture.pushedThrough(more.blockNumber);
+        expect(await local.sumOf([5n, 6n, 7n, 100n], caller)).to.equal(21n);
+
+        expect(fixture.forwardedCount(...PROOF_REQUESTS)).to.equal(
+            requestsBefore
+        );
+        expect(provider.lightClientCounters).to.deep.include({
+            fromPushedState: 2,
+            withFallbackRead: 0,
+            leftToNodes: 0
+        });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 });

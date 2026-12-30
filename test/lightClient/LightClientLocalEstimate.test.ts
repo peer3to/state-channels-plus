@@ -64,7 +64,6 @@ describe("Light client gas estimates answered locally", function () {
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 1,
-            failed: 0,
             unsupported: 0
         });
 
@@ -83,7 +82,7 @@ describe("Light client gas estimates answered locally", function () {
         ).to.equal(2);
     });
 
-    it("leaves a call that reaches modexp to the node, whose minimum price the local hardfork lacks, and counts it", async function () {
+    it("leaves an estimate of a call that reaches modexp to the node, whose price for it the light client does not know", async function () {
         fixture = await LightClientProviderFixture.start();
         const { provider } = fixture;
         const { tx, recorded } = await fixture.probe("modexp");
@@ -92,7 +91,7 @@ describe("Light client gas estimates answered locally", function () {
 
         expect(answer).to.equal(toQuantity(recorded.estimate));
         expect(fixture.forwardedCount("eth_estimateGas")).to.equal(1);
-        expect(provider.lightClientCounters.leftToNodes).to.equal(1);
+        expect(provider.leftToNodesFor).to.deep.equal({ modexp: 1 });
     });
 
     it("asks the node too with the reads compared, keeps its answer, and returns the simulation's", async function () {

@@ -112,7 +112,7 @@ const WARM_UP: RunnerTest = {
     test: "should handle full round rotation"
 };
 /** Requests a light client sends only to prove what it reads. */
-const PROOF_METHODS = ["state_getReadProof", "chain_getHeader"];
+const PROOF_METHODS = ["state_getReadProof"];
 /** Requests that run a call on the node: remote simulations. */
 const SIMULATION_METHODS = ["eth_call", "eth_estimateGas"];
 /** How often the node processes' CPU time is sampled. */

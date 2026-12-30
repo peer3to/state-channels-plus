@@ -92,25 +92,33 @@ export async function assertRuntimeSignerFields(
 export async function assertRuntimeSignerGasHeadroom(
     inline: boolean
 ): Promise<void> {
-    await withRuntimeRpc(async (sdk) => {
-        const signer = sdk.instance.chainSigner;
-        const provider = signer.provider!;
-        const request = {
-            to: ethers.Wallet.createRandom().address,
-            value: NEW_ACCOUNT_VALUE,
-            data: "0x1234"
-        };
-        const estimate = await provider.estimateGas({
-            ...request,
-            from: await signer.getAddress()
-        });
-        // Explicit estimates and sends without a limit both carry the headroom,
-        // whichever side of the runtime port holds the key.
-        expect(await signer.estimateGas(request)).to.equal(
-            withGasHeadroom(estimate)
-        );
-        const response = await signer.sendTransaction(request);
-        expect((await response.wait())?.status).to.equal(1);
-        expect(response.gasLimit).to.equal(withGasHeadroom(estimate));
-    }, inline);
+    // without the light client both sides estimate on the node, so one
+    // estimate serves both: the light client's is exact, the node's is searched
+    const withoutLightClient = true;
+    await withRuntimeRpc(
+        async (sdk) => {
+            const signer = sdk.instance.chainSigner;
+            const provider = signer.provider!;
+            const request = {
+                to: ethers.Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE,
+                data: "0x1234"
+            };
+            const estimate = await provider.estimateGas({
+                ...request,
+                from: await signer.getAddress()
+            });
+            // Explicit estimates and sends without a limit both carry the headroom,
+            // whichever side of the runtime port holds the key.
+            expect(await signer.estimateGas(request)).to.equal(
+                withGasHeadroom(estimate)
+            );
+            const response = await signer.sendTransaction(request);
+            expect((await response.wait())?.status).to.equal(1);
+            expect(response.gasLimit).to.equal(withGasHeadroom(estimate));
+        },
+        inline,
+        undefined,
+        withoutLightClient
+    );
 }

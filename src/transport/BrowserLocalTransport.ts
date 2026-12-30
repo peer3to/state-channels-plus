@@ -27,6 +27,8 @@ class BrowserLocalTransport extends NetworkTransport {
     }
 
     _send(serializedRPC: string): void {
+        // the other side closed it and `onclose` has not run yet: the frame is lost either way
+        if (this.ws.readyState > this.ws.OPEN) return;
         this.ws.send(serializedRPC);
     }
 

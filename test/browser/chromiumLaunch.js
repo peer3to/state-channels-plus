@@ -52,4 +52,21 @@ async function launchChromium(chromium, env = process.env) {
     }
 }
 
-module.exports = { chromiumLaunchOptions, launchChromium };
+/**
+ * Lets the pages of `context` name their WebRTC candidates by address in a
+ * container. Chromium otherwise hides the address behind a `.local` name that
+ * both ends look up by multicast, which a container network does not promise
+ * to deliver; a page allowed to use the microphone sees the address. A
+ * permission, not a `--disable-features` switch: that would replace the one
+ * Playwright passes.
+ */
+async function nameWebRtcCandidatesByAddress(context, env = process.env) {
+    if (env.SCP_BROWSER_CONTAINED === "1")
+        await context.grantPermissions(["microphone"]);
+}
+
+module.exports = {
+    chromiumLaunchOptions,
+    launchChromium,
+    nameWebRtcCandidatesByAddress
+};

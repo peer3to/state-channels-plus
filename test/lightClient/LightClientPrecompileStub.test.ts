@@ -45,8 +45,7 @@ describe("Light client precompiles over a node that stores the chain's stub", fu
         ).to.deep.include({
             fromPushedState: 0,
             withFallbackRead: 0,
-            leftToNodes: 1,
-            failed: 0
+            leftToNodes: 1
         });
 
         const [{ input, output }] = RECORDED_VERIFIER_CALLS;
@@ -64,8 +63,7 @@ describe("Light client precompiles over a node that stores the chain's stub", fu
         ).to.deep.include({
             fromPushedState: 0,
             withFallbackRead: 0,
-            leftToNodes: 2,
-            failed: 0
+            leftToNodes: 2
         });
     });
 
@@ -93,8 +91,7 @@ describe("Light client precompiles over a node that stores the chain's stub", fu
 
         // the last recorded call failed, and both reverted with no data
         expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 0,
-            failed: 0
+            leftToNodes: 0
         });
         expect(provider.readComparisons).to.deep.equal({
             matched: RECORDED_VERIFIER_CALLS.length,

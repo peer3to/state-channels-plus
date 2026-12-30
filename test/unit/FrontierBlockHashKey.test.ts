@@ -1,5 +1,4 @@
 import {
-    CURRENT_ETHEREUM_BLOCK_KEY,
     ETHEREUM_BLOCK_HASH_PREFIX,
     ethereumBlockHashKey
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
@@ -18,11 +17,8 @@ describe("Frontier block hash key", function () {
         );
     });
 
-    it("builds the storage prefixes of pallet-ethereum as the chain does", function () {
-        // the constants were read off a gas test node's metadata keys
-        expect(
-            hexlify(concat([twox128("Ethereum"), twox128("CurrentBlock")]))
-        ).to.equal(CURRENT_ETHEREUM_BLOCK_KEY);
+    it("builds the storage prefix of pallet-ethereum's block hashes as the chain does", function () {
+        // the constant was read off a gas test node's metadata keys
         expect(
             hexlify(concat([twox128("Ethereum"), twox128("BlockHash")]))
         ).to.equal(ETHEREUM_BLOCK_HASH_PREFIX);

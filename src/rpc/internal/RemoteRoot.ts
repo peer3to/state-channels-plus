@@ -26,6 +26,20 @@ export function isRootDisposedError(error: unknown): boolean {
     return error instanceof Error && error.name === ROOT_DISPOSED_ERROR_NAME;
 }
 
+/**
+ * The failure of a child root its owner declared hung: it did not start, or
+ * did not answer, in its bound. No disposal waits for its worker to end. Node
+ * must not stop a worker from outside (see workerShutdown.ts), so a hung one
+ * runs on until it comes back and finds its connection closed, or the process
+ * exits, which it does not hold back.
+ */
+export class RootHungError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "RootHungError";
+    }
+}
+
 export function childDisposedError(): Error {
     return new RootDisposedError("Runtime child disposed");
 }
@@ -38,6 +52,7 @@ export class RemoteRoot<T extends AInternalRpcRoot> {
     private localPeerRemoteRoot?: RemoteRoot<AInternalRpcRoot>;
     private disposal?: Promise<void>;
     private failureCause?: Error;
+    private hungError?: RootHungError;
 
     /** Shared RPC infrastructure owns these transport and relationship details. */
     constructor(
@@ -105,6 +120,8 @@ export class RemoteRoot<T extends AInternalRpcRoot> {
     }
 
     public fail(error: Error): void {
+        if (!this.isClosed && error instanceof RootHungError)
+            this.hungError = error;
         this.owner.errors.failChild(this.transport, error);
     }
 
@@ -149,6 +166,11 @@ export class RemoteRoot<T extends AInternalRpcRoot> {
         return this.failureCause;
     }
 
+    /** Why this root was declared hung, or undefined. */
+    public get hung(): RootHungError | undefined {
+        return this.hungError;
+    }
+
     public get isClosed(): boolean {
         return this.transport.isClosed;
     }
@@ -174,10 +196,14 @@ export class RemoteRoot<T extends AInternalRpcRoot> {
                 if (
                     !this.isClosed &&
                     this.owner.lifecycle.isReady(this.transport)
-                )
+                ) {
                     await this.rpc.lifecycle
                         .dispose()
                         .request({ timeoutMs: null });
+                }
+            } catch (error) {
+                // a root ended as hung was logged, and its disposal is done without its answer
+                if (error !== this.hungError) throw error;
             } finally {
                 await this.completeDisposal();
             }

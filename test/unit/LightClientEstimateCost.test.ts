@@ -3,6 +3,7 @@ import type {
     ProvenAccountState,
     ProvenBlock
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
+import { withGasHeadroom } from "@/utils/gas";
 import { Address } from "@ethereumjs/util";
 import {
     lightClientOverAccounts,
@@ -84,9 +85,20 @@ function countedClient() {
 const TOUCHES_STORAGE = "0x600160015560015400";
 const STORING = `0x${"57a0".repeat(10)}`;
 
+/** Levels of calls below the first contract that the signers' headroom covers. */
+const CALL_LEVELS = 16;
+/** Hashes 1.5 MB of memory: most of the gas of the calls above it. */
+const HASHES_MUCH = "0x621800006000205000";
+
+/** Code that gives all its gas to a call of `next`, and fails when that fails. */
+function failsWithItsCall(next: string): string {
+    // STATICCALL, JUMPI to the JUMPDEST at 41 when it succeeded, else REVERT
+    return `0x6000600060006000${push(next)}5afa602657600080fd5b00`;
+}
+
 const ESTIMATE = { from: SENDER, to: CHAIN[0], data: "0x" };
 
-describe("LightClient estimate that needs several discovery passes", function () {
+describe("LightClient estimate that finds state missing as it runs", function () {
     it("gives the gas it gives once all the state is proven", async function () {
         const { lightClient, reader } = countedClient();
 
@@ -100,31 +112,53 @@ describe("LightClient estimate that needs several discovery passes", function ()
         expect(discovered.value).to.deep.equal(proven.value);
     });
 
-    it("simulates it at the chain's prices once, not in every pass", async function () {
+    it("runs it once, however much of its state is proven while it runs", async function () {
         const { lightClient, runs } = countedClient();
 
         await lightClient.estimateGas(ESTIMATE);
 
-        // each pass proves one more contract of the chain, and its run at
-        // Ethereum's prices reaches the precompile once per contract proven:
-        // 1 + 2 + 3 + 4; the one run at the chain's prices reaches it from all 4
-        const sumOfPasses = (CHAIN.length * (CHAIN.length + 1)) / 2;
-        expect(runs.reached).to.equal(sumOfPasses + CHAIN.length);
+        // each contract of the chain calls the precompile once
+        expect(runs.reached).to.equal(CHAIN.length);
     });
 
-    it("lets the event loop run other work before it ends", async function () {
-        const { lightClient } = countedClient();
-        // the EVMs start before the estimate under test: their start is not
-        // part of what it is asked to yield in
-        await lightClient.estimateGas({ from: SENDER, to: SENDER, data: "0x" });
-        let otherWorkRan = false;
-        setTimeout(() => {
-            otherWorkRan = true;
-        }, 0);
+    it("gives gas that is short for 16 levels of calls, which each keep 1/64 back, and enough with the signers' headroom", async function () {
+        const levels = Array.from(
+            { length: CALL_LEVELS + 1 },
+            (_, level) => `0x${(level + 1).toString(16).padStart(40, "b")}`
+        );
+        const lightClient = lightClientOverAccounts(
+            Object.fromEntries(
+                levels.map((address, level) => [
+                    address,
+                    {
+                        code:
+                            level === CALL_LEVELS
+                                ? HASHES_MUCH
+                                : failsWithItsCall(levels[level + 1])
+                    }
+                ])
+            )
+        );
+        const request = { from: SENDER, to: levels[0], data: "0x" };
 
-        await lightClient.estimateGas(ESTIMATE);
+        const { value } = await lightClient.estimateGas(request);
 
-        expect(otherWorkRan).to.equal(true);
+        if (value.kind !== "estimate")
+            throw new Error(`Expected an estimate, got ${value.kind}`);
+        const estimate = BigInt(value.gas);
+        // above the 5% within which a call is left to the node
+        const short = (estimate * 110n) / 100n;
+        expect(
+            (await lightClient.call({ ...request, gas: short })).value.kind
+        ).to.equal("revert");
+        expect(
+            (
+                await lightClient.call({
+                    ...request,
+                    gas: withGasHeadroom(estimate)
+                })
+            ).value.kind
+        ).to.equal("return");
     });
 
     it("prices the storage a run touches where no Buffer global exists, as in a browser thread without a shim", async function () {

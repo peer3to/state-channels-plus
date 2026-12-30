@@ -1,10 +1,15 @@
 // @distributed-requires: lightClient
+import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
+import type { ChecksumAddress } from "@/types/types";
 import { channelKey } from "@/utils/channelKey";
-import { assertReadAfterEventSeesItsBlock } from "@test/fixtures/lightClient/ChannelEventReadStaging";
+import { getFixedManagerSlots } from "@/utils/stateChannelManager";
+import { assertEventWaitsForItsBlock } from "@test/fixtures/lightClient/ChannelEventReadStaging";
 import {
     assertLightClientSlotNode,
+    firstSubscribedKeys,
     followRequests,
-    nextFollowRequests
+    nextFollowRequests,
+    stateMachineOnChain
 } from "@test/fixtures/lightClient/LightClientFollowWire";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -26,29 +31,38 @@ describe("Light client channel follow on a peer3 node", function () {
         assertLightClientSlotNode();
     });
 
-    it("subscribes its state channel manager with no topic when it starts reading the chain", async function () {
+    it("subscribes its state channel manager with no topic, and with it the whole state machine contract its audits run and the manager's fixed slots, when it starts reading the chain", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { rpcNodeProxiesByPeer: { [PEER]: 1 } });
         const [proxy] = h.getRpcNodeProxies(PEER);
-        const { query } = h.control(h.getPeer(PEER));
+        const peer = h.getPeer(PEER);
+        const { query } = h.control(peer);
         const manager = (
             await query.getStateChannelManagerAddress().request()
         ).toLowerCase();
+        const wholeContracts = [await stateMachineOnChain(h.channelManager)];
 
         expect(await nextFollowRequests(proxy, 0, 1)).to.deep.equal([
-            { call: "subscribe", address: manager, topics: [] }
+            { call: "subscribe", address: manager, topics: [], wholeContracts }
         ]);
+        expect(firstSubscribedKeys(proxy)).to.include.members(
+            getFixedManagerSlots(h.channelManager.interface).map((slot) =>
+                contractStorageKey(manager as ChecksumAddress, slot)
+            )
+        );
     });
 
     it("subscribes the channel contract with the channel's id as topic when it selects the channel", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { rpcNodeProxiesByPeer: { [PEER]: 1 } });
         const [proxy] = h.getRpcNodeProxies(PEER);
-        const { query, validation } = h.control(h.getPeer(PEER));
+        const peer = h.getPeer(PEER);
+        const { query, validation } = h.control(peer);
         const channelId = await query.getChannelId().request();
         const manager = (
             await query.getStateChannelManagerAddress().request()
         ).toLowerCase();
+        const wholeContracts = [await stateMachineOnChain(h.channelManager)];
         await validation.clearChannelListener().request();
         await nextFollowRequests(proxy, 0, 5);
         const from = followRequests(proxy).length;
@@ -60,7 +74,8 @@ describe("Light client channel follow on a peer3 node", function () {
             {
                 call: "subscribe",
                 address: manager,
-                topics: [channelKey(channelId)]
+                topics: [channelKey(channelId)],
+                wholeContracts
             }
         ]);
     });
@@ -69,10 +84,12 @@ describe("Light client channel follow on a peer3 node", function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { rpcNodeProxiesByPeer: { [PEER]: 1 } });
         const [proxy] = h.getRpcNodeProxies(PEER);
-        const { query, validation } = h.control(h.getPeer(PEER));
+        const peer = h.getPeer(PEER);
+        const { query, validation } = h.control(peer);
         const manager = (
             await query.getStateChannelManagerAddress().request()
         ).toLowerCase();
+        const wholeContracts = [await stateMachineOnChain(h.channelManager)];
         // premise: the selected channel is subscribed
         await nextFollowRequests(proxy, 0, 3);
         const from = followRequests(proxy).length;
@@ -81,7 +98,7 @@ describe("Light client channel follow on a peer3 node", function () {
 
         expect(await nextFollowRequests(proxy, from, 2)).to.deep.equal([
             { call: "unsubscribe" },
-            { call: "subscribe", address: manager, topics: [] }
+            { call: "subscribe", address: manager, topics: [], wholeContracts }
         ]);
     });
 
@@ -89,10 +106,12 @@ describe("Light client channel follow on a peer3 node", function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { rpcNodeProxiesByPeer: { [PEER]: 1 } });
         const [proxy] = h.getRpcNodeProxies(PEER);
-        const { query, validation } = h.control(h.getPeer(PEER));
+        const peer = h.getPeer(PEER);
+        const { query, validation } = h.control(peer);
         const manager = (
             await query.getStateChannelManagerAddress().request()
         ).toLowerCase();
+        const wholeContracts = [await stateMachineOnChain(h.channelManager)];
         await nextFollowRequests(proxy, 0, 3);
         const from = followRequests(proxy).length;
 
@@ -100,7 +119,7 @@ describe("Light client channel follow on a peer3 node", function () {
 
         expect(await nextFollowRequests(proxy, from, 2)).to.deep.equal([
             { call: "unsubscribe" },
-            { call: "subscribe", address: manager, topics: [] }
+            { call: "subscribe", address: manager, topics: [], wholeContracts }
         ]);
     });
 
@@ -108,10 +127,12 @@ describe("Light client channel follow on a peer3 node", function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, { rpcNodeProxiesByPeer: { [PEER]: 1 } });
         const [proxy] = h.getRpcNodeProxies(PEER);
-        const { query, validation } = h.control(h.getPeer(PEER));
+        const peer = h.getPeer(PEER);
+        const { query, validation } = h.control(peer);
         const manager = (
             await query.getStateChannelManagerAddress().request()
         ).toLowerCase();
+        const wholeContracts = [await stateMachineOnChain(h.channelManager)];
         const other = hexlify(randomBytes(32));
         await nextFollowRequests(proxy, 0, 3);
         const from = followRequests(proxy).length;
@@ -120,22 +141,23 @@ describe("Light client channel follow on a peer3 node", function () {
 
         expect(await nextFollowRequests(proxy, from, 4)).to.deep.equal([
             { call: "unsubscribe" },
-            { call: "subscribe", address: manager, topics: [] },
+            { call: "subscribe", address: manager, topics: [], wholeContracts },
             { call: "unsubscribe" },
             {
                 call: "subscribe",
                 address: manager,
-                topics: [channelKey(other)]
+                topics: [channelKey(other)],
+                wholeContracts
             }
         ]);
     });
 
-    it("reads the chain at the block of a channel event it received, though no new head and no pushed block arrived", async function () {
-        await assertReadAfterEventSeesItsBlock(TestSession.getHarness(), PEER);
+    it("handles a channel event only once its block was pushed, and a read made meanwhile answers from that block, though no new head arrived", async function () {
+        await assertEventWaitsForItsBlock(TestSession.getHarness(), PEER);
     });
 
-    it("reads the chain at the block of a channel event a reopened socket delivered, though no new head and no pushed block arrived", async function () {
-        await assertReadAfterEventSeesItsBlock(TestSession.getHarness(), PEER, {
+    it("handles a channel event a reopened socket delivered only once its block was pushed, and a read made meanwhile answers from that block, though no new head arrived", async function () {
+        await assertEventWaitsForItsBlock(TestSession.getHarness(), PEER, {
             isReconnected: true
         });
     });

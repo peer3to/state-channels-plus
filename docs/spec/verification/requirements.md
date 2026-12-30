@@ -294,7 +294,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 11/11.
 
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-Specification cases tested: 35/35.
+Specification cases tested: 36/36.
 
 [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
 Specification cases tested: 35/35.
@@ -303,7 +303,7 @@ Specification cases tested: 35/35.
 Specification cases tested: 7/7.
 
 [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)
-Specification cases tested: 12/12.
+Specification cases tested: 19/19.
 
 [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)
 Specification cases tested: 8/8.
@@ -672,67 +672,73 @@ Specification cases tested: 6/6.
 Specification cases tested: 7/7.
 
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-Specification cases tested: 32/34. Untested: T1.P4, T1.P16.
+Specification cases tested: 29/32. Untested: T1.P4, T1.P16, T1.P40.
 
-[`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
-Specification cases tested: 4/4.
-
-[`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46)
-Specification cases tested: 7/7.
-
-[`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../specification/runtime/light-client.md#req-lc-5-mm0bm9)
-Specification cases tested: 10/10.
-
-[`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../specification/runtime/light-client.md#req-lc-7-w8wdn3)
-Specification cases tested: 5/5.
-
-[`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../specification/runtime/light-client.md#req-lc-8-bbyc51)
+[`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 11/11.
 
-[`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43)
-Specification cases tested: 14/14.
+[`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46)
+Specification cases tested: 16/16.
+
+[`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../specification/runtime/light-client.md#req-lc-5-mm0bm9)
+Specification cases tested: 10/10.
+
+[`REQ-LC-7-W8WDN3` (A push out of order or an ended subscription syncs again)](../specification/runtime/light-client.md#req-lc-7-w8wdn3)
+Specification cases tested: 7/7.
+
+[`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../specification/runtime/light-client.md#req-lc-8-bbyc51)
+Specification cases tested: 11/12. Untested: T1.P6.
+
+[`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43)
+Specification cases tested: 25/25.
 
 [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w)
 Specification cases tested: 2/2.
 
 [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../specification/runtime/light-client.md#req-lc-11-mtcbf9)
-Specification cases tested: 13/13.
+Specification cases tested: 14/14.
 
-[`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0)
-Specification cases tested: 26/26.
+[`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../specification/runtime/light-client.md#req-lc-12-vpaap0)
+Specification cases tested: 29/30. Untested: T1.P23.
 
 [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj)
-Specification cases tested: 14/14.
+Specification cases tested: 20/20.
 
 [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../specification/runtime/light-client.md#req-lc-14-a1txp1)
-Specification cases tested: 8/8.
+Specification cases tested: 7/7.
 
-[`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
-Specification cases tested: 5/5.
+[`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
+Specification cases tested: 12/13. Untested: T1.P25.
 
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
-Specification cases tested: 2/2.
+Specification cases tested: 6/6.
 
 [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)
-Specification cases tested: 19/19.
+Specification cases tested: 20/20.
 
 [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
-Specification cases tested: 14/14.
+Specification cases tested: 13/13.
 
-[`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../specification/runtime/light-client.md#req-lc-19-40h4cc)
+[`REQ-LC-19-40H4CC` (A simulated gas estimate runs with the chain's own prices)](../specification/runtime/light-client.md#req-lc-19-40h4cc)
 Specification cases tested: 48/48.
 
 [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)
-Specification cases tested: 16/16.
+Specification cases tested: 15/15.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
-Specification cases tested: 24/24.
+Specification cases tested: 27/27.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
-Specification cases tested: 11/11.
+Specification cases tested: 13/13.
 
 [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q)
-Specification cases tested: 9/9.
+Specification cases tested: 16/16.
+
+[`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../specification/runtime/light-client.md#req-lc-24-fwd539)
+Specification cases tested: 3/4. Untested: T1.P4.
+
+[`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../specification/runtime/light-client.md#req-lc-25-4x9h5a)
+Specification cases tested: 7/7.
 
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
@@ -1134,16 +1140,16 @@ Specification cases tested: 15/15.
 Specification cases tested: 5/5.
 
 [`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0)
-Specification cases tested: 25/25.
+Specification cases tested: 26/26.
 
 [`REQ-STPROOF-4-XK5S64` (An account's nonce, balance and code are accepted only when the proof decides…)](../specification/runtime/storage-proofs.md#req-stproof-4-xk5s64)
 Specification cases tested: 19/19.
 
 [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg)
-Specification cases tested: 12/12.
+Specification cases tested: 9/9.
 
 [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)
-Specification cases tested: 8/9. Untested: T2.P1.
+Specification cases tested: 7/8. Untested: T2.P1.
 
 [`REQ-SYNC-1-T2589H` (Request target)](../specification/peer-communication/synchronization.md#req-sync-1-t2589h)
 Specification cases tested: 19/21. Untested: T1.P4, T1.P7.

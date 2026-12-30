@@ -13,8 +13,6 @@ export type LightClientCounters = {
     withFallbackRead: number;
     /** Left to the nodes by design: the call would run differently here. */
     leftToNodes: number;
-    /** Answered by the nodes because the light client failed; each is logged as an error. */
-    failed: number;
     /** Answered by the nodes because they serve no light client endpoints. */
     unsupported: number;
 };
@@ -23,9 +21,9 @@ export type LightClientCounters = {
 export type PushedStateCounters = {
     /** Pushed blocks whose proof decided every held key as pushed. */
     acceptedBlocks: number;
-    /** Pushed blocks refused; each is logged as an error and makes its subscription sync again. */
+    /** Pushed blocks out of order; each makes its subscription sync again. */
     refusedBlocks: number;
-    /** Subscriptions opened again after the node ended them or a pushed block was refused. */
+    /** Subscriptions opened again after the node ended them or pushed a block out of order. */
     resubscriptions: number;
 };
 
@@ -53,8 +51,6 @@ export type GasComparisonCounters = {
     compared: number;
     /** Not simulated: the request is not a call the light client runs, or the call runs on the node. */
     notLocal: number;
-    /** Not simulated because the light client failed; each is logged as an error. */
-    failed: number;
 };
 
 /** One `eth_estimateGas` the node answered and the light client simulated, for the gas measurement. */
@@ -68,10 +64,7 @@ export type GasEstimateRecord = {
     /** The node's answer: the estimate as hex, or its error's message. */
     node: { result: string } | { error: string };
     /** The simulation's outcome, or why there is none. */
-    local:
-        | LocalEstimateOutcome
-        | { kind: "notLocal"; message: string }
-        | { kind: "failed"; message: string };
+    local: LocalEstimateOutcome | { kind: "notLocal"; message: string };
 };
 
 /** Unix milliseconds of the stages one accepted pushed block passed, node and peer. */

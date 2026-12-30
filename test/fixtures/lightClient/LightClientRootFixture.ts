@@ -8,6 +8,7 @@ import { LightClientHostRoot } from "@/rpc/internal/roots/LightClientHostRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import type { LightClientInitialization } from "@/rpc/internal/services/lightClient/LightClientService";
 import type { Logger } from "@/utils/logging/Logger";
+import { peer3CallProofPush } from "@test/fixtures/lightClient/peer3CallProof";
 import {
     RECORDED_CHAIN_ID,
     recordedProofRequests,
@@ -19,6 +20,10 @@ import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 export { SERVING_NODE };
 /** Another node, whose pushes are not the serving node's. */
 export const OTHER_NODE = "another recorded node";
+/** The subscription that pushes the block the recorded call proof is of. */
+const CALL_PROOF_SUBSCRIPTION = "recorded call proof";
+/** How long the root may take to answer a ping. */
+const ANSWER_MAX_MS = 60_000;
 
 /** A root that only owns the host root of a light client root, as a runtime host root does. */
 class OwnerRoot extends AInternalRpcRoot {
@@ -51,6 +56,7 @@ export function startOwnerRoot(logger?: Logger): Promise<AInternalRpcRoot> {
 /**
  * A light client root under a host root, with no provider: the test is the
  * provider, and `requestNode` answers what the root asks of the nodes. The
+ * serving node pushed the block the recorded call proof is of. The
  * root runs in this thread or, as `placement` says, in a worker, and the host
  * root hangs from `owner` when one is given. Its EVM runs the application's
  * `customPrecompiles`. Disposing `hostRoot` disposes
@@ -61,7 +67,9 @@ export async function startLightClientRoot(
     chain: string = PEER3_LIGHT_CLIENT_CHAIN.name,
     placement: "inline" | "worker" = "inline",
     owner?: AInternalRpcRoot,
-    customPrecompiles: LightClientInitialization["customPrecompiles"] = []
+    customPrecompiles: LightClientInitialization["customPrecompiles"] = [],
+    /** How long the root may take to start; by default as long as a provider gives one. */
+    startMaxMs = 60_000
 ) {
     const { logger } = recordingLogger("error");
     let started: RemoteRoot<LightClientRoot> | undefined;
@@ -69,7 +77,11 @@ export async function startLightClientRoot(
     const options = {
         args: {
             placement,
-            lightClient: { chain, customPrecompiles }
+            startMaxMs,
+            lightClient: {
+                chain,
+                customPrecompiles
+            }
         },
         local: {
             access: {
@@ -78,13 +90,11 @@ export async function startLightClientRoot(
                 repeatedKeys: async () => [],
                 chainId: async () => RECORDED_CHAIN_ID
             },
+            answerMaxMs: () => ANSWER_MAX_MS,
             lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
                 started = root;
             },
-            lightClientFailed: (
-                _root: RemoteRoot<LightClientRoot>,
-                error: Error
-            ) => {
+            lightClientFailed: (error: Error) => {
                 failures.push(error);
             }
         },
@@ -98,5 +108,14 @@ export async function startLightClientRoot(
           })
         : await createRoot(LightClientHostRoot, options);
     if (!started) throw new Error("The light client root did not start");
-    return { hostRoot, lightClient: started.rpc.lightClient, failures };
+    const { lightClient } = started.rpc;
+    // as a provider does once the root started
+    lightClient
+        .servingChanged({ node: SERVING_NODE, areReadsLeftToNodes: false })
+        .send();
+    lightClient.subscribed(CALL_PROOF_SUBSCRIPTION, SERVING_NODE).send();
+    await lightClient
+        .pushed(CALL_PROOF_SUBSCRIPTION, peer3CallProofPush, Date.now())
+        .request();
+    return { hostRoot, lightClient, failures };
 }

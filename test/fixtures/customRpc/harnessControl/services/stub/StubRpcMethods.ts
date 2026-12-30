@@ -4475,7 +4475,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    public getChainCallBlocks(): [string, unknown, number | null][] {
+    public getChainCallBlocks(): [string[], unknown][] {
         return this.service.getChainCallBlocks();
     }
 

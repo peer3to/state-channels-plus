@@ -1,4 +1,9 @@
-/** Admits operations until shutdown begins, then rejects every one still running. */
+import { RootDisposedError } from "./RemoteRoot";
+
+/**
+ * Admits operations until shutdown begins, then rejects every one still
+ * running with a `RootDisposedError`, as a closed connection of the root does.
+ */
 export class ShutdownAdmission {
     // Set once shutdown begins; later operations settle without entering the EVM.
     private admissionClosed = false;
@@ -20,7 +25,7 @@ export class ShutdownAdmission {
      */
     public admit<T>(operation: () => Promise<T>): Promise<T> {
         if (this.admissionClosed)
-            return Promise.reject(new Error(this.closedMessage));
+            return Promise.reject(new RootDisposedError(this.closedMessage));
         const running = operation();
         return new Promise<T>((resolve, reject) => {
             this.admitted.add(reject);
@@ -37,7 +42,7 @@ export class ShutdownAdmission {
     public close(): void {
         if (this.admissionClosed) return;
         this.admissionClosed = true;
-        const abandoned = new Error(this.abandonedMessage);
+        const abandoned = new RootDisposedError(this.abandonedMessage);
         for (const rejectCaller of this.admitted) rejectCaller(abandoned);
         this.admitted.clear();
     }

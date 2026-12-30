@@ -1,15 +1,16 @@
 import type { AccessListEntry } from "./IntrinsicGas";
 import type {
     LightClient,
-    LocalCall,
     LocalCallOutcome,
     LocalEstimate,
     ProvenAnswer
 } from "./LightClient";
-import { NotLocalError } from "./LightClientUnavailableError";
+import type { LocalCall } from "./LocalEvm";
+import { NotLocalError } from "./NotLocalError";
 import { paramsOf } from "../RpcNodeProvider";
 import {
     isHexString,
+    MaxUint256,
     toQuantity,
     type JsonRpcError,
     type JsonRpcPayload
@@ -78,6 +79,11 @@ function isQuantity(value: unknown): value is string {
     );
 }
 
+/** Whether `value` is a quantity that fits the EVM's 256-bit word; a node refuses a larger `value` or `gas`. */
+function isUint256(value: unknown): value is string {
+    return isQuantity(value) && BigInt(value) <= MaxUint256;
+}
+
 /**
  * The fields of a call's gas limit and fees: a call that carries `gas` runs
  * with that limit and the chain's prices; the fee fields are honoured only at
@@ -93,7 +99,7 @@ const CALL_LIMIT_FIELDS: ReadonlySet<string> = new Set([
 /**
  * The gas limit and fee fields of the call `tx` names, or undefined when a
  * node must run it: a fee above zero, which a node checks against its own gas
- * cap and base fee, or a limit that is no quantity.
+ * cap and base fee, or a limit that is no 256-bit quantity.
  */
 function parseCallLimit(
     tx: Record<string, unknown>
@@ -113,7 +119,7 @@ function parseCallLimit(
             (!isQuantity(tx[name]) || BigInt(tx[name] as string) !== 0n)
         )
             return undefined;
-    if (tx.gas !== undefined && !isQuantity(tx.gas)) return undefined;
+    if (tx.gas !== undefined && !isUint256(tx.gas)) return undefined;
     return {
         gas: tx.gas === undefined ? undefined : BigInt(tx.gas as string),
         fees
@@ -122,11 +128,12 @@ function parseCallLimit(
 
 /**
  * The fields an `eth_estimateGas` may carry besides the call's own. The
- * estimate runs the call with the block's gas limit and no fee, so `gas`,
- * the fee fields and `nonce` change nothing in it.
+ * estimate runs the call with the block's gas limit and no fee, so the fee
+ * fields and `nonce` change nothing in it. A `gas` cap is not among them:
+ * the node estimates within it, or answers that the call needs more, so an
+ * estimate that names one goes to the node.
  */
 const ESTIMATE_FIELDS: ReadonlySet<string> = new Set([
-    "gas",
     "gasPrice",
     "maxFeePerGas",
     "maxPriorityFeePerGas",
@@ -159,12 +166,13 @@ export function parseCall(
         !isAddress(to) ||
         (from !== undefined && !isAddress(from)) ||
         !isHexString(data, true) ||
-        (value !== undefined && !isQuantity(value))
+        (value !== undefined && !isUint256(value))
     )
         return undefined;
+    // lowercase: a node takes an address of any case, the wire's encoding only a valid checksum
     return {
-        from,
-        to,
+        from: from?.toLowerCase(),
+        to: to.toLowerCase(),
         data,
         value: value === undefined ? undefined : BigInt(value)
     };
@@ -183,7 +191,7 @@ function parseAccessList(value: unknown): AccessListEntry[] | undefined {
             !storageKeys.every((key) => isHexString(key, 32))
         )
             return undefined;
-        list.push({ address, storageKeys });
+        list.push({ address: address.toLowerCase(), storageKeys });
     }
     return list;
 }
@@ -263,6 +271,7 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
     // an error the node has no name for here: only the node can say
     if (!name)
         throw new NotLocalError(
+            "unnamedFailure",
             `The local call failed without reverting: ${outcome.message}`
         );
     return {
@@ -277,17 +286,15 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
 /** JSON-RPC error code the nodes give an estimate that reverts. */
 export const EVM_ERROR_CODE = -32603;
 
-/**
- * The methods the light client may answer locally: a read of one of them that
- * it cannot answer falls back to the nodes.
- */
+/** The methods the light client may answer locally; it can leave a read of one of them to the nodes. */
 export const LOCAL_READ_METHODS: ReadonlySet<string> = new Set([
     "eth_call",
     "eth_getStorageAt",
     "eth_getBalance",
     "eth_getCode",
     "eth_getTransactionCount",
-    "eth_getBlockByNumber"
+    "eth_getBlockByNumber",
+    "eth_blockNumber"
 ]);
 
 /** The account reads of `[address, tag]`, by method, once their params are checked. */
@@ -329,12 +336,14 @@ const BLOCK_TAG_INDEX: Record<string, number> = {
 
 /**
  * `request`, a local read, asking for the block with the Ethereum hash
- * `blockHash` instead of the latest one (EIP-1898).
+ * `blockHash` instead of the latest one (EIP-1898); undefined for the block
+ * number, which names no block.
  */
 export function atBlock(
     request: JsonRpcPayload,
     blockHash: string
-): { method: string; params: unknown[] } {
+): { method: string; params: unknown[] } | undefined {
+    if (request.method === "eth_blockNumber") return undefined;
     if (request.method === "eth_getBlockByNumber")
         return { method: "eth_getBlockByHash", params: [blockHash, false] };
     const params = [...paramsOf(request)];
@@ -406,6 +415,12 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
                 return { ...proven, value: { result: value } };
             };
         }
+        case "eth_blockNumber":
+            return async (lightClient) => {
+                const { value, ...proven } =
+                    await lightClient.getLatestHeader();
+                return { ...proven, value: { result: value.number } };
+            };
         default:
             return undefined;
     }

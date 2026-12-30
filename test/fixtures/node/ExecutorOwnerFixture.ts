@@ -7,6 +7,7 @@ import {
 import { getSimpleNumberStorageFactory } from "../SimpleNumberStorage.fixture";
 import type AContractExecutor from "@/evm/contractExecutor/AContractExecutor";
 import type ContractExecutor from "@/evm/contractExecutor/ContractExecutor";
+import { isRootDisposedError } from "@/rpc/internal/RemoteRoot";
 import { ContractExecutorRoot } from "@/rpc/internal/roots/ContractExecutorRoot";
 import type { ContractExecutorService } from "@/rpc/internal/services/contractExecutor/ContractExecutorService";
 import {
@@ -62,8 +63,12 @@ async function expectPrecompileResult(
     });
 }
 
-const ABANDONED_MESSAGE =
-    "Contract executor shut down before the operation finished";
+/** How a caller settles whose admitted operation the disposal cut off. */
+const ABANDONED = {
+    ok: false,
+    isDisposal: true,
+    error: "Contract executor shut down before the operation finished"
+};
 // Disposal waits for no admitted work; the old wait was 5 s.
 const QUICK_DISPOSAL_MS = 2_000;
 
@@ -77,7 +82,11 @@ function holdChildEcho(record: RuntimeValueChild) {
 async function settled<T>(promise: Promise<T>) {
     return promise.then(
         (value) => ({ ok: true as const, value }),
-        (error: Error) => ({ ok: false as const, error: error.message })
+        (error: Error) => ({
+            ok: false as const,
+            isDisposal: isRootDisposedError(error),
+            error: error.message
+        })
     );
 }
 
@@ -134,9 +143,9 @@ export async function assertDisposalAbandonsAdmittedWork(): Promise<void> {
         const elapsed = Date.now() - started;
 
         expect(await Promise.all([call, deploy, simulation])).to.deep.equal([
-            { ok: false, error: ABANDONED_MESSAGE },
-            { ok: false, error: ABANDONED_MESSAGE },
-            { ok: false, error: ABANDONED_MESSAGE }
+            ABANDONED,
+            ABANDONED,
+            ABANDONED
         ]);
         expect(record!.child.isClosed).to.equal(true);
         expect(elapsed).to.be.below(QUICK_DISPOSAL_MS);
@@ -172,14 +181,12 @@ export async function assertDisposalRejectsLaterAdmission(): Promise<void> {
         for (const outcome of late)
             expect(outcome).to.deep.equal({
                 ok: false,
+                isDisposal: true,
                 error: "Contract executor is shutting down"
             });
         expect(record!.calls).to.equal(1);
         control.release();
-        expect(await call).to.deep.equal({
-            ok: false,
-            error: ABANDONED_MESSAGE
-        });
+        expect(await call).to.deep.equal(ABANDONED);
         await disposal;
     } finally {
         await disposeSdkExecutorFixtures();
@@ -196,10 +203,7 @@ export async function assertRepeatedExecutorDisposalSharesCompletion(): Promise<
         const second = Promise.resolve(executor.dispose());
         expect(first === second).to.equal(true);
         await Promise.all([first, second]);
-        expect(await call).to.deep.equal({
-            ok: false,
-            error: ABANDONED_MESSAGE
-        });
+        expect(await call).to.deep.equal(ABANDONED);
         expect(record!.child.isClosed).to.equal(true);
         control.release();
     } finally {
@@ -224,10 +228,7 @@ export async function assertDisposalAbandonsStuckAdmittedWork(): Promise<void> {
 
         expect(elapsed).to.be.below(QUICK_DISPOSAL_MS);
         expect(record!.child.isClosed).to.equal(true);
-        expect(await call).to.deep.equal({
-            ok: false,
-            error: ABANDONED_MESSAGE
-        });
+        expect(await call).to.deep.equal(ABANDONED);
         expect(record!.calls).to.equal(1);
         expect(takeSdkExecutorErrors(executor)).to.deep.equal([]);
     } finally {
@@ -316,9 +317,7 @@ export async function assertLateSuccessAfterDisposalStaysRejected(): Promise<voi
             () => [executor.executeCall("0x1234", DELAYED_ADDRESS)]
         );
         expect(admittedCount).to.equal(1);
-        expect(settledOutcomes).to.deep.equal([
-            { ok: false, error: ABANDONED_MESSAGE }
-        ]);
+        expect(settledOutcomes).to.deep.equal([ABANDONED]);
         expect(takeSdkExecutorErrors(executor)).to.deep.equal([]);
     } finally {
         await disposeSdkExecutorFixtures();
@@ -338,9 +337,7 @@ export async function assertLateFailureAfterDisposalStaysRejected(): Promise<voi
             () => [executor.executeCall("0x1234", DELAYED_ADDRESS)]
         );
         expect(admittedCount).to.equal(1);
-        expect(settledOutcomes).to.deep.equal([
-            { ok: false, error: ABANDONED_MESSAGE }
-        ]);
+        expect(settledOutcomes).to.deep.equal([ABANDONED]);
         expect(takeSdkExecutorErrors(executor)).to.deep.equal([]);
     } finally {
         await disposeSdkExecutorFixtures();
@@ -369,10 +366,7 @@ export async function assertQueuedWorkAfterDisposalStaysRejected(): Promise<void
         // All three were admitted and each has finished before this point.
         expect(admittedCount).to.equal(3);
         for (const outcome of settledOutcomes)
-            expect(outcome).to.deep.equal({
-                ok: false,
-                error: ABANDONED_MESSAGE
-            });
+            expect(outcome).to.deep.equal(ABANDONED);
         expect(takeSdkExecutorErrors(executor)).to.deep.equal([]);
     } finally {
         await disposeSdkExecutorFixtures();

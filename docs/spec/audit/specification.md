@@ -32,6 +32,22 @@ which the timeout deadline and the participant's own checks already used
 [`REQ-TIME-4-83V27Z.T1.P18`](../specification/protocol-model/time.md#req-time-4-83v27z.t1.p18)). Engineer review
 of the reworded rule is pending.
 
+## 2026-12-29 — Light client: one verified block, fatal failures, whole contracts
+
+A read is answered at the newest verified block, never below the highest block an endpoint showed, and waits for it without a limit
+([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)). A failure is fatal and has no unproven answer
+([`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm), [`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)); a push out of order syncs again
+([`REQ-LC-7-W8WDN3` (A push out of order or an ended subscription syncs again)](../specification/runtime/light-client.md#req-lc-7-w8wdn3)). A call makes at most two requests for storage slots
+([`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43)), and one that runs modexp goes to the endpoint
+([`REQ-LC-19-40H4CC` (A simulated gas estimate runs with the chain's own prices)](../specification/runtime/light-client.md#req-lc-19-40h4cc)). The fixed slots of the
+state channel manager (outside its mappings, and the route of each function), and the keys kept so far, come with the first message of its subscription
+([`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../specification/runtime/light-client.md#req-lc-8-bbyc51), [`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../specification/runtime/light-client.md#req-lc-12-vpaap0)), and an error nothing in the root handled is fatal
+([`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)): before, it was only logged. New: the whole storage of the state machine contract is pushed
+([`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../specification/runtime/light-client.md#req-lc-24-fwd539)), and an event waits for its block
+([`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../specification/runtime/light-client.md#req-lc-25-4x9h5a)). [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) and
+[`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp) read only at pushed blocks.
+[`OQ-SPEC-LC-1-VKHDPN` (Light client choices of the implementing agent)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn) is resolved. No requirement was deleted.
+
 ## 2026-12-24 — Join countersignatures cover the snapshot
 
 First merged as PR #642 (2026-12-09), reverted by #649, and taken over again after #651 with a simpler request.
@@ -53,13 +69,13 @@ signed bytes differ. Engineer review of the reworded requirement is pending.
 
 ## 2026-11-25 — Watched keys
 
-[`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0) is new, on the engineer's decisions of 2026-11-24 and 2026-11-25 (W-1 to W-4, D-W3-1 to
+[`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../specification/runtime/light-client.md#req-lc-12-vpaap0) is new, on the engineer's decisions of 2026-11-24 and 2026-11-25 (W-1 to W-4, D-W3-1 to
 D-W3-3): the chain access follows its state channel manager for itself from the participant's start,
 the proof a read needs from the endpoint is a watch on that contract's subscription where the endpoint
 lists it and the subscription has had its first message, and every new subscription of the contract is
-asked to watch the kept keys again. [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) keeps a
-contract followed for itself subscribed without channels, [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../specification/runtime/light-client.md#req-lc-8-bbyc51)
-adds the follow at start, [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43) names the watch
+asked to watch the kept keys again. [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) keeps a
+contract followed for itself subscribed without channels, [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected and its state machine contract)](../specification/runtime/light-client.md#req-lc-8-bbyc51)
+adds the follow at start, [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43) names the watch
 as its request, and [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) checks a
 watch's proof as a read proof. The watch goes beyond the card:
 [`OQ-SPEC-LC-2-XQ3PR7` (Where the light client departs from card 399)](../specification/open-questions.md#oq-spec-lc-2-xq3pr7) item 9. No requirement was deleted.
@@ -70,7 +86,7 @@ watch's proof as a read proof. The watch goes beyond the card:
 the engineer decided, which the card's owner has not accepted, and two that stay open until the
 benchmark and channel-flow runs. Item 6, strategy 3 without a second node, was decided later the same
 day: the dev node takes no peers, and the per-path runs measure the remote simulation apart. It also records that the earlier slot-collection departures no longer
-apply. [`OQ-SPEC-LC-1-VKHDPN` (Light client choices the engineer has not confirmed)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn) gains one choice: the node proves every subscribed key at each
+apply. [`OQ-SPEC-LC-1-VKHDPN` (Light client choices of the implementing agent)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn) gains one choice: the node proves every subscribed key at each
 block and keeps no branch between blocks. No requirement changed.
 
 ## 2026-11-18 — Contract storage proven against a state root
@@ -116,7 +132,7 @@ participant reads, what it keeps, and which node it turns to after a failed read
 New subject [light-client.md](../specification/runtime/light-client.md), added on 2026-11-19: chain reads at
 the latest block answered from proven state. [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) states the answer a caller gets, equal to the
 endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q) lists what stays with the
-endpoint by design. [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm) and [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46) follow Luka's rule of 2026-11-18: the light client is an optional
+endpoint by design. [`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm) and [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46) follow Luka's rule of 2026-11-18: the light client is an optional
 black box, the SDK keeps working over plain RPC when the endpoint lacks the light client endpoints or the
 light client fails, and a failure must be known. The document turns "known" into an error log per failed
 read and a counter. Choices of the implementing agent that the engineer has not confirmed: the light client
@@ -131,14 +147,14 @@ Reworked on 2026-11-20 to the card's design (Trello 399) and Luka's chat of that
 engineer's decisions on the review of #603: the light client is on when the endpoint lists the light
 client endpoints, with no configuration key; reads of a followed channel come from the partition the
 endpoint pushes at every block, every state key the channel's transactions touched, reads included, and
-what the partition does not hold is proven at the same block. [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) and
-[`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../specification/runtime/light-client.md#req-lc-7-w8wdn3) were rewritten, the re-proof interval's requirement was deleted, and
-[`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43) (reads take what the partitions prove) and [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w) (the stages of each
+what the partition does not hold is proven at the same block. [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on the connection of the serving endpoint)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) and
+[`REQ-LC-7-W8WDN3` (A push out of order or an ended subscription syncs again)](../specification/runtime/light-client.md#req-lc-7-w8wdn3) were rewritten, the re-proof interval's requirement was deleted, and
+[`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43) (reads take what the partitions prove) and [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w) (the stages of each
 pushed block) were added. [`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0) now checks a pushed partition: the held keys under the
 header's state root with the held and new trie nodes, and the Ethereum header against the hash in the
 header's digest; its permutations of the earlier pushed block were deleted and the header permutations
 stay. The decisions of 2026-11-20 are in the requirements. The agent's own choices the engineer has not
-confirmed are [`OQ-SPEC-LC-1-VKHDPN` (Light client choices the engineer has not confirmed)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn).
+confirmed are [`OQ-SPEC-LC-1-VKHDPN` (Light client choices of the implementing agent)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn).
 
 ## 2026-11-21 — Compared reads and proven chain reads (S4)
 

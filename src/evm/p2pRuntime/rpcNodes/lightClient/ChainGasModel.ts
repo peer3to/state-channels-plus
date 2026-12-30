@@ -60,8 +60,6 @@ function wordsOf(bytes: bigint): bigint {
 export class ChainGasMeter {
     proofSize = 0n;
     storageGrowth = 0n;
-    /** Whether the run called a precompile that {@link ChainGasPricing.precompilesBelowChain} lists. */
-    hasPriceGap = false;
     /** The accounts whose code a read recorded. */
     private readonly codes = new Set<AccountAddress>();
     /** The slots a read or write recorded. */
@@ -75,7 +73,6 @@ export class ChainGasMeter {
     reset(): void {
         this.proofSize = 0n;
         this.storageGrowth = 0n;
-        this.hasPriceGap = false;
         this.codes.clear();
         this.slots.clear();
         this.grown.clear();
@@ -284,6 +281,9 @@ export function chainOpcodes(
     ] as const)
         surcharges[op] = async (state) => {
             const address = addressAt(state, 1);
+            // the EVM reads the account of these next: asked for first, it is proven together with the code
+            if (op === CALL || op === STATICCALL)
+                await state.stateManager.getAccount(address);
             meter.codeRead(address, await codeSize(state, address), true);
             if (transfers) meter.accountRead();
             return (
@@ -336,13 +336,12 @@ function bigIntSlot(word: bigint): Uint8Array {
  */
 export function chainPrecompiles(
     evm: EVM,
-    pricing: ChainGasPricing,
-    meter: ChainGasMeter
+    pricing: ChainGasPricing
 ): CustomPrecompile[] {
     const ethereum = getActivePrecompiles(evm.common);
     return pricing.precompileMultipliers.flatMap((multiplier, index) => {
-        const original = ethereum.get(index.toString(16).padStart(40, "0"));
-        if (!original || multiplier === 1n) return [];
+        const active = ethereum.get(index.toString(16).padStart(40, "0"));
+        if (!active || multiplier === 1n) return [];
         return [
             {
                 address: Address.fromString(
@@ -351,16 +350,17 @@ export function chainPrecompiles(
                 function: async (
                     input: PrecompileInput
                 ): Promise<ExecResult> => {
-                    if (pricing.precompilesBelowChain.includes(index))
-                        meter.hasPriceGap = true;
                     // the precompile gets the gas limit's share, so that it runs out where the chain's does
-                    const result = await original({
+                    const result = await active({
                         ...input,
                         gasLimit: input.gasLimit / multiplier
                     });
+                    // a precompile that fails uses all its gas, the part the share leaves out too
                     return {
                         ...result,
-                        executionGasUsed: result.executionGasUsed * multiplier
+                        executionGasUsed: result.exceptionError
+                            ? input.gasLimit
+                            : result.executionGasUsed * multiplier
                     };
                 }
             }

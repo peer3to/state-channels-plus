@@ -7,7 +7,7 @@ export type FrontierChainConstants = {
     existentialDeposit: bigint;
     /** What a contract reads as the block's base fee: the runtime's minimum gas price. */
     baseFeePerGas: bigint;
-    /** The base fee the node shows in a block it answers: Frontier's default, as the runtime stores none. */
+    /** The base fee the node shows in a block it answers while the chain is not busy; a busy chain raises it (FIND-LC-2-FZC8G1). */
     shownBaseFeePerGas: bigint;
 };
 

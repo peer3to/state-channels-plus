@@ -48,7 +48,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216) | Future spectator relaying | Plan | Current queue admission and optional promotion | Future; non-blocking |
 | [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt) | Rejoin after eviction collects against the disputed snapshot | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md) | Open (later) |
 | [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp) | Confirmation re-broadcast volume delays counter-signatures past the agreement window | Six-player browser game (2026-10-27) | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md) | Open (later) |
-| [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn) | Light client choices the engineer has not confirmed | Light client card 399 (2026-11-20) | [runtime/light-client.md](./runtime/light-client.md) | Open |
+| [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn) | Light client choices of the implementing agent | Light client card 399 (2026-11-20) | [runtime/light-client.md](./runtime/light-client.md) | Resolved |
 | [`OQ-SPEC-LC-2-XQ3PR7`](open-questions.md#oq-spec-lc-2-xq3pr7) | Where the light client departs from card 399 | Light client card 399 (2026-11-22) | [runtime/light-client.md](./runtime/light-client.md) | Open |
 | [`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ`](open-questions.md#oq-spec-evidence-race-1-tknwbj) | Interpreting a lost evidence race | Implementation review | [disputes/dispute-processing.md](./disputes/dispute-processing.md) | Partially resolved |
 | [`OQ-SPEC-SYNC-DEADLINE-1-HRAGR3`](open-questions.md#oq-spec-sync-deadline-1-hragr3) | Whether a check or sync that runs at the initial-sync deadline may finish | Implementation review | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [peer-communication/targeted-channel-join.md](./peer-communication/targeted-channel-join.md) | Resolved |
@@ -740,36 +740,30 @@ implementation
 
 <a id="oq-spec-lc-1-vkhdpn"></a>
 
-## OQ-SPEC-LC-1-VKHDPN — Light client choices the engineer has not confirmed
+## OQ-SPEC-LC-1-VKHDPN — Light client choices of the implementing agent
 
-Open (2026-11-20). The engineer decided on that day that the light client is on when the endpoint serves
-it, that calls with a gas limit, fee fields, an earlier block's hash or a chain precompile go to the
-endpoint, and that peer3's constants stay in the source. The same day the engineer decided that with
-several endpoints a read uses only what the endpoint serving the participant's requests pushed. The
-implementing agent made these further
-choices while building the card's design, and the engineer has not confirmed them:
+**Resolved (2026-12-29, engineer decision).** The implementing agent made these choices while building the
+card's design. The engineer has decided each of them:
 
 1. A partition holds raw state trie keys: contract slots, code and code metadata, and the account
    (nonce and balance) of each sender and of each contract a transaction reached, so that a local call
    needs no request.
 2. A pushed message carries only the trie nodes no earlier message of the subscription carried, and no
-   logs.
+   logs. Logs come over their own subscription.
 3. The endpoint forms partitions from every contract's logs unless told which contracts to follow.
-4. The endpoint ends a subscription that falls 64 blocks behind; the participant subscribes again and
+4. The endpoint ends a subscription that falls 8 blocks behind; the participant subscribes again and
    syncs.
 5. The local EVM runs Prague's rules, the newest its package knows, while the chain runs Osaka; an
-   opcode only Osaka has fails locally and the call goes to the endpoint.
-6. A call that carries value goes to the endpoint. A transfer inside a call to an account below the
-   existential deposit is reported locally without the deposit kept back.
-7. The participant's counts reach the logs once, when its chain access is destroyed; there is no
-   periodic report.
+   opcode only Osaka has fails locally and the call goes to the endpoint. A call that runs modexp goes to the
+   endpoint too.
+6. A call that carries value runs locally, whether the account it credits holds something or not.
+7. The participant's counts reach the logs once, when its runtime ends, also when the Clock keeps
+   its chain access; there is no periodic report.
 8. The endpoint keeps the partitions in memory and learns them again after a restart.
-9. Decided by the engineer on 2026-11-28 with peer3-parachain PR #8 (`bebaa76`): for each new best
-   block the endpoint takes the trie nodes the blocks since its last push wrote, found once for every
-   subscription, and gives each subscribed partition those on its keys' paths; a key a partition took
+9. For each new best block the endpoint takes the trie nodes the blocks since its last push wrote, found once
+   for every subscription, and gives each subscribed partition those on its keys' paths; a key a partition took
    in gets its whole path. It proves every subscribed key again only when the writes do not give the
-   block's state root or the blocks since the last push are not known. Until then it read one proof
-   per block for every key of the subscribed partitions, idle partitions included.
+   block's state root or the blocks since the last push are not known.
 
 Owner: [`REQ-LC-9-KWXV43`](runtime/light-client.md#req-lc-9-kwxv43).
 
@@ -789,8 +783,7 @@ decided by the engineer on the date given.
 2. **Gas is answered locally where the model is exact; no departure remains.** A gas estimate, and a call with
    a gas limit, are answered from the simulation at the chain's prices, as the engineer decided on 3 December
    2026 ([`REQ-LC-20-D5P9W5`](runtime/light-client.md#req-lc-20-d5p9w5),
-   [`REQ-LC-21-6C48MG`](runtime/light-client.md#req-lc-21-6c48mg)). What the model cannot run to the end, a call that
-   reaches modexp (Osaka's minimum price is not in the local hardfork) or needs gas within 5% of its limit, goes to
+   [`REQ-LC-21-6C48MG`](runtime/light-client.md#req-lc-21-6c48mg)). What the model cannot run to the end, a call that runs modexp, and a call that needs gas within 5% of its limit, go to
    the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)). An estimate that reverts in the
    simulation goes to the endpoint too, as the engineer decided on 4 December 2026: the simulation runs at the
    head's timestamp and the endpoint on its pending block. The estimate carries no headroom of its own; the signers
@@ -801,7 +794,8 @@ decided by the engineer on the date given.
 4. **Capacity runs on one dev node.** It runs with interval sealing, not on a relay-chain network
    (2026-11-21). Collator and full-node import costs, and fast finality, are not measured.
 5. **Several endpoints give failover, not parallel answers.** A read uses only what the endpoint
-   serving the participant's requests pushed (2026-11-20). Another endpoint's pushes answer reads
+   serving the participant's requests pushed (2026-11-20). A block or an event of any endpoint raises the block
+   reads are made at (2026-12-29). Another endpoint's pushes answer reads
    once it serves the requests, after the serving one is lost
    ([`REQ-LC-5-MM0BM9.T1.P13`](runtime/light-client.md#req-lc-5-mm0bm9.t1.p13)).
 6. **Strategy 3 does not run on a second node.** The card's third fallback strategy simulates on
@@ -809,17 +803,22 @@ decided by the engineer on the date given.
    per-path runs measure the two costs apart instead: the current path alone on a node of its own
    gives the remote simulation's cost, and a light client path alone the serving node's push and
    proof cost (2026-11-22). Not measured: a remote simulation's latency on a node that does not also
-   push.
-7. **Strategy 2 is chosen.** The card asks to benchmark the strategies before choosing one. Strategy 1
+   push. The engineer put that measurement off on 2026-12-29.
+7. **Strategy 1 is chosen.** The card asks to benchmark the strategies before choosing one. Strategy 1
    (prove each miss as the call reaches it and go on) and strategy 2 (prove each pass's misses in one
    request and run the call again) were measured on 2026-11-22 (`docs/light-client-report.md`, Calls).
    In the channel flows a steady-state round needs 0.07 requests to the endpoint once received blocks
    no longer read their commitment (testing1, 2026-11-27), and 1.11 after the mirror removal, whose
    chain timestamp check reads a new commitment key at every height (accepted by the engineer on
-   2026-11-27), so how a miss is fetched changes little. Strategy 2 stays and strategy 1, which was a benchmark
-   configuration, is removed (2026-11-26). Strategy 3, the endpoint's own simulation, stays as the
-   fallback of a read that fails ([`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](runtime/light-client.md#req-lc-3-w7rrhm)) and for
-   the calls the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)).
+   2026-11-27), so how a miss is fetched changes little. Strategy 2 was chosen on 2026-11-26. The engineer reversed that on
+   2026-12-24 (card 482): in poker games the repeated runs of strategy 2 took 44 to 69% of the local EVM's time. A
+   call now waits for each proof and goes on ([`REQ-LC-9-KWXV43`](runtime/light-client.md#req-lc-9-kwxv43)), in an
+   EVM of its own, so that a slow endpoint holds up no other call
+   ([`REQ-LC-16-SH35JZ`](runtime/light-client.md#req-lc-16-sh35jz)). A call makes at most two
+   requests for storage slots; strategy 3, the endpoint's own simulation, runs a call that needs a third, and the
+   other calls the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)),
+   as the engineer decided on 2026-12-29. A read that fails has no unproven answer
+   ([`REQ-LC-3-W7RRHM`](runtime/light-client.md#req-lc-3-w7rrhm)).
 8. **Channel flows are measured; the synthetic drivers stay for capacity.** Participants run the seven
    channel flows on a peer3 node with the light client off, on and compared (2026-11-23 to 2026-11-26,
    `docs/light-client-report.md`, Channel flows). Capacity ramps use a workload calibrated from those
@@ -832,15 +831,18 @@ decided by the engineer on the date given.
    again at every block. The participant holds its state channel manager's subscription from its start
    and asks the endpoint to keep the keys it had proven current on it
    ([`REQ-LC-12-VPAAP0`](runtime/light-client.md#req-lc-12-vpaap0), decided by the engineer
-   2026-11-25). The node part is a new endpoint method, `lightClient_watchStorage`.
+   2026-11-25). The node part is a new endpoint method, `lightClient_watchStorage`. That subscription also carries the
+   whole storage of the state machine contract ([`REQ-LC-24-FWD539`](runtime/light-client.md#req-lc-24-fwd539),
+   decided by the engineer on 2026-12-29), and from its first message on the manager's fixed slots
+   (decided by the engineer on 2026-12-29).
 
 Two earlier departures no longer apply. The node first recorded only writes (2026-11-18), and the plan
 of 2026-11-20 re-executed each block to find its reads. The node now records the keys each transaction
 touches, reads included, while it executes the block, as the card asks, and executes no block twice.
 One message per peer per block is met.
 
-Blocking effect: none for safety. Items 1 and 2 bound how much RPC work the light client removes;
-items 3, 4, 6 and 8 bound what the report can claim. Requested decisions: the card's owner accepts or
+Blocking effect: none for safety. Items 3, 4, 6 and 8 bound what the report can claim. Items 1 and 2
+no longer bound the RPC work the light client removes: neither leaves a departure. Requested decisions: the card's owner accepts or
 rejects items 1 to 9. Affected layers: [light-client.md](runtime/light-client.md),
 [local-mirror.md](enforcement/local-mirror.md), and the report (`docs/light-client-report.md`).
 
