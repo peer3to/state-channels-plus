@@ -22,8 +22,8 @@ The second reads the requirement from a probe executor, builds a new executor wi
 
 Two tests start a real three-peer runtime whose manager is deployed with a transition budget
 above the default call gas (`startWithTransitionBudget`): one with the inline executor, one with
-the executor on its dedicated thread (`VM_DEDICATED_THREAD`), both with `MAX_TRANSACTION_GAS`
-raised to 34M so the 17M budget's replay requirement fits it. Each checks that the manager's
+the executor on its dedicated thread (`VM_DEDICATED_THREAD`), both on the default
+`MAX_TRANSACTION_GAS`, which the 17M budget's replay requirement fits. Each checks that the manager's
 `getStateTransitionReplayGas()` exceeds `DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT`, advances the channel
 by two transitions, and asserts that every peer's local `getSum` moved by two. The transitions run
 only if the host read the manager's inputs at startup and the raised limit reached the executor

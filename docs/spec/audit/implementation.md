@@ -2020,3 +2020,12 @@ Luka decided these changes. They replace the deadline hold of 2026-10-26: `parti
 2. A client that holds nothing of the channel syncs and takes the seat its key holds, wherever the chain is.
    Owner: [SyncPayloadVerifier.ts](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md).
    Requirement: [`REQ-SYNC-12-VYJAZG` (Initial participant)](../specification/peer-communication/synchronization.md#req-sync-12-vyjazg).
+
+## Transaction gas cap raised to 23,916,000 — 2026-12-30
+
+The `MAX_TRANSACTION_GAS` default follows the peer3 parachain's `MAX_TX_GAS`, which peer3-parachain#19 raises from
+17,916,000 to 23,916,000 ([config.ts](../implementation/source/src/utils/config.ts.md),
+[`FIND-GASEST-2-94YFZ6`](open-findings.md#find-gasest-2-94yfz6)). Poker's heaviest replay needs up to 22.8M at the 16M
+move budget of poker-contracts#12. A chain still at 17,916,000 refuses a replay send above that, where the old
+default capped it, and the runtime stops on that refusal, so the new default is released together with the chain's.
+The 17M-budget local EVM tests now start on the default.
