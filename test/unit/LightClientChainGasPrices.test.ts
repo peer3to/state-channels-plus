@@ -234,11 +234,11 @@ describe("LightClient gas estimate at the chain's opcode prices", function () {
 describe("LightClient gas estimate at the chain's precompile prices", function () {
     // Ethereum's precompiles at the multiple of their price the chain charges
     // (PRECOMPILE_PRICE: 1, 2, 1, 1, 2, 26, 5, 11, 12, 2 for addresses 0 to 9),
-    // with Prague's prices (EIP-2565 modexp, EIP-1108 bn128), summed with the
-    // calldata's intrinsic gas; the gas used the gas test node recorded for
+    // with EIP-1108's prices of bn128, summed with the calldata's intrinsic
+    // gas; a call that uses modexp (5) goes to the node; the gas used the gas test node recorded for
     // the same transactions, in chainGasAnswers.ts, agrees.
 
-    it("charges the multiple of Ethereum's price the chain charges for each of the precompiles 1 to 9, and says the chain's price is higher only for modexp", async function () {
+    it("charges the multiple of Ethereum's price the chain charges for each of the precompiles 1 to 9 but modexp", async function () {
         // 128 zero bytes of calldata: 21,000 + 128 x 4, and 3,000 x 2
         const ecrecover = await estimateOfPrecompile(
             1,
@@ -262,25 +262,10 @@ describe("LightClient gas estimate at the chain's precompile prices", function (
 
         expect(identity.gas, "identity").to.equal(21_030);
 
-        // lengths 1, 1, 1, then the bytes 2, 3, 5: 93 zero and 6 non-zero
-        // bytes of calldata, 21,000 + 93 x 4 + 6 x 16; 200 x 26
-        const modexp = await estimateOfPrecompile(
-            5,
-            concat([toBeHex(1, 32), toBeHex(1, 32), toBeHex(1, 32), "0x020305"])
-        );
-
-        expect(modexp.gas, "modexp: 26 times the 200 of Prague").to.equal(
-            21_468 + 5_200
-        );
-        expect(modexp.hasPriceGap, "modexp price gap").to.equal(true);
-
         const bn128Add = await estimateOfPrecompile(6);
 
         expect(bn128Add.gas, "bn128 addition: 5 times 150").to.equal(
             21_000 + 750
-        );
-        expect(bn128Add.hasPriceGap, "bn128 addition price gap").to.equal(
-            false
         );
 
         // 96 zero bytes of calldata: 21,000 + 96 x 4, and 6,000 x 11
@@ -309,6 +294,20 @@ describe("LightClient gas estimate at the chain's precompile prices", function (
             21_888 + 200_000
         );
     });
+
+    it("charges all the gas a sub-call gave a precompile that failed, also the part no whole multiple covers", async function () {
+        // STATICCALL of the bn128 multiplication with the point (1, 1), which is not on the curve; the failure is dropped
+        const estimateWith = async (gas: number) =>
+            await chainRunOfCode(
+                `0x600160005260016020526000600060606000600762${gas.toString(16).padStart(6, "0")}fa00`
+            );
+        // 11 x 12,000
+        const wholeMultiple = await estimateWith(132_000);
+        const oneMore = await estimateWith(132_001);
+
+        expect(wholeMultiple.gas).to.be.greaterThan(21_000 + 132_000);
+        expect(oneMore.gas - wholeMultiple.gas).to.equal(1);
+    });
 });
 
 describe("LightClient gas estimate's transaction terms", function () {
@@ -328,14 +327,9 @@ describe("LightClient gas estimate's transaction terms", function () {
         expect(aboveFloor.gas, "floor above the gas used: gas").to.equal(
             821_890
         );
-        expect(
-            aboveFloor.chain?.gas,
-            "floor above the gas used: chain gas"
-        ).to.equal(821_890);
 
         // 100 non-zero bytes: the floor is 21,000 + 10 x 400 = 25,000; the
-        // intrinsic gas 21,000 + 100 x 16 = 22,600, and a new slot 22,106
-        // at Ethereum's prices, 14,358 at the chain's
+        // intrinsic gas 21,000 + 100 x 16 = 22,600, and a new slot 14,358
         const data = "0x" + "ff".repeat(100);
 
         const belowGasUsed = await estimateOfCode("0x600160005500", { data });
@@ -346,12 +340,8 @@ describe("LightClient gas estimate's transaction terms", function () {
             25_000
         );
         expect(belowGasUsed.gas, "gas used above the floor: gas").to.equal(
-            22_600 + 22_106
+            22_600 + 14_358
         );
-        expect(
-            belowGasUsed.chain?.execution,
-            "gas used above the floor: chain execution"
-        ).to.equal(22_600 + 14_358);
     });
 
     it("charges 2,400 for each address of the access list and 1,900 for each of its keys, and counts the proof size of the access list and of 32 bytes for each fee field the request names", async function () {
@@ -369,7 +359,7 @@ describe("LightClient gas estimate's transaction terms", function () {
         expect(listed.intrinsic, "access list intrinsic").to.equal(27_200);
         expect(listed.gas, "access list gas").to.equal(27_200 + 18);
         // the proof size of the access list: 20 + 1 + 2 x 32 = 85
-        expect(listed.chain?.proofSize, "access list proof size").to.equal(
+        expect(listed.proofSize, "access list proof size").to.equal(
             RETURNS_42_PROOF + 85
         );
 
@@ -382,7 +372,7 @@ describe("LightClient gas estimate's transaction terms", function () {
         });
 
         if (priced.kind !== "estimate") throw new Error("Expected an estimate");
-        expect(priced.chain?.proofSize, "fee fields proof size").to.equal(
+        expect(priced.proofSize, "fee fields proof size").to.equal(
             RETURNS_42_PROOF + 3 * 32
         );
     });

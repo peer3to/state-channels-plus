@@ -4,6 +4,7 @@ import type APushedPartition from "./proof/APushedPartition";
 import { PEER3_CHAIN_CONSTANTS } from "./proof/substrate/FrontierChainConstants";
 import FrontierProvenStateReader from "./proof/substrate/FrontierProvenStateReader";
 import FrontierPushedPartition from "./proof/substrate/FrontierPushedPartition";
+import { contractStorageKey } from "./proof/substrate/frontierStateKeys";
 
 /**
  * What a chain charges beyond Ethereum's prices, and what its runner
@@ -25,12 +26,6 @@ export type ChainGasPricing = {
     create2Word: bigint;
     /** The multiple of Ethereum's price each precompile pays, by its address (0 to 9). */
     precompileMultipliers: readonly bigint[];
-    /**
-     * The precompiles whose price the local hardfork gives below the chain's
-     * before the multiple (modexp: the chain runs Osaka's EIP-7883, the local
-     * Common stops at Prague): a run that calls one is not gas-exact.
-     */
-    precompilesBelowChain: readonly number[];
     /** The runner's estimate of the proof size an access reads or writes, in bytes. */
     proofSize: {
         account: bigint;
@@ -45,6 +40,12 @@ export type ChainGasPricing = {
     gasPerProofSizeByte: bigint;
     /** Gas the runner charges per byte of storage growth; the block's gas limit over its growth limit. */
     gasPerStorageGrowthByte: bigint;
+    /**
+     * How near its gas limit, in percent of it, a call's modelled gas may
+     * come before the call is left to the node: this model may undercount
+     * what the chain uses (`REQ-LC-21-6C48MG`).
+     */
+    nearLimitPercent: bigint;
 };
 
 /** What the light client must know of the chain its nodes serve. */
@@ -59,6 +60,8 @@ export type LightClientChain = {
         requestNode: NodeRequest,
         watch?: WatchRequest
     ) => AProvenStateReader;
+    /** The key of the chain's state that holds the 32-byte `slot` of the contract at `address`, lowercase. */
+    storageKey: (address: string, slot: string) => string;
     /** A partition of the chain's proof representation, for one subscription. */
     createPartition: () => APushedPartition;
     /**
@@ -79,10 +82,12 @@ export type LightClientChain = {
      */
     ethereumPrecompiles: readonly string[];
     /**
-     * How many blocks back from the one a call runs in the chain still holds a
-     * block hash for, the genesis one apart: its `BlockHashCount` of 4,096, and
-     * one more block than the pruning leaves. A number further back is the
-     * zero hash; a number this near is proven.
+     * How many blocks back from the block whose state a call runs on the
+     * chain still holds a block hash for, the genesis one apart: its
+     * runtime's `BlockHashCount`. pallet-ethereum stores block n's hash and
+     * removes block n - BlockHashCount - 1's when n is finalized, so the
+     * state after block n holds n - BlockHashCount to n. A number further
+     * back is the zero hash; a number this near is proven.
      */
     blockHashWindow: number;
     /**
@@ -124,6 +129,7 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
             PEER3_CHAIN_CONSTANTS,
             watch
         ),
+    storageKey: contractStorageKey,
     createPartition: () => new FrontierPushedPartition(PEER3_CHAIN_CONSTANTS),
     // `REVERT_STUB`: PUSH1 0, PUSH1 0, REVERT
     precompileStub: "0x60006000fd",
@@ -138,9 +144,8 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         sha3: 60n,
         sha3Word: 12n,
         create2Word: 12n,
-        // `PRECOMPILE_PRICE`, indexed by address; the README's list agrees
-        precompileMultipliers: [1n, 2n, 1n, 1n, 2n, 26n, 5n, 11n, 12n, 2n],
-        precompilesBelowChain: [5],
+        // `PRECOMPILE_PRICE`, indexed by address; the README's list agrees but for modexp, at 5, which never runs locally
+        precompileMultipliers: [1n, 2n, 1n, 1n, 2n, 1n, 5n, 11n, 12n, 2n],
         proofSize: {
             account: 108n,
             codeMetadata: 76n,
@@ -152,13 +157,16 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         extrinsicOverhead: 67n,
         // 75M block gas over 5 MiB, and over 600 KiB
         gasPerProofSizeByte: 75_000_000n / (5n * 1024n * 1024n),
-        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n)
+        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n),
+        // the spec's margin for an undercount; no measured bound is known
+        nearLimitPercent: 5n
     },
     hardfork: "prague",
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
-    blockHashWindow: 4_098,
+    // polkadot-runtime-common's BlockHashCount, which peer3's frame_system uses
+    blockHashWindow: 4_096,
     executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
 

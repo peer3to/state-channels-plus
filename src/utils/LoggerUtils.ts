@@ -256,7 +256,8 @@ export class LoggerUtils {
     static getChainReadMetadata(request: ethers.JsonRpcPayload) {
         const [first] = Array.isArray(request.params) ? request.params : [];
         const call =
-            request.method === "eth_call" &&
+            (request.method === "eth_call" ||
+                request.method === "eth_estimateGas") &&
             typeof first === "object" &&
             first !== null
                 ? (first as { to?: unknown; data?: unknown; input?: unknown })

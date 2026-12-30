@@ -16,7 +16,7 @@ describe("Light client calls with a gas limit, with value and that fail", functi
         fixture = undefined;
     });
 
-    it("answers a call that carries value to an account the chain holds from proven state, as the node does, and with the node's out of fund error from an account without the value, and leaves to the node a call that carries value to an account that may not exist, and counts it", async function () {
+    it("answers a call that carries value to an account the chain holds or to a new one from proven state, as the node does, and with the node's out of fund error from an account without the value", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const heldCall = {
@@ -82,11 +82,11 @@ describe("Light client calls with a gas limit, with value and that fail", functi
         );
         expect(
             fixture.forwardedCount("eth_call"),
-            "forwarded after the account that may not exist"
-        ).to.equal(1);
+            "forwarded after the new account"
+        ).to.equal(0);
         expect(
             provider.lightClientCounters.leftToNodes,
             "left to the node"
-        ).to.equal(1);
+        ).to.equal(0);
     });
 });

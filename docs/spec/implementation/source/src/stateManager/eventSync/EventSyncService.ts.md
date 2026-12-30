@@ -22,6 +22,7 @@
 - [`REQ-RMSTORE-1-BWKVBG` (Monotone observation progress)](../../../../../specification/storage/progress-markers.md#req-rmstore-1-bwkvbg)
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
 - [`REQ-MIRROR-7-W4ADP7` (Only an answer decides a chain read)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../../../../../specification/runtime/light-client.md#req-lc-25-4x9h5a)
 
 ## UNIT-TEST-EVENT-STREAM-DEDUP-1-HHP9F4
 

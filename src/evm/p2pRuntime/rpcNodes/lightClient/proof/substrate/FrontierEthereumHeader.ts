@@ -12,9 +12,8 @@ const U64_LENGTH = 8;
 const NONCE_LENGTH = 8;
 
 /**
- * The header of the Ethereum block a Frontier runtime built, read from the
- * start of pallet-ethereum's `CurrentBlock` entry. The entry's transactions
- * follow the header and are not read.
+ * The header of the Ethereum block a Frontier runtime built, as a push
+ * carries it. What follows the header is not read.
  */
 export default class FrontierEthereumHeader {
     readonly beneficiary: string;
@@ -33,9 +32,9 @@ export default class FrontierEthereumHeader {
     /** Keccak-256 of the RLP-encoded header: the Ethereum block hash. */
     readonly hash: string;
 
-    /** `encodedBlock` is the SCALE-encoded `CurrentBlock` entry. */
-    constructor(encodedBlock: Uint8Array) {
-        const reader = new ScaleReader(encodedBlock, "An Ethereum block");
+    /** `encoded` starts with the SCALE-encoded header. */
+    constructor(encoded: Uint8Array) {
+        const reader = new ScaleReader(encoded, "An Ethereum block");
         const parentHash = reader.take(HASH_LENGTH);
         const ommersHash = reader.take(HASH_LENGTH);
         const beneficiary = reader.take(ADDRESS_LENGTH);

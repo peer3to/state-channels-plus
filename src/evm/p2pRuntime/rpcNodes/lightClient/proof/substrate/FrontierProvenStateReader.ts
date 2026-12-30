@@ -1,15 +1,12 @@
 import FrontierAccountProofVerifier from "./FrontierAccountProofVerifier";
 import type { FrontierChainConstants } from "./FrontierChainConstants";
-import FrontierEthereumHeader from "./FrontierEthereumHeader";
 import {
     accountCodeKey,
     contractStorageKey,
-    CURRENT_ETHEREUM_BLOCK_KEY,
     ethereumBlockHashKey,
     systemAccountKey
 } from "./frontierStateKeys";
 import FrontierStorageProofVerifier from "./FrontierStorageProofVerifier";
-import SubstrateHeader from "./SubstrateHeader";
 import SubstrateTrieProof from "./SubstrateTrieProof";
 import type {
     LightClientStages,
@@ -18,7 +15,6 @@ import type {
 } from "../../lightClientWire";
 import AProvenStateReader, {
     type AccountStateRead,
-    type BlockEnvironment,
     type NodeRequest,
     type ProvenAccountState,
     type ProvenBlock,
@@ -84,17 +80,14 @@ export function isStorageBlock(
 }
 
 /**
- * Proven state of a Frontier chain, read through the node's Substrate RPC:
- * `chain_getHeader` for the best block and one `state_getReadProof` for
- * everything a read asks, or one watch where a subscription takes the keys.
- * A block's environment is the header of its Ethereum block, which the
- * chain's state holds.
+ * Proven state of a Frontier chain, read through the node's Substrate RPC: one
+ * `state_getReadProof` for everything a read asks, or one watch where a
+ * subscription takes the keys.
  */
 export default class FrontierProvenStateReader extends AProvenStateReader {
     private readonly requestNode: NodeRequest;
     private readonly storageVerifier = new FrontierStorageProofVerifier();
     private readonly accountVerifier: FrontierAccountProofVerifier;
-    private readonly constants: FrontierChainConstants;
     private readonly watch?: WatchRequest;
 
     constructor(
@@ -104,41 +97,10 @@ export default class FrontierProvenStateReader extends AProvenStateReader {
     ) {
         super();
         this.requestNode = requestNode;
-        this.constants = constants;
         this.watch = watch;
         this.accountVerifier = new FrontierAccountProofVerifier(
             constants.existentialDeposit
         );
-    }
-
-    async head(): Promise<ProvenBlock> {
-        const answer = await this.requestNode("chain_getHeader", []);
-        if (!isHeader(answer))
-            throw new StorageProofError("The node answered no block header");
-        const header = new SubstrateHeader(answer);
-        return {
-            number: header.number,
-            hash: header.hash,
-            ethereumBlockHash: header.ethereumBlockHash(),
-            stateRoot: header.stateRoot
-        };
-    }
-
-    async environment(block: ProvenBlock): Promise<BlockEnvironment> {
-        const proofNodes = await this.readProof(block, [
-            CURRENT_ETHEREUM_BLOCK_KEY
-        ]);
-        const encodedBlock = new SubstrateTrieProof(proofNodes).read(
-            block.stateRoot,
-            CURRENT_ETHEREUM_BLOCK_KEY
-        );
-        if (encodedBlock === null)
-            throw new StorageProofError(
-                "The block's state holds no Ethereum block"
-            );
-        const header = new FrontierEthereumHeader(encodedBlock);
-        header.assertHash(block.ethereumBlockHash);
-        return header.environment(this.constants);
     }
 
     async blockHash(block: ProvenBlock, number: number): Promise<string> {

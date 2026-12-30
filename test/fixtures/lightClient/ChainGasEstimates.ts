@@ -48,9 +48,9 @@ export async function estimateOfPrecompile(index: number, data = "0x") {
         { to: precompileAddress(index), data },
         {}
     );
-    if (value.kind !== "estimate" || !value.chain)
+    if (value.kind !== "estimate")
         throw new Error(`Expected a simulated estimate, got ${value.kind}`);
-    return value.chain;
+    return value;
 }
 
 /** The run at the chain's prices of a call to the contract with `code`. */
@@ -59,7 +59,7 @@ export async function chainRunOfCode(
     request: Partial<LocalEstimate> = {}
 ) {
     const value = await estimateOfCode(code, request);
-    if (value.kind !== "estimate" || !value.chain)
+    if (value.kind !== "estimate")
         throw new Error(`Expected a simulated estimate, got ${value.kind}`);
-    return value.chain;
+    return value;
 }

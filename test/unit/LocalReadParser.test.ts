@@ -1,10 +1,11 @@
-import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
 import {
     callAnswer,
     parseCall,
+    parseEstimate,
     parseLocalRead,
     REVERT_ERROR_CODE
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LocalReadParser";
+import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/NotLocalError";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import {
@@ -12,10 +13,10 @@ import {
     lightClientOverRecordedProof
 } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { expect } from "chai";
-import { toBeHex, toQuantity } from "ethers";
+import { MaxUint256, toBeHex, toQuantity } from "ethers";
 
-const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
-const SENDER = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const CONTRACT = "0x5fbdb2315678afecb367f032d93f642f64180aa3";
+const SENDER = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
 const CALL_DATA = "0x06661abd";
 const SLOT = "0x0";
 /** The recorded node's contract and the account that called it, at its last pushed block. */
@@ -64,6 +65,26 @@ describe("LocalReadParser", function () {
                 params: [{ to: CONTRACT, data: CALL_DATA }, "latest"]
             })
         ).to.be.a("function");
+    });
+
+    it("takes the addresses of a call and of an access list in any case, a wrong checksum included, as a node does", function () {
+        // the first half in upper case: a wrong checksum
+        const anyCase = (address: string) =>
+            `0x${address.slice(2, 22).toUpperCase()}${address.slice(22)}`;
+        const parsed = parseEstimate([
+            {
+                from: anyCase(SENDER),
+                to: anyCase(CONTRACT),
+                data: CALL_DATA,
+                accessList: [{ address: anyCase(CONTRACT), storageKeys: [] }]
+            }
+        ]);
+
+        expect(parsed?.estimate).to.deep.include({
+            from: SENDER,
+            to: CONTRACT,
+            accessList: [{ address: CONTRACT, storageKeys: [] }]
+        });
     });
 
     it("answers a call that carries its data as input locally", async function () {
@@ -137,14 +158,18 @@ describe("LocalReadParser", function () {
                 message: "invalid opcode",
                 opcode: 0x0c
             })
-        ).to.throw(NotLocalError, /invalid opcode/);
+        )
+            .to.throw(NotLocalError, /invalid opcode/)
+            .with.property("reason", "unnamedFailure");
         expect(() =>
             callAnswer({
                 kind: "failure",
                 message: "invalid opcode",
                 opcode: 0x1e
             })
-        ).to.throw(NotLocalError, /invalid opcode/);
+        )
+            .to.throw(NotLocalError, /invalid opcode/)
+            .with.property("reason", "unnamedFailure");
         expect(
             callAnswer({ kind: "failure", message: "stack underflow" })
         ).to.deep.equal(error("StackUnderflow"));
@@ -153,7 +178,9 @@ describe("LocalReadParser", function () {
         ).to.deep.equal(error("OutOfFund"));
         expect(() =>
             callAnswer({ kind: "failure", message: "static state change" })
-        ).to.throw(NotLocalError, /static state change/);
+        )
+            .to.throw(NotLocalError, /static state change/)
+            .with.property("reason", "unnamedFailure");
     });
 
     it("answers storage, balance, code and transaction count at the latest block locally", async function () {
@@ -217,6 +244,20 @@ describe("LocalReadParser", function () {
             [toQuantity(oracle.number), false]
         ])
             expect(read(params), String(params)).to.equal(undefined);
+    });
+
+    it("answers the latest block's number locally", async function () {
+        const { lightClient, oracle } =
+            await lightClientAtPushedBlock(LAST_PUSHED);
+
+        const { value } = await parseLocalRead({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_blockNumber",
+            params: []
+        })!(lightClient);
+
+        expect(value).to.deep.equal({ result: toQuantity(oracle.number) });
     });
 
     it("leaves every pending read to the node", function () {
@@ -370,7 +411,7 @@ describe("LocalReadParser", function () {
             ).to.equal(undefined);
     });
 
-    it("answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node", function () {
+    it("answers a call with a gas limit locally, and leaves one whose limit is no 256-bit quantity to the node", function () {
         const call = (gas: unknown) =>
             parseLocalRead({
                 jsonrpc: "2.0",
@@ -380,6 +421,8 @@ describe("LocalReadParser", function () {
             });
 
         expect(call("0x5208")).to.be.a("function");
+        expect(call(toQuantity(MaxUint256))).to.be.a("function");
+        expect(call(toQuantity(MaxUint256 + 1n))).to.equal(undefined);
         expect(call("5208")).to.equal(undefined);
         expect(call(21_000)).to.equal(undefined);
     });
@@ -481,6 +524,19 @@ describe("LocalReadParser", function () {
             ).to.equal(undefined);
     });
 
+    it("answers a call and an estimate that send the largest 256-bit value locally, and leaves a larger value to the node", function () {
+        const params = (value: bigint) => [
+            { to: CONTRACT, data: CALL_DATA, value: toQuantity(value) }
+        ];
+
+        expect(parseCall(params(MaxUint256))?.value).to.equal(MaxUint256);
+        expect(parseEstimate(params(MaxUint256))?.estimate.value).to.equal(
+            MaxUint256
+        );
+        expect(parseCall(params(MaxUint256 + 1n))).to.equal(undefined);
+        expect(parseEstimate(params(MaxUint256 + 1n))).to.equal(undefined);
+    });
+
     it("leaves an account or storage read with a malformed parameter to the node", function () {
         const reads = [
             {
@@ -526,7 +582,6 @@ describe("LocalReadParser", function () {
 
     it("leaves every other method to the node", function () {
         const requests = [
-            { method: "eth_blockNumber", params: [] },
             { method: "eth_getLogs", params: [{ address: CONTRACT }] },
             {
                 method: "eth_estimateGas",

@@ -36,6 +36,9 @@ export default function createBrowserWorkerAnswerPrecompile(options) {
             );
         }
 
+        // the thread never comes back: a hung worker
+        if (options.hangs) while (true);
+
         // an unhandled rejection on a timer -> a genuine crash of this realm
         if (options.crashAsync) {
             setTimeout(() => {

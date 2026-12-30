@@ -6,8 +6,9 @@ import type {
     ProvenBlock
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
+import { toBeHex } from "ethers";
 
-/** The one block the readers of the light client fixtures prove at. */
+/** The block a node pushed to the light clients of the fixtures unless a test names another. */
 export const BLOCK: ProvenBlock = {
     number: 1,
     hash: `0x${"11".repeat(32)}`,
@@ -42,49 +43,48 @@ export const ENVIRONMENT: BlockEnvironment = {
 
 /** One request the reader holds for the test to settle. */
 export type HeldRequest = {
+    /** The block the proof is asked at. */
+    block: ProvenBlock;
     reads: AccountStateRead[];
     resolve(proven: ProvenAccountState[]): void;
     reject(error: Error): void;
 };
 
 /**
- * A proven-state reader with no node: a request that names `heldAddress` is
+ * A proven-state reader with no node: a request that names one of `held` is
  * held until the test settles it, and any other is answered with empty
  * accounts at once. Offline stand-in for the node's proofs, at one block.
  */
 export class HeldProofReader extends AProvenStateReader {
     /** Every request, in the order asked; one for another address is answered at once. */
     readonly requests: HeldRequest[] = [];
-    private readonly heldAddress: string;
+    /** Lowercase addresses. */
+    private readonly held: ReadonlySet<string>;
+    /** What the node answers for every block hash: an offline chain keeps none. */
+    blockHashAnswer: string | Promise<string> = `0x${"00".repeat(32)}`;
+    /** How often a block hash was asked. */
+    blockHashesAsked = 0;
     private waiting: { count: number; wake(): void }[] = [];
 
-    constructor(heldAddress: string) {
+    constructor(...held: string[]) {
         super();
-        this.heldAddress = heldAddress.toLowerCase();
+        this.held = new Set(held.map((address) => address.toLowerCase()));
     }
 
-    async head(): Promise<ProvenBlock> {
-        return BLOCK;
-    }
-
-    async environment(): Promise<BlockEnvironment> {
-        return ENVIRONMENT;
-    }
-
-    // an offline chain keeps no block hashes
     async blockHash(): Promise<string> {
-        return `0x${"00".repeat(32)}`;
+        this.blockHashesAsked++;
+        return this.blockHashAnswer;
     }
 
     read(
-        _block: ProvenBlock,
+        block: ProvenBlock,
         reads: AccountStateRead[]
     ): Promise<ProvenAccountState[]> {
-        const isHeld = reads.some(
-            (read) => read.address.toLowerCase() === this.heldAddress
+        const isHeld = reads.some((read) =>
+            this.held.has(read.address.toLowerCase())
         );
         const request = new Promise<ProvenAccountState[]>((resolve, reject) => {
-            this.requests.push({ reads, resolve, reject });
+            this.requests.push({ block, reads, resolve, reject });
         });
         if (!isHeld)
             this.requests[this.requests.length - 1].resolve(
@@ -107,5 +107,43 @@ export class HeldProofReader extends AProvenStateReader {
     async requested(count: number): Promise<void> {
         if (this.requests.length >= count) return;
         await new Promise<void>((wake) => this.waiting.push({ count, wake }));
+    }
+
+    /** The first request from request `from` on that asks for the account, code or a slot of `address`; waits for it. */
+    async requestFor(
+        address: string,
+        kind: "account" | "code" | "slot",
+        from = 0
+    ): Promise<HeldRequest> {
+        for (let count = from + 1; ; count++) {
+            await this.requested(count);
+            const request = this.requests[count - 1];
+            const [read] = request.reads;
+            if (read.address.toLowerCase() !== address.toLowerCase()) continue;
+            if (kind === "slot" ? read.slots.length > 0 : read[kind])
+                return request;
+        }
+    }
+
+    /** Answers `request` with an account of nonce 1 and no balance, and `code` as its code. */
+    answerAccount(request: HeldRequest, code: string): void {
+        request.resolve(
+            request.reads.map((read) => ({
+                address: read.address,
+                storage: [],
+                ...(read.account && { account: { nonce: 1n, balance: 0n } }),
+                ...(read.code && { code })
+            }))
+        );
+    }
+
+    /** Answers `request` for one slot with `value`. */
+    answerSlot(request: HeldRequest, value: number): void {
+        request.resolve(
+            request.reads.map(({ address }) => ({
+                address,
+                storage: [toBeHex(value, 32)]
+            }))
+        );
     }
 }

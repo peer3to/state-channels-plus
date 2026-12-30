@@ -43,7 +43,7 @@ the executor constructors.
 
 ## Watched keys — 2026-11-25
 
-For [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0).
+For [`REQ-LC-12-VPAAP0` (Named slots and keys a read had proven are kept current on the subscription of…)](../specification/runtime/light-client.md#req-lc-12-vpaap0).
 [LightClientSubscriptions.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions.ts.md)
 gains `followContract` (the contract stays followed with no topics until `close`) and `watchKeys`,
 which sends `lightClient_watchStorage` on that contract's subscription of the serving node's socket
@@ -206,7 +206,7 @@ the EVM's checkpoints ([LightClientState.ts](../implementation/source/src/evm/p2
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) is every runtime's chain access: the light client is on when the node lists
 the endpoints, the question is kept once answered or refused as not served (-32601, and Hardhat's
 -32004) and asked again after it went unanswered, a read cut by a closed provider fails uncounted, and the
-counts are logged once at destroy. The sidecar, `proveFrontierStorageBlock.ts`, the re-proof interval and
+counts are logged once when the runtime ends. The sidecar, `proveFrontierStorageBlock.ts`, the re-proof interval and
 the `LIGHT_CLIENT` and `LIGHT_CLIENT_REPROOF_BLOCKS` keys are removed.
 
 S4 on 2026-11-21, for the proven-reads requirement of that day (retired 2026-11-27, see the revision at the end of this entry) and [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../specification/runtime/light-client.md#req-lc-11-mtcbf9). `isChainProven` and `replicatedStateSource` in
@@ -617,8 +617,8 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    while every endpoint is down ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
    Since 2026-12-03 `forward` classifies a node's answer to a read (`isCannotAnswerNow`, `isExecutionFailure` and the chain's
    listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one block time
-   apart, routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
-   ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
+   apart (the runtime clock's measured average, one second while it has none), routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one and then
+   at most one more for the block numbers it asks the nodes for, and ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
    [`FIND-RPC-8-59FKS6`](open-findings.md#find-rpc-8-59fks6) is resolved by it.
 3. [JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md) `signJoinRequest` does only local
    work: the deadline against `Clock.getTimeInSeconds()`, and threshold membership through the new
@@ -2007,6 +2007,31 @@ The estimate probes wrap the chain provider's `estimateGas`. Mirrors:
 [P2pRuntimeHostRoot.ts.md](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md),
 [config.ts.md](../implementation/source/src/utils/config.ts.md).
 
+## Light client roots that hang, and stalled head streams — 2026-12-22
+
+**What.** The waits of the chain access use the block time the runtime clock measured, read when a wait starts.
+[MultiRpcProvider](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md) asks each connected node below a
+read's block its block number once after four block times, goes on as soon as one node has the block, waits at most one block time, and
+wakes the other waiting reads.
+[LightClientHostRoot](../implementation/source/src/rpc/internal/roots/LightClientHostRoot.ts.md) pings a light client root in a worker once per block
+time. A ping without an answer within the agreement time closes the connection, so every request in flight fails and no disposal
+waits for the worker. A hung Node worker is unreferenced, so the process can exit; a browser worker is terminated.
+[LightClientRpcProvider](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) reports the loss of the root as a fatal chain
+read failure and starts no other root.
+
+**Why.** Engineer decisions of 2026-12-22 and 2026-12-29
+([`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm),
+[`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj),
+[`REQ-LC-15-X13XBD` (A root that ends, does not start, reports an error or does not answer a ping in…)](../specification/runtime/light-client.md#req-lc-15-x13xbd),
+[`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)).
+
+**Remaining risk.** On Node a hung worker may keep a core until it comes back or the process exits. `workerShutdown.ts` records
+that a process that exits while a worker holds native udx sockets can abort. The light client's own modules open none, and a child
+process exits with code 0 in the test; a precompile of the application that opens such sockets in the worker is not covered. A start
+that hangs can hold the disposal of its runtime until the bound of the start, 60 seconds, which was chosen, not measured. The runtime start
+takes the clock's block reads and the contract reads one after the other. `unprovenBlockHash` has no test, as no call is known to
+reach it.
+
 ## Initial sync deadlines and a seat its key already holds — 2026-12-23
 
 Luka decided these changes. They replace the deadline hold of 2026-10-26: `participantChecksInFlight` and
@@ -2020,3 +2045,52 @@ Luka decided these changes. They replace the deadline hold of 2026-10-26: `parti
 2. A client that holds nothing of the channel syncs and takes the seat its key holds, wherever the chain is.
    Owner: [SyncPayloadVerifier.ts](../implementation/source/src/rpc/network/services/spectate/SyncPayloadVerifier.ts.md).
    Requirement: [`REQ-SYNC-12-VYJAZG` (Initial participant)](../specification/peer-communication/synchronization.md#req-sync-12-vyjazg).
+
+## One EVM run for each local call — 2026-12-24
+
+**What.** A call or a gas estimate the light client answers runs in the local EVM once. When the run reaches state that is not
+proven, [LightClientState](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md) has it taken
+from the partitions the serving endpoint pushed at the call's block, or proven by the endpoint at that block, and the run goes
+on. BLOCKHASH waits for its proof in the same way. Each running call has a
+[LocalEvm](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LocalEvm.ts.md) of its own, with its state;
+[LightClient](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md) keeps up to eight idle ones of
+each kind, at Ethereum's prices and at the chain's. An estimate runs at the chain's prices only, and its record no longer holds
+the gas at Ethereum's prices.
+
+**Why.** Before, a run that found state missing went on with placeholders, was thrown away and started again, up to 256 times,
+one run at a time under a lock, and an estimate then ran a second time at the chain's prices. Engineer decisions of 2026-12-24
+on card 482: a call waits for the proof, and has its own EVM
+([`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43),
+[`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz),
+[`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)).
+
+**Residual.** Values no push holds are asked for one by one, also where they do not depend on each other. A call that needs a
+third request for storage slots goes to the endpoint, whose answer is unproven
+([`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block, and asks…)](../specification/runtime/light-client.md#req-lc-9-kwxv43), engineer decision of 2026-12-29). An error of a proof
+is not taken for one of the EVM: the EVM passes on every error of a read that is not its own, out of sub-calls too. It keeps an error of a
+write as its frame's, but a write waits for no proof, because the run read the account before it. A run that computes without waiting is
+bounded by its gas alone. A call keeps a view of what each partition held at its block, so a push during the call does not make it ask
+the endpoint for values it was pushed. When a call finds no idle EVM at its block, the idle ones forget the state of older blocks.
+
+## Reads and events at the newest verified block — 2026-12-29
+
+**What.** [LightClientRpcProvider](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) keeps the highest block any node showed.
+[LightClient](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md) answers a read at the newest pushed block and
+waits, without a limit, while that is below it. `untilSyncedTo` holds an event back until its block is verified:
+[StateChannelEventListener](../implementation/source/src/StateChannelEventListener.ts.md),
+[EventSyncService](../implementation/source/src/stateManager/eventSync/EventSyncService.ts.md) and the chain access's own block and log subscribers use it.
+The state channel manager's subscription names the state machine contract, so the node pushes its whole storage, and the keys of the manager's
+fixed slots, so its first message holds them:
+[stateChannelManager.ts](../implementation/source/src/utils/stateChannelManager.ts.md) takes these slots from the storage layout the compiler gives
+(`scripts/generate-artifacts.js`) and the functions of the manager's interface. A new subscription also names the keys kept so far, instead of a watch after its
+first message. An error that nothing in the light client's root handled is fatal, also when its worker stays open. A failure of the light
+client is fatal, and the node's unproven answer never replaces a proven one.
+
+**Why.** Engineer decisions of 2026-12-29
+([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt),
+[`REQ-LC-3-W7RRHM` (A failure of the light client is fatal, and no unproven answer takes its place)](../specification/runtime/light-client.md#req-lc-3-w7rrhm),
+[`REQ-LC-24-FWD539` (The whole storage of the state machine contract comes with the pushes)](../specification/runtime/light-client.md#req-lc-24-fwd539),
+[`REQ-LC-25-4X9H5A` (An event is handed on only after its block is pushed and verified)](../specification/runtime/light-client.md#req-lc-25-4x9h5a)).
+
+**Residual.** A serving node that stays connected and stops pushing holds every read and event back, and so does a node that names a
+block far ahead of the chain. Nothing but the liveness check of the connection ends such a wait.

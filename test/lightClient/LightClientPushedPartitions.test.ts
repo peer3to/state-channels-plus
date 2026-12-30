@@ -26,7 +26,12 @@ describe("Light client pushed partitions", function () {
         node = await LightClientNodeFixture.start();
         const contract = await node.deploy(PARTITION_CONTRACT);
         const connection = await node.connect();
-        await connection.subscribe({ address: contract, topics: [CHANNEL_A] });
+        await connection.subscribe({
+            address: contract,
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
+        });
         await waitFor(() => connection.pushed.length > 0);
         const [sync] = connection.pushed;
         expect(sync.block.sync).to.equal(true);
@@ -52,7 +57,7 @@ describe("Light client pushed partitions", function () {
         expect(written.sync).to.equal(false);
         expect(written.proofNodes).to.not.deep.equal([]);
         const at = partition.block!.number;
-        const [{ proven }] = partition.decide([
+        const [{ proven }] = partition.view!.decide([
             {
                 address: contract,
                 slots: [toBeHex(5, 32), toBeHex(10, 32)],
@@ -71,7 +76,12 @@ describe("Light client pushed partitions", function () {
         node = await LightClientNodeFixture.start();
         const contract = await node.deploy(PARTITION_CONTRACT);
         const connection = await node.connect();
-        await connection.subscribe({ address: contract, topics: [CHANNEL_A] });
+        await connection.subscribe({
+            address: contract,
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
+        });
         await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
 
         // channel B's transaction writes slot 5, which channel A's read
@@ -102,7 +112,12 @@ describe("Light client pushed partitions", function () {
         node = await LightClientNodeFixture.start();
         const contract = await node.deploy(PARTITION_CONTRACT);
         const connection = await node.connect();
-        await connection.subscribe({ address: contract, topics: [CHANNEL_A] });
+        await connection.subscribe({
+            address: contract,
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
+        });
         const receipt = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await waitFor(() =>
             connection.pushed.some(
@@ -131,7 +146,12 @@ describe("Light client pushed partitions", function () {
         node = await LightClientNodeFixture.start();
         const contract = await node.deploy(PARTITION_CONTRACT);
         const early = await node.connect();
-        await early.subscribe({ address: contract, topics: [CHANNEL_A] });
+        await early.subscribe({
+            address: contract,
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
+        });
         const receipt = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await waitFor(() =>
             early.pushed.some(
@@ -141,7 +161,12 @@ describe("Light client pushed partitions", function () {
         );
 
         const late = await node.connect();
-        await late.subscribe({ address: contract, topics: [CHANNEL_A] });
+        await late.subscribe({
+            address: contract,
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
+        });
         await waitFor(() => late.pushed.length > 0);
         const [{ block: sync }] = late.pushed;
         expect(sync.sync).to.equal(true);
@@ -165,7 +190,9 @@ describe("Light client pushed partitions", function () {
         const connection = await node.connect();
         await connection.subscribe({
             address: contract,
-            topics: [CHANNEL_A, CHANNEL_B]
+            topics: [CHANNEL_A, CHANNEL_B],
+            wholeContracts: [],
+            keys: []
         });
         await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         const receipt = await node.readWriteLog(contract, CHANNEL_B, 11, 12, 1);
@@ -193,11 +220,15 @@ describe("Light client pushed partitions", function () {
         const connection = await node.connect();
         const kept = await connection.subscribe({
             address: contract,
-            topics: [CHANNEL_A]
+            topics: [CHANNEL_A],
+            wholeContracts: [],
+            keys: []
         });
         const removed = await connection.subscribe({
             address: contract,
-            topics: [CHANNEL_B]
+            topics: [CHANNEL_B],
+            wholeContracts: [],
+            keys: []
         });
         await waitFor(() =>
             [kept, removed].every((id) =>

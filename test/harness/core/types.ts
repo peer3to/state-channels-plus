@@ -79,6 +79,13 @@ export type HarnessOnChainContractsDeploymentParams = HarnessDeploymentParams;
 
 export type HarnessLocalStateMachineDeploymentParams = HarnessDeploymentParams;
 
+/** The addresses of a deployed on-chain stack that a runtime is set up with. */
+export type HarnessOnChainContracts = {
+    stateChannelManager: string;
+    /** The state machine the manager runs on chain. */
+    stateMachine: string;
+};
+
 export type HarnessDeploymentConfig<
     TContract extends AStateMachineContract = AStateMachineContract
 > = {
@@ -91,11 +98,11 @@ export type HarnessDeploymentConfig<
     getDeploymentCacheKeyFragment?: () => string;
     /**
      * Deploy the on-chain state machine implementation, facets, and manager,
-     * then return the deployed manager address.
+     * then return the addresses of the manager and that state machine.
      */
     deployOnChainContracts: (
         params: HarnessOnChainContractsDeploymentParams
-    ) => Promise<string>;
+    ) => Promise<HarnessOnChainContracts>;
     /**
      * Deploy the state machine in the provided local EVM instance and return
      * the deployed local state machine address.

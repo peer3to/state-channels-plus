@@ -1,10 +1,16 @@
 // @spec-test-coverage-ignore: test-owned readings of what a light client provider fixture's proxy recorded; executable evidence belongs to its calling test declarations
 import { LightClientProviderFixture } from "./LightClientProviderFixture";
-import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
+import {
+    LIGHT_CLIENT_METHODS,
+    type LightClientSubscription
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import type { ChecksumAddress } from "@/types/types";
-import type { RecordedMessage } from "@test/fixtures/node/RpcNodeProxy";
+import type {
+    RecordedMessage,
+    RpcNodeProxy
+} from "@test/fixtures/node/RpcNodeProxy";
 import { getAddress, toBeHex } from "ethers";
 import { ethers } from "hardhat";
 
@@ -32,6 +38,16 @@ export function requestsOf(
 /** The keys a watch request named, lowercase and sorted. */
 export function watchedKeysOf(params: unknown[]): string[] {
     return (params[1] as string[]).map((key) => key.toLowerCase()).sort();
+}
+
+/** The keys the newest subscribe that `proxy` forwarded names, lowercase and sorted. */
+export function keysOfLastSubscribe(proxy: RpcNodeProxy): string[] {
+    const [{ params }] = requestsOf(
+        proxy.forwardedRequests,
+        LIGHT_CLIENT_METHODS.subscribe
+    ).slice(-1);
+    const [{ keys }] = params as [LightClientSubscription];
+    return keys.map((key) => key.toLowerCase()).sort();
 }
 
 /** The Substrate hash of the newest block pushed through the fixture's proxy. */

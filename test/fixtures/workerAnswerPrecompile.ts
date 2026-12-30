@@ -1,8 +1,13 @@
 // @spec-test-coverage-ignore: precompile module and manifests the worker suites load; the suites own the declarations
 import type { EvmCustomPrecompileContext } from "@/evm/EvmCustomPrecompiles";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
-import type { PrecompileInput } from "@ethereumjs/evm";
+import {
+    EvmError,
+    EVMErrorMessage,
+    type PrecompileInput
+} from "@ethereumjs/evm";
 import { ethers } from "ethers";
+import { writeFileSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 
 /** How a precompile call lets a value that is not an Error escape its thread. */
@@ -29,6 +34,14 @@ type WorkerAnswerPrecompileOptions = {
     failAfterDelay?: boolean;
     // ends the worker thread with this code instead of answering
     exitCode?: number;
+    // holds the thread busy this long before answering: a hung worker
+    hangMs?: number;
+    // answers first and holds the thread busy this long after: a worker that hangs with no call in flight
+    hangAfterAnswerMs?: number;
+    // the file made as the thread begins to hang, for a test in another thread
+    hangMarkPath?: string;
+    // runs out of gas from this call on, counted from 1
+    outOfGasFromCall?: number;
 };
 
 export const WORKER_DELAYED_FAILURE_MESSAGE =
@@ -43,6 +56,16 @@ export const WORKER_ASYNC_CRASH_MESSAGE =
  */
 export const workerAnswerPrecompileOwners: AInternalRpcRoot[] = [];
 
+/** How long after its answer a call with `hangAfterAnswerMs` begins to hang its thread. */
+export const HANG_AFTER_ANSWER_MS = 300;
+
+/** Busy: the thread answers nothing for `ms`, from when the file `markPath` is made. */
+function keepBusy(ms: number, markPath?: string): void {
+    if (markPath) writeFileSync(markPath, "");
+    const until = Date.now() + ms;
+    while (Date.now() < until);
+}
+
 export default async function createWorkerAnswerPrecompile(
     options: WorkerAnswerPrecompileOptions,
     context?: EvmCustomPrecompileContext
@@ -51,12 +74,29 @@ export default async function createWorkerAnswerPrecompile(
     if (options.delayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.delayMs));
     }
+
+    let calls = 0;
     return async function workerAnswerPrecompile(input: PrecompileInput) {
+        calls++;
+        if (options.outOfGasFromCall && calls >= options.outOfGasFromCall)
+            return {
+                executionGasUsed: input.gasLimit,
+                returnValue: new Uint8Array(),
+                exceptionError: new EvmError(EVMErrorMessage.OUT_OF_GAS)
+            };
         if (ethers.hexlify(input.data) !== options.expectedData) {
             throw new Error("Unexpected precompile calldata");
         }
 
         if (options.exitCode !== undefined) process.exit(options.exitCode);
+        const { hangMs, hangAfterAnswerMs, hangMarkPath } = options;
+        if (hangMs) keepBusy(hangMs, hangMarkPath);
+        // late enough for the answer to leave the thread
+        if (hangAfterAnswerMs)
+            setTimeout(
+                () => keepBusy(hangAfterAnswerMs, hangMarkPath),
+                HANG_AFTER_ANSWER_MS
+            );
         if (options.crashAsync) {
             setTimeout(() => {
                 void Promise.reject(new Error(WORKER_ASYNC_CRASH_MESSAGE));

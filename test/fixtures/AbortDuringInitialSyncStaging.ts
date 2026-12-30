@@ -272,7 +272,8 @@ export async function assertObserverConnectRejectsOnEnd<
     const rejection = rejectionOf(connect);
     if (options.end === "dispose") await observer.p2pInstance.dispose();
     else await h.control(observer).stub.abortDetached().request();
-    expect(isRootDisposedError(await rejection)).to.equal(true);
+    const error = await rejection;
+    expect(isRootDisposedError(error), String(error)).to.equal(true);
     expect(Date.now() - startedAt).to.be.lessThan(options.settledWithinMs);
     await waitFor(() => host.isClosed, h.event.protocolEventTimeoutMs());
 }

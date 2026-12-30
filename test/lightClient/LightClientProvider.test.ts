@@ -2,7 +2,6 @@
 import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
-import { sleep } from "@/utils";
 import { readBlockValues } from "@test/fixtures/lightClient/BlockValuesStaging";
 import {
     BLOB_BASE_FEE_CONTRACT,
@@ -32,11 +31,8 @@ import {
 } from "ethers";
 
 /** No read was answered by the nodes. */
-const NO_NODE_ANSWER = { leftToNodes: 0, failed: 0, unsupported: 0 };
+const NO_NODE_ANSWER = { leftToNodes: 0, unsupported: 0 };
 const XCM_PRECOMPILE = "0x0000000000000000000000000000000000000800";
-const FAILED_READ = "Light client failed a read; asking the nodes";
-/** Long enough for a request a read sends on to reach the endpoint's proxy. */
-const UNSENT_REQUEST_WAIT_MS = 200;
 
 describe("Light client provider", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -140,8 +136,7 @@ describe("Light client provider", function () {
             withFallbackRead: 1,
             ...NO_NODE_ANSWER
         });
-        // the block's values, then the forwarder and the caller: nothing of
-        // the precompile
+        // the caller, then the forwarder: nothing of the precompile
         expect(proxy.forwardedCount("state_getReadProof")).to.equal(2);
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
@@ -217,8 +212,8 @@ describe("Light client provider", function () {
         if (!block) throw new Error("Expected a latest block");
         expect(proxy.forwardedCount("eth_getBlockByNumber")).to.equal(0);
         expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 1,
+            fromPushedState: 1,
+            withFallbackRead: 0,
             ...NO_NODE_ANSWER
         });
         const ofNode = await node.provider.getBlock(block.number);
@@ -337,126 +332,6 @@ describe("Light client provider", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
-    it("proves the block values and the state two calls made at once at one block both need in one request each", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        await node.transact(address, abi.encodeFunctionData("setValue", [42n]));
-        // both calls read at this block, whatever the node seals meanwhile
-        proxy.answerRequests(
-            "chain_getHeader",
-            await node.provider.send("chain_getHeader", [])
-        );
-        const call = { to: address, data: abi.encodeFunctionData("getValue") };
-        const requestsBefore = proxy.forwardedRequests.length;
-        const proofsBefore = proxy.forwardedCount("state_getReadProof");
-        const headersBefore = proxy.forwardedCount("chain_getHeader");
-        const release = proxy.holdRequests("state_getReadProof", 1);
-
-        const first = provider.call(call);
-        await waitFor(
-            () =>
-                proxy.forwardedCount("state_getReadProof") === proofsBefore + 1
-        );
-        const second = provider.call(call);
-        await waitFor(
-            () => proxy.forwardedCount("chain_getHeader") === headersBefore + 2
-        );
-        // the second call has its block and waits for the block values the first asked for
-        await sleep(UNSENT_REQUEST_WAIT_MS);
-        expect(proxy.forwardedCount("state_getReadProof")).to.equal(
-            proofsBefore + 1
-        );
-        release();
-
-        expect(await first).to.equal(toBeHex(42n, 32));
-        expect(await second).to.equal(toBeHex(42n, 32));
-        const provenKeys = proxy.forwardedRequests
-            .slice(requestsBefore)
-            .filter(({ method }) => method === "state_getReadProof")
-            .flatMap(({ params }) => (params as [string[], string])[0]);
-        expect(provenKeys).to.have.length.greaterThan(1);
-        expect(new Set(provenKeys).size).to.equal(provenKeys.length);
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 2,
-            ...NO_NODE_ANSWER
-        });
-        expect(fixture.forwardedReadCount()).to.equal(0);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("asks the endpoint once for its best block for two reads made while its answer is awaited", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        await node.transact(address, abi.encodeFunctionData("setValue", [42n]));
-        const headersBefore = proxy.forwardedCount("chain_getHeader");
-        const release = proxy.holdRequests("chain_getHeader", 1);
-
-        const first = provider.getStorage(address, 0);
-        await waitFor(
-            () => proxy.forwardedCount("chain_getHeader") === headersBefore + 1
-        );
-        const second = provider.getStorage(address, 0);
-        // the second read waits for the best block the first asked for
-        await sleep(UNSENT_REQUEST_WAIT_MS);
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(
-            headersBefore + 1
-        );
-        release();
-
-        expect(await first).to.equal(toBeHex(42n, 32));
-        expect(await second).to.equal(toBeHex(42n, 32));
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(
-            headersBefore + 1
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 2,
-            ...NO_NODE_ANSWER
-        });
-        expect(fixture.forwardedReadCount()).to.equal(0);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("asks the endpoint for its best block again for a read made after the block floor rose above a lookup still awaited", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        await node.transact(address, abi.encodeFunctionData("setValue", [7n]));
-        const headersBefore = proxy.forwardedCount("chain_getHeader");
-        const replies = proxy.holdReplies("chain_getHeader");
-
-        const first = provider.getStorage(address, 0);
-        await waitFor(() => replies.heldReplies() === 1);
-        // a later block, which the endpoint then shows the participant
-        await node.transact(address, abi.encodeFunctionData("setValue", [8n]));
-        await provider.send("eth_blockNumber", []);
-        const second = provider.getStorage(address, 0);
-        await waitFor(() => replies.heldReplies() === 2);
-        replies.release();
-
-        // the first read's best block is below the floor: the node answers it
-        expect(await first).to.equal(toBeHex(8n, 32));
-        expect(await second).to.equal(toBeHex(8n, 32));
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(
-            headersBefore + 2
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 1,
-            leftToNodes: 0,
-            failed: 1,
-            unsupported: 0
-        });
-        expect(fixture.forwardedReadCount()).to.equal(1);
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-    });
-
     it("sends the node a read at an earlier block and a pending nonce", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
@@ -489,7 +364,6 @@ describe("Light client provider", function () {
             withFallbackRead: 0,
             // the two reads at an earlier block started locally
             leftToNodes: 2,
-            failed: 0,
             unsupported: 0
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
@@ -503,7 +377,10 @@ describe("Light client provider", function () {
         await node.transact(address, abi.encodeFunctionData("setValue", [1n]));
         await node.transact(address, abi.encodeFunctionData("setValue", [2n]));
 
+        // the first read starts the pushes
+        await provider.getStorage(address, 0);
         const reads = await fixture.readAtOneBlock(async (at) => {
+            await fixture!.pushedThrough(at);
             const forwarded = fixture!.forwardedReadCount();
             const counters = { ...provider.lightClientCounters };
             const answers = {
@@ -539,7 +416,6 @@ describe("Light client provider", function () {
         expect(reads.answers.nonce).to.equal(3);
         expect(reads.forwarded).to.equal(0);
         expect(reads.proven).to.equal(5);
-        expect(provider.lightClientCounters.failed).to.equal(0);
         expect(provider.lightClientCounters.unsupported).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
@@ -585,36 +461,6 @@ describe("Light client provider", function () {
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 3,
-            failed: 0,
-            unsupported: 0
-        });
-    });
-
-    it("sends the node a read below the block floor without asking the endpoint for its best block", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        const first = await node.transact(
-            address,
-            abi.encodeFunctionData("setValue", [1n])
-        );
-        await node.transact(address, abi.encodeFunctionData("setValue", [2n]));
-        // the endpoint shows the participant a later block, which raises the floor
-        await provider.send("eth_blockNumber", []);
-        const headersBefore = proxy.forwardedCount("chain_getHeader");
-
-        expect(
-            await provider.getStorage(address, 0, first.blockNumber)
-        ).to.equal(toBeHex(1n, 32));
-
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(headersBefore);
-        expect(fixture.forwardedReadCount()).to.equal(1);
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 1,
-            failed: 0,
             unsupported: 0
         });
     });
@@ -639,7 +485,6 @@ describe("Light client provider", function () {
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 1,
-            failed: 0,
             unsupported: 0
         });
         expect(
@@ -659,8 +504,7 @@ describe("Light client provider", function () {
             provider.lightClientCounters,
             "counts after the Osaka-only opcode"
         ).to.deep.include({
-            leftToNodes: 2,
-            failed: 0
+            leftToNodes: 2
         });
         expect(
             fixture.forwardedCount("eth_call"),
@@ -677,8 +521,7 @@ describe("Light client provider", function () {
             provider.lightClientCounters,
             "counts after the blob base fee"
         ).to.deep.include({
-            leftToNodes: 3,
-            failed: 0
+            leftToNodes: 3
         });
         expect(
             fixture.forwardedCount("eth_call"),
@@ -686,84 +529,6 @@ describe("Light client provider", function () {
         ).to.equal(3);
         // nothing failed: the node runs these calls by design
         expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("asks the node, logs an error and counts the failure when a proof is refused", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        await node.transact(address, abi.encodeFunctionData("setValue", [42n]));
-        const viaLightClient = new Contract(address, abi, provider);
-
-        // a storage read whose proof decides nothing
-        proxy.answerNextRequest("state_getReadProof", { proof: [] });
-        expect(await provider.getStorage(address, 0)).to.equal(
-            toBeHex(42n, 32)
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 0,
-            failed: 1,
-            unsupported: 0
-        });
-        expect(proxy.forwardedCount("eth_getStorageAt")).to.equal(1);
-
-        // a call whose first proof, of the block's environment, is refused
-        proxy.answerNextRequest("state_getReadProof", { proof: [] });
-        expect(await viaLightClient.getValue()).to.equal(42n);
-        expect(provider.lightClientCounters.failed).to.equal(2);
-        expect(proxy.forwardedCount("eth_call")).to.equal(1);
-        expect(fixture.loggedErrorMessages()).to.deep.equal([
-            FAILED_READ,
-            FAILED_READ
-        ]);
-        expect(
-            fixture.loggedErrors().map((entry) => entry.meta[0].reason)
-        ).to.deep.equal(["proof rejected", "proof rejected"]);
-
-        // the next reads are proven again
-        expect(await viaLightClient.getValue()).to.equal(42n);
-        expect(await provider.getStorage(address, 0)).to.equal(
-            toBeHex(42n, 32)
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 2,
-            leftToNodes: 0,
-            failed: 2,
-            unsupported: 0
-        });
-        expect(fixture.forwardedReadCount()).to.equal(2);
-    });
-
-    it("asks the node, logs an error and counts the failure when the node gives no block header", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        await node.transact(address, abi.encodeFunctionData("setValue", [5n]));
-
-        // a -32000 answer is asked again on each pass: every pass fails
-        proxy.failRequests("chain_getHeader");
-        expect(await provider.getStorage(address, 0)).to.equal(toBeHex(5n, 32));
-        proxy.stopFailingRequests("chain_getHeader");
-
-        expect(proxy.failedCount("chain_getHeader")).to.equal(3);
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 0,
-            failed: 1,
-            unsupported: 0
-        });
-        expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
-        expect(fixture.loggedErrors()[0].meta[0].reason).to.equal(
-            "read failed"
-        );
-        expect(await provider.getStorage(address, 0)).to.equal(toBeHex(5n, 32));
-        expect(provider.lightClientCounters.withFallbackRead).to.equal(1);
     });
 
     it("asks the node for every read and says once that the node lists no light client endpoints", async function () {
@@ -783,12 +548,10 @@ describe("Light client provider", function () {
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 0,
-            failed: 0,
             unsupported: 2
         });
         expect(fixture.forwardedReadCount()).to.equal(2);
         expect(proxy.forwardedCount("rpc_methods")).to.equal(1);
-        expect(proxy.forwardedCount("chain_getHeader")).to.equal(0);
         // the light client is optional: a node without it is no fault
         expect(fixture.loggedErrors()).to.deep.equal([]);
         expect(
@@ -808,7 +571,7 @@ describe("Light client provider", function () {
         await node.transact(address, abi.encodeFunctionData("setValue", [3n]));
 
         expect(provider).to.be.instanceOf(LightClientRpcProvider);
-        await provider.getBlockNumber();
+        await provider.send("eth_gasPrice", []);
         expect(proxy.forwardedCount("rpc_methods")).to.equal(0);
         expect(await provider.getStorage(address, 0)).to.equal(toBeHex(3n, 32));
         expect(await provider.getStorage(address, 0)).to.equal(toBeHex(3n, 32));
@@ -833,7 +596,6 @@ describe("Light client provider", function () {
             fromPushedState: 0,
             withFallbackRead: 2,
             leftToNodes: 0,
-            failed: 0,
             unsupported: 0
         });
         expect(fixture.forwardedCount("eth_call")).to.equal(0);
@@ -876,8 +638,7 @@ describe("Light client provider", function () {
         );
 
         expect(provider.lightClientCounters).to.deep.include({
-            unsupported: 2,
-            failed: 0
+            unsupported: 2
         });
         expect(proxy.forwardedCount("rpc_methods")).to.equal(1);
         expect(fixture.loggedErrors()).to.deep.equal([]);
@@ -896,39 +657,10 @@ describe("Light client provider", function () {
         expect(await provider.getStorage(address, 0)).to.equal(toBeHex(0, 32));
 
         expect(provider.lightClientCounters).to.deep.include({
-            unsupported: 2,
-            failed: 0
+            unsupported: 2
         });
         expect(proxy.forwardedCount("rpc_methods")).to.equal(1);
         expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("asks the node again which methods it serves when the question failed", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { provider, proxy } = fixture;
-        const address = await fixture.deployNumberStorage();
-        proxy.failNextRequest("rpc_methods");
-
-        expect(await provider.getStorage(address, 0)).to.equal(toBeHex(0, 32));
-        expect(provider.lightClientCounters).to.deep.include({
-            failed: 1,
-            unsupported: 0
-        });
-        expect(fixture.loggedErrors()[0].meta[0].reason).to.equal(
-            "read failed"
-        );
-
-        expect(await provider.getStorage(address, 0)).to.equal(toBeHex(0, 32));
-        expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 1,
-            failed: 1
-        });
-        expect(proxy.forwardedCount("rpc_methods")).to.equal(2);
-        expect(
-            fixture
-                .loggedInfoMessages()
-                .filter((message) => message.includes("LC endpoints"))
-        ).to.deep.equal([]);
     });
 
     it("fails reads still running at destroy as a plain provider would, without counting or logging them", async function () {
@@ -1021,8 +753,7 @@ describe("Light client provider", function () {
 
         expect(fixture.forwardedReadCount()).to.equal(0);
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
-            failed: 0
+            withFallbackRead: 2
         });
     });
 });

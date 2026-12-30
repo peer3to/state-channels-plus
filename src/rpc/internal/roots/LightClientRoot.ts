@@ -53,7 +53,7 @@ export class LightClientRoot extends AInternalRpcRoot<LightClientHostRoot> {
     /**
      * Overrides AInternalRpcRoot.reportError to record an error caught outside any request (the platform funnel's
      * uncaught exception, unhandled rejection, or the watchdog's throw). The
-     * root keeps serving.
+     * provider ends the runtime with it.
      */
     public override reportError(error: unknown): void {
         this.lightClient.recordDetachedError(error);

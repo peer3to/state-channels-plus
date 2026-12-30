@@ -27,7 +27,8 @@ export class AssertSyncActions<
             expectedStateMachineStateHash,
             peerIndices,
             timeout = this.harness.event.protocolEventTimeoutMs(),
-            waitForFinalization = true
+            // A peer list may leave out signers, so finality is then opt-in.
+            waitForFinalization = peerIndices === undefined
         } = options || {};
         const peers = this.harness.getFilteredPeers(peerIndices);
         if (peers.length < 2)
@@ -37,12 +38,10 @@ export class AssertSyncActions<
         if (!forkId) {
             throw new Error("No active fork ID - cannot wait for sync");
         }
-        const effectiveWaitForFinaliztion =
-            peerIndices !== undefined ? false : waitForFinalization;
 
         await this.harness.syncCoordinator.waitForPeersToSync(peers, forkId, {
             timeoutMs: timeout,
-            waitForFinalization: effectiveWaitForFinaliztion
+            waitForFinalization
         });
 
         // The coordinator already required one stored state on every peer.

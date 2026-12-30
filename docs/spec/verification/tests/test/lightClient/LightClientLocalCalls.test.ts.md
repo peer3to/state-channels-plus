@@ -12,4 +12,4 @@ same call directly, the number of `eth_call` requests the proxy saw, and the pro
 
 ## Tests
 
-- `answers a call that carries value to an account the chain holds from proven state, as the node does, and with the node's out of fund error from an account without the value, and leaves to the node a call that carries value to an account that may not exist, and counts it`: REQ-LC-21-6C48MG.T1.P6, REQ-LC-21-6C48MG.T1.P7, REQ-LC-21-6C48MG.T1.P8
+- `answers a call that carries value to an account the chain holds or to a new one from proven state, as the node does, and with the node's out of fund error from an account without the value`: REQ-LC-21-6C48MG.T1.P6, REQ-LC-21-6C48MG.T1.P33, REQ-LC-21-6C48MG.T1.P8
